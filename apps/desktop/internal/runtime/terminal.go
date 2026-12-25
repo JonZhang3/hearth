@@ -664,12 +664,12 @@ func (s *TerminalService) launchProviderTerminal(ctx context.Context, key termin
 				metadata: terminalRecoveryMetadata{ProviderInstanceID: id, ProviderAccountID: pane.account},
 			},
 		})
-		if config.Kind == "codex" {
-			// Codex reports its activity in its output, and its hook the session.
+		if config.Kind == "codex" || config.Kind == "antigravity" {
+			// They report their activity in their output, and their hooks the session.
 			token := pane.hookToken
 			s.hooks.statusFromTerminal(token)
-			options.OSC = []int{codexStatusOSC}
-			options.OnOSC = func(_ int, text string) { s.hooks.terminalReport(token, "codex", text) }
+			options.OSC = []int{terminalStatusOSC}
+			options.OnOSC = func(_ int, text string) { s.hooks.terminalReport(token, config.Kind, text) }
 		}
 	}
 	err = providers.LaunchProviderProcess(config.BinaryPath, options.Dir, providerEnv, func(binary providers.Launch) error {

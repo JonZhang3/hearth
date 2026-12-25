@@ -211,7 +211,7 @@ func (d *desktop) requestProviderUsage(input c.ProviderUsageRefresh, list bool) 
 func (d *desktop) workbenchStatus(ctx *n.Context) {
 	n.Row(ctx).FillWidth().MinWidth(0).AlignItems(n.Center).Children(func() {
 		entries := slices.DeleteFunc(slices.Clone(d.sidebarProviders.entries), func(entry c.ProviderSettingsEntry) bool {
-			return !entry.Config.Enabled || (entry.Config.Kind != "codex" && entry.Config.Kind != "claude")
+			return !entry.Config.Enabled || !c.ProviderReportsUsage(entry.Config.Kind)
 		})
 		n.Row(ctx.Key("provider-lane")).Grow(1).MinWidth(0).AlignItems(n.Center).Children(func() {
 			d.providerUsageStatus(ctx.Key("provider-usage"), entries)
@@ -356,11 +356,15 @@ func (d *desktop) providerQuotaGroup(ctx *n.Context, entry c.ProviderSettingsEnt
 	accounts := &d.settings.providers.accounts
 	index := slices.IndexFunc(accounts.values, func(state c.ProviderAccountState) bool { return state.ProviderInstanceID == id })
 	n.Column(ctx).FillWidth().PaddingStart(16).PaddingEnd(10).PaddingY(12).Gap(14).Children(func() {
-		if index < 0 {
+		hasAccounts := c.ProviderSupportsAccounts(entry.Config.Kind)
+		if index < 0 && hasAccounts {
 			n.Text(ctx, tr.ProviderUsageUnavailable()).TextColor(t.Tokens.Color("muted-foreground"))
 			return
 		}
-		state := accounts.values[index]
+		state := c.ProviderAccountState{ProviderInstanceID: id}
+		if index >= 0 {
+			state = accounts.values[index]
+		}
 		active := state.ActiveAccountID
 		value := d.providerUsageFor(id, active, ctx.Now())
 		row := accounts.rows[id]
@@ -375,7 +379,9 @@ func (d *desktop) providerQuotaGroup(ctx *n.Context, entry c.ProviderSettingsEnt
 			assets.ProviderLogo(ctx, entry.Config.Kind, t.Tokens.Dark).Size(16, 16).MarginEnd(4).Shrink(0).AccessHidden(true)
 			n.Text(ctx, entry.Config.DisplayName).Shrink(0).SingleLine().FontWeight(500)
 			n.Row(ctx).Grow(1).MinWidth(0).Children(func() {
-				d.providerQuotaAccountPicker(ctx.Key("account"), state, row, providerPlanName(entry.Config.Kind, value.PlanType), view.resetting)
+				if hasAccounts {
+					d.providerQuotaAccountPicker(ctx.Key("account"), state, row, providerPlanName(entry.Config.Kind, value.PlanType), view.resetting)
+				}
 			})
 			if d.providerRefreshButton(ctx, tr.ProviderUsageRefreshProvider(entry.Config.DisplayName), "icon-sm", value.Status == "fetching", view.resetting || view.refreshing || value.Status == "fetching") {
 				d.requestProviderUsage(c.ProviderUsageRefresh{ProviderInstanceID: &id, AccountID: &active}, false)

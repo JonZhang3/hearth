@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/JonZhang3/hearth/apps/desktop/internal/runtime/providers"
@@ -63,6 +64,12 @@ func (s *McpSettings) native(id string) (mcpNativeConfig, error) {
 			env["XDG_CONFIG_HOME"] = mcpFirst(env["XDG_CONFIG_HOME"], filepath.Join(home, ".config"))
 			native.target = filepath.Join(env["XDG_CONFIG_HOME"], "opencode")
 		}
+	case "antigravity":
+		dir := antigravityConfigDirectory(*config, env, s.home)
+		if dir == "" {
+			return mcpNativeConfig{}, mcpError("MCP_INTERFACE_UNAVAILABLE")
+		}
+		native.target = filepath.Join(dir, antigravityServersFile)
 	default:
 		return mcpNativeConfig{}, mcpError("MCP_INTERFACE_UNAVAILABLE")
 	}
@@ -156,10 +163,23 @@ func (n mcpNativeConfig) read(ctx context.Context) (mcpEntries, error) {
 		})
 	default:
 		var doc mcpDocument
-		doc, err = readMcpDocument(n.target, "mcpServers", false)
+		doc, err = n.document()
 		entries = doc.entries
 	}
 	return entries, err
+}
+
+// document reads the settings file of a Provider that keeps its servers in the
+// "mcpServers" group of one.
+func (n mcpNativeConfig) document() (mcpDocument, error) {
+	doc, err := readMcpDocument(n.target, "mcpServers", false)
+	if n.config.Kind == "antigravity" {
+		doc.antigravity = true
+		for name, entry := range doc.entries {
+			doc.entries[name] = readAntigravityServer(entry)
+		}
+	}
+	return doc, err
 }
 
 // mutate checks the revision against freshly read data before modifying the current owner.
@@ -291,7 +311,7 @@ func (n mcpNativeConfig) mutate(ctx context.Context, name, mode, revision string
 			return nil
 		})
 	default:
-		doc, readErr := readMcpDocument(n.target, "mcpServers", false)
+		doc, readErr := n.document()
 		if readErr != nil {
 			return nil, readErr
 		}
@@ -382,6 +402,8 @@ type mcpDocument struct {
 	// native names the entries in OpenCode 2's own "mcp.servers" and
 	// "providers" groups.
 	native map[string]bool
+	// antigravity tells that the entries are translated from Antigravity's form.
+	antigravity bool
 }
 
 // openCodeServerEntries reads the "mcp" settings of OpenCode. 1.x lists the
@@ -494,6 +516,10 @@ func readMcpDocument(path, key string, jsonc bool) (mcpDocument, error) {
 	if err != nil || len(doc.raw) > maxMcpDocument {
 		return doc, mcpError("MCP_CONFIG_INVALID")
 	}
+	if len(bytes.TrimSpace(doc.raw)) == 0 {
+		// Antigravity creates its file without content.
+		doc.raw = []byte("{}")
+	}
 	data := doc.raw
 	if jsonc {
 		data = maskMcpJSONC(data)
@@ -536,6 +562,12 @@ type mcpEdit struct {
 func (d mcpDocument) writeAll(edits ...mcpEdit) error {
 	var data []byte
 	var err error
+	if d.antigravity {
+		edits = slices.Clone(edits)
+		for i := range edits {
+			edits[i].value = writeAntigravityServer(edits[i].value)
+		}
+	}
 	if d.raw == nil {
 		entries := mcpEntries{}
 		for _, edit := range edits {

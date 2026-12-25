@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"os"
@@ -129,11 +130,12 @@ func (t *historyTranscript) decodeAntigravityHistory(updates []map[string]any, d
 			t.message("assistant", stream, text, item, turn, stamp, false)
 		case "tool_call", "tool_call_update":
 			prompted = false
-			id, name, status := chatProviderString(update, "toolCallId"), chatProviderString(update, "name", "title"), chatProviderString(update, "status")
+			id, status := chatProviderString(update, "toolCallId"), chatProviderString(update, "status")
 			if id == "" {
 				id = historyItemID(update, i)
 			}
-			args, path := chatProviderObject(update, "args"), antigravityToolPath(update)
+			name, args := antigravityTool(update)
+			name, path := cmp.Or(name, chatProviderString(update, "title")), antigravityToolPath(update)
 			if status != "failed" && antigravityPlan(directory, path, args) {
 				if status != "completed" {
 					continue

@@ -62,6 +62,8 @@ func (s *SkillCatalog) applyDisabled(ctx context.Context, cfg c.ProviderInstance
 			return err
 		}
 		return denyOpenCodeSkills(denied, env, launch.openCode2)
+	case "antigravity":
+		return s.disableAntigravitySkills(ctx, cfg, cwd, env, launch)
 	case "pi":
 		return disablePiSkills(s.disabledPaths(ctx, cfg, cwd, env), launch)
 	}

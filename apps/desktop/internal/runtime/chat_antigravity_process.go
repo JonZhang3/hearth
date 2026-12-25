@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/JonZhang3/hearth/apps/desktop/internal/runtime/providers"
@@ -61,6 +62,8 @@ type antigravityProcess struct {
 	session string      // Empty until it has one open.
 	side    bool        // It serves a side chat, which has other tools.
 	options []acpOption // The settings of the open session.
+	// allowed holds the MCP tools that the user allowed until the process ends.
+	allowed sync.Map
 	lastID  int
 	// updates receives what Antigravity reports while it answers a call, which
 	// is otherwise dropped.
@@ -76,7 +79,7 @@ func antigravityDirectory(env map[string]string, home string) string {
 // SQLite database named after it. It is empty if an argument such as --gemini-dir
 // can move them elsewhere.
 func antigravityConversations(config c.ProviderInstanceConfig, env map[string]string, home string) string {
-	if slices.ContainsFunc(config.LaunchArgs, func(arg string) bool { return strings.Contains(arg, "dir") }) {
+	if antigravityMoved(config) {
 		return ""
 	}
 	return filepath.Join(antigravityDirectory(env, home), "conversations")
@@ -121,7 +124,11 @@ func antigravitySessionLog(config c.ProviderInstanceConfig, env map[string]strin
 
 // antigravityLaunchFingerprint covers what an Antigravity process reads at launch.
 func (service *ChatService) antigravityLaunchFingerprint(config c.ProviderInstanceConfig, cwd string, env map[string]string, home string) string {
-	return service.providerLaunchFingerprint(config, cwd, env, filepath.Join(antigravityDirectory(env, home), "settings.json"))
+	files := []string{filepath.Join(antigravityDirectory(env, home), "settings.json"), filepath.Join(antigravityConfigDirectory(config, env, home), antigravityServersFile)}
+	for _, dir := range antigravityProjectDirs(cwd) {
+		files = append(files, filepath.Join(dir, ".agents", antigravityServersFile))
+	}
+	return service.providerLaunchFingerprint(config, cwd, env, files...) + ":" + service.skills.disabledRevision()
 }
 
 // startAntigravityProcess launches Antigravity and opens a session, if given one.
@@ -157,7 +164,12 @@ func (p *antigravityProcess) initialize(ctx context.Context) error {
 
 // open resumes a session, or begins one if session is empty.
 func (p *antigravityProcess) open(ctx context.Context, cwd, session string) error {
-	method, params := "session/new", map[string]any{"cwd": cwd, "mcpServers": p.servers()}
+	method, params := "session/new", p.sessionParams(cwd)
+	if p.launch.browserPolicy == browserRoutingInstruction {
+		// A new session keeps this text. One from before this launch may not have
+		// it, so it is given again, which leaves nothing behind.
+		chatProviderObject(chatProviderObject(params, "_meta"), "antigravity")["systemPrompt"] = map[string]string{"append": p.launch.browserPolicy}
+	}
 	if session != "" {
 		method, params["sessionId"] = "session/resume", session
 	}
@@ -187,7 +199,9 @@ func (p *antigravityProcess) load(ctx context.Context, cwd, session string) ([]m
 	var opened struct {
 		ConfigOptions []acpOption `json:"configOptions"`
 	}
-	err := p.call(ctx, "session/load", map[string]any{"sessionId": session, "cwd": cwd, "mcpServers": p.servers()}, &opened)
+	params := p.sessionParams(cwd)
+	params["sessionId"] = session
+	err := p.call(ctx, "session/load", params, &opened)
 	p.options = opened.ConfigOptions
 	return history, err
 }
@@ -199,10 +213,11 @@ func (p *antigravityProcess) fork(ctx context.Context, cwd, session, step string
 	var forked struct {
 		SessionID string `json:"sessionId"`
 	}
-	params := map[string]any{"sessionId": session, "cwd": cwd, "mcpServers": p.servers()}
+	params := p.sessionParams(cwd)
+	params["sessionId"] = session
 	if step != "" {
 		// Without this exact key Antigravity copies the whole session.
-		params["_meta"] = map[string]any{"jetbrains": map[string]any{"air": map[string]any{"fork": map[string]string{"messageId": step}}}}
+		chatProviderObject(params, "_meta")["jetbrains"] = map[string]any{"air": map[string]any{"fork": map[string]string{"messageId": step}}}
 	}
 	err := p.call(ctx, "session/fork", params, &forked)
 	if err == nil && (forked.SessionID == "" || forked.SessionID == session) {
@@ -211,9 +226,14 @@ func (p *antigravityProcess) fork(ctx context.Context, cwd, session, step string
 	return forked.SessionID, err
 }
 
-// servers are the MCP servers Hearth adds to a session.
-func (p *antigravityProcess) servers() []map[string]any {
-	return append([]map[string]any{}, p.launch.acpServers...)
+// sessionParams are what each way to open a session takes: its folder and the MCP
+// servers Hearth adds. The model gets the tools of Hearth's own in full, as it
+// would otherwise have to read a file before it can call one.
+func (p *antigravityProcess) sessionParams(cwd string) map[string]any {
+	return map[string]any{
+		"cwd": cwd, "mcpServers": append([]map[string]any{}, p.launch.acpServers...),
+		"_meta": map[string]any{"antigravity": map[string]any{"eagerMcpServers": append([]string{}, p.launch.acpOwn...)}},
+	}
 }
 
 // configure gives a session one of its settings. A new choice of model changes
@@ -387,8 +407,27 @@ func discardAntigravitySession(config c.ProviderInstanceConfig, cwd string, env 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	options := providers.ProbeCommandOptions{Cwd: cwd, Env: probeEnvironmentEntries(env), Kind: config.Kind}
-	if _, err := providers.RunProbeCommand(ctx, config.BinaryPath, []string{"conversations", "clean", "--yes", session}, options); err == nil {
-		// It leaves the session's folder for documents. Only an empty one goes.
-		_ = os.Remove(filepath.Join(antigravityDirectory(env, home), "brain", session))
+	if _, err := providers.RunProbeCommand(ctx, config.BinaryPath, []string{"conversations", "clean", "--yes", session}, options); err == nil && !antigravityMoved(config) {
+		removeAntigravityRecords(antigravityDirectory(env, home), session)
+	}
+}
+
+// removeAntigravityRecords deletes what `conversations clean` leaves of a session
+// and its subagents: a folder each, with the transcript and the tools' output. The
+// folder of a session that still exists stays.
+func removeAntigravityRecords(directory, session string) {
+	if _, err := os.Stat(filepath.Join(directory, "conversations", session+".db")); !errors.Is(err, os.ErrNotExist) {
+		return
+	}
+	folder := filepath.Join(directory, "brain", session)
+	// The names are read first, as they go with the folder.
+	subagents, _ := os.ReadDir(filepath.Join(folder, ".system_generated", "subagents"))
+	if err := os.RemoveAll(folder); err != nil {
+		return
+	}
+	for _, entry := range subagents {
+		if id := strings.TrimSuffix(entry.Name(), ".json"); id != session && uuid.Validate(id) == nil {
+			removeAntigravityRecords(directory, id)
+		}
 	}
 }

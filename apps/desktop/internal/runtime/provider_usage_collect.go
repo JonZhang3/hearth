@@ -266,6 +266,70 @@ func usageNumber(value any) (float64, bool) {
 	}
 }
 
+// readAntigravityUsage asks the CLI, as its terms keep its sign-in to itself. Each
+// group of models may have limits of its own; the one with the least left shows.
+func (s *ProviderUsage) readAntigravityUsage(ctx context.Context, execution *ProviderAccountExecution, result *c.ProviderAccountUsage) error {
+	env, err := s.executionEnvironment(execution)
+	if err != nil {
+		return err
+	}
+	options := providers.ProbeCommandOptions{Cwd: s.accounts.executions.cwd, Env: probeEnvironmentEntries(env), Kind: execution.Config.Kind}
+	answer, err := providers.RunProbeCommandResult(ctx, execution.Config.BinaryPath, append(slices.Clone(execution.Config.LaunchArgs), "usage", "--json"), options)
+	switch {
+	case ctx.Err() != nil:
+		return ctx.Err()
+	case err != nil:
+		return errProviderUsageUnavailable
+	case answer.ExitCode != 0 && strings.Contains(answer.Stderr, "not available"): // As with an API key.
+		return errProviderUsageUnavailable
+	case answer.ExitCode != 0:
+		return errProviderQuotaConnection
+	}
+	result.Session, result.Weekly = antigravityQuotaWindows([]byte(answer.Stdout), result.UpdatedAt)
+	if result.Session == nil && result.Weekly == nil {
+		return errProviderUsageUnavailable
+	}
+	return nil
+}
+
+// antigravityQuotaWindows reads the answer of `agy usage --json`. A limit that is
+// not metered has no remaining fraction.
+func antigravityQuotaWindows(answer []byte, now time.Time) (session, weekly *c.ProviderUsageWindow) {
+	var report struct {
+		Command struct {
+			Data struct {
+				Groups []struct {
+					Buckets []struct {
+						Name, Window      string
+						Disabled          bool
+						RemainingFraction *float64 `json:"remaining_fraction"`
+						ResetTime         string   `json:"reset_time"`
+					}
+				}
+			}
+		}
+	}
+	if json.Unmarshal(answer, &report) != nil {
+		return nil, nil
+	}
+	for _, group := range report.Command.Data.Groups {
+		for _, bucket := range group.Buckets {
+			if bucket.Disabled || bucket.RemainingFraction == nil {
+				continue
+			}
+			window := usageWindow((1-*bucket.RemainingFraction)*100, bucket.ResetTime, 300)
+			slot := &session
+			if strings.Contains(strings.ToLower(bucket.Window+" "+bucket.Name), "week") || window.ResetsAt != nil && window.ResetsAt.Sub(now) > 24*time.Hour {
+				window.WindowMinutes, slot = 7*24*60, &weekly
+			}
+			if *slot == nil || window.UsedPercent > (*slot).UsedPercent {
+				*slot = window
+			}
+		}
+	}
+	return session, weekly
+}
+
 func usageTime(value any) *time.Time {
 	if seconds, ok := usageNumber(value); ok {
 		if math.Abs(seconds) > 10_000_000_000 {

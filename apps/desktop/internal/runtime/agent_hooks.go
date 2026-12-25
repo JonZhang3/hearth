@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"crypto/rand"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"log"
@@ -305,10 +306,11 @@ func (h *AgentHooks) consumeLocked(binding *hookBinding, kind string, data map[s
 	}
 }
 
-// codexStatusOSC is the operating system command in which the Codex TUI
-// reports its state: state=idle, working, blocked (kind=permission or
-// another input), done, or clear as it exits.
-const codexStatusOSC = 7501
+// terminalStatusOSC is the operating system command in which the TUIs of Codex
+// and Antigravity report their state: state=idle, working, blocked
+// (kind=permission or another input), done, error, or clear as they exit.
+// Antigravity adds the conversation's title and a msg, both in Base64.
+const terminalStatusOSC = 7501
 
 func (h *AgentHooks) statusFromTerminal(token string) {
 	h.mu.Lock()
@@ -329,6 +331,8 @@ func (h *AgentHooks) terminalReport(token, kind, text string) {
 	switch state {
 	case "idle", "working", "done":
 		status = state
+	case "error":
+		status = "failed"
 	case "blocked":
 		status = "waiting-input"
 		if slices.Contains(fields[1:], "kind=permission") {
@@ -350,6 +354,9 @@ func (h *AgentHooks) terminalReport(token, kind, text string) {
 		*a = terminalActivity{kind: kind, children: make(map[string]string)}
 	}
 	prior := a.parent
+	if slices.Contains(fields[1:], "kind=auth") && prior != "working" {
+		status = "idle" // Antigravity also says so for a moment as it starts.
+	}
 	a.parent, a.liveParent, a.ended = status, true, state == "clear"
 	var event TerminalChatEvent
 	switch {
@@ -362,6 +369,16 @@ func (h *AgentHooks) terminalReport(token, kind, text string) {
 	if status != "waiting-input" && status != "waiting-permission" {
 		a.request = ""
 	}
+	if kind == "antigravity" {
+		// Each report has the title, unless the conversation has none yet.
+		a.title = providerNativeTitle(terminalReportText(fields, "title"))
+		switch message := hookNoticeText(terminalReportText(fields, "msg")); status {
+		case "done":
+			a.reply = message
+		case "waiting-input":
+			a.request = message
+		}
+	}
 	if event != 0 && h.onChatEvent != nil && b.key.tab != "" {
 		go h.onChatEvent(b.key.tab, event, time.Now())
 	}
@@ -372,6 +389,17 @@ func (h *AgentHooks) terminalReport(token, kind, text string) {
 	}
 	b.captureRecovery()
 	h.publishStatusLocked(b)
+}
+
+// terminalReportText decodes a text that a state report carries.
+func terminalReportText(fields []string, name string) string {
+	for _, field := range fields {
+		if value, ok := strings.CutPrefix(field, name+"="); ok {
+			text, _ := base64.StdEncoding.DecodeString(value)
+			return strings.ToValidUTF8(string(text), "")
+		}
+	}
+	return ""
 }
 
 func (h *AgentHooks) updateOpenCodeTerminalRoute(token, id string) {
@@ -475,6 +503,6 @@ func (h *AgentHooks) settleRecovered(token string) {
 }
 
 // agentHookKinds are the Providers whose Terminals report through hooks.
-var agentHookKinds = []string{"codex", "claude", "opencode", "pi"}
+var agentHookKinds = []string{"codex", "claude", "opencode", "pi", "antigravity"}
 
 func validHookKind(kind string) bool { return slices.Contains(agentHookKinds, kind) }

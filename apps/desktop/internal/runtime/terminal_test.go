@@ -537,7 +537,7 @@ exec /bin/sleep 60
 func TestTerminalResumeUsesExactProviderSession(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct{ kind, flag string }{
-		{"codex", "resume"}, {"claude", "--resume"}, {"opencode", "--session"},
+		{"codex", "resume"}, {"claude", "--resume"}, {"opencode", "--session"}, {"antigravity", "--conversation"},
 	} {
 		t.Run(tc.kind, func(t *testing.T) {
 			record := terminalRecovery{kind: tc.kind, session: "chosen-session"}

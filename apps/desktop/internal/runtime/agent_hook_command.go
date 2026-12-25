@@ -14,8 +14,8 @@ import (
 	"github.com/google/uuid"
 )
 
-// AgentHookMode is the private subprocess entry for the hooks Claude and Codex
-// run on Windows. It does what nativeCommandScript does elsewhere.
+// AgentHookMode is the private subprocess entry for the hooks Claude, Codex
+// and Antigravity run on Windows. It does what nativeCommandScript does elsewhere.
 const AgentHookMode = "--agent-hook"
 
 const (
@@ -28,7 +28,7 @@ const (
 // this Terminal, and leaves it in the Terminal's spool when that Runtime cannot
 // take it. It reports no failure: that would disturb the agent's own work.
 func RunAgentHook(kind string) {
-	if kind == "claude" {
+	if kind == "claude" || kind == "antigravity" {
 		fmt.Println("{}")
 	}
 	token, endpoint := os.Getenv(hookPrefix+"TOKEN"), os.Getenv(hookPrefix+"ENDPOINT")

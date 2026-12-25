@@ -44,6 +44,8 @@ type mcpLaunch struct {
 	managed       []string
 	// acpServers are the MCP servers for the sessions of an Agent Client Protocol CLI.
 	acpServers []map[string]any
+	// acpOwn names those of them that are Hearth's.
+	acpOwn []string
 }
 
 type mcpLaunchEndpoint struct {
@@ -379,6 +381,13 @@ func (s *McpSettings) prepareLaunchScoped(parent context.Context, cfg c.Provider
 		if err = launch.verifyEndpoints(effective.MCP); err != nil {
 			return launch, err
 		}
+	case "antigravity":
+		for _, record := range records {
+			if record.Providers[cfg.InstanceID] {
+				item := bindings[record.Name]
+				launch.acpServers = append(launch.acpServers, acpServer(item.alias, item.address, mcpSessionHeaders(item)))
+			}
+		}
 	case "pi":
 		var extension string
 		directory, extension, err = writePiMcpExtension(cfg, cwd, env, records, bindings)
@@ -433,6 +442,8 @@ func mcpLaunchNames(ctx context.Context, cfg c.ProviderInstanceConfig, cwd strin
 		return names, nil
 	case "claude":
 		return readMcpClaudeNames(cwd, env, args)
+	case "antigravity":
+		return antigravityServerNames(cfg, cwd, env)
 	case "codex":
 		command = []string{"mcp", "list", "--json"}
 	case "opencode":

@@ -26,6 +26,11 @@ func decodeMcpConfig(raw json.RawMessage, kind string) (c.McpConfig, error) {
 		return config, bad
 	}
 	allowed := map[string]bool{"type": true}
+	// Antigravity takes the values in its settings literally. A command gets the
+	// whole environment of Antigravity, so it needs no names of variables.
+	if !c.McpSupportsVariableNames(kind) && (config.EnvVars != nil && len(*config.EnvVars) > 0 || len(config.EnvHeads) > 0 || config.Bearer != "") {
+		return config, mcpError("MCP_FIELDS_UNSUPPORTED")
+	}
 	switch config.Type {
 	case "stdio":
 		for _, key := range []string{"command", "args", "env", "envVars", "cwd"} {

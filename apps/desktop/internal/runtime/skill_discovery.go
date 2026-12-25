@@ -191,7 +191,11 @@ func discoverSkillsInEnvironment(ctx context.Context, cfg c.ProviderInstanceConf
 	case "opencode":
 		roots = openCodeSkillRoots(userHome, env)
 	case "antigravity":
-		return nil, nil // Hearth does not read where it keeps Skills yet.
+		var result []discoveredSkill
+		for _, root := range antigravitySkillRoots(cfg, env, home, cwd, project) {
+			result = append(result, root.scan(ctx)...)
+		}
+		return result, ctx.Err()
 	}
 	if project {
 		dir := ".claude"

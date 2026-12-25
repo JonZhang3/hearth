@@ -1548,7 +1548,7 @@ func TestUsageIsReadOnlyOnRequestWhenAutomaticRefreshIsOff(t *testing.T) {
 	usage := NewProviderUsage(context.Background(), storage, owner, bus, NewProviderBackgroundPolicy(nil))
 	defer usage.Close()
 	usage.started.Store(true)
-	usage.refreshAfterClaudeTurn("codex", nil)
+	usage.refreshAfterTurn("codex", nil)
 	_ = usage.RefreshAllAccounts("codex")
 	handle := func(method, params string) {
 		t.Helper()

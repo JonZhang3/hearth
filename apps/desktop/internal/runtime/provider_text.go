@@ -6,6 +6,8 @@ import (
 	"errors"
 	"iter"
 	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -113,6 +115,8 @@ func (s *ChatService) generateProviderText(ctx context.Context, task *providerTe
 		return generateCLIText(ctx, *config, selection, cwd, env, request)
 	case "opencode":
 		return s.generateOpenCodeText(ctx, *config, selection, cwd, env, request)
+	case "antigravity":
+		return generateAntigravityText(ctx, *config, selection, s.storage.path, env, home, request.system+"\n\n"+request.prompt)
 	}
 	return "", nil
 }
@@ -213,6 +217,71 @@ func (service *ChatService) generateOpenCodeText(ctx context.Context, config c.P
 		}
 	}
 	return answer.String(), nil
+}
+
+// antigravityTextAgent is an Antigravity agent without its usual instructions,
+// tools and MCP servers.
+const antigravityTextAgent = `---
+name: hearth-text
+description: Answers one request of Hearth with text.
+subagent: false
+tools: []
+inheritMcp: false
+excludeDefaultComponents: true
+---
+# Instructions
+
+Answer the request with text alone. Do not use tools.
+`
+
+// generateAntigravityText asks Antigravity in print mode, and deletes the session
+// it saves for each request. The folder next to the storage that it runs in is
+// always the same, because Antigravity remembers every folder it ran in.
+func generateAntigravityText(ctx context.Context, config c.ProviderInstanceConfig, selection *c.ModelSelection, storage string, env map[string]string, home, prompt string) (string, error) {
+	if len(prompt) > antigravityPromptLimit {
+		return "", errors.New("Text request exceeds Antigravity's limit")
+	}
+	cwd := filepath.Join(filepath.Dir(storage), "antigravity", "text")
+	if err := writeChangedFile(filepath.Join(cwd, ".agents", "agents", "hearth-text.md"), antigravityTextAgent); err != nil {
+		return "", err
+	}
+	args := append(slices.Clone(config.LaunchArgs), "--agent", "hearth-text", "--disable-slash-commands", "--model", selection.Model,
+		"--input-format", "stream-json", "--output-format", "stream-json")
+	if effort := core.GetReasoningEffort(selection); effort != "" {
+		args = append(args, "--effort", effort)
+	}
+	message := mcpJSON(map[string]any{"event": "user", "message": map[string]string{"role": "user", "content": prompt}})
+	output, err := runProviderTextOutput(ctx, config.BinaryPath, cwd, env, args, message+"\n")
+	var session, answer string
+	for line := range strings.Lines(output) {
+		var event struct {
+			Event          string
+			ConversationID string `json:"conversation_id"`
+			Result         struct{ Status, Response string }
+		}
+		if json.Unmarshal([]byte(line), &event) != nil {
+			continue
+		}
+		switch event.Event {
+		case "init":
+			session = event.ConversationID
+		case "result":
+			if event.Result.Status == "SUCCESS" {
+				answer = event.Result.Response
+			}
+		}
+	}
+	// Also one of a request given up, which names its session first.
+	discardAntigravitySession(config, cwd, env, home, session)
+	switch {
+	case err != nil:
+		return "", err
+	case strings.TrimSpace(answer) == "":
+		return "", errors.New("Antigravity did not answer the text request")
+	case len(answer) > 8192:
+		return "", errors.New("Text response exceeds limit")
+	}
+	return answer, nil
 }
 
 // piTextArguments run Pi for one answer without tools, a session or the user's
