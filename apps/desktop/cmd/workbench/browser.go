@@ -1062,7 +1062,7 @@ func (d *desktop) saveBrowser(page *browserPage) {
 		},
 		settled: func(err error) {
 			if err != nil {
-				d.reportWorktreeError(err, "worktree.errors.generic")
+				d.toastError(d.tr.ErrorTitlesSaveView(), err, "errors.generic")
 				// Terminal shutdown is irreversible in the Runtime. Once it has
 				// started, canceling the quit would leave the window without
 				// Terminals, so a late Browser change is dropped instead.
@@ -1517,7 +1517,7 @@ func (page *browserPage) closeFind() {
 func (d *desktop) openBrowserExternal(worktree, address string) {
 	report := func(err error) {
 		if err != nil {
-			d.toasts.Show(u.ToastError, d.tr.BrowserActionFailed(), u.ToastOptions{})
+			d.toastError(d.tr.ErrorTitlesOpenLink(), err, "errors.generic")
 			d.window.Invalidate()
 		}
 	}

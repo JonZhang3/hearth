@@ -228,12 +228,12 @@ func (d *desktop) finishResourceAction(err error, tone u.ToastType, message stri
 	a.busy = false
 	defer d.resumeApplicationClose()
 	if err != nil {
-		label := d.tr.ResourcesActionsFailed()
 		var failure *c.RuntimeError
 		if errors.As(err, &failure) && failure.Code == "TERMINAL_RESTART_BLOCKED" {
-			label = d.tr.ResourcesActionsRestartTerminalPending()
+			d.toasts.Show(u.ToastError, d.tr.ResourcesActionsRestartTerminalPending(), u.ToastOptions{})
+		} else {
+			d.toastError(d.tr.ResourcesActionsFailed(), err, "errors.generic")
 		}
-		d.toasts.Show(u.ToastError, label, u.ToastOptions{})
 	} else {
 		a.open = false
 		d.toasts.Show(tone, message, u.ToastOptions{})

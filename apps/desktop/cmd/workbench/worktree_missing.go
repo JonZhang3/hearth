@@ -64,7 +64,7 @@ func (d *desktop) closeMissingWorktreeViews(session *c.ChatView) {
 			defer cancel()
 			if err := d.client.StopWorktreeScriptRuns(ctx, worktree); err != nil {
 				mygo.RunOnMain(func() {
-					d.toasts.Show(u.ToastError, d.tr.UserError(err, "userErrors.scripts"), u.ToastOptions{})
+					d.toastError(d.tr.ErrorTitlesStopCommand(), err, "userErrors.scripts")
 				})
 			}
 		}()

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/JonZhang3/hearth/apps/desktop/internal/assets"
+	"github.com/JonZhang3/hearth/apps/desktop/internal/i18n"
 	"github.com/JonZhang3/hearth/apps/desktop/internal/icons"
 	u "github.com/JonZhang3/hearth/apps/desktop/internal/ui"
 	c "github.com/JonZhang3/hearth/internal/contracts"
@@ -271,7 +272,7 @@ func (d *desktop) settingsSkillsPage(ctx *n.Context, width float32) {
 			})
 		})
 		if s.err != nil {
-			t.FieldError(ctx, tr.UserError(s.err, "userErrors.settings"))
+			d.errorNotice(ctx, s.err, "userErrors.settings")
 		}
 		if unused && len(s.inventory.UsageFailures) > 0 {
 			n.Text(ctx, tr.SettingsSkillsUnusedIncomplete(strings.Join(s.inventory.UsageFailures, ", "))).FillWidth().TextColor(t.Tokens.Color("muted-foreground")).Role(n.RoleStatus)
@@ -811,7 +812,7 @@ func (d *desktop) checkSkillUpdates(force bool) {
 			if err == nil {
 				s.inventory = &inventory
 			} else if force {
-				d.toasts.Show(u.ToastError, d.tr.UserError(err, "userErrors.settings"), u.ToastOptions{})
+				d.toastError(d.tr.ErrorTitlesCheckSkills(), err, "userErrors.settings")
 			}
 			d.window.Invalidate()
 		})
@@ -872,7 +873,7 @@ func (d *desktop) updateSkill(skill c.DiscoveredSkill) {
 			case failure != nil && failure.Code == "SKILL_UPDATE_FAILED":
 				d.toasts.Show(u.ToastError, d.tr.SettingsSkillsUpdatesFailed(skill.Name), u.ToastOptions{Description: d.skillUpdateReason(failure.Message)})
 			default:
-				d.toasts.Show(u.ToastError, d.tr.SettingsSkillsUpdatesFailed(skill.Name), u.ToastOptions{Description: d.tr.UserError(err, "userErrors.settings")})
+				d.toastError(d.tr.SettingsSkillsUpdatesFailed(skill.Name), err, "userErrors.settings")
 			}
 			d.window.Invalidate()
 		})
@@ -899,7 +900,7 @@ func (d *desktop) skillUpdateDialog(ctx *n.Context) {
 			})
 		}
 		if s.confirmChanged {
-			t.FieldError(ctx, tr.SettingsSkillsUpdatesConfirmChanged())
+			d.failureNotice(ctx, "", i18n.UserMessage{Text: tr.SettingsSkillsUpdatesConfirmChanged()})
 		}
 		t.DialogFooter(ctx).Children(func() {
 			if t.Button(ctx, u.ButtonOptions{Label: tr.CommonCancel(), Variant: u.ButtonOutline}).Clicked() {
@@ -933,7 +934,7 @@ func (d *desktop) setSkillsEnabled(ids []string, enabled bool) {
 			if err == nil {
 				s.inventory = &inventory
 			} else {
-				d.toasts.Show(u.ToastError, d.tr.UserError(err, "userErrors.settings"), u.ToastOptions{})
+				d.toastError(d.tr.ErrorTitlesToggleSkill(), err, "userErrors.settings")
 			}
 			d.window.Invalidate()
 		})
@@ -982,9 +983,9 @@ func (d *desktop) skillRemoveDialog(ctx *n.Context) {
 			})
 		})
 		if s.removeChanged {
-			t.FieldError(ctx, tr.SettingsSkillsRemoveChanged())
+			d.failureNotice(ctx, "", i18n.UserMessage{Text: tr.SettingsSkillsRemoveChanged()})
 		} else if s.removeErr != nil {
-			t.FieldError(ctx, tr.UserError(s.removeErr, "userErrors.settings"))
+			d.errorNotice(ctx, s.removeErr, "userErrors.settings")
 		}
 		t.DialogFooter(ctx).Children(func() {
 			if t.Button(ctx, u.ButtonOptions{Label: tr.CommonCancel(), Variant: u.ButtonOutline, Disabled: s.removeBusy}).Clicked() {
@@ -1054,7 +1055,7 @@ func (d *desktop) removeSkill(skill c.DiscoveredSkill) {
 				s.removeErr = err
 			case err != nil:
 				s.removeOpen = false
-				d.toasts.Show(u.ToastError, d.tr.UserError(err, "userErrors.settings"), u.ToastOptions{})
+				d.toastError(d.tr.ErrorTitlesRemoveSkill(), err, "userErrors.settings")
 				d.loadSettingsSkills(true)
 			default:
 				s.removeOpen = false

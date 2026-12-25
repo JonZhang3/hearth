@@ -146,6 +146,10 @@ func (s *ToastStore) Show(kind ToastType, title string, o ToastOptions) string {
 		s.records[index] = record
 	}
 	duration := 4 * time.Second
+	if kind == ToastError {
+		// An error gives a reason and a next step, which take longer to read.
+		duration = 8 * time.Second
+	}
 	if o.Duration != nil {
 		duration = *o.Duration
 	}

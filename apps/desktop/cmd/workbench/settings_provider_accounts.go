@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/JonZhang3/hearth/apps/desktop/internal/assets"
+	"github.com/JonZhang3/hearth/apps/desktop/internal/i18n"
 	"github.com/JonZhang3/hearth/apps/desktop/internal/icons"
 	u "github.com/JonZhang3/hearth/apps/desktop/internal/ui"
 	c "github.com/JonZhang3/hearth/internal/contracts"
@@ -305,9 +306,9 @@ func (d *desktop) arrangeProviderAccounts(row *providerAccountRow, instance stri
 func (d *desktop) providerAccountError(ctx *n.Context, err error) {
 	var timeout providerAccountLoginTimeout
 	if errors.As(err, &timeout) {
-		d.theme.FieldError(ctx, d.tr.SettingsProviderAccountsLoginTimedOut())
+		d.failureNotice(ctx, "", i18n.UserMessage{Text: d.tr.SettingsProviderAccountsLoginTimedOut()})
 	} else {
-		d.theme.FieldError(ctx, d.tr.UserError(err, "userErrors.settings"))
+		d.errorNotice(ctx, err, "userErrors.settings")
 	}
 }
 

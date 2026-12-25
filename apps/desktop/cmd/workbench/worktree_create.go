@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"slices"
 	"strings"
 	"time"
@@ -199,7 +200,7 @@ func (d *desktop) worktreeCreateDialog(ctx *n.Context) {
 					t.Spinner(ctx, tr.NavigationLoadingReferences())
 				})
 			} else {
-				t.FieldError(ctx, tr.UserError(s.err, "userErrors.project"))
+				d.errorNotice(ctx, s.err, "userErrors.project")
 				if t.Button(ctx, u.ButtonOptions{Label: tr.NavigationRetryAgents(), Variant: u.ButtonOutline}).Clicked() {
 					d.loadWorktreeCreateOptions(s)
 				}
@@ -207,9 +208,13 @@ func (d *desktop) worktreeCreateDialog(ctx *n.Context) {
 			t.DialogFooter(ctx).Children(cancel)
 			return
 		}
+		invalid := s.invalidField()
 		// The name is the one field most creations need; Runtime suggests it.
 		n.Text(ctx, tr.NavigationWorktreeName()).FontSize(t.UIFontSize)
-		name := t.Input(ctx, &s.name, u.FieldOptions{Label: tr.NavigationWorktreeName(), Placeholder: s.options.SuggestedName, Disabled: s.busy}).MaxLength(160)
+		name := t.Input(ctx, &s.name, u.FieldOptions{Label: tr.NavigationWorktreeName(), Placeholder: s.options.SuggestedName, Disabled: s.busy, Invalid: invalid == "name"}).MaxLength(160)
+		if invalid == "name" {
+			name.DescribedBy(t.FieldError(ctx, tr.UserError(s.err, "userErrors.project")))
+		}
 		n.Row(ctx).FillWidth().AlignItems(n.Center).Children(func() {
 			n.Text(ctx, tr.WorktreeCreateSource()).Grow(1).FontSize(t.UIFontSize)
 			d.worktreeCreateBasePicker(ctx, s)
@@ -223,7 +228,10 @@ func (d *desktop) worktreeCreateDialog(ctx *n.Context) {
 					placeholder = s.options.SuggestedName
 				}
 				n.Text(ctx, tr.NavigationBranchName()).FontSize(t.UIFontSize)
-				branch = t.Input(ctx, &s.branch, u.FieldOptions{Label: tr.NavigationBranchName(), Placeholder: placeholder, Disabled: s.busy || s.reuse == n.CheckOn}).MaxLength(1024)
+				branch = t.Input(ctx, &s.branch, u.FieldOptions{Label: tr.NavigationBranchName(), Placeholder: placeholder, Disabled: s.busy || s.reuse == n.CheckOn, Invalid: invalid == "branch"}).MaxLength(1024)
+				if invalid == "branch" {
+					branch.DescribedBy(t.FieldError(ctx, tr.UserError(s.err, "userErrors.project")))
+				}
 				n.Row(ctx).AlignItems(n.Center).Gap(8).Children(func() {
 					selected := s.selectedReference
 					disabled := s.busy || selected == nil || selected.Kind != "local" || selected.CheckedOut
@@ -233,10 +241,10 @@ func (d *desktop) worktreeCreateDialog(ctx *n.Context) {
 			})
 		})
 		if s.options.FetchWarning != nil {
-			n.Text(ctx, *s.options.FetchWarning).Wrap().TextColor(t.Tokens.Color("muted-foreground"))
+			t.Notice(ctx, u.NoticeOptions{Text: tr.UserErrorsWorktreeFetch(), Neutral: true})
 		}
-		if s.err != nil {
-			t.FieldError(ctx, tr.UserError(s.err, "userErrors.project"))
+		if s.err != nil && invalid == "" {
+			d.errorNotice(ctx, s.err, "userErrors.project")
 		}
 		ready := s.open && !s.busy && s.base != ""
 		// Command-Return submits from anywhere in the form.
@@ -249,6 +257,20 @@ func (d *desktop) worktreeCreateDialog(ctx *n.Context) {
 			}
 		})
 	})
+}
+
+// invalidField names the input that the last failure is about: "name",
+// "branch", or neither.
+func (s *sidebarWorktreeCreate) invalidField() string {
+	var failure *c.RuntimeError
+	if !errors.As(s.err, &failure) || failure.Code != "WORKTREE_BRANCH_EXISTS" && failure.Code != "INVALID_WORKTREE_NAME" {
+		return ""
+	}
+	// The branch input is folded away until someone needs it.
+	if s.advanced && strings.TrimSpace(s.branch) != "" {
+		return "branch"
+	}
+	return "name"
 }
 
 const worktreeCreateAddSSH = "add-ssh-host"
@@ -439,7 +461,7 @@ func (d *desktop) worktreeCreateReferences(ctx *n.Context, s *sidebarWorktreeCre
 				})
 			}
 			if s.refErr != nil {
-				t.FieldError(ctx, tr.UserError(s.refErr, "userErrors.project"))
+				d.errorNotice(ctx, s.refErr, "userErrors.project")
 				if t.Button(ctx, u.ButtonOptions{Label: tr.NavigationRetryAgents(), Variant: u.ButtonGhost}).Clicked() {
 					d.searchWorktreeCreateReferences(s, false)
 				}
@@ -520,7 +542,7 @@ func (d *desktop) finishWorktreeCreate(s *sidebarWorktreeCreate, current func() 
 	}
 	s.open = false
 	if result.Warning != nil {
-		d.toasts.Show(u.ToastWarning, *result.Warning, u.ToastOptions{})
+		d.toasts.Show(u.ToastWarning, d.tr.UserErrorsWorktreeFetch(), u.ToastOptions{})
 	}
 	if d.collapsed[s.project] {
 		d.toggleSidebarDisclosure(s.project)

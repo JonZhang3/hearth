@@ -292,7 +292,7 @@ func (d *desktop) agentAction(a c.ChatAgent, action string, after func()) {
 		mygo.RunOnMain(func() {
 			delete(d.chat.agentBusy, a.ID)
 			if err != nil {
-				d.showChatError(err)
+				d.showChatError(d.tr.ErrorTitlesAgentAction(), err)
 			} else if action != "cancel" && after != nil {
 				after()
 			}
@@ -488,7 +488,7 @@ func (d *desktop) refreshAgentPane(p *agentPane) {
 			if err == nil {
 				p.applyPage(&v, rows, cursor != "")
 			} else {
-				d.showChatError(err)
+				d.showChatError(d.tr.ErrorTitlesLoadAgent(), err)
 			}
 			if p.again {
 				p.again = false
@@ -685,7 +685,7 @@ func (d *desktop) startAgentWatch(p *agentPane) {
 					return
 				}
 				if err != nil {
-					d.showChatError(err)
+					d.showChatError(d.tr.ErrorTitlesLoadAgent(), err)
 				}
 				d.refreshAgentPane(p)
 			})

@@ -104,7 +104,7 @@ func (d *desktop) showChatLandingFrom(worktree, from string) {
 				return
 			}
 			if err != nil {
-				d.reportWorktreeError(err, "userErrors.chat")
+				d.toastError(d.tr.ErrorTitlesCreateChat(), err, "userErrors.chat")
 				return
 			}
 			if current := d.presentedChatView(); current != nil && current.WorktreeID == worktree && current.IsBlankView() {
@@ -318,7 +318,7 @@ func (d *desktop) finishChatLanding(worktree string, l *chatLanding, result *c.C
 	if err != nil || result == nil || result.Snapshot == nil {
 		l.failed = true
 		if err != nil {
-			d.reportWorktreeError(err, "userErrors.chat")
+			d.toastError(d.tr.ErrorTitlesCreateChat(), err, "userErrors.chat")
 		}
 		d.window.Invalidate()
 		return
@@ -377,7 +377,7 @@ func (d *desktop) promoteChatLanding(thread, runs string) {
 		}
 		d.dismissChatLanding(worktree)
 		if err != nil {
-			d.reportWorktreeError(err, "userErrors.chat")
+			d.toastError(d.tr.ErrorTitlesOpenChat(), err, "userErrors.chat")
 		}
 		d.window.Invalidate()
 	})

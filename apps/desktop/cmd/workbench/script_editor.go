@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"github.com/JonZhang3/hearth/apps/desktop/internal/app"
+	"github.com/JonZhang3/hearth/apps/desktop/internal/i18n"
 	u "github.com/JonZhang3/hearth/apps/desktop/internal/ui"
 	c "github.com/JonZhang3/hearth/internal/contracts"
 	"github.com/egoist/mygo"
@@ -20,16 +21,17 @@ type scriptEditorState struct {
 	// read is reported once rather than over the scan's own result.
 	listFailure error
 	// editing is the saved command being changed; nil adds new ones.
-	editing                           *c.ScriptDefinition
-	dialog                            u.DialogState
-	project                           c.ProjectWithWorktrees
-	mode                              int
-	name, command, directory, failure string
-	discovery                         app.ScriptDiscovery
-	scanCancel                        context.CancelFunc
-	search                            string
-	searchChanged                     time.Time
-	filters                           bool
+	editing                  *c.ScriptDefinition
+	dialog                   u.DialogState
+	project                  c.ProjectWithWorktrees
+	mode                     int
+	name, command, directory string
+	failure                  i18n.UserMessage
+	discovery                app.ScriptDiscovery
+	scanCancel               context.CancelFunc
+	search                   string
+	searchChanged            time.Time
+	filters                  bool
 	// worktreeID is the Worktree the dialog reads: discovery scans it and the
 	// working directory is checked against it. Commands are still saved to
 	// the Project.
@@ -221,7 +223,7 @@ func (d *desktop) saveCommands(s *scriptEditorState, items []c.ScriptCreateInput
 		return
 	}
 	s.busy = true
-	s.failure = ""
+	s.failure = i18n.UserMessage{}
 	go func() {
 		var err error
 		if s.editing != nil {
@@ -238,7 +240,7 @@ func (d *desktop) saveCommands(s *scriptEditorState, items []c.ScriptCreateInput
 			}
 			s.busy = false
 			if err != nil {
-				s.failure = d.tr.UserErrorsScripts()
+				s.failure = d.tr.ExplainError(err, "userErrors.scripts")
 			} else {
 				s.open = false
 				d.reloadProjectScripts(s.project.Project.ID)
@@ -327,8 +329,8 @@ func (d *desktop) scriptDialog(ctx *n.Context) {
 					}
 				})
 			})
-			if s.failure != "" {
-				t.FieldError(ctx, s.failure)
+			if s.failure.Text != "" {
+				d.failureNotice(ctx, "", s.failure)
 			}
 			input := c.ScriptCreateInput{ProjectID: s.project.Project.ID, Name: s.name, Command: s.command, WorkingDirectory: strings.TrimSpace(s.directory)}
 			t.DialogFooter(ctx).Children(func() {

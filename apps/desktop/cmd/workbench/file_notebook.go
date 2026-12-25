@@ -443,7 +443,7 @@ func (d *desktop) runNotebookCell(tab *c.FileTab, v *fileView, id string) {
 				return
 			}
 			if err != nil {
-				d.toasts.Show(u.ToastError, d.tr.UserError(err, "userErrors.notebook"), u.ToastOptions{})
+				d.toastError(d.tr.ErrorTitlesRunCell(), err, "userErrors.notebook")
 				return
 			}
 			tab := d.latestFileTab(v.tab)

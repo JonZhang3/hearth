@@ -182,7 +182,7 @@ func (p *ProjectAdder) outsideWorkRoot(path string) error {
 		return err == nil && !filepath.IsAbs(rel) && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 	}
 	if contains(project, work) || contains(work, project) {
-		return sshPromptError("PROJECT_PATH_OVERLAPS_WORK_ROOT", "The selected Project overlaps the managed Worktree directory at "+work+". Choose a Project directory outside that path.")
+		return &c.RuntimeError{Code: "PROJECT_PATH_OVERLAPS_WORK_ROOT", Message: "The selected Project overlaps the managed Worktree directory at " + work + ". Choose a Project directory outside that path.", Details: map[string]any{"path": work}}
 	}
 	return nil
 }

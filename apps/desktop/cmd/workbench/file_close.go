@@ -62,7 +62,7 @@ func (d *desktop) removeSharedTab(worktree, id string, exclusive func()) {
 		},
 		settled: func(err error) {
 			if err != nil {
-				d.reportWorktreeError(err, "worktree.errors.generic")
+				d.toastError(d.tr.ErrorTitlesCloseTab(), err, "errors.generic")
 			} else if !shared {
 				exclusive()
 			}
@@ -140,7 +140,7 @@ func (d *desktop) enqueueFileClose(file *c.FileTab, confirmed, save bool, unlock
 				if saveConflict {
 					d.toasts.Show(u.ToastError, d.tr.EditorSaveConflict(), u.ToastOptions{})
 				} else {
-					d.reportWorktreeError(err, "userErrors.files")
+					d.toastError(d.tr.ErrorTitlesCloseFile(), err, "userErrors.files")
 				}
 				d.flushFileDrafts(target.worktree)
 			}
@@ -235,7 +235,7 @@ func (d *desktop) inspectFilesBeforeClose() bool {
 			}
 			if failure != nil {
 				d.cancelApplicationClose(failure)
-				d.failure = d.tr.UserError(failure, "userErrors.files")
+				d.toastError(d.tr.ErrorTitlesQuit(), failure, "userErrors.files")
 			} else if len(refs) == 0 {
 				s.approved = true
 				d.resumeApplicationClose()
@@ -469,14 +469,14 @@ func (d *desktop) confirmFileClose(save bool) {
 			}
 			if failure != nil {
 				d.cancelApplicationClose(failure)
-				d.failure = d.tr.UserError(failure, "userErrors.files")
-				if conflictFile != nil {
-					d.failure = d.tr.EditorSaveConflict()
+				if conflictFile == nil {
+					d.toastError(d.tr.ErrorTitlesSaveFile(), failure, "userErrors.files")
+				} else {
+					d.toasts.Show(u.ToastError, d.tr.EditorSaveConflict(), u.ToastOptions{})
 					if view := d.explorer.files[conflictFile.ID]; view != nil {
 						d.setFileConflict(view, conflictBaseline)
 					}
 				}
-				d.toasts.Show(u.ToastError, d.failure, u.ToastOptions{})
 				state.open = false
 				state.approved = false
 				for _, file := range refs {

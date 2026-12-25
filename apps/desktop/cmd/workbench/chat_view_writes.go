@@ -4,7 +4,6 @@ import (
 	"context"
 	"slices"
 
-	u "github.com/JonZhang3/hearth/apps/desktop/internal/ui"
 	c "github.com/JonZhang3/hearth/internal/contracts"
 	"github.com/egoist/mygo"
 )
@@ -142,7 +141,7 @@ func (d *desktop) finishWorktreeWrite(write viewWrite, previous, saved *c.ChatVi
 	if write.settled != nil {
 		write.settled(err)
 	} else if err != nil {
-		d.reportWorktreeError(err, "worktree.errors.generic")
+		d.toastError(d.tr.ErrorTitlesSaveView(), err, "errors.generic")
 		if d.fileClose.finishing {
 			d.fileClose.finishing, d.fileClose.approved = false, false
 		}
@@ -245,10 +244,4 @@ func (d *desktop) persistWorktreeChange(ctx context.Context, id string, change f
 		return nil, err
 	}
 	return d.client.UpdateChatView(ctx, next)
-}
-
-func (d *desktop) reportWorktreeError(err error, fallback string) {
-	if d.toasts != nil {
-		d.toasts.Show(u.ToastError, d.tr.UserError(err, fallback), u.ToastOptions{})
-	}
 }

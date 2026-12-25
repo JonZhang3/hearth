@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"maps"
 	"net"
@@ -429,12 +428,11 @@ func (d *desktop) commandAction(stop bool, worktree string, script c.ScriptDefin
 		mygo.RunOnMain(func() {
 			delete(s.busy, key)
 			if err != nil {
-				var failure *c.RuntimeError
-				if errors.As(err, &failure) && failure.Code == "SCRIPT_STOP_TIMEOUT" {
-					d.toasts.Show(u.ToastError, d.tr.ScriptsStopTimeout(), u.ToastOptions{})
-				} else {
-					d.toasts.Show(u.ToastError, d.tr.UserError(err, "userErrors.scripts"), u.ToastOptions{})
+				title := d.tr.ErrorTitlesRunCommand()
+				if stop {
+					title = d.tr.ErrorTitlesStopCommand()
 				}
+				d.toastError(title, err, "userErrors.scripts")
 			} else if run != nil {
 				d.acceptCommandRun(*run)
 			}

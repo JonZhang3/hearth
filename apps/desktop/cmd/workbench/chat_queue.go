@@ -38,7 +38,7 @@ func (d *desktop) chatQueueAction(view *chatView, action, id string) {
 		}
 		mygo.RunOnMain(func() {
 			view.queueBusy = false
-			d.showChatError(err)
+			d.showChatError(d.tr.ErrorTitlesQueue(), err)
 			if err == nil {
 				d.acceptChat(view, snapshot)
 				if action == "edit" {
@@ -201,7 +201,7 @@ func (d *desktop) chatQueueBanner(ctx *n.Context, view *chatView, queue *c.ChatM
 					n.Text(ctx, reason).Wrap().FontSize(t.UIFontSize).TextColor(t.Tokens.Color("muted-foreground")).Role(n.RoleStatus)
 				}
 				if queue.Error != "" {
-					t.FieldError(ctx, tr.UserError(errors.New(queue.Error), "userErrors.chat"))
+					d.errorNotice(ctx, errors.New(queue.Error), "userErrors.chat")
 				}
 			})
 		}

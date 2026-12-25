@@ -339,7 +339,7 @@ func (d *desktop) recoverChatSubmission(view *chatView, submission c.ChatCompose
 		mygo.RunOnMain(func() {
 			view.recovering = false
 			if err != nil {
-				d.showChatError(err)
+				d.showChatError(d.tr.ErrorTitlesRestoreMessage(), err)
 			} else {
 				d.acceptChat(view, snapshot)
 				// The message returns to the Composer, or stays marked unsent when
@@ -411,9 +411,10 @@ func chatSubmissionFailure(snapshot *c.ChatThreadSnapshot, messageID string) *c.
 	return nil
 }
 
-func (d *desktop) showChatError(err error) {
-	if err != nil && d.toasts != nil {
-		d.toasts.Show(u.ToastError, d.tr.UserError(err, "userErrors.chat"), u.ToastOptions{})
+// showChatError reports a Chat action that failed; no error means none did.
+func (d *desktop) showChatError(title string, err error) {
+	if err != nil {
+		d.toastError(title, err, "userErrors.chat")
 	}
 }
 
@@ -440,7 +441,7 @@ func (d *desktop) loadChat(id string, view *chatView) {
 			resync := view.resyncAfterLoad
 			view.resyncAfterLoad = false
 			if err != nil {
-				d.showChatError(err)
+				d.showChatError(d.tr.ErrorTitlesOpenChat(), err)
 			} else {
 				d.acceptChat(view, snapshot)
 				if !resync && view.snapshot != nil && view.snapshot.SnapshotSequence < view.wantedSequence {
@@ -566,7 +567,7 @@ func (d *desktop) createChatInGroupWithResult(group string, created func(*c.Chat
 			if created != nil {
 				created(nil, err)
 			} else {
-				d.reportWorktreeError(err, "userErrors.chat")
+				d.toastError(d.tr.ErrorTitlesCreateChat(), err, "userErrors.chat")
 			}
 			return
 		}
@@ -671,7 +672,7 @@ func (d *desktop) moveEmptyChat(tab *c.ChatTab, view *chatView, id string, fresh
 				defer done(result != nil)
 			}
 			if result == nil {
-				d.showChatError(err)
+				d.showChatError(d.tr.ErrorTitlesMoveChat(), err)
 			} else {
 				d.acceptChat(view, result.Snapshot)
 				d.selectLocalChatModel(view)
@@ -680,7 +681,7 @@ func (d *desktop) moveEmptyChat(tab *c.ChatTab, view *chatView, id string, fresh
 					d.moveChatLanding(tab.WorktreeID, id, current() && d.explorer.autoSave.pendingNavigation == nil)
 				}
 				if err != nil && current() {
-					d.reportWorktreeError(err, "userErrors.project")
+					d.toastError(d.tr.ErrorTitlesOpenProject(), err, "userErrors.project")
 				}
 			}
 			d.window.Invalidate()
@@ -749,7 +750,7 @@ func (d *desktop) activateChatTab(id string) {
 			delete(d.viewTabSelection, worktree)
 		}
 		if err != nil {
-			d.reportWorktreeError(err, "userErrors.chat")
+			d.toastError(d.tr.ErrorTitlesOpenChat(), err, "userErrors.chat")
 		}
 	})
 }
@@ -917,7 +918,7 @@ func (d *desktop) chatDraftSaveFailed(view *chatView, err error) {
 	if view == nil {
 		return
 	}
-	d.showChatError(err)
+	d.showChatError(d.tr.ErrorTitlesSaveDraft(), err)
 	if chatDraftConflict(err) {
 		d.loadChat(view.snapshot.Thread.ID, view)
 	}
@@ -936,7 +937,6 @@ func (d *desktop) flushChat(view *chatView) {
 				d.chatDraftSaveFailed(view, err)
 				if d.quitRequest != nil {
 					d.cancelApplicationClose(err)
-					d.failure = d.tr.UserError(err, "userErrors.chat")
 				}
 			}
 			if d.window != nil {
@@ -1127,7 +1127,6 @@ func (d *desktop) flushChatsBeforeClose() bool {
 			d.chat.closing = false
 			if failure != nil {
 				d.cancelApplicationClose(failure)
-				d.failure = d.tr.UserError(failure, "userErrors.chat")
 				d.window.Invalidate()
 				return
 			}

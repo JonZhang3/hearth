@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/JonZhang3/hearth/apps/desktop/internal/i18n"
 	"github.com/JonZhang3/hearth/apps/desktop/internal/icons"
 	u "github.com/JonZhang3/hearth/apps/desktop/internal/ui"
 	c "github.com/JonZhang3/hearth/internal/contracts"
@@ -167,7 +168,7 @@ func (d *desktop) settingsCustomProviders(ctx *n.Context, entry c.ProviderSettin
 	}
 	d.providerSettingsSection(ctx, tr.SettingsProvidersCustomProvidersTitle(), func() {
 		if s.err != "" {
-			n.Box(ctx).FillWidth().Padding(12, 16).Children(func() { t.FieldError(ctx, s.err) })
+			n.Box(ctx).FillWidth().Padding(12, 16).Children(func() { d.failureNotice(ctx, "", i18n.UserMessage{Text: s.err}) })
 			d.providerSettingsDivider(ctx.Key("error-edge"))
 		}
 		if s.document != nil {
@@ -380,7 +381,7 @@ func (d *desktop) customProvidersEditorDialog(ctx *n.Context, card *providerSett
 					d.customProvidersEditorFields(ctx, &card.customProviders, problems)
 					d.customProvidersTestStatus(ctx.Key("test-status"), backend, e)
 					if e.err != "" {
-						t.FieldError(ctx, e.err)
+						d.failureNotice(ctx, "", i18n.UserMessage{Text: e.err})
 					}
 				})
 			})

@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strconv"
 
+	"github.com/JonZhang3/hearth/apps/desktop/internal/i18n"
 	u "github.com/JonZhang3/hearth/apps/desktop/internal/ui"
 	c "github.com/JonZhang3/hearth/internal/contracts"
 	"github.com/egoist/mygo"
@@ -17,7 +18,7 @@ type sshHostPorts struct {
 	id      string
 	ports   []c.SSHHostPort
 	busy    bool
-	message string
+	message i18n.UserMessage
 }
 
 func (d *desktop) loadSSHHostPorts(id string) {
@@ -30,7 +31,7 @@ func (d *desktop) loadSSHHostPorts(id string) {
 	if v.busy {
 		return
 	}
-	v.busy, v.message = true, ""
+	v.busy, v.message = true, i18n.UserMessage{}
 	release := d.authorizeSSH([]string{id})
 	go func() {
 		var ports []c.SSHHostPort
@@ -41,7 +42,7 @@ func (d *desktop) loadSSHHostPorts(id string) {
 			if err == nil {
 				v.ports = ports
 			} else if !sshSignInCanceled(err) {
-				v.message = d.tr.UserError(err, "userErrors.ssh")
+				v.message = d.tr.ExplainError(err, "userErrors.ssh")
 			}
 			d.window.Invalidate()
 		})
@@ -65,8 +66,8 @@ func (d *desktop) sshHostPortsList(ctx *n.Context) {
 				d.loadSSHHostPorts(v.id)
 			}
 		})
-		if v.message != "" {
-			t.FieldError(ctx, v.message)
+		if v.message.Text != "" {
+			d.failureNotice(ctx, "", v.message)
 		}
 		for _, port := range v.ports {
 			if slices.ContainsFunc(s.forwards, func(f c.SSHPortForward) bool {

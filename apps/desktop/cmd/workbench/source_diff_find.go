@@ -104,7 +104,7 @@ func (d *desktop) sourceDiffFindBar(ctx *n.Context, v *sourceDiffView) {
 		}
 		if f.result != f.find.result || query != f.find.query || v.ignore != f.find.ignore {
 			f.find = sourceDiffFindState{result: f.result, query: query, ignore: v.ignore}
-			if f.failure == "" && f.result != nil && (f.result.State == "text" || f.result.State == "patch") {
+			if f.failure.Text == "" && f.result != nil && (f.result.State == "text" || f.result.State == "patch") {
 				f.state.IgnoreHorizontalSpace = v.ignore && f.result.State != "patch"
 				f.find.matches = sourceDiffMatches(&f.state, query)
 			}

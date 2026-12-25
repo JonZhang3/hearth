@@ -50,7 +50,8 @@ func ClassifyStorageError(err error) error {
 	return err
 }
 
-// sqliteWriteErrorCode maps primary and extended driver codes to the RPC contract.
+// sqliteWriteErrorCode maps primary and extended driver codes, and what the
+// operating system says about a file, to the RPC contract.
 func sqliteWriteErrorCode(err error) string {
 	var driverError *sqlite.Error
 	if errors.As(err, &driverError) {
@@ -62,6 +63,9 @@ func sqliteWriteErrorCode(err error) string {
 		case sqlitelib.SQLITE_PERM:
 			return "SQLITE_PERM"
 		}
+	}
+	if code := fileErrorCode(err); code != "" {
+		return code
 	}
 	return "RUNTIME_ERROR"
 }

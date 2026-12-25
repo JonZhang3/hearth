@@ -340,8 +340,8 @@ func (d *desktop) archiveLoadStatus(ctx *n.Context) {
 		}})
 	}
 	if s.err != nil {
-		n.Row(ctx).FillWidth().AlignItems(n.Center).Gap(8).Role(n.RoleAlert).TextColor(t.Tokens.Color("destructive")).Children(func() {
-			n.Text(ctx, tr.UserError(s.err, "userErrors.chat")).Grow(1).MinWidth(0)
+		n.Row(ctx).FillWidth().AlignItems(n.Center).Gap(8).Children(func() {
+			n.Box(ctx).Grow(1).MinWidth(0).Children(func() { d.errorNotice(ctx, s.err, "userErrors.chat") })
 			if t.Button(ctx, u.ButtonOptions{Label: tr.CommonRefresh(), Variant: u.ButtonGhost}).Clicked() {
 				d.loadArchivedChats()
 			}
@@ -468,7 +468,7 @@ func (d *desktop) restoreArchivedChat(item c.ArchivedChat) {
 		release()
 		delete(s.pending, item.Thread.ID)
 		if err != nil {
-			d.toasts.Show(u.ToastError, d.tr.UserError(err, "userErrors.chat"), u.ToastOptions{})
+			d.toastError(d.tr.ErrorTitlesRestoreChat(), err, "userErrors.chat")
 		} else {
 			s.items = slices.DeleteFunc(s.items, func(row c.ArchivedChat) bool { return row.Thread.ID == item.Thread.ID })
 			d.invalidateSidebarHistory(item.Thread.WorktreeID)
@@ -499,7 +499,7 @@ func (d *desktop) deleteArchivedChats() {
 				delete(s.pending, row.Thread.ID)
 			}
 			if err != nil {
-				d.toasts.Show(u.ToastError, d.tr.UserError(err, "userErrors.chat"), u.ToastOptions{})
+				d.toastError(d.tr.ErrorTitlesDeleteChats(), err, "userErrors.chat")
 			} else {
 				s.items = slices.DeleteFunc(s.items, func(row c.ArchivedChat) bool { return slices.Contains(result.Deleted, row.Thread.ID) })
 				if len(result.Failures) > 0 {

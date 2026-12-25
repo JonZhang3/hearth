@@ -132,7 +132,7 @@ func (d *desktop) failChatEnding(e *chatEnding, err error) {
 	e.failed = true
 	d.settleChatEnding(e, false)
 	if err != nil {
-		d.toasts.Show(u.ToastError, d.tr.UserError(err, "userErrors.chat"), u.ToastOptions{})
+		d.toastError(d.tr.ErrorTitlesCloseChat(), err, "userErrors.chat")
 	}
 }
 
@@ -272,14 +272,14 @@ func (d *desktop) saveChatEndingFiles(e *chatEnding) {
 					d.persistFileDraft(d.latestFileTab(file), view, true)
 					return
 				}
-				text := d.tr.UserError(err, "userErrors.files")
 				if conflict {
-					text = d.tr.EditorSaveConflict()
+					d.toasts.Show(u.ToastError, d.tr.EditorSaveConflict(), u.ToastOptions{})
 					if view != nil {
 						d.setFileConflict(view, baseline)
 					}
+				} else {
+					d.toastError(d.tr.ErrorTitlesSaveFile(), err, "userErrors.files")
 				}
-				d.toasts.Show(u.ToastError, text, u.ToastOptions{})
 				d.settleChatEnding(e, false)
 			})
 			if err != nil {
@@ -518,7 +518,7 @@ func (d *desktop) finishChatClose(target viewTabTarget, e *chatEnding) {
 		delete(d.closingChats, target)
 		if err != nil {
 			delete(d.chatEndings.tabs, e.key())
-			d.reportWorktreeError(err, "userErrors.chat")
+			d.toastError(d.tr.ErrorTitlesCloseChat(), err, "userErrors.chat")
 			return
 		}
 		d.releaseEndedChat(e.key())
