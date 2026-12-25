@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	c "github.com/JonZhang3/hearth/internal/contracts"
 	"math"
+	"reflect"
 	"strings"
 )
 
@@ -147,10 +148,10 @@ func FilterSSHConfigHosts(discovered []c.SSHConfigHostSummary, query string) (*c
 // ImportDiscoveredConfig applies the original explicit-import policy. Discovery
 // must complete first; parse/read failures must not turn into an empty success.
 // Import incrementally updates or adds hosts.
-func (m *SSHTargetManager) ImportDiscoveredConfig(hosts []c.SSHConfigHostSummary, aliases []string) ([]c.SSHTarget, error) {
+func (m *SSHTargetManager) ImportDiscoveredConfig(hosts []c.SSHConfigHostSummary, aliases []string) (*c.SSHTargetImportResult, error) {
 	return m.importDiscoveredConfig(hosts, aliases, nil)
 }
-func (m *SSHTargetManager) importDiscoveredConfig(hosts []c.SSHConfigHostSummary, aliases []string, reserve func(string) (func(), error)) ([]c.SSHTarget, error) {
+func (m *SSHTargetManager) importDiscoveredConfig(hosts []c.SSHConfigHostSummary, aliases []string, reserve func(string) (func(), error)) (*c.SSHTargetImportResult, error) {
 	// Serialize alias lookup and upsert so overlapping imports retain a single profile ID.
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -162,54 +163,65 @@ func (m *SSHTargetManager) importDiscoveredConfig(hosts []c.SSHConfigHostSummary
 	if err != nil {
 		return nil, err
 	}
-	byAlias := make(map[string]string)
+	byAlias := make(map[string]c.SSHTarget)
 	for _, target := range existing {
 		if target.Source == "ssh-config" && target.ConfigHost != nil {
 			alias := strings.ToLower(*target.ConfigHost)
-			if byAlias[alias] == "" {
-				byAlias[alias] = target.ID
+			if _, known := byAlias[alias]; !known {
+				byAlias[alias] = target
 			}
 		}
 	}
-	var imports []c.SSHConfigHostSummary
+	result := &c.SSHTargetImportResult{Targets: []c.SSHTarget{}, InUse: []c.SSHTarget{}}
+	var saves []func() (*c.SSHTarget, error)
 	for _, host := range hosts {
 		alias := strings.ToLower(host.Alias)
 		if len(selected) > 0 && !selected[alias] {
 			continue
 		}
-		if id := byAlias[alias]; id != "" && reserve != nil {
-			release, err := reserve(id)
+		value := c.SSHTargetFields{Label: host.Alias, Source: "ssh-config", ConfigHost: &host.Alias, Host: host.Hostname, Port: host.Port, Username: host.Username, IdentityFile: host.IdentityFile, ProxyCommand: host.ProxyCommand, ProxyJump: host.ProxyJump}
+		current, known := byAlias[alias]
+		if !known {
+			saves = append(saves, func() (*c.SSHTarget, error) { return m.Add(value) })
+			continue
+		}
+		raw, err := json.Marshal(value)
+		if err != nil {
+			return nil, err
+		}
+		patch, err := c.ParseSSHTargetUpdate(raw)
+		if err != nil {
+			return nil, err
+		}
+		// The alias identifies the config entry. Its display label belongs to the user.
+		patch.Label = nil
+		updated, err := patch.Apply(current, current.UpdatedAt)
+		if err != nil {
+			return nil, err
+		}
+		if reflect.DeepEqual(*updated, current) {
+			result.Targets = append(result.Targets, current)
+			continue
+		}
+		if reserve != nil {
+			release, err := reserve(current.ID)
+			if isSSHCode(err, "SSH_TARGET_REMOVE_BLOCKED", "SSH_PASSWORDLESS_BUSY") {
+				result.InUse = append(result.InUse, current)
+				continue
+			}
 			if err != nil {
 				return nil, err
 			}
 			defer release()
 		}
-		imports = append(imports, host)
+		saves = append(saves, func() (*c.SSHTarget, error) { return m.updateLocked(current.ID, patch) })
 	}
-	result := make([]c.SSHTarget, 0, len(imports))
-	for _, host := range imports {
-		id := byAlias[strings.ToLower(host.Alias)]
-		value := c.SSHTargetFields{Label: host.Alias, Source: "ssh-config", ConfigHost: &host.Alias, Host: host.Hostname, Port: host.Port, Username: host.Username, IdentityFile: host.IdentityFile, ProxyCommand: host.ProxyCommand, ProxyJump: host.ProxyJump}
-		var saved *c.SSHTarget
-		if id == "" {
-			saved, err = m.Add(value)
-		} else {
-			raw, encodeErr := json.Marshal(value)
-			if encodeErr != nil {
-				return nil, encodeErr
-			}
-			patch, parseErr := c.ParseSSHTargetUpdate(raw)
-			if parseErr != nil {
-				return nil, parseErr
-			}
-			// The alias identifies the config entry. Its display label belongs to the user.
-			patch.Label = nil
-			saved, err = m.updateLocked(id, patch)
-		}
+	for _, save := range saves {
+		saved, err := save()
 		if err != nil {
 			return nil, err
 		}
-		result = append(result, *saved)
+		result.Targets = append(result.Targets, *saved)
 	}
 	return result, nil
 }

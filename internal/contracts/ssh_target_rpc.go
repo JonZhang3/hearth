@@ -70,13 +70,18 @@ func ParseSSHTargetRemoveResult(data []byte) (SSHTargetRemoveResult, error) {
 	return result, o.err
 }
 
+// SSHTargetImportResult is the hosts an import saved or found up to date. InUse
+// is those whose settings differ but could not change while they are in use.
 type SSHTargetImportResult struct {
 	Targets []SSHTarget `json:"targets"`
+	InUse   []SSHTarget `json:"inUse"`
 }
 
 func ParseSSHTargetImportResult(data []byte) (SSHTargetImportResult, error) {
 	o := readSchemaObject(data)
 	targets, err := ParseSSHTargetList(o.fields["targets"])
 	o.accept("targets", err)
-	return SSHTargetImportResult{Targets: targets}, o.err
+	inUse, err := ParseSSHTargetList(o.fields["inUse"])
+	o.accept("inUse", err)
+	return SSHTargetImportResult{Targets: targets, InUse: inUse}, o.err
 }

@@ -346,8 +346,7 @@ func (rpc *runtimeRequests) handle(ctx context.Context, request c.Request) (any,
 		case "sshTarget.resolve":
 			return rpc.targets.Resolve(ctx, input.ID)
 		case "sshTarget.importConfig":
-			imported, err := rpc.targets.ImportConfigWithReservation(discovery, input.Aliases, rpc.reserveSSHProfileEdit)
-			return c.SSHTargetImportResult{Targets: imported}, err
+			return rpc.targets.ImportConfigWithReservation(discovery, input.Aliases, rpc.reserveSSHProfileEdit)
 		}
 		release, err := rpc.reserveSSHProfileEdit(input.ID)
 		if err != nil {

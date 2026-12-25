@@ -57,17 +57,16 @@ func (client *Client) ListSSHConfigHosts(ctx context.Context, query string) (*c.
 	}
 	return c.ParseSSHConfigHostListResult(raw)
 }
-func (client *Client) ImportSSHConfig(ctx context.Context, aliases []string) ([]c.SSHTarget, error) {
+func (client *Client) ImportSSHConfig(ctx context.Context, aliases []string) (c.SSHTargetImportResult, error) {
 	input := map[string]any{}
 	if aliases != nil {
 		input["aliases"] = aliases
 	}
 	raw, err := client.sshTargetRequest(ctx, "sshTarget.importConfig", input)
 	if err != nil {
-		return nil, err
+		return c.SSHTargetImportResult{}, err
 	}
-	result, err := c.ParseSSHTargetImportResult(raw)
-	return result.Targets, err
+	return c.ParseSSHTargetImportResult(raw)
 }
 func (client *Client) ResolveSSHTarget(ctx context.Context, id string) (*c.SSHResolvedConfig, error) {
 	raw, err := client.sshTargetRequest(ctx, "sshTarget.resolve", map[string]string{"id": id})
@@ -112,10 +111,10 @@ func (owner *Connection) ListSSHConfigHosts(ctx context.Context, query string) (
 	}
 	return client.ListSSHConfigHosts(ctx, query)
 }
-func (owner *Connection) ImportSSHConfig(ctx context.Context, aliases []string) ([]c.SSHTarget, error) {
+func (owner *Connection) ImportSSHConfig(ctx context.Context, aliases []string) (c.SSHTargetImportResult, error) {
 	client, err := owner.Require(ctx)
 	if err != nil {
-		return nil, err
+		return c.SSHTargetImportResult{}, err
 	}
 	return client.ImportSSHConfig(ctx, aliases)
 }

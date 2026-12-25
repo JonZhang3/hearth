@@ -2582,6 +2582,8 @@
   "ssh.keyChangedFile": "{host}'s key has changed. Confirm the change with its administrator, then remove the old key from {file}.",
   "ssh.identity": "Identity file (optional)",
   "ssh.import": "Import SSH config",
+  "ssh.importInUse": "The settings of {names} did not change",
+  "ssh.importInUseDescription": "In use now. Disconnect, then import again to update.",
   "ssh.invalid": "Enter a name, hostname, username, and a valid port.",
   "ssh.jump": "Jump host (optional)",
   "ssh.label": "Name",

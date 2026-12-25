@@ -2582,6 +2582,8 @@
   "ssh.keyChangedFile": "{host} のホスト鍵が変わりました。管理者に変更を確認してから、{file} の古い鍵を削除してください。",
   "ssh.identity": "秘密鍵ファイル（任意）",
   "ssh.import": "SSH config を読み込む",
+  "ssh.importInUse": "{names} の設定は更新されていません",
+  "ssh.importInUseDescription": "使用中です。接続を切ってから再度読み込むと更新されます。",
   "ssh.invalid": "名前、ホスト名、ユーザー名、有効なポートを入力してください。",
   "ssh.jump": "踏み台ホスト（任意）",
   "ssh.label": "名前",

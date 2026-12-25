@@ -46,16 +46,37 @@ func (d *desktop) sshSettingsAction(work func(context.Context) error) {
 				s.targets = targets
 				d.setSSHTargets(targets)
 			}
-			if err == nil {
+			switch {
+			case err == nil:
 				s.mode = ""
-				err = listErr
-			}
-			if err != nil {
+				if listErr != nil {
+					s.message = d.tr.UserError(listErr, "userErrors.ssh")
+				}
+			case s.mode == "":
+				d.toasts.Show(u.ToastError, d.tr.UserError(err, "userErrors.ssh"), u.ToastOptions{})
+			default: // The dialog that asked for it is still open.
 				s.message = d.tr.UserError(err, "userErrors.ssh")
 			}
 			d.window.Invalidate()
 		})
 	}()
+}
+
+func (d *desktop) importSSHConfig() {
+	d.sshSettingsAction(func(ctx context.Context) error {
+		result, err := d.client.ImportSSHConfig(ctx, nil)
+		if err != nil || len(result.InUse) == 0 {
+			return err
+		}
+		names := make([]string, len(result.InUse))
+		for i, target := range result.InUse {
+			names[i] = target.Label
+		}
+		mygo.RunOnMain(func() {
+			d.toasts.Show(u.ToastWarning, d.tr.SshImportInUse(strings.Join(names, ", ")), u.ToastOptions{Description: d.tr.SshImportInUseDescription()})
+		})
+		return nil
+	})
 }
 
 func (d *desktop) sshSettingsPage(ctx *n.Context) {
@@ -79,7 +100,7 @@ func (d *desktop) sshSettingsPage(ctx *n.Context) {
 			n.Box(ctx).Size(12, 1).Background(t.Tokens.Color("edge-strong"))
 			n.Text(ctx, tr.SshTargets()).Grow(1).Role(n.RoleHeading).Level(2).TextColor(t.Tokens.Color("muted-foreground"))
 			if t.Button(ctx, u.ButtonOptions{Label: tr.SshImport(), Variant: u.ButtonOutline, Disabled: s.busy}).Clicked() {
-				d.sshSettingsAction(func(ctx context.Context) error { _, err := d.client.ImportSSHConfig(ctx, nil); return err })
+				d.importSSHConfig()
 			}
 			if t.Button(ctx, u.ButtonOptions{Label: tr.SshAdd(), Disabled: s.busy}).Clicked() {
 				s.profile.edit(c.SSHTarget{SSHTargetFields: c.SSHTargetFields{Port: 22}})
@@ -234,8 +255,6 @@ func (d *desktop) forgetHostChatSelections(id string) {
 }
 
 func (d *desktop) sshConnectionAction(id string, disconnect bool) {
-	s := &d.settings.ssh
-	s.message = ""
 	release := d.authorizeSSH([]string{id})
 	go func() {
 		var err error
@@ -256,7 +275,7 @@ func (d *desktop) sshConnectionAction(id string, disconnect bool) {
 		mygo.RunOnMain(func() {
 			release()
 			if err != nil && !shown && !sshSignInCanceled(err) {
-				s.message = d.tr.UserError(err, "userErrors.ssh")
+				d.toasts.Show(u.ToastError, d.sshAuth.targets[id].Label+" · "+d.tr.UserError(err, "userErrors.ssh"), u.ToastOptions{})
 			}
 			d.window.Invalidate()
 		})

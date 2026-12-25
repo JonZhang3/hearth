@@ -2582,6 +2582,8 @@
   "ssh.keyChangedFile": "{host} 的主機金鑰已變更。請先向管理員確認，再從 {file} 中刪除舊金鑰。",
   "ssh.identity": "金鑰檔案（選填）",
   "ssh.import": "匯入 SSH config",
+  "ssh.importInUse": "{names} 的設定沒有更新",
+  "ssh.importInUseDescription": "正在使用中。中斷連線後重新匯入即可更新。",
   "ssh.invalid": "請填寫名稱、主機位址、用戶名稱及有效連接埠。",
   "ssh.jump": "跳板主機（選填）",
   "ssh.label": "名稱",

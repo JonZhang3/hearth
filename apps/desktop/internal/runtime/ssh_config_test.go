@@ -3,6 +3,7 @@ package runtime
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -218,10 +219,11 @@ func TestSSHImportPreservesExistingProfileAndExplicitSelection(t *testing.T) {
 		t.Fatal(err)
 	}
 	discovered := DiscoverSSHHostsInExpandedConfig("Host prod\n HostName new.example\n User new-user\nHost other\n HostName other.example\n", "/isolated", "fallback", []c.SSHTarget{*original, *manual})
-	imported, err := manager.ImportDiscoveredConfig(discovered, []string{"PROD"})
+	result, err := manager.ImportDiscoveredConfig(discovered, []string{"PROD"})
 	if err != nil {
 		t.Fatal(err)
 	}
+	imported := result.Targets
 	if len(imported) != 1 || imported[0].ID != original.ID || imported[0].CreatedAt != original.CreatedAt || imported[0].Label != original.Label || imported[0].Host != "new.example" || imported[0].IdentityFile == nil || *imported[0].IdentityFile != identity || imported[0].IdentityAgent == nil || *imported[0].IdentityAgent != agent {
 		t.Fatal("reimport replaced identity or cleared omitted settings")
 	}
@@ -232,6 +234,47 @@ func TestSSHImportPreservesExistingProfileAndExplicitSelection(t *testing.T) {
 	saved, err := manager.Require(manual.ID)
 	if err != nil || saved.Host != manual.Host {
 		t.Fatal("import changed unrelated manual profile")
+	}
+}
+
+// A connected host keeps the settings it is connected with, and the person hears
+// of it only if the config differs. It must not keep other hosts from importing.
+func TestSSHImportLeavesConnectedHostsAlone(t *testing.T) {
+	t.Parallel()
+	storage, _ := sqliteFixture(t)
+	manager := NewSSHTargetManager(storage)
+	importing := func(config string, connected ...string) *c.SSHTargetImportResult {
+		t.Helper()
+		result, err := manager.importDiscoveredConfig(DiscoverSSHHostsInExpandedConfig(config, "/isolated", "user", nil), nil, func(id string) (func(), error) {
+			target, err := manager.Require(id)
+			if err == nil && slices.Contains(connected, *target.ConfigHost) {
+				err = sshPromptError("SSH_TARGET_REMOVE_BLOCKED", "connected")
+			}
+			return func() {}, err
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return result
+	}
+	importing("Host live\n HostName live.example\nHost idle\n HostName idle.example\n")
+	if result := importing("Host live\n HostName live.example\nHost idle\n HostName idle.example\nHost fresh\n", "live"); len(result.InUse) != 0 || len(result.Targets) != 3 {
+		t.Fatal("an unchanged connected host got in the way of a new one", result)
+	}
+	result := importing("Host live\n HostName moved.example\nHost idle\n HostName moved.example\nHost last\n", "live")
+	if len(result.InUse) != 1 || *result.InUse[0].ConfigHost != "live" {
+		t.Fatal("the host that kept its settings was not reported", result.InUse)
+	}
+	all, err := manager.List()
+	if err != nil {
+		t.Fatal(err)
+	}
+	hosts := map[string]string{}
+	for _, target := range all {
+		hosts[*target.ConfigHost] = target.Host
+	}
+	if want := map[string]string{"live": "live.example", "idle": "moved.example", "fresh": "fresh", "last": "last"}; !maps.Equal(hosts, want) {
+		t.Fatal("import changed a connected host or skipped another", hosts)
 	}
 }
 

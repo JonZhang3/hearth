@@ -7744,6 +7744,12 @@ func (t Translator) SshIdentity() string {
 func (t Translator) SshImport() string {
 	return catalog.Format(t.Locale, "ssh.import", map[string]any{})
 }
+func (t Translator) SshImportInUse(names string) string {
+	return catalog.Format(t.Locale, "ssh.importInUse", map[string]any{"names": names})
+}
+func (t Translator) SshImportInUseDescription() string {
+	return catalog.Format(t.Locale, "ssh.importInUseDescription", map[string]any{})
+}
 func (t Translator) SshInvalid() string {
 	return catalog.Format(t.Locale, "ssh.invalid", map[string]any{})
 }

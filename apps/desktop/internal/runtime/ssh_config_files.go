@@ -149,12 +149,13 @@ func (m *SSHTargetManager) ListConfigHosts(discovery SSHConfigDiscovery, query s
 	}
 	return FilterSSHConfigHosts(hosts, query)
 }
-func (m *SSHTargetManager) ImportConfig(discovery SSHConfigDiscovery, aliases []string) ([]c.SSHTarget, error) {
+func (m *SSHTargetManager) ImportConfig(discovery SSHConfigDiscovery, aliases []string) (*c.SSHTargetImportResult, error) {
 	return m.ImportConfigWithReservation(discovery, aliases, nil)
 }
 
-// ImportConfigWithReservation reserves only existing profiles selected for update before the first write.
-func (m *SSHTargetManager) ImportConfigWithReservation(discovery SSHConfigDiscovery, aliases []string, reserve func(string) (func(), error)) ([]c.SSHTarget, error) {
+// ImportConfigWithReservation reserves only the existing profiles that would change, before the first write.
+// One that is in use keeps its settings and does not stop the other hosts.
+func (m *SSHTargetManager) ImportConfigWithReservation(discovery SSHConfigDiscovery, aliases []string, reserve func(string) (func(), error)) (*c.SSHTargetImportResult, error) {
 	existing, err := m.List()
 	if err != nil {
 		return nil, err

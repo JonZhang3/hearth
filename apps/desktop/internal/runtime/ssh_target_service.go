@@ -70,16 +70,12 @@ func (s *SSHTargetService) Handle(ctx context.Context, request c.Request) (any, 
 	case "sshTarget.listConfigHosts":
 		return s.targets.ListConfigHosts(s.discovery, input.Query)
 	case "sshTarget.importConfig":
-		targets, err := s.targets.ImportConfigWithReservation(s.discovery, input.Aliases, func(id string) (func(), error) {
+		return s.targets.ImportConfigWithReservation(s.discovery, input.Aliases, func(id string) (func(), error) {
 			if err := s.lifecycle.AssertPasswordlessIdle(id); err != nil {
 				return nil, err
 			}
 			return func() {}, s.lifecycle.AssertConnectionRemovable(id)
 		})
-		if err != nil {
-			return nil, err
-		}
-		return c.SSHTargetImportResult{Targets: targets}, nil
 	case "sshTarget.resolve":
 		return s.targets.Resolve(ctx, input.ID)
 	}

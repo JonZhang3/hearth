@@ -2582,6 +2582,8 @@
   "ssh.keyChangedFile": "{host} 的主机密钥已更改。请先向管理员确认，再从 {file} 中删除旧密钥。",
   "ssh.identity": "密钥文件（可选）",
   "ssh.import": "导入 SSH config",
+  "ssh.importInUse": "{names} 的设置没有更新",
+  "ssh.importInUseDescription": "正在使用中。断开连接后重新导入即可更新。",
   "ssh.invalid": "请填写名称、主机地址、用户名和有效端口。",
   "ssh.jump": "跳板机（可选）",
   "ssh.label": "名称",
