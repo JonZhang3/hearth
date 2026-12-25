@@ -31,7 +31,7 @@ func (d *desktop) resourceActionDetails(kind resourceAction) (label, description
 	if kind == resourceRestart {
 		return d.tr.ResourcesActionsRestart(), d.tr.ResourcesActionsRestartDescription(), "ReloadIcon"
 	}
-	return d.tr.ResourcesActionsTerminate(), d.withUnsentAnnotations(d.tr.ResourcesActionsTerminateDescription()), "Delete02Icon"
+	return d.tr.ResourcesActionsTerminate(), d.tr.ResourcesActionsTerminateDescription(), "Delete02Icon"
 }
 
 func (d *desktop) resourceActionsPending(kind resourceAction) bool {

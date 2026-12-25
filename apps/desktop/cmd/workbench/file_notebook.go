@@ -317,6 +317,9 @@ func (d *desktop) fileNotebook(ctx *n.Context, tab *c.FileTab, v *fileView) {
 					s.buffer.Theme = v.code.Theme
 					height := float32(min(s.buffer.Buffer.LineCount(), 12)+1) * (t.CodeFontSize + 6)
 					input := editor.View(rc.Key("cell-source"), s.buffer).Height(max(42, height)).FillWidth()
+					if input.Focused() && !readonly {
+						d.keymap.editorFocusSeen = true
+					}
 					if !readonly && input.Focused() && !d.settings.open {
 						d.explorer.autoSave.rendered = v
 					}

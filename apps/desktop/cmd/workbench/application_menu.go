@@ -20,14 +20,18 @@ type applicationMenu struct {
 	commands map[shortcuts.CommandID]*mygo.MenuItem
 	update   *mygo.MenuItem
 	labels   []menuLabel
+	// roles are the items with a built-in action and key, such as Quit.
+	roles []roleMenuItem
 	// recording is set while Settings records a shortcut: the items give up
 	// their keys, so the recorder receives every combination.
 	recording bool
-	// popup is set while the menu button's popup is open on Linux, where a
-	// popup does not draw accelerators: the items show their keys as text.
-	popup bool
 	// open is the item whose menu shows below its title in the title bar.
 	open *mygo.MenuItem
+}
+
+type roleMenuItem struct {
+	item        *mygo.MenuItem
+	accelerator string
 }
 
 type menuLabel struct {
@@ -35,29 +39,25 @@ type menuLabel struct {
 	text func() string
 }
 
-// menuKeyCommands may take their key through a native accelerator. AppKit
+// menuKeyCommands may take their key through a native accelerator on macOS. AppKit
 // gives an accelerator its key before the focused control sees it, so a
 // command whose key a control also uses, such as Command-[ in the code
 // editor, stays with the window and its item only shows the key.
-var menuKeyCommands = func() []shortcuts.CommandID {
-	ids := []shortcuts.CommandID{shortcuts.NewChat, shortcuts.NewTerminal, shortcuts.NewBrowser, shortcuts.TabClose, shortcuts.FileSaveAll}
-	if runtime.GOOS == "darwin" {
-		ids = append(ids, shortcuts.SettingsToggle, shortcuts.ProjectOpen, shortcuts.QuickOpen)
-	}
-	return ids
-}()
+var menuKeyCommands = []shortcuts.CommandID{
+	shortcuts.NewChat, shortcuts.NewTerminal, shortcuts.NewBrowser, shortcuts.TabClose, shortcuts.FileSaveAll,
+	shortcuts.SettingsToggle, shortcuts.ProjectOpen, shortcuts.QuickOpen,
+}
 
 // menuOwnsKey reports a command whose current key the native menu delivers;
-// the window must not dispatch it again. On macOS the menu leaves keys that type text,
+// the window must not dispatch it again. Linux and Windows menus own none: there
+// an accelerator would take Control keys from the shell in a focused Terminal
+// and repeat while the key is held. On macOS the menu leaves keys that type text,
 // as Option does with a letter, and keys that edit it to the focused control.
 // AppKit does not match Shift with punctuation, whose character depends on the
 // keyboard layout.
 func (d *desktop) menuOwnsKey(id shortcuts.CommandID) bool {
-	if !slices.Contains(menuKeyCommands, id) {
+	if runtime.GOOS != "darwin" || !slices.Contains(menuKeyCommands, id) {
 		return false
-	}
-	if runtime.GOOS != "darwin" {
-		return true
 	}
 	b := d.shortcutBinding(id)
 	functionKey := b.Key >= n.KeyF1 && b.Key <= n.KeyF12
@@ -86,7 +86,22 @@ func (d *desktop) installApplicationMenu() {
 	}
 	d.updateMenuShortcuts()
 	d.syncApplicationMenu()
-	mygo.App.SetMenu(mygo.NewMenu(items))
+	menu := mygo.NewMenu(items)
+	// NewMenu has filled in the submenus and keys of the roles.
+	m.roles = roleMenuItems(items)
+	mygo.App.SetMenu(menu)
+}
+
+// roleMenuItems lists the items with a built-in key, submenus included.
+func roleMenuItems(items []*mygo.MenuItem) []roleMenuItem {
+	var roles []roleMenuItem
+	for _, item := range items {
+		if item.Role != "" && item.Accelerator != "" {
+			roles = append(roles, roleMenuItem{item, item.Accelerator})
+		}
+		roles = append(roles, roleMenuItems(item.Submenu)...)
+	}
+	return roles
 }
 
 func (d *desktop) fileMenu() *mygo.MenuItem {
@@ -163,11 +178,7 @@ func (d *desktop) applicationMenuButton(ctx *n.Context) {
 		// The popup runs its own event loop, so it opens after this frame.
 		go mygo.RunOnMain(func() {
 			if menu := mygo.App.Menu(); menu != nil && d.window != nil && d.quitRequest == nil {
-				d.menu.popup = true
-				d.updateMenuShortcuts()
 				menu.PopupAt(d.window, int(at.X), int(at.Y+at.H)+4)
-				d.menu.popup = false
-				d.updateMenuShortcuts()
 			}
 		})
 	}
@@ -285,11 +296,7 @@ func (d *desktop) runMenuCommand(id shortcuts.CommandID, window *mygo.Window) {
 			d.closeActiveTab()
 		}
 		return
-	case detached && (pressed || runtime.GOOS != "darwin" && d.menuOwnsKey(id)):
-		// Only macOS tells a key from a click, so elsewhere a command whose
-		// key the menu holds counts as pressed.
-		return
-	case pressed && window == nil && shown:
+	case detached && pressed, pressed && window == nil && shown:
 		return
 	}
 	d.revealMainWindow()
@@ -339,13 +346,20 @@ func (d *desktop) runFileCommand(id shortcuts.CommandID) bool {
 }
 
 // dispatchDetachedShortcuts runs the commands of a detached Terminal window
-// whose key the menu does not hold, as while Settings records a shortcut.
+// whose key the menu does not hold, as while Settings records a shortcut. A
+// focused shell keeps the keys it uses, as in the main window.
 func (d *desktop) dispatchDetachedShortcuts(ctx *n.Context, view *desktopTerminal) {
 	if d.quitRequest != nil {
 		return
 	}
-	menuHolds := func(id shortcuts.CommandID) bool { return d.menuOwnsKey(id) && !d.menu.recording }
-	if pressed, _ := d.windowShortcut(ctx, shortcuts.TabClose); pressed && !menuHolds(shortcuts.TabClose) && !ctx.ShortcutRepeated() {
+	pressed := func(id shortcuts.CommandID) bool {
+		if d.menuOwnsKey(id) && !d.menu.recording || view.focused && shortcuts.AvoidsTerminal(id, shortcuts.Current(), d.keymap.overrides) {
+			return false
+		}
+		pressed, _ := d.windowShortcut(ctx, id)
+		return pressed && !ctx.ShortcutRepeated()
+	}
+	if pressed(shortcuts.TabClose) {
 		// The window cannot close while it builds its view.
 		go mygo.RunOnMain(func() {
 			if view.window != nil {
@@ -353,7 +367,7 @@ func (d *desktop) dispatchDetachedShortcuts(ctx *n.Context, view *desktopTermina
 			}
 		})
 	}
-	if pressed, _ := d.windowShortcut(ctx, shortcuts.FileSaveAll); pressed && !menuHolds(shortcuts.FileSaveAll) && !ctx.ShortcutRepeated() {
+	if pressed(shortcuts.FileSaveAll) {
 		d.saveAllFiles()
 	}
 }
@@ -418,9 +432,7 @@ func (d *desktop) updateMenuShortcuts() {
 		binding := d.shortcutBinding(id)
 		accelerator, hint := "", shortcuts.Format(binding, shortcuts.Current())
 		if d.menuOwnsKey(id) {
-			if !d.menu.popup {
-				hint = ""
-			}
+			hint = ""
 			if !d.menu.recording {
 				accelerator = shortcuts.Accelerator(binding)
 			}
@@ -443,6 +455,16 @@ func (d *desktop) syncApplicationMenu() {
 	if recording := d.settings.shortcuts.open; recording != d.menu.recording {
 		d.menu.recording = recording
 		d.updateMenuShortcuts()
+		if runtime.GOOS == "darwin" {
+			// AppKit would run Quit or Hide before the recorder sees the key.
+			for _, role := range d.menu.roles {
+				if recording {
+					role.item.SetAccelerator("")
+				} else {
+					role.item.SetAccelerator(role.accelerator)
+				}
+			}
+		}
 	}
 	modal := d.theme.ModalPresent()
 	workbench := !d.settings.open && !modal

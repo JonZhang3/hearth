@@ -789,6 +789,8 @@ func (d *desktop) skillUpdateReason(reason string) string {
 		return tr.SettingsSkillsUpdatesReasonsRepositoryUnavailable()
 	case "remotePathMissing":
 		return tr.SettingsSkillsUpdatesReasonsRemotePathMissing()
+	case "gitUnavailable":
+		return tr.SettingsSkillsUpdatesReasonsGitUnavailable()
 	case "installationFailed":
 		return tr.SettingsSkillsUpdatesReasonsInstallationFailed()
 	}

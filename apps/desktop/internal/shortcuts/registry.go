@@ -152,6 +152,12 @@ func terminalPrimary(k ui.Key) map[Platform]Binding {
 	return map[Platform]Binding{Darwin: key(k, ModMeta), Windows: key(k, ModCtrl, ModShift), Linux: key(k, ModCtrl, ModShift)}
 }
 
+// historyKey moves through a page's history as Chrome does: Command with an
+// arrow on macOS, where Option with one moves by word, and Alt elsewhere.
+func historyKey(k ui.Key) map[Platform]Binding {
+	return map[Platform]Binding{Darwin: key(k, ModMeta), Windows: key(k, ModAlt), Linux: key(k, ModAlt)}
+}
+
 var commands = []Command{
 	{ID: QuickOpen, Scope: App, Editable: true, defaults: primary(ui.KeyP)},
 	{ID: SettingsToggle, Scope: App, Editable: true, defaults: primary(ui.KeyComma)},
@@ -196,7 +202,7 @@ var commands = []Command{
 	{ID: TerminalCopy, Scope: Terminal, defaults: terminalPrimary(ui.KeyC)},
 	{ID: TerminalPaste, Scope: Terminal, defaults: terminalPrimary(ui.KeyV)},
 	{ID: TerminalSelectAll, Scope: Terminal, defaults: terminalPrimary(ui.KeyA)},
-	{ID: TerminalFind, Scope: Terminal, Editable: true, defaults: primary(ui.KeyF)},
+	{ID: TerminalFind, Scope: Terminal, Editable: true, defaults: terminalPrimary(ui.KeyF)},
 	{ID: OpenTerminalLinkInApp, Scope: TerminalLink, pointer: map[Platform]PointerBinding{Darwin: {Mods: ModMeta}, Windows: {Mods: ModCtrl}, Linux: {Mods: ModCtrl}}},
 	{ID: OpenTerminalLinkInSystem, Scope: TerminalLink, pointer: map[Platform]PointerBinding{Darwin: {Mods: ModMeta | ModShift}, Windows: {Mods: ModCtrl | ModShift}, Linux: {Mods: ModCtrl | ModShift}}},
 	{ID: BrowserAddress, Scope: Browser, Editable: true, defaults: primary(ui.KeyL)},
@@ -205,8 +211,8 @@ var commands = []Command{
 	{ID: BrowserZoomIn, Scope: Browser, Editable: true, defaults: primary(ui.KeyEqual)},
 	{ID: BrowserZoomOut, Scope: Browser, Editable: true, defaults: primary(ui.KeyMinus)},
 	{ID: BrowserZoomReset, Scope: Browser, Editable: true, defaults: primary(ui.Key0)},
-	{ID: BrowserBack, Scope: Browser, Editable: true, defaults: same(key(ui.KeyLeft, ModAlt))},
-	{ID: BrowserForward, Scope: Browser, Editable: true, defaults: same(key(ui.KeyRight, ModAlt))},
+	{ID: BrowserBack, Scope: Browser, Editable: true, defaults: historyKey(ui.KeyLeft)},
+	{ID: BrowserForward, Scope: Browser, Editable: true, defaults: historyKey(ui.KeyRight)},
 	{ID: BrowserAnnotate, Scope: Browser, Editable: true, defaults: primary(ui.KeyPeriod, ModShift)},
 	{ID: BrowserFind, Scope: Browser, Editable: true, defaults: primary(ui.KeyF)},
 }
@@ -299,14 +305,36 @@ func scopesOverlap(a, b Scope) bool {
 
 var clipboardCommands = []CommandID{EditorCut, EditorCopy, EditorPaste, EditorUndo, EditorRedo}
 
-// AvoidsTerminal reports Ctrl-based app commands that yield to the shell outside macOS.
+// AvoidsTerminal reports app commands that yield to a focused Terminal outside
+// macOS: those on a Control key, which the shell reads, and those on a
+// Control+Shift key of the Terminal itself, such as Select All. The shell has
+// no other Control+Shift keys, so the rest keep working there.
 func AvoidsTerminal(id CommandID, p Platform, o Overrides) bool {
 	c, _ := Lookup(id)
 	if p == Darwin || id == ToggleRightSidebarAlt || id == TabRecentNext || id == TabRecentPrevious || (c.Scope != App && c.Scope != Workbench) {
 		return false
 	}
-	return Effective(id, p, o).Mods&ModCtrl != 0
+	b := Effective(id, p, o)
+	if b.Mods&ModCtrl == 0 || b.Mods&ModShift == 0 {
+		return b.Mods&ModCtrl != 0
+	}
+	return slices.ContainsFunc(commands, func(other Command) bool {
+		return other.Scope == Terminal && Effective(other.ID, p, o) == b
+	})
 }
+
+// systemKeys are the macOS application menu's own keys, such as Quit and Hide.
+// The menu always takes them, so no command can have one.
+var systemKeys = []Binding{
+	{Key: ui.KeyQ, Mods: ModMeta},
+	{Key: ui.KeyH, Mods: ModMeta},
+	{Key: ui.KeyH, Mods: ModMeta | ModAlt},
+	{Key: ui.KeyM, Mods: ModMeta},
+	{Key: ui.KeyF, Mods: ModMeta | ModCtrl},
+}
+
+// Reserved reports a combination the platform keeps for itself.
+func Reserved(b Binding, p Platform) bool { return p == Darwin && slices.Contains(systemKeys, b) }
 
 func keysOverlap(a, b ui.Key) bool {
 	if a == KeyDigit || b == KeyDigit {
@@ -343,7 +371,7 @@ func Conflicts(id CommandID, b Binding, p Platform, o Overrides) []CommandID {
 	return out
 }
 
-// Sanitize drops unknown, read-only, invalid and colliding overrides at the
+// Sanitize drops unknown, read-only, invalid, reserved and colliding overrides at the
 // storage boundary; removing one can expose a default collision with another.
 func Sanitize(o Overrides, p Platform) Overrides {
 	out := Overrides{}
@@ -356,7 +384,7 @@ func Sanitize(o Overrides, p Platform) Overrides {
 			out[id] = Binding{}
 			continue
 		}
-		if b, ok = Normalize(id, b); ok {
+		if b, ok = Normalize(id, b); ok && !Reserved(b, p) {
 			out[id] = b
 		}
 	}
@@ -445,13 +473,18 @@ func FromToolkit(mods ui.Modifiers, k ui.Key) (Binding, bool) {
 	if k == ui.KeyUnknown {
 		return Binding{}, false
 	}
-	b := Binding{Key: k}
+	return Binding{Key: k, Mods: FromToolkitMods(mods)}, true
+}
+
+// FromToolkitMods converts held modifiers into the bits of Binding.Mods.
+func FromToolkitMods(mods ui.Modifiers) int {
+	var out int
 	for i, mod := range modifiers {
 		if mods&mod.toolkit != 0 {
-			b.Mods |= 1 << i
+			out |= 1 << i
 		}
 	}
-	return b, true
+	return out
 }
 
 // Format renders b with platform-native modifier names and order.
@@ -459,12 +492,21 @@ func Format(b Binding, p Platform) string {
 	if b.Key == ui.KeyUnknown {
 		return ""
 	}
-	parts := modifierParts(b.Mods, p)
-	name := keyLabel(b.Key)
+	separator := "+"
 	if p == Darwin {
-		return strings.Join(parts, "") + name
+		separator = ""
 	}
-	return strings.Join(append(parts, name), "+")
+	return strings.Join(Keycaps(b, p), separator)
+}
+
+// Keycaps returns the label of each key of b in display order. Without a key,
+// it returns the modifiers alone, as while a combination is being pressed.
+func Keycaps(b Binding, p Platform) []string {
+	caps := modifierParts(b.Mods, p)
+	if b.Key != ui.KeyUnknown {
+		caps = append(caps, keyLabel(b.Key))
+	}
+	return caps
 }
 
 // FormatCommand renders the effective binding, including pointer commands.

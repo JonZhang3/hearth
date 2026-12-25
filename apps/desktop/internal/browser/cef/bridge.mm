@@ -269,6 +269,7 @@ void NotifyDrained() {
 
 void SchedulePump(int64_t delay);
 bool RouteGuestShortcut(NSEvent* event);
+int GuestEditingShortcut(int key_code, int flags);
 void NotifyGuestPointerDown(NSEvent* event);
 void NoteGuestKeyDown(NSEvent* event);
 
@@ -635,31 +636,18 @@ class Client final : public CefClient,
   void OnTakeFocus(CefRefPtr<CefBrowser>, bool next) override {
     Notify(12, {}, !next);
   }
-  bool OnPreKeyEvent(CefRefPtr<CefBrowser>, const CefKeyEvent& event,
-                     CefEventHandle, bool*) override {
-    if (event.type != KEYEVENT_RAWKEYDOWN && event.type != KEYEVENT_KEYDOWN) return false;
-    if ((event.modifiers & (EVENTFLAG_COMMAND_DOWN | EVENTFLAG_CONTROL_DOWN |
-                            EVENTFLAG_ALT_DOWN | EVENTFLAG_SHIFT_DOWN)) == EVENTFLAG_ALT_DOWN &&
-        (event.windows_key_code == 0x25 || event.windows_key_code == 0x27)) {
-      Notify(10, {}, event.windows_key_code);
-      return true;
-    }
-    if (!(event.modifiers & EVENTFLAG_COMMAND_DOWN) ||
-        (event.modifiers & (EVENTFLAG_CONTROL_DOWN | EVENTFLAG_ALT_DOWN))) return false;
-    bool shift = event.modifiers & EVENTFLAG_SHIFT_DOWN;
-    if (shift && event.windows_key_code != 'R' && event.windows_key_code != 0xBB &&
-        event.windows_key_code != 'A' && event.windows_key_code != 'T' &&
-        event.windows_key_code != 'B') return false;
-    switch (event.windows_key_code) {
-      case 'L': case 'F': case 'R': case 0xBB: case 0xBD: case '0':
-      case 'W':
-        Notify(10, {}, event.windows_key_code, shift);
-        return true;
-      case 'A': case 'T': case 'B':
-        if (shift) Notify(10, {}, event.windows_key_code, shift);
-        return shift;
-    }
-    return false;
+  // Routes a host shortcut that is also a text editing key, once the page has
+  // left it unhandled. RouteGuestShortcut routes the other shortcuts earlier.
+  bool OnKeyEvent(CefRefPtr<CefBrowser>, const CefKeyEvent& event, CefEventHandle source) override {
+    // An event without a source is the Agent's, not the user's.
+    if (!source || event.focus_on_editable_field ||
+        (event.type != KEYEVENT_RAWKEYDOWN && event.type != KEYEVENT_KEYDOWN)) return false;
+    const int flags = ((event.modifiers & EVENTFLAG_COMMAND_DOWN) ? 1 : 0) | ((event.modifiers & EVENTFLAG_ALT_DOWN) ? 2 : 0) |
+                      ((event.modifiers & EVENTFLAG_SHIFT_DOWN) ? 4 : 0) | ((event.modifiers & EVENTFLAG_CONTROL_DOWN) ? 8 : 0);
+    const int command = GuestEditingShortcut(event.native_key_code, flags);
+    if (command < 0) return false;
+    Notify(10, {}, command, (event.modifiers & EVENTFLAG_IS_REPEAT) ? 1 : 0);
+    return true;
   }
 
  private:
@@ -688,6 +676,27 @@ std::vector<GuestShortcut> guest_shortcuts;
 int GuestFlags(NSEventModifierFlags flags) {
   return ((flags & NSEventModifierFlagCommand) ? 1 : 0) | ((flags & NSEventModifierFlagOption) ? 2 : 0) |
          ((flags & NSEventModifierFlagShift) ? 4 : 0) | ((flags & NSEventModifierFlagControl) ? 8 : 0);
+}
+
+// GuestEditingKey reports a key that moves the caret or deletes in a text
+// field, such as Command-Left. The page gets it before the host does.
+bool GuestEditingKey(int key_code) {
+  switch (key_code) {
+    case 0x7B: case 0x7C: case 0x7D: case 0x7E:  // arrows
+    case 0x33: case 0x75:                        // Backspace, Delete
+    case 0x73: case 0x77:                        // Home, End
+      return true;
+  }
+  return false;
+}
+
+// GuestEditingShortcut returns the host command bound to an editing key, or -1.
+int GuestEditingShortcut(int key_code, int flags) {
+  if (!GuestEditingKey(key_code)) return -1;
+  for (const auto& entry : guest_shortcuts) {
+    if (entry.key_code == key_code && entry.flags == flags) return entry.command;
+  }
+  return -1;
 }
 
 // GuestForView returns the guest whose parent view contains view, or null.
@@ -724,11 +733,12 @@ void NoteGuestKeyDown(NSEvent* event) {
 
 // AppKit resolves key equivalents before the Chromium view handles keyDown:.
 // Route the host's current bindings while the guest owns the first responder;
-// everything else, including plain typing, stays with the page.
+// everything else, including plain typing, stays with the page. Text editing
+// keys go to the page first (see Client::OnKeyEvent).
 bool RouteGuestShortcut(NSEvent* event) {
   if (event.type != NSEventTypeKeyDown || views.empty() || guest_shortcuts.empty()) return false;
   int flags = GuestFlags(event.modifierFlags);
-  if (!(flags & (1 | 2 | 8))) return false;
+  if (!(flags & (1 | 2 | 8)) || GuestEditingKey(event.keyCode)) return false;
   // Use the layout's character without modifiers to match shortcuts.
   NSString* plain = [event charactersByApplyingModifiers:0].lowercaseString;
   unichar character = plain.length == 1 ? [plain characterAtIndex:0] : 0;
