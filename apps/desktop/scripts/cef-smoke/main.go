@@ -146,6 +146,7 @@ func main() {
 						}
 						if runtime.GOOS != "darwin" {
 							verifyPixels(w)
+							verifyDisplayScale(w, page, automation)
 						}
 						verifyAutomation(engine, page, automation, typed)
 						verifyDeviceViewport(page, automation)
@@ -343,6 +344,29 @@ func browserAutomationRequest(page *browser.Page, events <-chan browser.Event, i
 		log.Fatalf("CEF automation did not reply to %d %s", id, method)
 		return browser.Event{}
 	}
+}
+
+// verifyDisplayScale checks that a page Hearth draws itself has the pixels of
+// the display, not one per DIP stretched to fit.
+func verifyDisplayScale(w *mygo.Window, page *browser.Page, events <-chan browser.Event) {
+	shot, err := w.CapturePage()
+	if err != nil {
+		log.Fatal(err)
+	}
+	pixels, err := png.DecodeConfig(bytes.NewReader(shot))
+	if err != nil {
+		log.Fatal(err)
+	}
+	reply := browserAutomationRequest(page, events, 903, 0, "Runtime.evaluate", map[string]any{"expression": "Math.round(innerWidth*devicePixelRatio)", "returnByValue": true})
+	var result struct{ Result struct{ Value int } }
+	if err := json.Unmarshal([]byte(reply.Text), &result); err != nil {
+		log.Fatal(err)
+	}
+	// A fractional scale may round the two widths differently.
+	if drift := result.Result.Value - pixels.Width; drift < -2 || drift > 2 {
+		log.Fatalf("the page is %d pixels wide in a window of %d", result.Result.Value, pixels.Width)
+	}
+	fmt.Printf("PASS: the page draws all %d pixels of the window's width\n", pixels.Width)
 }
 
 func verifyAutomation(engine browser.Engine, page *browser.Page, events <-chan browser.Event, typed <-chan struct{}) {
