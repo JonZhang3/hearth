@@ -473,13 +473,18 @@ func FromToolkit(mods ui.Modifiers, k ui.Key) (Binding, bool) {
 	if k == ui.KeyUnknown {
 		return Binding{}, false
 	}
-	b := Binding{Key: k}
+	return Binding{Key: k, Mods: FromToolkitMods(mods)}, true
+}
+
+// FromToolkitMods converts held modifiers into the bits of Binding.Mods.
+func FromToolkitMods(mods ui.Modifiers) int {
+	var out int
 	for i, mod := range modifiers {
 		if mods&mod.toolkit != 0 {
-			b.Mods |= 1 << i
+			out |= 1 << i
 		}
 	}
-	return b, true
+	return out
 }
 
 // Format renders b with platform-native modifier names and order.
@@ -487,12 +492,21 @@ func Format(b Binding, p Platform) string {
 	if b.Key == ui.KeyUnknown {
 		return ""
 	}
-	parts := modifierParts(b.Mods, p)
-	name := keyLabel(b.Key)
+	separator := "+"
 	if p == Darwin {
-		return strings.Join(parts, "") + name
+		separator = ""
 	}
-	return strings.Join(append(parts, name), "+")
+	return strings.Join(Keycaps(b, p), separator)
+}
+
+// Keycaps returns the label of each key of b in display order. Without a key,
+// it returns the modifiers alone, as while a combination is being pressed.
+func Keycaps(b Binding, p Platform) []string {
+	caps := modifierParts(b.Mods, p)
+	if b.Key != ui.KeyUnknown {
+		caps = append(caps, keyLabel(b.Key))
+	}
+	return caps
 }
 
 // FormatCommand renders the effective binding, including pointer commands.
