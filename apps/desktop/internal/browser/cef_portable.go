@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"image"
 	"io"
+	"log"
 	"math"
 	"os"
 	"os/exec"
@@ -43,6 +44,8 @@ type portableEngine struct {
 	pages    map[int]*portablePage
 	next     int
 	drained  func()
+	overdue  *time.Timer
+	process  *os.Process
 	dead     bool
 	root     string
 	language Language
@@ -51,6 +54,11 @@ type portableEngine struct {
 	queue    []wireCommand
 	stopping bool
 }
+
+// hostExitLimit is how long quitting waits for the host to close its pages, and
+// then to exit. A host that hangs must not keep the desktop from closing.
+const hostExitLimit = 10 * time.Second
+
 type portablePage struct {
 	engine         *portableEngine
 	id             int
@@ -146,6 +154,7 @@ func (e *portableEngine) launch() error {
 		out.Close()
 		return err
 	}
+	e.process = cmd.Process
 	e.dead, e.stopping = false, false
 	e.writer = sync.NewCond(new(sync.Mutex))
 	e.done = make(chan struct{})
@@ -328,6 +337,7 @@ func (e *portableEngine) checkDrained() {
 	if len(e.pages) == 0 && e.drained != nil {
 		fn := e.drained
 		e.drained = nil
+		e.overdue.Stop()
 		fn()
 	}
 }
@@ -335,13 +345,27 @@ func (e *portableEngine) Drain(fn func()) bool {
 	if len(e.pages) == 0 {
 		return true
 	}
+	if e.drained == nil {
+		e.overdue = e.endOverdueHost()
+	}
 	e.drained = fn
 	return false
+}
+
+// endOverdueHost ends the host unless the returned timer is stopped in time. Its
+// pages then close as they do after a crash.
+func (e *portableEngine) endOverdueHost() *time.Timer {
+	process := e.process
+	return time.AfterFunc(hostExitLimit, func() {
+		log.Print("The browser did not close in time and was ended")
+		_ = process.Kill()
+	})
 }
 func (e *portableEngine) Shutdown() {
 	// Drain has delivered the last OnBeforeClose. EOF now asks the host to
 	// flush profile storage and exit before the desktop finishes shutting down.
 	e.stopWriter()
+	defer e.endOverdueHost().Stop()
 	<-e.done
 }
 func (e *portableEngine) ReleasePrivateProfile(profile string) {
