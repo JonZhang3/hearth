@@ -7,7 +7,7 @@ import (
 
 // ProviderKinds are the agents Hearth can run. A new one also joins the
 // Provider conformance tests of the Runtime, which fail until it has a stand-in.
-var ProviderKinds = []string{"codex", "claude", "opencode", "pi"}
+var ProviderKinds = []string{"codex", "claude", "opencode", "pi", "antigravity"}
 
 // ProviderEnvironmentVariable is one variable a Provider starts with. A
 // sensitive value is kept sealed by the desktop's secret vault: Secret holds the

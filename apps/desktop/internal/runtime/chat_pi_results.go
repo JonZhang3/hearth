@@ -72,7 +72,7 @@ func applyPiToolResult(a *c.ChatActivity, result map[string]any) {
 		blocks = append(blocks, c.ChatToolResult{Kind: "file", URI: path})
 	}
 	if a.Tool.Action == "edit" && a.Status == "done" {
-		if path := chatProviderString(chatProviderObject(a.Payload, "input"), "path"); path != "" {
+		if path := chatProviderString(chatProviderObject(a.Payload, "input"), "path", "Path"); path != "" {
 			a.Tool.Changes = []c.ChatToolChange{{Path: path, Diff: chatProviderString(details, "patch", "diff")}}
 		}
 	}

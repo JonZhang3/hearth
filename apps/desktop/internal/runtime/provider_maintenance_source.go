@@ -20,7 +20,7 @@ func ResolveProviderUpdateCommand(config c.ProviderInstanceConfig, latestPackage
 	native := func(subcommand string) *ProviderMaintenanceCommand {
 		return updateSourceCommand(config.DisplayName, "native", config.BinaryPath, []string{subcommand}, "native:"+config.Kind+":"+config.BinaryPath+":"+subcommand)
 	}
-	if config.Kind == "pi" {
+	if config.Kind == "pi" || config.Kind == "antigravity" {
 		return native("update"), nil
 	}
 	cwd, env, err := providerCommandEnvironment(ProviderMaintenanceCommand{}, config)

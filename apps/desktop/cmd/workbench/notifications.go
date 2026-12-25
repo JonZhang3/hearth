@@ -857,6 +857,8 @@ func notificationProviderLabel(kind *string, fallback string) string {
 		return "Pi"
 	case "opencode":
 		return "OpenCode"
+	case "antigravity":
+		return "Antigravity"
 	}
 	return fallback
 }

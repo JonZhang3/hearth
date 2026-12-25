@@ -37,16 +37,16 @@ var providerSettingsTables = []string{"chat", "git", "skills", "plugins", "provi
 
 var providerInstanceIDPattern = regexp.MustCompile(`^[a-z0-9-]{1,64}$`)
 
-type providerDefaultInstance struct{ ID, Name string }
+type providerDefaultInstance struct{ ID, Name, Command string }
 
 // providerDefaultInstances always exist. Their tables hold only what differs
 // from these defaults and may be left out.
-var providerDefaultInstances = []providerDefaultInstance{{"codex", "Codex"}, {"claude", "Claude Code"}, {"opencode", "OpenCode"}, {"pi", "Pi"}}
+var providerDefaultInstances = []providerDefaultInstance{{"codex", "Codex", "codex"}, {"claude", "Claude Code", "claude"}, {"opencode", "OpenCode", "opencode"}, {"pi", "Pi", "pi"}, {"antigravity", "Antigravity", "agy"}}
 
 func defaultProviderInstance(id string) (c.ProviderInstanceConfig, bool) {
 	for _, entry := range providerDefaultInstances {
 		if entry.ID == id {
-			return c.ProviderInstanceConfig{InstanceID: id, Kind: id, DisplayName: entry.Name, Enabled: true, BinaryPath: id, LaunchArgs: []string{}, EnvironmentVariables: []c.ProviderEnvironmentVariable{}}, true
+			return c.ProviderInstanceConfig{InstanceID: id, Kind: id, DisplayName: entry.Name, Enabled: true, BinaryPath: entry.Command, LaunchArgs: []string{}, EnvironmentVariables: []c.ProviderEnvironmentVariable{}}, true
 		}
 	}
 	return c.ProviderInstanceConfig{}, false
@@ -493,8 +493,8 @@ func resolvedProviderPath(path, home string) string {
 
 // checkProviderHomes rejects instances of one kind that would sign in from
 // the same directory. Codex instances may share a home: its history is read
-// once for all of them. OpenCode has no directory setting yet, so it has one
-// instance.
+// once for all of them. OpenCode and Antigravity have no directory setting,
+// so each has one instance.
 func checkProviderHomes(configs []c.ProviderInstanceConfig, home string) error {
 	if home == "" {
 		home, _ = os.UserHomeDir()
@@ -508,13 +508,13 @@ func checkProviderHomes(configs []c.ProviderInstanceConfig, home string) error {
 		owners[key] = id
 		return nil
 	}
-	opencode := ""
+	single := map[string]string{"opencode": "OpenCode", "antigravity": "Antigravity"}
 	for _, config := range configs {
-		if config.Kind == "opencode" {
-			if opencode != "" {
-				return &c.RuntimeError{Code: "PROVIDER_HOME_CONFLICT", Message: "Only one OpenCode instance is supported; " + opencode + " and " + config.InstanceID + " are both configured."}
+		if name := single[config.Kind]; name != "" {
+			if other := owners[config.Kind]; other != "" {
+				return &c.RuntimeError{Code: "PROVIDER_HOME_CONFLICT", Message: "Only one " + name + " instance is supported; " + other + " and " + config.InstanceID + " are both configured."}
 			}
-			opencode = config.InstanceID
+			owners[config.Kind] = config.InstanceID
 			continue
 		}
 		if config.Kind == "codex" {

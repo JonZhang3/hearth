@@ -755,7 +755,7 @@ func (p *chatProviderTurn) runClaude(parent context.Context) error {
 				}
 			}
 			if !p.thread.IsSideChat() && lastAssistant != "" && p.boundSessionID != "" {
-				if err := p.service.storage.recordClaudeHistoryBoundary(ctx, p.thread.ID, p.boundSessionID, lastAssistant); err != nil {
+				if err := p.service.storage.recordHistoryBoundary(ctx, p.thread.ID, p.boundSessionID, lastAssistant); err != nil {
 					return err
 				}
 			}

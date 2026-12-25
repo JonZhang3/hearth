@@ -1019,6 +1019,24 @@ func (t Translator) ChatNoBranches() string {
 func (t Translator) ChatNoProject() string {
 	return catalog.Format(t.Locale, "chat.noProject", map[string]any{})
 }
+func (t Translator) ChatPermissionAntigravityAcceptEdits() string {
+	return catalog.Format(t.Locale, "chat.permission.antigravity.acceptEdits", map[string]any{})
+}
+func (t Translator) ChatPermissionAntigravityAcceptEditsDescription() string {
+	return catalog.Format(t.Locale, "chat.permission.antigravity.acceptEditsDescription", map[string]any{})
+}
+func (t Translator) ChatPermissionAntigravityAuto() string {
+	return catalog.Format(t.Locale, "chat.permission.antigravity.auto", map[string]any{})
+}
+func (t Translator) ChatPermissionAntigravityAutoDescription() string {
+	return catalog.Format(t.Locale, "chat.permission.antigravity.autoDescription", map[string]any{})
+}
+func (t Translator) ChatPermissionAntigravityDefault() string {
+	return catalog.Format(t.Locale, "chat.permission.antigravity.default", map[string]any{})
+}
+func (t Translator) ChatPermissionAntigravityDefaultDescription() string {
+	return catalog.Format(t.Locale, "chat.permission.antigravity.defaultDescription", map[string]any{})
+}
 func (t Translator) ChatPermissionClaudeAcceptEdits() string {
 	return catalog.Format(t.Locale, "chat.permission.claude.acceptEdits", map[string]any{})
 }

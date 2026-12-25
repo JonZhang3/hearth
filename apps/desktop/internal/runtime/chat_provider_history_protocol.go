@@ -492,9 +492,10 @@ func (t *historyTranscript) appendBlock(role string, part map[string]any, item, 
 
 // Native tool names are scoped to their provider; extensions keep their own names.
 var providerToolActions = map[string]map[string]string{
-	"claude":   {"Read": "read", "LS": "listFiles", "Grep": "search", "Glob": "find", "Bash": "run", "PowerShell": "run", "WebFetch": "web-search", "Edit": "edit", "Write": "edit", "MultiEdit": "edit", "NotebookEdit": "edit", "WebSearch": "web-search"},
-	"pi":       {"read": "read", "ls": "listFiles", "grep": "search", "find": "find", "bash": "run", "edit": "edit", "write": "edit"},
-	"opencode": {"read": "read", "list": "listFiles", "grep": "search", "glob": "find", "bash": "run", "shell": "run", "edit": "edit", "write": "edit", "apply_patch": "edit", "patch": "edit", "websearch": "web-search"},
+	"claude":      {"Read": "read", "LS": "listFiles", "Grep": "search", "Glob": "find", "Bash": "run", "PowerShell": "run", "WebFetch": "web-search", "Edit": "edit", "Write": "edit", "MultiEdit": "edit", "NotebookEdit": "edit", "WebSearch": "web-search"},
+	"pi":          {"read": "read", "ls": "listFiles", "grep": "search", "find": "find", "bash": "run", "edit": "edit", "write": "edit"},
+	"opencode":    {"read": "read", "list": "listFiles", "grep": "search", "glob": "find", "bash": "run", "shell": "run", "edit": "edit", "write": "edit", "apply_patch": "edit", "patch": "edit", "websearch": "web-search"},
+	"antigravity": {"read_file": "read", "run_command": "run", "write_file": "edit", "edit_file": "edit", "search_web": "web-search"},
 }
 
 func setProviderToolAction(payload map[string]any, provider, name string, input any) *c.ChatToolPresentation {
@@ -504,9 +505,9 @@ func setProviderToolAction(payload map[string]any, provider, name string, input 
 	}
 	itemType := map[string]string{"read": "file-read", "listFiles": "file-list", "search": "search", "find": "search", "run": "command", "edit": "file-change", "web-search": "web-search", "tool": "tool"}[action]
 	args := accountObject(input)
-	path := chatProviderString(args, "file_path", "filePath", "path", "directory", "notebook_path")
+	path := chatProviderString(args, "file_path", "filePath", "path", "directory", "notebook_path", "Path")
 	query := chatProviderString(args, "pattern", "query")
-	command := chatProviderString(args, "command")
+	command := chatProviderString(args, "command", "CommandLine")
 	target := path
 	if action == "run" {
 		target = command

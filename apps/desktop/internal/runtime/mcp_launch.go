@@ -42,6 +42,8 @@ type mcpLaunch struct {
 	skills        string // The disabledRevision it applies.
 	openCode2     bool   // The CLI to launch is OpenCode 2.
 	managed       []string
+	// acpServers are the MCP servers for the sessions of an Agent Client Protocol CLI.
+	acpServers []map[string]any
 }
 
 type mcpLaunchEndpoint struct {

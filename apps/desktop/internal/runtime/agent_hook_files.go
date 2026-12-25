@@ -50,6 +50,8 @@ func hookTarget(kind string, env map[string]string, home, cwd string) agentHookT
 		key, fallback = "OPENCODE_CONFIG_DIR", "~/.config/opencode"
 	case "pi":
 		key, fallback = "PI_CODING_AGENT_DIR", "~/.pi/agent"
+	case "antigravity":
+		fallback = "~/.gemini/antigravity-cli"
 	}
 	value := env[key]
 	if value == "" {

@@ -145,8 +145,9 @@ func (s *SQLiteStorage) checkSideReference(thread c.ChatThread, command string) 
 	return s.conn.QueryRowContext(context.Background(), `SELECT 1 FROM chat_side_references WHERE thread_id=? AND command_id=? AND parent_id=?`, thread.ID, command, *thread.ParentThreadID).Scan(&one)
 }
 
-// Preserve the native message boundary for main-chat edits.
-func (s *SQLiteStorage) recordClaudeHistoryBoundary(ctx context.Context, thread, session, assistant string) error {
+// recordHistoryBoundary keeps the last reply of a session, which ends what comes
+// before the Chat's next message. It is empty if that place is unknown.
+func (s *SQLiteStorage) recordHistoryBoundary(ctx context.Context, thread, session, assistant string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	result, err := s.conn.ExecContext(ctx, `UPDATE provider_sessions SET snapshot_json=json_set(snapshot_json,
@@ -157,7 +158,7 @@ func (s *SQLiteStorage) recordClaudeHistoryBoundary(ctx context.Context, thread,
 	}
 	n, err := result.RowsAffected()
 	if err == nil && n != 1 {
-		return errors.New("Claude session changed before completion")
+		return errors.New("Provider session changed before completion")
 	}
 	return err
 }

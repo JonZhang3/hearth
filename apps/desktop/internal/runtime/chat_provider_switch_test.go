@@ -156,6 +156,56 @@ for line in sys.stdin:
     out(type='message_end', message=message)
     out(type='agent_settled')
 `},
+	{kind: "antigravity", name: "antigravity", model: "fixture-model", home: func(config *c.ProviderInstanceConfig, dir string) {
+		config.EnvironmentVariables = []c.ProviderEnvironmentVariable{{Name: "HOME", Value: dir}, {Name: "USERPROFILE", Value: dir}}
+	}, script: `
+sessions = os.path.join(root, '.gemini', 'antigravity-cli', 'conversations')
+os.makedirs(sessions, exist_ok=True)
+def path(session): return os.path.join(sessions, session + '.db')
+def steps(session): return len(open(path(session)).readlines())
+def options(**chosen):
+    known = {'model':['fixture-model'], 'thought_level':['effort-antigravity'], 'mode':['default', 'accept-edits', 'plan']}
+    return [{'id':id, 'currentValue':chosen.get(id, values[0]), 'options':[{'value':value, 'name':value} for value in values]} for id, values in known.items()]
+def fail(id, code, message): out(jsonrpc='2.0', id=id, error={'code':code, 'message':message})
+for line in sys.stdin:
+    event = json.loads(line)
+    if 'id' not in event: continue
+    id, method, params, result = event['id'], event['method'], event['params'], {}
+    session = params.get('sessionId')
+    if session and not os.path.exists(path(session)):
+        fail(id, -32603, 'session not found'); continue
+    if method == 'session/new':
+        session = str(uuid.uuid4())
+        open(path(session), 'w').close()
+        result = {'sessionId':session, 'configOptions':options()}
+    if method == 'session/resume': result = {'configOptions':options()}
+    if method == 'session/set_config_option': result = {'configOptions':options(**{params['configId']:params['value']})}
+    if method == 'session/fork':
+        # Any other key copies the whole session.
+        step = int(params['_meta']['jetbrains']['air']['fork']['messageId'].removeprefix('step-'))
+        kept, session = open(path(session)).readlines()[:step + 1], str(uuid.uuid4())
+        open(path(session), 'w').writelines(kept)
+        result = {'sessionId':session}
+    if method == 'session/prompt':
+        if exists('refuse'):
+            fail(id, -32603, 'refused'); continue
+        # It cuts a long message and says nothing.
+        text = '\n\n'.join(part['text'] for part in params['prompt'] if part['type'] == 'text').encode()[:192000].decode(errors='ignore')
+        parts = os.path.join(root, 'added-' + session)
+        if text.endswith('reply only with OK.') or 'reply only with OK.\n\n' in text:
+            with open(parts, 'a') as log: log.write(json.dumps(text) + '\n')
+            reply = 'OK'
+        else:
+            if os.path.exists(parts):
+                text = '\n\n'.join([json.loads(part) for part in open(parts)] + [text])
+                os.remove(parts)
+            reply = take(session, text)
+        open(path(session), 'a').write('user\nreply\n')
+        out(jsonrpc='2.0', method='session/update', params={'sessionId':session, 'update':{'sessionUpdate':'agent_message_chunk', 'messageId':'step-%d' % (steps(session) - 1), 'content':{'type':'text', 'text':reply}}})
+        hold()
+        result = {'stopReason':'end_turn'}
+    out(jsonrpc='2.0', id=id, result=result)
+`},
 	{kind: "opencode", name: "opencode-1", model: "fixture/model", serve: func(t *testing.T, dir, instance string) http.Handler {
 		server := newSwitchServer(t, dir, instance)
 		return openCode1Fixture(server.serveOpenCode1)
@@ -746,7 +796,7 @@ func TestReturnToALostSessionBeginsANewOne(t *testing.T) {
 			f.choose(to)
 			f.ask(to, "bravo")
 			dir := filepath.Join(f.root, from.name)
-			for _, sessions := range []string{"sessions/2026/01/01/*.jsonl", ".claude/projects/worktree/*.jsonl", "*.jsonl"} {
+			for _, sessions := range []string{"sessions/2026/01/01/*.jsonl", ".claude/projects/worktree/*.jsonl", "*.jsonl", ".gemini/antigravity-cli/conversations/*.db"} {
 				files, _ := filepath.Glob(filepath.Join(dir, filepath.FromSlash(sessions)))
 				for _, file := range files {
 					if err := os.Remove(file); err != nil {

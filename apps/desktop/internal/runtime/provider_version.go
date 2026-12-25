@@ -15,6 +15,9 @@ var providerVersions = map[string]struct{ minimum, full string }{
 	"claude": {minimum: "2.1.197", full: "2.1.334"},
 	// Pi reports agent_settled since 0.80.4.
 	"pi": {full: "0.80.4"},
+	// Before 1.5.28 session/fork copies the whole session, so an edited message
+	// would keep the replies it replaces.
+	"antigravity": {minimum: "1.5.28"},
 }
 
 // checkProviderVersion records in snapshot which version its CLI should have,

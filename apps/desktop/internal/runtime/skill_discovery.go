@@ -190,6 +190,8 @@ func discoverSkillsInEnvironment(ctx context.Context, cfg c.ProviderInstanceConf
 		roots = []skillRoot{shared, {filepath.Join(dir, "skills"), "personal", ""}, {filepath.Join(dir, "plugins", "cache"), "plugin", "Claude plugin"}, {claudeManagedSkills(source), "managed", ""}}
 	case "opencode":
 		roots = openCodeSkillRoots(userHome, env)
+	case "antigravity":
+		return nil, nil // Hearth does not read where it keeps Skills yet.
 	}
 	if project {
 		dir := ".claude"
