@@ -494,8 +494,10 @@ func verifyAutomation(engine browser.Engine, page *browser.Page, events <-chan b
 	// Clear the fixture field before the separate native-input check.
 	call(7, 0, "Runtime.evaluate", map[string]any{"expression": "document.querySelector('input').value = ''"})
 	// A dense page must survive the native reply boundary at the agent's capture size.
+	// The quality keeps the reply above 1 MiB with every encoder; the one without
+	// a GPU packs tighter.
 	call(901, 0, "Runtime.evaluate", map[string]any{"expression": `(() => {const c=document.createElement("canvas"); c.id="noise-fixture"; c.width=c.height=1280; c.style.cssText="position:absolute;top:0;left:0;z-index:999"; document.body.append(c); const g=c.getContext("2d"), image=g.createImageData(1280,1280); let s=1; for(let i=0;i<image.data.length;i+=4){s=(Math.imul(s,1664525)+1013904223)>>>0; image.data[i]=s>>>24; image.data[i+1]=(s>>>16)&255; image.data[i+2]=(s>>>8)&255; image.data[i+3]=255;} g.putImageData(image,0,0);})()`})
-	sh := call(8, 0, "Hearth.captureViewport", map[string]any{"format": "jpeg", "quality": 65, "fromSurface": true, "captureBeyondViewport": true, "clip": map[string]int{"x": 0, "y": 0, "width": 1280, "height": 1280, "scale": 1}})
+	sh := call(8, 0, "Hearth.captureViewport", map[string]any{"format": "jpeg", "quality": 75, "fromSurface": true, "captureBeyondViewport": true, "clip": map[string]int{"x": 0, "y": 0, "width": 1280, "height": 1280, "scale": 1}})
 	call(902, 0, "Runtime.evaluate", map[string]any{"expression": "document.getElementById('noise-fixture').remove()"})
 	if len(sh.Text) <= 1<<20 {
 		log.Fatalf("large screenshot missing: %d bytes, success=%d", len(sh.Text), sh.B)
