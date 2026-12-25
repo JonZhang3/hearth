@@ -64,7 +64,8 @@ enum Command {
   kText = 30,
   kEdit = 31,
   kViewFocus = 32,
-  kSetBrowserLanguage = 33
+  kSetBrowserLanguage = 33,
+  kCompose = 34
 };
 enum Event {
   kLoading = 1,
@@ -86,7 +87,8 @@ enum Event {
   kClosed = 101,
   kPopupPosition = 102,
   kPopupPaint = 103,
-  kPopupHide = 104
+  kPopupHide = 104,
+  kComposition = 105
 };
 using Dict = CefRefPtr<CefDictionaryValue>;
 constexpr char kRendererSwitch[] = "hearth-renderer";
@@ -144,6 +146,10 @@ class Page final : public CefClient,
  public:
   explicit Page(int id) : id(id) {}
   int id, width = 1, height = 1;
+  // How many device pixels one unit of width and height is drawn with.
+  double scale = 1;
+  // Whether an input method has uncommitted text in the page.
+  bool composing = false;
   bool visible = true, background_surface = false;
   bool closing = false;
   CefRefPtr<CefBrowser> browser;
@@ -182,6 +188,20 @@ class Page final : public CefClient,
   }
   void GetViewRect(CefRefPtr<CefBrowser>, CefRect& r) override {
     r = CefRect(0, 0, width, height);
+  }
+  // Without a scale here Chromium draws every page at one pixel per unit.
+  bool GetScreenInfo(CefRefPtr<CefBrowser>, CefScreenInfo& info) override {
+    const CefRect view(0, 0, width, height);
+    info.Set(static_cast<float>(scale), 24, 8, false, view, view);
+    return true;
+  }
+  // Tells Hearth where the composed text is, so that the input method's
+  // window opens beside it. The bounds are in the units of GetViewRect.
+  void OnImeCompositionRangeChanged(CefRefPtr<CefBrowser>, const CefRange&,
+                                    const RectList& bounds) override {
+    if (closing || bounds.empty()) return;
+    const auto& first = bounds.front();
+    emit(id, kComposition, first.x, first.y, first.height);
   }
   void OnPaint(CefRefPtr<CefBrowser>, PaintElementType type, const RectList&,
                const void* pixels, int w, int h) override {
@@ -467,6 +487,9 @@ void dispatch(Dict d) {
       host->StopFinding(true);
       break;
     case kViewFocus:
+      // Text still being composed stays in the page it was typed into.
+      if (!d->GetInt("x") && std::exchange(p->composing, false))
+        host->ImeFinishComposingText(false);
       host->SetFocus(d->GetInt("x") != 0);
       break;
     case kFocus:
@@ -508,6 +531,10 @@ void dispatch(Dict d) {
           int64_t(w) * h <= 16777216) {
         p->width = w;
         p->height = h;
+        if (n > 0 && n != p->scale) {
+          p->scale = n;
+          host->NotifyScreenInfoChanged();
+        }
         host->WasResized();
       }
       break;
@@ -536,9 +563,29 @@ void dispatch(Dict d) {
       }
       break;
     }
+    case kCompose: {
+      // Canceling without a composition would delete the page's selection.
+      if (text.empty()) {
+        if (std::exchange(p->composing, false)) host->ImeCancelComposition();
+        break;
+      }
+      p->composing = true;
+      const CefString value(text);
+      const auto length = static_cast<uint32_t>(value.length());
+      const auto caret = std::min(static_cast<uint32_t>(std::max(0, d->GetInt("x"))), length);
+      CefCompositionUnderline underline;
+      underline.range = CefRange(0, length);
+      host->ImeSetComposition(value, {underline}, CefRange::InvalidRange(),
+                              CefRange(caret, caret));
+      break;
+    }
     case kKeyDown:
     case kKeyUp:
     case kText: {
+      if (op == kText && std::exchange(p->composing, false)) {
+        host->ImeCommitText(text, CefRange::InvalidRange(), 0);
+        break;
+      }
       CefKeyEvent e;
       e.modifiers = d->GetInt("mods");
       if (op == kText) {

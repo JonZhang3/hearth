@@ -16,6 +16,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf16"
 
 	"github.com/egoist/mygo"
 	n "github.com/egoist/mygo/ui"
@@ -68,6 +69,10 @@ type portablePage struct {
 	bitmap, popup  *n.Bitmap
 	popupX, popupY int
 	width, height  int
+	// scale is how many device pixels the host draws per DIP.
+	scale float32
+	// caret is where the page's text is being composed, in the view's DIPs.
+	caret          n.Rect
 	focused        bool
 	marker         automationMarker
 	paintScheduled bool
@@ -107,6 +112,7 @@ const (
 	editCommand
 	setViewFocus
 	setBrowserLanguage
+	composeText
 )
 const (
 	paintView = iota + 100
@@ -114,6 +120,7 @@ const (
 	popupPosition
 	paintPopup
 	hidePopup
+	compositionBounds
 )
 
 func preload() (bool, error) { return false, nil }
@@ -235,7 +242,7 @@ func (e *portableEngine) read(r io.Reader) {
 			return
 		}
 		pixels := kind == paintView || kind == paintPopup
-		if pixels && (a < 1 || b < 1 || a > 8192 || b > 8192 || a*b*4 != size) {
+		if pixels && (a < 1 || b < 1 || a > maxFrameSide || b > maxFrameSide || a*b*4 != size) {
 			return
 		}
 		limit := 1 << 20
@@ -286,6 +293,11 @@ func (e *portableEngine) read(r io.Reader) {
 				p.repaint()
 			} else if kind == popupPosition {
 				p.popupX, p.popupY = a, b
+			} else if kind == compositionBounds {
+				if caret := (n.Rect{X: float32(a), Y: float32(b), W: 1, H: float32(c)}); caret != p.caret {
+					p.caret = caret
+					p.window.Invalidate()
+				}
 			} else if kind == hidePopup {
 				p.popup = nil
 				p.repaint()
@@ -302,7 +314,7 @@ func (e *portableEngine) Open(w *mygo.Window, profile, url string, notify func(E
 		}
 	}
 	e.next++
-	p := &portablePage{engine: e, id: e.next, window: w, notify: notify}
+	p := &portablePage{engine: e, id: e.next, window: w, notify: notify, scale: 1}
 	e.pages[p.id] = p
 	e.send(wireCommand{ID: p.id, Op: openPage, Profile: profile, Text: url})
 	return &Page{content: p.view, hasPointer: func() bool { return p.marker.visible(time.Now()) }, RestoreHostFocus: func() { w.Focus() }, send: func(op Command, value string, n float64) {
@@ -390,7 +402,7 @@ func (p *portablePage) repaint() {
 }
 
 func (p *portablePage) view(ctx *n.Context) n.Element {
-	view := n.Box(ctx).Focusable().Bind(&p.focus).TextCaret(n.Rect{}).HandleInput(p.input)
+	view := n.Box(ctx).Focusable().Bind(&p.focus).TextCaret(p.caret).HandleInput(p.input)
 	if focused := view.Focused(); focused != p.focused {
 		p.focused = focused
 		value := 0
@@ -401,11 +413,12 @@ func (p *portablePage) view(ctx *n.Context) n.Element {
 	}
 	bounds := view.Bounds()
 	w, h := int(bounds.W), int(bounds.H)
-	if w > 0 && h > 0 && (p.width != w || p.height != h) {
-		p.width, p.height = w, h
-		p.engine.send(wireCommand{ID: p.id, Op: resizeView, X: w, Y: h})
-	}
 	return view.Draw(func(painter *n.Painter, r n.Rect) {
+		// Only the painter knows the scale of the display the window is on.
+		if scale := frameScale(w, h, painter.Scale()); w > 0 && h > 0 && (p.width != w || p.height != h || p.scale != scale) {
+			p.width, p.height, p.scale = w, h, scale
+			p.engine.send(wireCommand{ID: p.id, Op: resizeView, X: w, Y: h, Number: float64(scale)})
+		}
 		p.paintScheduled = time.Since(p.lastPaint) < 100*time.Millisecond
 		if p.paintScheduled {
 			painter.After(time.Second / 30)
@@ -415,11 +428,33 @@ func (p *portablePage) view(ctx *n.Context) n.Element {
 		}
 		if p.popup != nil {
 			pw, ph := p.popup.Size()
-			painter.Image(p.popup, n.Rect{X: r.X + float32(p.popupX), Y: r.Y + float32(p.popupY), W: float32(pw), H: float32(ph)}, n.FillBox)
+			painter.Image(p.popup, n.Rect{X: r.X + float32(p.popupX), Y: r.Y + float32(p.popupY), W: float32(pw) / p.scale, H: float32(ph) / p.scale}, n.FillBox)
 		}
 		p.marker.paint(painter, r)
 	})
 }
+
+// Limits of one frame, which the host and read apply too.
+const (
+	maxFrameSide   = 8192
+	maxFramePixels = 16 << 20
+)
+
+// frameScale returns the scale to draw a view of w by h DIPs with: the
+// display's, or less where the frame would pass the limits and never arrive.
+func frameScale(w, h int, display float32) float32 {
+	if w <= 0 || h <= 0 || display <= 0 {
+		return 1
+	}
+	width, height := float64(w), float64(h)
+	limit := min(maxFrameSide/width, maxFrameSide/height, math.Sqrt(maxFramePixels/(width*height)))
+	if float64(display) <= limit {
+		return display
+	}
+	// Chromium rounds each side up, which must not pass the limit again.
+	return float32(limit * 0.999)
+}
+
 func (p *portablePage) input(ev n.InputEvent) bool {
 	mods := 0
 	if ev.Mods&n.Shift != 0 {
@@ -464,6 +499,12 @@ func (p *portablePage) input(ev n.InputEvent) bool {
 	case n.InputText:
 		cmd.Op = typeText
 		cmd.Text = ev.Text
+	case n.InputCompose:
+		cmd.Op = composeText
+		cmd.Text = ev.Text
+		// The host counts UTF-16 units, the event runes.
+		runes := []rune(ev.Text)
+		cmd.X = len(utf16.Encode(runes[:min(max(ev.Caret, 0), len(runes))]))
 	case n.InputCommand:
 		cmd.Op = editCommand
 		cmd.Text = ev.Text
