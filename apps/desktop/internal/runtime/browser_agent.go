@@ -38,7 +38,7 @@ func (source browserToolSource) tool(provider string, item map[string]any) strin
 		if item["type"] == "mcpToolCall" && chatProviderString(item, "server") == source.server {
 			tool = strings.TrimPrefix(chatProviderString(item, "tool"), "mcp__"+source.server+"__")
 		}
-	case "claude":
+	case "claude", "antigravity":
 		if method, ok := strings.CutPrefix(name, "mcp__"+source.server+"__"); ok {
 			tool = method
 		}

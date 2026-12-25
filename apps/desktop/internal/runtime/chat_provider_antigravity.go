@@ -6,7 +6,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -83,6 +85,7 @@ func (p *chatProviderTurn) runAntigravity(parent context.Context) (result error)
 		p.execution.timing.mark("launch")
 	}
 	process.fingerprint = cmp.Or(process.fingerprint, fingerprint)
+	p.execution.browserSource = process.launch.browserSource
 	t := &antigravityTurn{chatProviderTurn: p, process: process, begun: map[string]bool{}}
 	var rested, partial bool
 	defer func() {
@@ -463,6 +466,8 @@ func (t *antigravityTurn) report(message acpMessage, shown bool, accept func() e
 		if err := accept(); err != nil {
 			return false, err
 		}
+		tool, args := antigravityTool(params.ToolCall)
+		server := antigravityToolServer(tool)
 		choices := map[string]string{}
 		var decisions []any
 		for _, option := range params.Options {
@@ -472,9 +477,23 @@ func (t *antigravityTurn) report(message acpMessage, shown bool, accept func() e
 				decisions = append(decisions, decision)
 			}
 		}
+		respond := func(decision string) any {
+			return map[string]any{"outcome": map[string]string{"outcome": "selected", "optionId": choices[decision]}}
+		}
+		// Antigravity asks each time an MCP tool is called and offers no lasting
+		// choice. Hearth's own tools that change nothing need none, and Hearth
+		// remembers the user's choice for the others.
+		if _, allowed := t.process.allowed.Load(tool); server != "" && choices["accept"] != "" && (allowed || t.process.reads(server, tool)) {
+			return true, t.process.respond(message.ID, respond("accept"))
+		}
+		if server != "" && choices["accept"] != "" && choices["acceptForSession"] == "" {
+			choices["acceptForSession"] = choices["accept"]
+			decisions = slices.Insert(decisions, 1, any("acceptForSession"))
+		}
 		payload := map[string]any{"itemId": params.ToolCall["toolCallId"], "availableDecisions": decisions}
-		args := chatProviderObject(params.ToolCall, "args")
-		if command := chatProviderString(args, "CommandLine"); command != "" {
+		if server != "" {
+			payload["message"] = server + ": " + strings.TrimPrefix(tool, "mcp__"+server+"__") + " " + mcpJSON(args)
+		} else if command := chatProviderString(args, "CommandLine"); command != "" {
 			payload["command"] = command
 		} else if path := antigravityToolPath(params.ToolCall); path != "" {
 			payload["path"] = path
@@ -482,7 +501,10 @@ func (t *antigravityTurn) report(message acpMessage, shown bool, accept func() e
 			payload["message"] = chatProviderString(params.ToolCall, "title", "name")
 		}
 		return true, t.ask("provider.approval", message.ID, payload, map[string]any{"outcome": map[string]string{"outcome": "cancelled"}}, func(decision string, _ map[string][]string) any {
-			return map[string]any{"outcome": map[string]string{"outcome": "selected", "optionId": choices[decision]}}
+			if decision == "acceptForSession" && server != "" {
+				t.process.allowed.Store(tool, true)
+			}
+			return respond(decision)
 		})
 	case "elicitation/create":
 		if err := accept(); err != nil {
@@ -547,8 +569,8 @@ func antigravityItem(session, step string) string { return session + "/" + step 
 // tool shows the state of a tool call. Antigravity writes a plan with the tool
 // for files, and then ends its turn to wait for what the user says to it.
 func (t *antigravityTurn) tool(update map[string]any) error {
-	id, name, status := chatProviderString(update, "toolCallId"), chatProviderString(update, "name"), chatProviderString(update, "status")
-	args := chatProviderObject(update, "args")
+	id, status := chatProviderString(update, "toolCallId"), chatProviderString(update, "status")
+	name, args := antigravityTool(update)
 	if name == "ask_question" {
 		t.question = id
 	}
@@ -581,6 +603,42 @@ func (t *antigravityTurn) tool(update map[string]any) error {
 		}
 	}
 	return nil
+}
+
+// antigravityOwnTool is how the model calls a tool of Hearth's own servers, which
+// it knows in full. Their names have no digits, unlike the end of a server's.
+var antigravityOwnTool = regexp.MustCompile(`^mcp_(hearth_(?:agents|browser)(?:_\d+)?)_([a-z_]+)$`)
+
+// antigravityTool is the name and input of the tool in a call. An MCP tool reads as
+// mcp__server__tool, also if the model reaches it through call_mcp_tool.
+func antigravityTool(call map[string]any) (string, map[string]any) {
+	name, args := chatProviderString(call, "name"), chatProviderObject(call, "args")
+	if server, tool := chatProviderString(args, "ServerName"), chatProviderString(args, "ToolName"); name == "call_mcp_tool" && server != "" && tool != "" {
+		return "mcp__" + server + "__" + tool, chatProviderObject(args, "Arguments")
+	}
+	if own := antigravityOwnTool.FindStringSubmatch(name); own != nil {
+		args = maps.Clone(args)
+		delete(args, "toolSummary") // Antigravity adds it for its own display.
+		return "mcp__" + own[1] + "__" + own[2], args
+	}
+	return name, args
+}
+
+// antigravityToolServer is the MCP server in a name from antigravityTool. It is
+// empty for another tool.
+func antigravityToolServer(tool string) string {
+	qualified, _ := strings.CutPrefix(tool, "mcp__")
+	server, _, found := strings.Cut(qualified, "__")
+	if !found || qualified == tool {
+		return ""
+	}
+	return server
+}
+
+// reads tells whether a tool is one of Hearth's own that only reads.
+func (p *antigravityProcess) reads(server, tool string) bool {
+	return slices.Contains(p.launch.acpOwn, server) &&
+		slices.Contains([]string{"read_thread", "list_agents", "browser_tabs", "browser_observe"}, strings.TrimPrefix(tool, "mcp__"+server+"__"))
 }
 
 // antigravityPlan tells whether a file is the plan Antigravity asks the user about.

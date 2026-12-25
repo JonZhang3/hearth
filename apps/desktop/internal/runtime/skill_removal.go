@@ -29,6 +29,12 @@ func (s *SkillCatalog) personalSkillRoots(configs []c.ProviderInstanceConfig, en
 		switch cfg.Kind {
 		case "claude", "codex", "pi":
 			paths = append(paths, filepath.Join(agentConfigDir(cfg, providerEnv, userHome, s.home), "skills"))
+		case "antigravity":
+			for _, root := range antigravitySkillRoots(cfg, providerEnv, s.home, s.home, false) {
+				if root.scope == "personal" {
+					paths = append(paths, root.path)
+				}
+			}
 		case "opencode":
 			for _, root := range openCodeSkillRoots(userHome, providerEnv) {
 				paths = append(paths, root.path)

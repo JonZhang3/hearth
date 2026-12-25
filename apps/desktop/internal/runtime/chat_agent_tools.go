@@ -46,6 +46,10 @@ func agentTools() []agentTool {
 	return tools
 }
 
+// hearthAgentsServer names the MCP server of these tools where its name stays
+// the same from launch to launch.
+const hearthAgentsServer = "hearth_agents"
+
 // errAgentToolFailed marks a tool error the model should read as the result.
 var errAgentToolFailed = errors.New("agent tool failed")
 
@@ -87,12 +91,18 @@ func (launch mcpLaunch) browserServerName(ctx context.Context, cfg c.ProviderIns
 }
 
 func (launch mcpLaunch) freeBrowserName(names mcpNativeNames) string {
-	name := c.HearthBrowserMCPServer
+	return launch.freeServerName(c.HearthBrowserMCPServer, names)
+}
+
+// freeServerName is base, with a number if a server that the launch or the
+// Provider's own settings name already has it.
+func (launch mcpLaunch) freeServerName(base string, names mcpNativeNames) string {
+	name := base
 	for suffix := 2; ; suffix++ {
 		if _, bound := launch.expected[name]; !bound && !names.taken(name) && (launch.nativeNames == nil || !launch.nativeNames.taken(name)) {
 			return name
 		}
-		name = fmt.Sprintf("%s_%d", c.HearthBrowserMCPServer, suffix)
+		name = fmt.Sprintf("%s_%d", base, suffix)
 	}
 }
 
@@ -121,12 +131,9 @@ func (s *ChatService) prepareNamedAgentLaunch(ctx context.Context, cfg c.Provide
 	if cfg.Kind == "opencode" {
 		launch.openCodeAgent = &openCodeAgentBinding{}
 	}
-	// Antigravity Chats do not have the browser tools yet.
-	if cfg.Kind != "antigravity" {
-		launch.browserPolicy = s.browserPolicy(thread)
-	}
+	launch.browserPolicy = s.browserPolicy(thread)
 	browserName := c.HearthBrowserMCPServer
-	if launch.browserPolicy == browserRoutingInstruction && (cfg.Kind == "codex" || cfg.Kind == "claude") {
+	if launch.browserPolicy == browserRoutingInstruction && (cfg.Kind == "codex" || cfg.Kind == "claude" || cfg.Kind == "antigravity") {
 		browserName, err = launch.browserServerName(ctx, cfg, cwd, env, args, source)
 		if err != nil {
 			if ctx.Err() != nil {
@@ -294,7 +301,14 @@ export default function(pi) {
 			launch.arguments = append(launch.arguments, "--extension", path)
 		}
 	case "antigravity":
-		launch.acpServers = []map[string]any{{"type": "http", "name": name, "url": url, "headers": []map[string]string{{"name": "Authorization", "value": auth["Authorization"]}}}}
+		// A resumed session finds the tools of its earlier turns under the same name.
+		taken, _ := antigravityServerNames(cfg, cwd, env)
+		name = launch.freeServerName(hearthAgentsServer, mcpNativeNames{configured: taken})
+		launch.acpServers, launch.acpOwn = append(launch.acpServers, acpServer(name, url, auth)), []string{name}
+		if len(browserTools) > 0 {
+			launch.acpServers, launch.acpOwn = append(launch.acpServers, acpServer(browserName, browserURL, auth)), append(launch.acpOwn, browserName)
+			launch.browserSource.server = browserName
+		}
 	default:
 		err = errors.New("Unsupported Chat Provider")
 	}

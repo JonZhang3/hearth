@@ -2,8 +2,12 @@ package contracts
 
 // McpSupportsWorkingDirectory reports support for a local stdio launch directory.
 func McpSupportsWorkingDirectory(kind string, serverURL *string) bool {
-	return kind == "codex" || kind == "pi" || kind == "opencode" && serverURL == nil
+	return kind == "codex" || kind == "pi" || kind == "antigravity" || kind == "opencode" && serverURL == nil
 }
+
+// McpSupportsVariableNames reports whether an Agent's own MCP settings can name an
+// environment variable to read a value from.
+func McpSupportsVariableNames(kind string) bool { return kind != "antigravity" }
 
 type McpConfig struct {
 	Type     string            `json:"type"`

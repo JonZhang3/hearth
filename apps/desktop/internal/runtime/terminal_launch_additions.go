@@ -45,6 +45,9 @@ func terminalLaunchAdditions(kind string, openCode2 bool) []c.TerminalLaunchAddi
 			add("skills", "arg", "--extension …", true),
 			add("browser", "arg", "--extension …", false),
 			add("status", "arg", "--extension …", false))
+	case "antigravity":
+		// Its status hooks and the browser are not connected to Terminals yet.
+		return []c.TerminalLaunchAddition{add("skills", "arg", "--add-dir …", true)}
 	default:
 		return nil
 	}

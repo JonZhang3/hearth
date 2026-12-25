@@ -183,7 +183,7 @@ for line in sys.stdin:
     if method == 'session/fork':
         kept, session = open(path(session)).readlines(), str(uuid.uuid4())
         # Any other key copies the whole session.
-        if '_meta' in params: kept = kept[:int(params['_meta']['jetbrains']['air']['fork']['messageId'].removeprefix('step-')) + 1]
+        if 'jetbrains' in params['_meta']: kept = kept[:int(params['_meta']['jetbrains']['air']['fork']['messageId'].removeprefix('step-')) + 1]
         open(path(session), 'w').writelines(kept)
         result = {'sessionId':session}
     if method == 'session/list':
