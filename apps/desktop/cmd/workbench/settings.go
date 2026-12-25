@@ -80,7 +80,7 @@ func (d *desktop) applyPreferences() {
 		return
 	}
 	p := d.preferences.Current
-	if source := mygo.ThemeSource(p.Theme); runtime.GOOS == "windows" && mygo.Theme.Source() != source {
+	if source := mygo.ThemeSource(p.Theme); runtime.GOOS != "darwin" && mygo.Theme.Source() != source {
 		// The window buttons and native menus follow Hearth's theme.
 		mygo.Theme.SetSource(source)
 	}

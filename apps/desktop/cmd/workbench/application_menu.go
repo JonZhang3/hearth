@@ -5,10 +5,8 @@ import (
 	"runtime"
 	"slices"
 
-	"github.com/JonZhang3/hearth/apps/desktop/internal/icons"
 	"github.com/JonZhang3/hearth/apps/desktop/internal/platform"
 	"github.com/JonZhang3/hearth/apps/desktop/internal/shortcuts"
-	u "github.com/JonZhang3/hearth/apps/desktop/internal/ui"
 	"github.com/egoist/mygo"
 	n "github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
@@ -163,26 +161,6 @@ func (d *desktop) hearthMenu() *mygo.MenuItem {
 		mygo.Separator(),
 		{Role: mygo.RoleQuit},
 	}}
-}
-
-// applicationMenuButton opens the menu in the main window on Linux, where a
-// window with a hidden title bar shows no menu bar.
-func (d *desktop) applicationMenuButton(ctx *n.Context) {
-	t, label := d.theme, d.tr.WindowHeaderApplicationMenu()
-	// The editing items act on the control that has the focus.
-	button := t.Button(ctx.Key("application-menu"), u.ButtonOptions{Label: label, Variant: u.ButtonGhost, Size: "icon-sm", Children: func() {
-		n.Icon(ctx, icons.Get("Menu01Icon", false)).Size(16, 16).TextColor(t.Tokens.Color("icon")).AccessHidden(true)
-	}}).KeepFocus()
-	if button.Clicked() {
-		at := button.Bounds()
-		// The popup runs its own event loop, so it opens after this frame.
-		go mygo.RunOnMain(func() {
-			if menu := mygo.App.Menu(); menu != nil && d.window != nil && d.quitRequest == nil {
-				menu.PopupAt(d.window, int(at.X), int(at.Y+at.H)+4)
-			}
-		})
-	}
-	t.Tooltip(ctx, button, label)
 }
 
 // viewMenu leaves out Reload and page zoom: they act only on web content, and

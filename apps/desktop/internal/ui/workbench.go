@@ -26,17 +26,15 @@ type WorkbenchState struct {
 }
 
 type WorkbenchOptions struct {
-	Layout          *app.ShellLayout
-	Translate       i18n.Translator
-	ToolsVisible    bool
-	ToolsWidth      app.ToolsWidth
-	Mac, FullScreen bool
+	Layout       *app.ShellLayout
+	Translate    i18n.Translator
+	ToolsVisible bool
+	ToolsWidth   app.ToolsWidth
+	FullScreen   bool
 	// TitleBar is the height of the window's own title bar above the
-	// Workbench, which holds the Sidebar toggle, or 0 without one.
+	// Workbench, which holds the Sidebar toggle, or 0 on macOS, whose window
+	// buttons sit over the Sidebar.
 	TitleBar float32
-	// MenuButton opens the application menu beside the Sidebar toggle, in a
-	// window whose platform shows no menu bar.
-	MenuButton func(*native.Context)
 	// Shortcut handling belongs to the application dispatcher so Settings and
 	// modal scopes can suppress worktree commands without losing shell state.
 	ToggleRequested bool
@@ -51,7 +49,7 @@ const WorkbenchPanelRadius = RadiusMD + morphingTabInset
 const WorkbenchStatusHeight float32 = 32
 
 // WindowTitleBarHeight is the height of the title bar Hearth draws across the
-// window on Windows: that of the window buttons, which share it.
+// window on Windows and Linux: that of the window buttons, which share it.
 const WindowTitleBarHeight float32 = 32
 
 // WorkbenchPanelInset is the canvas shown around the content panel, which a
@@ -153,15 +151,10 @@ func (t *Theme) Workbench(c *native.Context, state *WorkbenchState, o WorkbenchO
 		}
 		if o.TitleBar == 0 {
 			x := float32(12)
-			if o.Mac && !o.FullScreen {
+			if !o.FullScreen {
 				x = 88
-			} else if !o.Mac {
-				x += c.TitleBar().Left
 			}
-			native.Row(c).Key("sidebar-trigger-position").Absolute().Left(x).Top(12).Gap(4).Children(func() {
-				if o.MenuButton != nil {
-					o.MenuButton(c)
-				}
+			native.Row(c).Key("sidebar-trigger-position").Absolute().Left(x).Top(12).Children(func() {
 				if t.SidebarToggle(c, o.Translate.NavigationToggleSidebar(), o.Layout.Open, false).Clicked() {
 					toggle()
 					c.Invalidate()

@@ -353,6 +353,7 @@ func main() {
 			MinHeight: 620,
 			// An inset title bar adds an empty AppKit toolbar to the full-screen reveal.
 			TitleBarStyle:        mygo.TitleBarHidden,
+			TitleBarHeight:       int(windowTitleBarHeight),
 			TrafficLightPosition: &mygo.Point{X: 16, Y: 19},
 			Content:              n.View(d.render),
 		})
@@ -783,12 +784,8 @@ func (d *desktop) render(ctx *n.Context) {
 		d.quickOpen.toggleSidebar = false
 		workbenchVisible := !d.settings.open
 		d.syncRightSidebarView()
-		var menuButton func(*n.Context)
-		if runtime.GOOS == "linux" {
-			menuButton = d.applicationMenuButton
-		}
 		n.Box(ctx).Key("retained-workbench").Fill().Hidden(d.settings.open).ObserveInput(func(ev n.InputEvent) { d.chatSwitcherReleased(ev) }).Children(func() {
-			t.Workbench(ctx, &d.shell, u.WorkbenchOptions{Layout: d.layout, Translate: tr, ToolsVisible: d.rightSidebarVisible(), ToolsWidth: d.rightSidebarWidth(ctx), Mac: runtime.GOOS == "darwin", TitleBar: windowTitleBarHeight, MenuButton: menuButton, FullScreen: d.window != nil && d.window.IsFullScreen(), ToggleRequested: toggleSidebar}, u.WorkbenchSlots{
+			t.Workbench(ctx, &d.shell, u.WorkbenchOptions{Layout: d.layout, Translate: tr, ToolsVisible: d.rightSidebarVisible(), ToolsWidth: d.rightSidebarWidth(), TitleBar: windowTitleBarHeight, FullScreen: d.window != nil && d.window.IsFullScreen(), ToggleRequested: toggleSidebar}, u.WorkbenchSlots{
 				Sidebar: func() { d.sidebar(ctx) }, Main: func(widths app.ShellWidths) { d.main(ctx, widths) }, Status: func() { d.workbenchStatus(ctx) },
 			})
 			d.dialogs(ctx)
@@ -874,7 +871,7 @@ func (d *desktop) renderToasts(ctx *n.Context, w *mygo.Window, state *u.ToasterS
 // main lays out the presented Worktree beside its right Sidebar.
 func (d *desktop) main(ctx *n.Context, widths app.ShellWidths) {
 	row := n.Row(ctx).Key("worktree-with-tools").Fill().MinWidth(0)
-	sidebar := d.layoutRightSidebar(ctx, row, widths)
+	sidebar := d.layoutRightSidebar(row, widths)
 	watch := d.explorerWatchTarget(sidebar.view)
 	d.activateExplorerView(watch)
 	row.Children(func() {
@@ -886,7 +883,7 @@ func (d *desktop) main(ctx *n.Context, widths app.ShellWidths) {
 		if sidebar.fill {
 			content.Grow(0)
 		}
-		content.Children(func() { d.chatViewContent(ctx, max(0, windowControlsInset(ctx)-sidebar.shown)) })
+		content.Children(func() { d.chatViewContent(ctx) })
 		d.renderRightSidebar(ctx, widths, sidebar)
 	})
 	d.syncExplorerWatch(watch)
@@ -990,25 +987,12 @@ func (d *desktop) sidebar(ctx *n.Context) {
 	})
 }
 
-// windowControlsInset is how far the window buttons reach into the end of the
-// content panel's header, where a hidden title bar draws them over it.
-func windowControlsInset(ctx *n.Context) float32 {
-	if windowTitleBarHeight > 0 {
-		return 0
-	}
-	width, _ := ctx.Size()
-	return max(0, ctx.TitleBar().Right-u.WorkbenchPanelInset(width))
-}
-
-// windowStartInset is how far the window controls, the application menu button
-// and the Sidebar toggle reach into the start of the content panel's header
-// while navigation is collapsed.
-func (d *desktop) windowStartInset(ctx *n.Context) float32 {
+// windowStartInset is how far the window controls and the Sidebar toggle reach
+// into the start of the content panel's header while navigation is collapsed.
+func (d *desktop) windowStartInset() float32 {
 	switch {
 	case d.layout.Open, windowTitleBarHeight > 0:
 		return 0
-	case runtime.GOOS != "darwin":
-		return ctx.TitleBar().Left + 72
 	case d.window != nil && d.window.IsFullScreen():
 		return 40
 	}
@@ -1058,9 +1042,8 @@ func (d *desktop) releaseViewTabs(worktree, view string) {
 	})
 }
 
-// chatViewContent shows the presented view's Tabs, whose header keeps endInset
-// clear of the window buttons.
-func (d *desktop) chatViewContent(ctx *n.Context, endInset float32) {
+// chatViewContent shows the presented view's Tabs.
+func (d *desktop) chatViewContent(ctx *n.Context) {
 	// A Chat needs no Project, so this only shows when Runtime could not open
 	// a page for one.
 	if d.data.Application.CurrentView == "standalone-chat" || d.data.Session == nil {
@@ -1156,7 +1139,7 @@ func (d *desktop) chatViewContent(ctx *n.Context, endInset float32) {
 	}
 	d.theme.MorphingTabs(ctx, &rail.rail, u.MorphingTabsOptions{Items: items, Value: activeTab, SingleTitleID: singleTitleID, AriaLabel: d.tr.ViewTabs(), CloseLabel: func(title string) string {
 		return d.tr.ViewCloseTab() + " · " + title
-	}, StartContent: headerStartSpace(d.windowStartInset(ctx)), EndInset: endInset, EndContent: func(ctx *n.Context, budget float32) {
+	}, StartContent: headerStartSpace(d.windowStartInset()), EndContent: func(ctx *n.Context, budget float32) {
 		d.chatToolbar(ctx, budget, session)
 	},
 		Callbacks: u.MorphingTabsCallbacks{
