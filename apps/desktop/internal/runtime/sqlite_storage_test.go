@@ -4774,7 +4774,7 @@ func TestWorktreeRemovalInspectionPreservesHostSafety(t *testing.T) {
 	}
 	git("-C", root, "worktree", "unlock", linked)
 	// Chats outlive their Worktree: removing the checkout keeps the transcript.
-	seedSQLiteThread(t, storage, id, "removed-worktree-chat", nil)
+	seedSQLiteThread(t, storage, id, "removed-worktree-chat", map[string]any{"messageCount": 1})
 	removed, err := adder.RemoveWorktree(t.Context(), c.WorktreeRemoveInput{
 		WorktreeID: id, DeleteWorktree: true, DeleteBranch: true, ExpectedBranch: current,
 	}, sessions, resources)
