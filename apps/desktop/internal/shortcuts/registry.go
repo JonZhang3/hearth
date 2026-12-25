@@ -152,6 +152,12 @@ func terminalPrimary(k ui.Key) map[Platform]Binding {
 	return map[Platform]Binding{Darwin: key(k, ModMeta), Windows: key(k, ModCtrl, ModShift), Linux: key(k, ModCtrl, ModShift)}
 }
 
+// historyKey moves through a page's history as Chrome does: Command with an
+// arrow on macOS, where Option with one moves by word, and Alt elsewhere.
+func historyKey(k ui.Key) map[Platform]Binding {
+	return map[Platform]Binding{Darwin: key(k, ModMeta), Windows: key(k, ModAlt), Linux: key(k, ModAlt)}
+}
+
 var commands = []Command{
 	{ID: QuickOpen, Scope: App, Editable: true, defaults: primary(ui.KeyP)},
 	{ID: SettingsToggle, Scope: App, Editable: true, defaults: primary(ui.KeyComma)},
@@ -205,8 +211,8 @@ var commands = []Command{
 	{ID: BrowserZoomIn, Scope: Browser, Editable: true, defaults: primary(ui.KeyEqual)},
 	{ID: BrowserZoomOut, Scope: Browser, Editable: true, defaults: primary(ui.KeyMinus)},
 	{ID: BrowserZoomReset, Scope: Browser, Editable: true, defaults: primary(ui.Key0)},
-	{ID: BrowserBack, Scope: Browser, Editable: true, defaults: same(key(ui.KeyLeft, ModAlt))},
-	{ID: BrowserForward, Scope: Browser, Editable: true, defaults: same(key(ui.KeyRight, ModAlt))},
+	{ID: BrowserBack, Scope: Browser, Editable: true, defaults: historyKey(ui.KeyLeft)},
+	{ID: BrowserForward, Scope: Browser, Editable: true, defaults: historyKey(ui.KeyRight)},
 	{ID: BrowserAnnotate, Scope: Browser, Editable: true, defaults: primary(ui.KeyPeriod, ModShift)},
 	{ID: BrowserFind, Scope: Browser, Editable: true, defaults: primary(ui.KeyF)},
 }

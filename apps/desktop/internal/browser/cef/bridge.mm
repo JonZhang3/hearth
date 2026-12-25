@@ -679,7 +679,7 @@ int GuestFlags(NSEventModifierFlags flags) {
 }
 
 // GuestEditingKey reports a key that moves the caret or deletes in a text
-// field, such as Option-Left. The page gets it before the host does.
+// field, such as Command-Left. The page gets it before the host does.
 bool GuestEditingKey(int key_code) {
   switch (key_code) {
     case 0x7B: case 0x7C: case 0x7D: case 0x7E:  // arrows
