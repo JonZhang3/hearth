@@ -112,10 +112,14 @@ func buildRelease(root string, r releaseBuild) error {
 			}
 		} else {
 			profile := os.Getenv("HEARTH_NOTARY_PROFILE")
-			if identity == "" || identity == "-" || profile == "" {
+			if identity == "" || (identity != "-" && profile == "") {
 				return errors.New("release requires a Developer ID signing identity and HEARTH_NOTARY_PROFILE")
 			}
-			mac["notarize"] = map[string]string{"keychainProfile": profile, "keychain": os.Getenv("HEARTH_MAC_KEYCHAIN")}
+			// "-" asks for an ad-hoc signature, to check packaging without
+			// credentials. Apple notarizes only Developer ID signatures.
+			if identity != "-" {
+				mac["notarize"] = map[string]string{"keychainProfile": profile, "keychain": os.Getenv("HEARTH_MAC_KEYCHAIN")}
+			}
 		}
 		mac["signingIdentity"] = identity
 		contents := filepath.Join(project, "Contents")
@@ -139,11 +143,11 @@ func buildRelease(root string, r releaseBuild) error {
 		config["macos"] = mac
 	}
 	if runtime.GOOS == "windows" {
-		cert := os.Getenv("HEARTH_WINDOWS_CERTIFICATE")
-		if cert == "" {
-			return errors.New("set HEARTH_WINDOWS_CERTIFICATE to the release signing certificate path")
+		if cert := os.Getenv("HEARTH_WINDOWS_CERTIFICATE"); cert != "" {
+			config["windows"] = map[string]string{"certificate": cert}
+		} else {
+			fmt.Fprintln(os.Stderr, "HEARTH_WINDOWS_CERTIFICATE is not set: the Windows installer is unsigned and SmartScreen warns about it.")
 		}
-		config["windows"] = map[string]string{"certificate": cert}
 		// The executable and installer icons fill their canvas. MyGo renders them
 		// from this PNG: a .syso with Hearth.ico would replace its manifest and
 		// the version strings that identify the application.
