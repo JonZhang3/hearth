@@ -1323,6 +1323,9 @@ func startIdleCodexHolder(t *testing.T, rollout string) *codex.Client {
 	}
 	dir := t.TempDir()
 	holder := filepath.Join(dir, "codex-holder")
+	if runtime.GOOS == "windows" {
+		holder += ".exe"
+	}
 	if err := os.Link(self, holder); err != nil {
 		t.Skipf("cannot name a stand-in Codex process: %v", err)
 	}
@@ -1330,12 +1333,22 @@ func startIdleCodexHolder(t *testing.T, rollout string) *codex.Client {
 	if err := os.WriteFile(script, []byte("#!/bin/sh\nexec \"$HEARTH_TEST_HOLDER\" -test.run='^TestCodexHolderProcess$'\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	client, err := codex.Start(providers.Launch{Path: script}, dir, append(os.Environ(), "HEARTH_TEST_ROLLOUT="+rollout, "HEARTH_TEST_HOLDER="+holder), nil)
+	launch := providers.Launch{Path: script}
+	if runtime.GOOS == "windows" {
+		launch = providers.Launch{Path: holder, Args: []string{"-test.run=^TestCodexHolderProcess$"}}
+	}
+	client, err := codex.Start(launch, dir, append(os.Environ(), "HEARTH_TEST_ROLLOUT="+rollout, "HEARTH_TEST_HOLDER="+holder), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(client.Close)
 	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+		if runtime.GOOS == "windows" {
+			if inspectNativeCodexRollout(t.Context(), rollout) == "occupied" {
+				return client
+			}
+			continue
+		}
 		if out, _ := exec.Command("/usr/sbin/lsof", "-n", "-t", "--", rollout).Output(); strings.Contains(string(out), strconv.Itoa(client.PID())) {
 			return client
 		}
@@ -1349,12 +1362,15 @@ func startIdleCodexHolder(t *testing.T, rollout string) *codex.Client {
 // settled Chat; a Codex process this Runtime does not own still blocks it.
 func TestIdleCodexAppServerIsNotAnotherWriter(t *testing.T) {
 	t.Parallel()
-	if runtime.GOOS != "darwin" {
-		t.Skip("Codex rollout inspection uses the macOS lsof path")
+	if runtime.GOOS != "darwin" && runtime.GOOS != "windows" {
+		t.Skip("the stand-in Codex process uses the macOS lsof path")
 	}
 	rollout := filepath.Join(t.TempDir(), "rollout-2026-11-24T10-00-00-"+uuid.NewString()+".jsonl")
 	if err := os.WriteFile(rollout, []byte("{}\n"), 0o600); err != nil {
 		t.Fatal(err)
+	}
+	if status := inspectNativeCodexRollout(context.Background(), rollout); status != "available" {
+		t.Fatalf("a rollout nobody has open reported %s, want available", status)
 	}
 	client := startIdleCodexHolder(t, rollout)
 	if status := inspectNativeCodexRollout(context.Background(), rollout); status != "occupied" {

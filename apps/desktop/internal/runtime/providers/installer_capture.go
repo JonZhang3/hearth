@@ -1,5 +1,3 @@
-//go:build !windows
-
 package providers
 
 import "unicode/utf16"
@@ -10,6 +8,12 @@ type installerTailCapture struct {
 	limit   int
 	pending []byte
 	units   []uint16
+}
+
+// Write takes output directly from a command.
+func (capture *installerTailCapture) Write(data []byte) (int, error) {
+	capture.write(data)
+	return len(data), nil
 }
 
 func (capture *installerTailCapture) write(data []byte) {

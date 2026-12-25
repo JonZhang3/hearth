@@ -3,12 +3,12 @@ package runtime
 import (
 	"bytes"
 	"compress/gzip"
+	"github.com/JonZhang3/hearth/apps/desktop/internal/runtime/providers"
 	c "github.com/JonZhang3/hearth/internal/contracts"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strconv"
 	"testing"
 	"time"
@@ -101,13 +101,14 @@ func TestInstallerDownloadPreservesCompleteResponseSemantics(t *testing.T) {
 }
 
 // Failed downloads cannot start even a correctly resolved interpreter. Complete
-// downloads reach stdin unchanged through the real owned native execution path.
+// downloads run in the shell that installs on this platform, with their arguments.
 func TestInstallerStartsOnlyAfterCompleteDownload(t *testing.T) {
 	t.Parallel()
-	if runtime.GOOS == "windows" {
-		t.Skip("Windows installer process adapter remains pending")
+	shell, found := providers.InstallerShell(t.TempDir(), os.Environ())
+	if !found {
+		t.Skip("Git for Windows is not installed")
 	}
-	payload := []byte("fixture bytes; never interpreted as an installer")
+	payload := []byte("printf 'installed %s' \"$1\"\nprintf 'warning' >&2\n")
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/bad" {
 			http.Error(w, "failed download", http.StatusServiceUnavailable)
@@ -121,14 +122,13 @@ func TestInstallerStartsOnlyAfterCompleteDownload(t *testing.T) {
 		t.Fatal(err)
 	}
 	url := server.URL + "/good"
-	command := ProviderMaintenanceCommand{Command: "/bin/cat", Args: []string{}, ScriptURL: &url}
+	command := ProviderMaintenanceCommand{Command: shell, Args: []string{"-s", "--", "2.6.0"}, ScriptURL: &url}
 	output, err := runProviderInstaller(server.Client(), command, *config)
-	if err != nil || output.Stdout != string(payload) {
+	if err != nil || output.Stdout != "installed 2.6.0" || output.Stderr != "warning" {
 		t.Fatal("complete installer input changed", output, err)
 	}
 	url = server.URL + "/bad"
 	marker := filepath.Join(t.TempDir(), "unexpected-interpreter")
-	command.Command = "/bin/sh"
 	command.Args = []string{"-c", `printf touched > "$1"`, "fixture", marker}
 	if _, err = runProviderInstaller(server.Client(), command, *config); err == nil {
 		t.Fatal("failed download reported successful execution")
