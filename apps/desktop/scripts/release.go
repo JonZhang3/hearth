@@ -25,6 +25,9 @@ type releaseBuild struct {
 // builds both.
 var macReleaseArchitectures = []string{"arm64", "amd64"}
 
+// macMinimumVersion is the oldest macOS a release runs on.
+const macMinimumVersion = "13.0"
+
 func runRelease(root string, args []string) error {
 	arch := runtime.GOARCH
 	if runtime.GOOS == "darwin" && len(args) == 1 && slices.Contains(macReleaseArchitectures, args[0]) {
@@ -97,7 +100,7 @@ func buildRelease(root string, r releaseBuild) error {
 	if runtime.GOOS == "darwin" {
 		identity = os.Getenv("HEARTH_SIGN_IDENTITY")
 		mac := map[string]any{
-			"minimumSystemVersion": "13.0",
+			"minimumSystemVersion": macMinimumVersion,
 			"icon":                 filepath.Join(root, appIconDir, "Hearth.icns"),
 			"infoPlist": map[string]any{
 				"CFBundleLocalizations":         []string{"en", "ja", "zh-Hans", "zh-Hant"},
@@ -203,7 +206,10 @@ func buildRelease(root string, r releaseBuild) error {
 	if runtime.GOOS == "darwin" {
 		// MyGo builds without cgo by default, which would swap the Simulator
 		// decoder, notifications, and the MCP keychain vault for stubs.
-		cmd.Env = append(cmd.Env, "CGO_ENABLED=1")
+		// Without a target version, the C linker marks the executable as made for
+		// the macOS that builds it.
+		target := "-g -O2 -mmacosx-version-min=" + macMinimumVersion
+		cmd.Env = append(cmd.Env, "CGO_ENABLED=1", "CGO_CFLAGS="+target, "CGO_LDFLAGS="+target)
 	}
 	if r.localFeed != "" {
 		cmd.Env = append(cmd.Env, "GOFLAGS=-tags=hearth_update_rehearsal")

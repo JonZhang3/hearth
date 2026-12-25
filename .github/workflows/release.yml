@@ -169,6 +169,8 @@ jobs:
           for binary in MacOS/Hearth MacOS/hearth-runtime MacOS/hearth-simulator Resources/Simulator/SimulatorFrameworkBridge-iOS "Resources/Simulator/Hearth Imports.app/HearthImports"; do
             lipo "$app/Contents/$binary" -verify_arch "$(uname -m)"
           done
+          minimum=$(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' "$app/Contents/Info.plist")
+          xcrun vtool -show-build "$app/Contents/MacOS/Hearth" | grep -E "minos $minimum\$"
           renderer="$app/Contents/Frameworks/hearth Helper (Renderer).app"
           codesign -d --entitlements - --xml "$renderer" | python3 -c 'import plistlib, sys; sys.exit(plistlib.loads(sys.stdin.buffer.read()).get("com.apple.security.cs.allow-jit") is not True)'
           if [[ "$SIGNED" == true ]]; then
