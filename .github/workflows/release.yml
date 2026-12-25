@@ -1,38 +1,87 @@
 name: Release Hearth desktop
-# A version tag assembles a draft release. A manual run only builds and verifies.
+# A version tag builds, signs and verifies every platform, then assembles a
+# draft release. A manual run does the same without a draft. A pull request that
+# touches packaging builds with throwaway keys and never sees a signing secret.
 on:
   push:
     tags: ['v*']
+  pull_request:
+    paths:
+      - .github/workflows/release.yml
+      - apps/desktop/scripts/**
+      - apps/desktop/native/**
+      - apps/desktop/internal/browser/cef/**
+      - go.mod
   workflow_dispatch:
 permissions:
   contents: read
 concurrency:
-  group: desktop-release
-  cancel-in-progress: false
+  group: desktop-release-${{ github.event_name == 'pull_request' && github.ref || 'signed' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 env:
   HEARTH_RELEASE_REPOSITORY: ${{ vars.HEARTH_RELEASE_REPOSITORY || github.repository }}
 jobs:
+  prepare:
+    runs-on: ubuntu-24.04
+    outputs:
+      public-key: ${{ steps.keys.outputs.public }}
+      private-key: ${{ steps.keys.outputs.private }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Check the release version
+        if: github.event_name == 'push'
+        run: |
+          version=$(cat apps/desktop/VERSION)
+          if [[ "$GITHUB_REF_NAME" != "v$version" ]]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match apps/desktop/VERSION ($version)"
+            exit 1
+          fi
+      - uses: actions/setup-go@v7
+        if: github.event_name == 'pull_request'
+        with:
+          go-version-file: go.mod
+      # Every platform embeds the same public key, so the jobs share one pair.
+      # It signs nothing that is released, so passing it on in the open is fine.
+      - name: Make a throwaway update signing pair
+        id: keys
+        if: github.event_name == 'pull_request'
+        run: |
+          go tool mygo keygen -o "$RUNNER_TEMP/keys"
+          echo "public=$(cat "$RUNNER_TEMP/keys/mygo-update.pub")" >>"$GITHUB_OUTPUT"
+          echo "private=$(cat "$RUNNER_TEMP/keys/mygo-update.key")" >>"$GITHUB_OUTPUT"
+
   build:
+    needs: prepare
+    name: ${{ matrix.target }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          # Add a platform here once its signing secrets are configured. The
-          # steps below already cover Intel macOS, Windows and Linux.
-          - os: xcode-27
-            target: darwin-arm64
-            xcode: /Applications/Xcode_27.2.app/Contents/Developer
+          - { os: xcode-27, target: darwin-arm64 }
+          # GitHub's Intel Macs take three times as long, so Apple silicon builds
+          # this one and check-intel runs its browser.
+          - { os: xcode-27, target: darwin-amd64, cross: amd64 }
+          - { os: windows-2022, target: windows-amd64 }
+          - { os: windows-11-arm, target: windows-arm64 }
+          # The CEF helper needs the C++ library of the system it was built on,
+          # or a newer one, so build on the oldest Ubuntu runner.
+          - { os: ubuntu-22.04, target: linux-amd64 }
+          - { os: ubuntu-22.04-arm, target: linux-arm64 }
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 150
+    # The signing secrets live here, limited to main and version tags.
+    environment: ${{ github.event_name != 'pull_request' && 'release' || '' }}
     env:
-      DEVELOPER_DIR: ${{ matrix.xcode }}
+      SIGNED: ${{ github.event_name != 'pull_request' }}
+      HEARTH_UPDATE_PUBLIC_KEY: ${{ needs.prepare.outputs.public-key || vars.HEARTH_UPDATE_PUBLIC_KEY }}
     defaults:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@v4
-      - name: Check release version and configuration
+      - uses: actions/checkout@v7
+      - name: Check the signing configuration
+        if: env.SIGNED == 'true'
         env:
-          HEARTH_UPDATE_PUBLIC_KEY: ${{ vars.HEARTH_UPDATE_PUBLIC_KEY }}
           MYGO_UPDATER_PRIVATE_KEY: ${{ secrets.MYGO_UPDATER_PRIVATE_KEY }}
           MAC_CERTIFICATE_BASE64: ${{ secrets.MAC_CERTIFICATE_BASE64 }}
           MAC_CERTIFICATE_PASSWORD: ${{ secrets.MAC_CERTIFICATE_PASSWORD }}
@@ -41,40 +90,44 @@ jobs:
           APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
-          WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
         run: |
-          version=$(cat apps/desktop/VERSION)
-          if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF_NAME" != "v$version" ]]; then
-            echo "::error::Tag $GITHUB_REF_NAME does not match apps/desktop/VERSION ($version)"
-            exit 1
-          fi
           required=(HEARTH_UPDATE_PUBLIC_KEY MYGO_UPDATER_PRIVATE_KEY)
-          case "$RUNNER_OS" in
-            macOS) required+=(MAC_CERTIFICATE_BASE64 MAC_CERTIFICATE_PASSWORD MAC_SIGN_IDENTITY APPLE_ID APPLE_APP_PASSWORD APPLE_TEAM_ID) ;;
-            Windows) required+=(WIN_CSC_LINK WIN_CSC_KEY_PASSWORD) ;;
-          esac
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            required+=(MAC_CERTIFICATE_BASE64 MAC_CERTIFICATE_PASSWORD MAC_SIGN_IDENTITY APPLE_ID APPLE_APP_PASSWORD APPLE_TEAM_ID)
+          fi
           missing=0
           for name in "${required[@]}"; do
             if [[ -z "${!name}" ]]; then echo "::error::$name is not configured"; missing=1; fi
           done
+          if [[ "$RUNNER_OS" == Windows && -z "$WIN_CSC_LINK" ]]; then
+            echo "::warning::WIN_CSC_LINK is not configured, so the Windows installer is unsigned"
+          fi
           exit "$missing"
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
       - name: Check desktop build and runner architecture
         run: |
-          test "$(go env GOOS)-$(go env GOARCH)" = "${{ matrix.target }}"
+          test "$(go env GOOS)-${{ matrix.cross || '$(go env GOARCH)' }}" = "${{ matrix.target }}"
           go build ./...
-      - name: Build macOS Simulator helper
+      - name: Read the Xcode version
+        id: xcode
         if: runner.os == 'macOS'
+        run: echo "version=$(xcodebuild -version | xargs | tr ' ' -)" | tee -a "$GITHUB_OUTPUT"
+      # The helper takes minutes to build and rarely changes. Signed builds
+      # always make it from source.
+      - uses: actions/cache@v6
+        id: simulator
+        if: runner.os == 'macOS' && env.SIGNED != 'true'
+        with:
+          path: .native/simulator
+          key: simulator-${{ matrix.target }}-${{ steps.xcode.outputs.version }}-${{ hashFiles('apps/desktop/native/simulator/**') }}
+      - name: Build macOS Simulator helper
+        if: runner.os == 'macOS' && steps.simulator.outputs.cache-hit != 'true'
+        env:
+          HEARTH_SIMULATOR_ARCH: ${{ matrix.cross && 'x64' || 'arm64' }}
         run: |
-          xcodebuild -version
           command -v xcodegen >/dev/null || brew install xcodegen
-          case "$(go env GOARCH)" in
-            arm64) export HEARTH_SIMULATOR_ARCH=arm64 ;;
-            amd64) export HEARTH_SIMULATOR_ARCH=x64 ;;
-            *) exit 1 ;;
-          esac
           node apps/desktop/native/simulator/build.cjs --from-source
       - name: Rehearse delta and full archive installations
         if: matrix.target == 'darwin-arm64'
@@ -82,8 +135,7 @@ jobs:
           HEARTH_RUN_WINDOW_TESTS: '1'
         run: python3 apps/desktop/scripts/verify-update-deltas.py
       - name: Configure macOS signing
-        if: runner.os == 'macOS'
-        shell: bash
+        if: runner.os == 'macOS' && env.SIGNED == 'true'
         env:
           CERTIFICATE: ${{ secrets.MAC_CERTIFICATE_BASE64 }}
           CERTIFICATE_PASSWORD: ${{ secrets.MAC_CERTIFICATE_PASSWORD }}
@@ -105,36 +157,57 @@ jobs:
           echo "HEARTH_MAC_KEYCHAIN=$KEYCHAIN" >> "$GITHUB_ENV"
           rm "$CERT_FILE"
       - name: Prepare Windows signing certificate
-        if: runner.os == 'Windows'
+        if: runner.os == 'Windows' && env.SIGNED == 'true'
         shell: pwsh
         env:
           CERTIFICATE: ${{ secrets.WIN_CSC_LINK }}
         run: |
+          if (!$env:CERTIFICATE) { exit 0 }
           $path = Join-Path $env:RUNNER_TEMP hearth-release.pfx
           [IO.File]::WriteAllBytes($path, [Convert]::FromBase64String($env:CERTIFICATE))
           "HEARTH_WINDOWS_CERTIFICATE=$path" >> $env:GITHUB_ENV
-      - name: Build signed installers, archives and deltas
+      - name: Build installers, archives and deltas
         env:
           GH_TOKEN: ${{ github.token }}
-          HEARTH_UPDATE_PUBLIC_KEY: ${{ vars.HEARTH_UPDATE_PUBLIC_KEY }}
-          MYGO_UPDATER_PRIVATE_KEY: ${{ secrets.MYGO_UPDATER_PRIVATE_KEY }}
-          HEARTH_SIGN_IDENTITY: ${{ secrets.MAC_SIGN_IDENTITY }}
+          MYGO_UPDATER_PRIVATE_KEY: ${{ needs.prepare.outputs.private-key || secrets.MYGO_UPDATER_PRIVATE_KEY }}
+          HEARTH_SIGN_IDENTITY: ${{ github.event_name == 'pull_request' && '-' || secrets.MAC_SIGN_IDENTITY }}
           HEARTH_NOTARY_PROFILE: hearth-release
           MYGO_WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
-        run: go run ./apps/desktop/scripts release
+        run: go run ./apps/desktop/scripts release ${{ matrix.cross }}
       - name: Verify macOS distribution
         if: runner.os == 'macOS'
         run: |
           app=".build/release/${{ matrix.target }}/Hearth.app"
           codesign --verify --deep --strict "$app"
-          lipo -verify_arch "$(uname -m)" "$app/Contents/MacOS/hearth-simulator"
-          lipo -verify_arch "$(uname -m)" "$app/Contents/Resources/Simulator/SimulatorFrameworkBridge-iOS"
-          lipo -verify_arch "$(uname -m)" "$app/Contents/Resources/Simulator/Hearth Imports.app/HearthImports"
+          for binary in MacOS/Hearth MacOS/hearth-runtime MacOS/hearth-simulator Resources/Simulator/SimulatorFrameworkBridge-iOS "Resources/Simulator/Hearth Imports.app/HearthImports"; do
+            lipo "$app/Contents/$binary" -verify_arch ${{ matrix.cross && 'x86_64' || 'arm64' }}
+          done
+          minimum=$(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' "$app/Contents/Info.plist")
+          xcrun vtool -show-build "$app/Contents/MacOS/Hearth" | grep -E "minos $minimum\$"
           renderer="$app/Contents/Frameworks/hearth Helper (Renderer).app"
           codesign -d --entitlements - --xml "$renderer" | python3 -c 'import plistlib, sys; sys.exit(plistlib.loads(sys.stdin.buffer.read()).get("com.apple.security.cs.allow-jit") is not True)'
-          spctl --assess --type execute --verbose "$app"
-          xcrun stapler validate "$app"
+          if [[ "$SIGNED" == true ]]; then
+            spctl --assess --type execute --verbose "$app"
+            xcrun stapler validate "$app"
+          fi
+      - name: Build the browser check for an Intel Mac
+        if: matrix.cross
+        env:
+          GOARCH: amd64
+          CGO_ENABLED: '1'
+          # check-intel runs an older macOS than this machine.
+          CGO_CFLAGS: -g -O2 -mmacosx-version-min=13.0
+          CGO_LDFLAGS: -g -O2 -mmacosx-version-min=13.0
+        run: go build -tags hearth_cef_smoke -o "$RUNNER_TEMP/cef-smoke" ./apps/desktop/scripts/cef-smoke
+      - uses: actions/upload-artifact@v7
+        if: matrix.cross
+        with:
+          name: cef-smoke
+          path: ${{ runner.temp }}/cef-smoke
+          if-no-files-found: error
+          retention-days: 1
       - name: Exercise the packaged CEF browser
+        if: '!matrix.cross'
         env:
           HEARTH_RUN_WINDOW_TESTS: '1'
         run: |
@@ -142,19 +215,17 @@ jobs:
           probe="./apps/desktop/scripts/cef-smoke"
           case "$RUNNER_OS" in
             macOS)
-              app="$RUNNER_TEMP/cef-smoke/Hearth.app"
-              ditto "$stage/Hearth.app" "$app"
-              # Give the disposable probe its own application identity.
-              /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier dev.ifhearth.cef-smoke.$GITHUB_RUN_ID.$GITHUB_RUN_ATTEMPT" "$app/Contents/Info.plist"
-              main=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Contents/Info.plist")
-              go build -tags hearth_cef_smoke -o "$app/Contents/MacOS/$main" "$probe"
-              codesign --force --sign - "$app"
-              "$app/Contents/MacOS/$main"
+              go build -tags hearth_cef_smoke -o "$RUNNER_TEMP/cef-smoke" "$probe"
+              apps/desktop/scripts/cef-smoke/run-macos.sh "$stage/Hearth.app" "$RUNNER_TEMP/cef-smoke"
               ;;
             Windows)
-              HEARTH_CEF_PACKAGE_DIR="$(cygpath -aw "$stage")" go test -count=1 -tags hearth_cef_smoke "$probe" -run '^TestPackagedDesktopRestoresBrowser$'
-              go build -tags hearth_cef_smoke -o "$stage/cef-smoke.exe" "$probe"
-              "$stage/cef-smoke.exe"
+              # Test what the installer leaves behind.
+              installer=$(cygpath -aw "$(ls "$stage"/hearth-setup-*.exe)")
+              installed=$(cygpath -aw "$RUNNER_TEMP/installed-hearth")
+              INSTALLER="$installer" INSTALLED="$installed" powershell -NoProfile -Command '$p = Start-Process $env:INSTALLER -ArgumentList "/S","/D=$env:INSTALLED" -Wait -PassThru; exit $p.ExitCode'
+              HEARTH_CEF_PACKAGE_DIR="$installed" go test -count=1 -tags hearth_cef_smoke "$probe" -run '^TestPackagedDesktopRestoresBrowser$'
+              go build -tags hearth_cef_smoke -o "$installed\\cef-smoke.exe" "$probe"
+              "$(cygpath -u "$installed")/cef-smoke.exe"
               ;;
             Linux)
               sudo apt-get update -qq
@@ -171,11 +242,13 @@ jobs:
           cp .build/release/SHA256SUMS "$dir/update-${{ matrix.target }}.json" outgoing/
           while read -r digest name; do cp "$dir/$name" outgoing/; done < outgoing/SHA256SUMS
           if command -v sha256sum >/dev/null; then (cd outgoing && sha256sum -c SHA256SUMS); else (cd outgoing && shasum -a 256 -c SHA256SUMS); fi
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: ${{ matrix.target }}
           path: outgoing/
           if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
       - name: Remove signing keychain
         if: always() && runner.os == 'macOS'
         run: security delete-keychain "$RUNNER_TEMP/hearth-signing.keychain-db" || true
@@ -184,31 +257,53 @@ jobs:
         shell: pwsh
         run: Remove-Item -ErrorAction SilentlyContinue (Join-Path $env:RUNNER_TEMP hearth-release.pfx)
 
-  draft:
+  # The packaged browser does not start in time under Rosetta, so its check needs
+  # an Intel Mac. GitHub retires these in 2027.
+  check-intel:
     needs: build
-    if: github.event_name == 'push'
+    runs-on: macos-26-intel
+    timeout-minutes: 30
+    env:
+      SIGNED: ${{ github.event_name != 'pull_request' }}
+      HEARTH_RUN_WINDOW_TESTS: '1'
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          path: ${{ runner.temp }}/artifacts
+          pattern: '{darwin-amd64,cef-smoke}'
+      - name: Exercise the packaged CEF browser
+        run: |
+          cd "$RUNNER_TEMP/artifacts"
+          tar -xzf darwin-amd64/hearth-*-darwin-amd64.tar.gz
+          "$GITHUB_WORKSPACE/apps/desktop/scripts/cef-smoke/run-macos.sh" Hearth.app cef-smoke/cef-smoke
+
+  assemble:
+    needs: [build, check-intel]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
         with:
           path: artifacts
+          pattern: '{darwin,windows,linux}-*'
       - name: Assemble Hearth release
         run: |
           mkdir release
+          sort -u artifacts/*/SHA256SUMS >release/SHA256SUMS
           for dir in artifacts/*; do
             (cd "$dir" && sha256sum --check SHA256SUMS)
             for file in "$dir"/*; do
               name=${file##*/}
               if [[ "$name" == SHA256SUMS ]]; then continue; fi
-              if [[ -f "release/$name" ]]; then cmp "$file" "release/$name"; else cp "$file" release/; fi
+              if [[ -f "release/$name" ]]; then cmp "$file" "release/$name"; else mv "$file" release/; fi
             done
           done
-          sort -u artifacts/*/SHA256SUMS >release/SHA256SUMS
-          (cd release && sha256sum --check SHA256SUMS)
+          (cd release && sha256sum --check SHA256SUMS && ls -l)
       - name: Create or refresh the draft for this commit
+        if: github.event_name == 'push'
         env:
           GH_TOKEN: ${{ secrets.HEARTH_RELEASE_TOKEN || github.token }}
         run: |
@@ -225,4 +320,12 @@ jobs:
             fi
             gh release create "$tag" --draft --target "$target" --title "Hearth $version" --notes "Source commit: $GITHUB_SHA"
           fi
-          gh release upload "$tag" release/* --clobber
+          # Large parallel uploads time out, so send one file at a time.
+          for file in release/*; do
+            for attempt in 1 2 3 4 5; do
+              if gh release upload "$tag" "$file" --clobber; then continue 2; fi
+              sleep 10
+            done
+            echo "::error::Could not upload ${file##*/}"
+            exit 1
+          done

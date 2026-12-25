@@ -1,91 +1,78 @@
 # Hearth desktop releases
 
-Releases are built, signed and notarized on a Mac and cover Apple silicon
-(`arm64`) and Intel (`amd64`) Macs, each with its own installer and updates.
-Release binaries discover published, stable GitHub Releases tagged
-`v<version>`. Development bundles use a separate identity and data root.
+GitHub Actions builds, signs and verifies releases for macOS, Windows and Linux,
+each for `amd64` and `arm64`. Release binaries discover published, stable GitHub
+Releases tagged `v<version>`. Development bundles use a separate identity and
+data root.
 
 ## Release a version
 
 1. Update `apps/desktop/VERSION`, commit, and push to `main`.
-2. Run `go run ./apps/desktop/scripts publish`. It requires a clean, pushed
-   commit and an unused version. For each architecture it builds the disk image,
-   full archive and signed deltas and verifies the notarized app, then uploads
-   one draft release.
-3. Add the release notes to the draft, then publish it with the command that
-   step 2 prints. GitHub creates the tag, and installed apps discover the
-   update from this point.
-
-Either kind of Mac builds both architectures. The
-Simulator helper has one build per architecture: after changing
-`apps/desktop/native/simulator`, rebuild it with
-`HEARTH_SIMULATOR_ARCH=arm64` and `HEARTH_SIMULATOR_ARCH=x64` set for
-`node apps/desktop/native/simulator/build.cjs --from-source`.
-
-The command reads the update signing pair from
-`~/.config/hearth-native/release/update-keys`, and uses the only valid
-Developer ID Application identity and the notarytool profile `hearth-release`.
-Override these with the variables listed for a local production build below.
-Keep a backup of the private update key: installed apps accept only updates
-signed with it.
-
-## Release from GitHub Actions
-
-The **Release Hearth desktop** workflow is disabled, and its signing values are
-not configured. Use it when releases need platforms beyond macOS. Its
-steps also cover Intel macOS, Windows and Linux; add a platform to the build
-matrix once its signing secrets are configured. It uses the MyGo CLI pinned by
-the root Go module.
-
-### Configure signing
-
-Generate the update signing pair once with `go tool mygo keygen`. Keep the
-private key backed up outside the repository. Set the GitHub Actions variable
-`HEARTH_UPDATE_PUBLIC_KEY` to the public key and the secret
-`MYGO_UPDATER_PRIVATE_KEY` to the contents of the private key. Keep this pair
-stable across releases. The public key is embedded in each installed app.
-
-macOS uses the Developer ID Application certificate in `MAC_CERTIFICATE_BASE64`
-(base64 PKCS#12), `MAC_CERTIFICATE_PASSWORD`, and `MAC_SIGN_IDENTITY`.
-`APPLE_ID`, `APPLE_APP_PASSWORD`, and `APPLE_TEAM_ID` configure notarization.
-Windows uses `WIN_CSC_LINK` (base64 PFX) and `WIN_CSC_KEY_PASSWORD`.
-These platform certificates sign the distribution. MyGo signs downloaded
-updates separately with Ed25519.
-
-For a private source repository, set the Actions variable
-`HEARTH_RELEASE_REPOSITORY` to the public distribution repository
-(`owner/name`), and the secret `HEARTH_RELEASE_TOKEN` to a token with
-Contents write access there. Local builds accept the same repository variable.
-Otherwise the workflow uses the source repository and its Actions token.
-The configured repository holds the installers, update feed and release notes.
-
-### Release from a tag
-
-1. Update and commit `apps/desktop/VERSION`.
-2. Push that commit, then push the matching tag `v<VERSION>`. The workflow
+2. Push the matching tag `v<VERSION>`. The **Release Hearth desktop** workflow
    rejects a tag that differs from `VERSION`. It builds the installers, full
-   archive and update manifest, then assembles a draft release. MyGo checks
+   archives and update manifests, then assembles one draft release. MyGo checks
    the published archives of up to three preceding versions and generates
-   signed deltas when smaller. A first release starts the history with the
-   full archive.
+   signed deltas when smaller. A platform's first release starts its history
+   with the full archive.
 3. Review the draft installers, `SHA256SUMS`, and `update-<platform>.json`
    files, and add the release notes. Keep the `Source commit:` line: rerunning
    the workflow refreshes a draft only when that line names the same commit.
 4. Publish the draft with
-   `gh release edit v<VERSION> --draft=false --latest` in the public release
-   repository. Installed apps discover the update from this point. The
-   workflow never changes a published release.
+   `gh release edit v<VERSION> --draft=false --latest`. Installed apps discover
+   the update from this point. The workflow never changes a published release.
 
-To verify the build, signing and notarization without a release, dispatch
-**Release Hearth desktop** manually. The files stay in the workflow run as
-artifacts, and no tag or draft is created.
+To verify the build, signing and notarization without a release, dispatch the
+workflow manually on `main`. The files stay in the workflow run as artifacts for
+seven days, and no tag or draft is created.
 
-The macOS disk image contains the notarized app. The workflow reads the JIT entitlement from the signed CEF Renderer before exercising the browser. Windows ships an installer.
-Linux ships the MyGo tar archive and native distribution packages. Installers
+A pull request that touches packaging runs the same build with a throwaway
+update key, an ad-hoc macOS signature and an unsigned Windows installer. It
+cannot read a signing secret.
+
+### Configure signing
+
+The signing values live in the GitHub environment `release`, limited to the
+branch `main` and tags `v*`, so a workflow on another branch cannot read them.
+An administrator sets them once in the repository settings, or with
+`gh secret set <name> --env release` and `gh variable set <name> --env release`.
+
+| Name | Kind | Value |
+| ---- | ---- | ----- |
+| `HEARTH_UPDATE_PUBLIC_KEY` | Variable | Public half of the update signing pair |
+| `MYGO_UPDATER_PRIVATE_KEY` | Secret | Private half of the update signing pair |
+| `MAC_CERTIFICATE_BASE64` | Secret | Developer ID Application certificate with its key, as base64 PKCS#12 |
+| `MAC_CERTIFICATE_PASSWORD` | Secret | Password of that PKCS#12 file |
+| `MAC_SIGN_IDENTITY` | Secret | `Developer ID Application: <name> (<team>)` |
+| `APPLE_ID`, `APPLE_APP_PASSWORD`, `APPLE_TEAM_ID` | Secret | Notarization account |
+| `WIN_CSC_LINK`, `WIN_CSC_KEY_PASSWORD` | Secret | Optional Windows certificate, as base64 PFX, and its password |
+
+Every platform embeds the same update public key, and installed apps accept only
+updates signed with its private half. Keep that pair stable across releases and
+backed up outside the repository. It is the pair in
+`~/.config/hearth-native/release/update-keys` on the release Mac. The platform
+certificates sign the distribution; MyGo signs downloaded updates separately
+with Ed25519.
+
+Without `WIN_CSC_LINK` the Windows installer is unsigned: it installs, but
+SmartScreen warns about it. The workflow run shows a warning.
+
+For a private source repository, set the repository variable
+`HEARTH_RELEASE_REPOSITORY` to the public distribution repository
+(`owner/name`), and the repository secret `HEARTH_RELEASE_TOKEN` to a token with
+Contents write access there. Local builds accept the same variable. Otherwise
+the workflow uses the source repository and its Actions token. The configured
+repository holds the installers, update feed and release notes.
+
+### What the workflow checks
+
+The macOS disk image contains the notarized app. The workflow reads the JIT entitlement from the signed CEF Renderer before exercising the browser. Windows ships an installer,
+which the workflow installs before testing the browser it leaves behind. Linux ships the MyGo tar archive and native distribution packages. Installers
 and archives carry the Runtime, SSH askpass, Relay assets, terminal library and
 the platform-specific CEF browser. Each release runner opens a loopback page
 in a MyGo window with the packaged browser and checks JavaScript, text search
-and guest shutdown before uploading artifacts.
+and guest shutdown before uploading artifacts. Apple silicon runners build both
+macOS architectures; a separate job then checks the browser of the Intel build
+on an Intel Mac.
 
 The Linux packages use Chromium's user-namespace sandbox. On Ubuntu systems
 that restrict user namespaces with AppArmor, the Debian package activates
@@ -94,11 +81,27 @@ For installations from an archive on a restricted system, use the Debian
 package or have the system administrator configure a policy for the installation.
 Linux release builds use `dpkg-deb` to add these Debian maintainer scripts.
 
-For a local production build, set the same update signing pair, plus
+## Build a release locally
+
+`go run ./apps/desktop/scripts release` builds for the current machine without
+uploading; on macOS, add `arm64` or `amd64` to choose the architecture. Outputs
+are under `.build/release`. Set the update signing pair in
+`HEARTH_UPDATE_PUBLIC_KEY` and `MYGO_UPDATER_PRIVATE_KEY`, plus
 `HEARTH_SIGN_IDENTITY` and `HEARTH_NOTARY_PROFILE` on macOS, or
 `HEARTH_WINDOWS_CERTIFICATE` (PFX path) and `MYGO_WINDOWS_CERTIFICATE_PASSWORD`
-on Windows. Run `go run ./apps/desktop/scripts release`; on macOS, add
-`arm64` or `amd64` to choose the architecture. Outputs are under `.build/release`. This command builds without uploading.
+on Windows. `HEARTH_SIGN_IDENTITY=-` checks macOS packaging with an ad-hoc
+signature and no notarization; other Macs refuse to open that app.
+
+macOS builds need the Simulator helper, one build per architecture. After
+changing `apps/desktop/native/simulator`, rebuild it with
+`HEARTH_SIMULATOR_ARCH=arm64` and `HEARTH_SIMULATOR_ARCH=x64` set for
+`node apps/desktop/native/simulator/build.cjs --from-source`.
+
+If GitHub Actions is unavailable, `go run ./apps/desktop/scripts publish` on a
+Mac uploads a draft with the two macOS builds only. It requires a clean, pushed
+commit and an unused version, and reads the update pair, the only valid
+Developer ID Application identity and the notarytool profile `hearth-release`
+from that Mac.
 
 ## Rehearse both installation paths on macOS
 

@@ -25,6 +25,9 @@ type releaseBuild struct {
 // builds both.
 var macReleaseArchitectures = []string{"arm64", "amd64"}
 
+// macMinimumVersion is the oldest macOS a release runs on.
+const macMinimumVersion = "13.0"
+
 func runRelease(root string, args []string) error {
 	arch := runtime.GOARCH
 	if runtime.GOOS == "darwin" && len(args) == 1 && slices.Contains(macReleaseArchitectures, args[0]) {
@@ -97,7 +100,7 @@ func buildRelease(root string, r releaseBuild) error {
 	if runtime.GOOS == "darwin" {
 		identity = os.Getenv("HEARTH_SIGN_IDENTITY")
 		mac := map[string]any{
-			"minimumSystemVersion": "13.0",
+			"minimumSystemVersion": macMinimumVersion,
 			"icon":                 filepath.Join(root, appIconDir, "Hearth.icns"),
 			"infoPlist": map[string]any{
 				"CFBundleLocalizations":         []string{"en", "ja", "zh-Hans", "zh-Hant"},
@@ -112,10 +115,14 @@ func buildRelease(root string, r releaseBuild) error {
 			}
 		} else {
 			profile := os.Getenv("HEARTH_NOTARY_PROFILE")
-			if identity == "" || identity == "-" || profile == "" {
+			if identity == "" || (identity != "-" && profile == "") {
 				return errors.New("release requires a Developer ID signing identity and HEARTH_NOTARY_PROFILE")
 			}
-			mac["notarize"] = map[string]string{"keychainProfile": profile, "keychain": os.Getenv("HEARTH_MAC_KEYCHAIN")}
+			// "-" asks for an ad-hoc signature, to check packaging without
+			// credentials. Apple notarizes only Developer ID signatures.
+			if identity != "-" {
+				mac["notarize"] = map[string]string{"keychainProfile": profile, "keychain": os.Getenv("HEARTH_MAC_KEYCHAIN")}
+			}
 		}
 		mac["signingIdentity"] = identity
 		contents := filepath.Join(project, "Contents")
@@ -139,11 +146,11 @@ func buildRelease(root string, r releaseBuild) error {
 		config["macos"] = mac
 	}
 	if runtime.GOOS == "windows" {
-		cert := os.Getenv("HEARTH_WINDOWS_CERTIFICATE")
-		if cert == "" {
-			return errors.New("set HEARTH_WINDOWS_CERTIFICATE to the release signing certificate path")
+		if cert := os.Getenv("HEARTH_WINDOWS_CERTIFICATE"); cert != "" {
+			config["windows"] = map[string]string{"certificate": cert}
+		} else {
+			fmt.Fprintln(os.Stderr, "HEARTH_WINDOWS_CERTIFICATE is not set: the Windows installer is unsigned and SmartScreen warns about it.")
 		}
-		config["windows"] = map[string]string{"certificate": cert}
 		// The executable and installer icons fill their canvas. MyGo renders them
 		// from this PNG: a .syso with Hearth.ico would replace its manifest and
 		// the version strings that identify the application.
@@ -199,7 +206,10 @@ func buildRelease(root string, r releaseBuild) error {
 	if runtime.GOOS == "darwin" {
 		// MyGo builds without cgo by default, which would swap the Simulator
 		// decoder, notifications, and the MCP keychain vault for stubs.
-		cmd.Env = append(cmd.Env, "CGO_ENABLED=1")
+		// Without a target version, the C linker marks the executable as made for
+		// the macOS that builds it.
+		target := "-g -O2 -mmacosx-version-min=" + macMinimumVersion
+		cmd.Env = append(cmd.Env, "CGO_ENABLED=1", "CGO_CFLAGS="+target, "CGO_LDFLAGS="+target)
 	}
 	if r.localFeed != "" {
 		cmd.Env = append(cmd.Env, "GOFLAGS=-tags=hearth_update_rehearsal")
