@@ -156,27 +156,26 @@ func TestTerminalFrameDeliversFinalBytesBeforeExit(t *testing.T) {
 // Closing or changing the view must preserve running Provider work until
 // confirmed. Application shutdown must wait for both original PTYs to exit.
 func TestTerminalReattachAndShutdownRetainProcessOwnership(t *testing.T) {
-	if runtime.GOOS == "windows" || os.Getenv("MYGO_GHOSTTY_VT") == "" {
-		t.Skip("requires a Unix PTY and MYGO_GHOSTTY_VT pointing to the bundled library")
+	// On Windows the library is found without this variable.
+	if runtime.GOOS != "windows" && os.Getenv("MYGO_GHOSTTY_VT") == "" {
+		t.Skip("requires MYGO_GHOSTTY_VT pointing to the bundled library")
 	}
 	dir := t.TempDir()
 	t.Setenv("HOME", dir)
+	t.Setenv("USERPROFILE", dir)
 	t.Setenv("SHELL", "/bin/sh")
-	binary := filepath.Join(dir, "provider")
-	if err := os.WriteFile(binary, []byte(`#!/bin/sh
+	binary := fakeProgram(t, filepath.Join(dir, "provider"), `#!/bin/sh
 trap '' HUP
-[ "$1" != --session ] || printf 'resumed:%s\n' "${2##*/}"
+[ "$1" != --session ] || printf 'resumed:%s\n' "${2##*[/\\]}"
 printf '\033[?2004hprovider-ready\n'
-if [ "${2##*/}" = second.jsonl ]; then
+if [ "${2##*[/\\]}" = second.jsonl ]; then
   [ "$TEST_PROVIDER_ONLY" = isolated-provider-value ] || exit 3
   IFS= read -r line
   [ "$line" = leave-agent ] || exit 4
   exit 7
 fi
 exec /bin/sleep 60
-`), 0700); err != nil {
-		t.Fatal(err)
-	}
+`)
 	store, dbPath := sqliteFixture(t)
 	seedSQLiteWorktrees(t, store)
 	sqliteExec(t, store, "DELETE FROM project_host_bindings WHERE id = 'binding'")
@@ -379,7 +378,8 @@ exec /bin/sleep 60
 	}
 	short, cancel := context.WithTimeout(ctx, 25*time.Millisecond)
 	defer cancel()
-	if _, err = call(short, "shutdown", c.TerminalRequest{}); !errors.Is(err, context.DeadlineExceeded) {
+	// Windows ends both within that time, elsewhere they ignore the hangup.
+	if _, err = call(short, "shutdown", c.TerminalRequest{}); !errors.Is(err, context.DeadlineExceeded) && (err != nil || runtime.GOOS != "windows") {
 		t.Fatalf("shutdown returned before the running processes exited: %v", err)
 	}
 	retry, cancelRetry := context.WithTimeout(ctx, 10*time.Second)
@@ -465,6 +465,9 @@ exec /bin/sleep 60
 	key = terminalKey{session.WorktreeID, tabs[1], tabs[1]}
 	pane = service.panes[key]
 	waitForOutput(pane, "resumed:second.jsonl")
+	if runtime.GOOS == "windows" {
+		return // A Provider that ends there ends its Terminal; no shell follows.
+	}
 	staleWorktree, err := newSnapshots.GetWorktree(session.WorktreeID)
 	if err != nil {
 		t.Fatal(err)
@@ -993,23 +996,22 @@ func TestBrowserFeedbackPageDetails(t *testing.T) {
 // session the pane recorded, signed in as the new account, in the view's
 // stream; restarting it in the middle of a Turn would cut that Turn.
 func TestTerminalAgentContinuesItsSessionOnAnotherAccount(t *testing.T) {
-	if runtime.GOOS == "windows" || os.Getenv("MYGO_GHOSTTY_VT") == "" {
-		t.Skip("requires a Unix PTY and MYGO_GHOSTTY_VT pointing to the bundled library")
+	// On Windows the library is found without this variable.
+	if runtime.GOOS != "windows" && os.Getenv("MYGO_GHOSTTY_VT") == "" {
+		t.Skip("requires MYGO_GHOSTTY_VT pointing to the bundled library")
 	}
 	dir := t.TempDir()
 	t.Setenv("HOME", dir)
+	t.Setenv("USERPROFILE", dir)
 	t.Setenv("SHELL", "/bin/sh")
-	binary := filepath.Join(dir, "provider")
-	if err := os.WriteFile(binary, []byte(`#!/bin/sh
-[ "$1" != --session ] || printf 'resumed:%s\n' "${2##*/}"
-account=${PI_CODING_AGENT_DIR%/auth}
-printf 'account:%s\n' "${account##*/}"
-[ ! -e "${0%/*}/stubborn" ] || trap '' HUP
+	binary := fakeProgram(t, filepath.Join(dir, "provider"), `#!/bin/sh
+[ "$1" != --session ] || printf 'resumed:%s\n' "${2##*[/\\]}"
+account=${PI_CODING_AGENT_DIR%?auth}
+printf 'account:%s\n' "${account##*[/\\]}"
+[ ! -e "${0%/*}/stubborn" ] || { trap '' HUP; printf 'provider-ready\n'; exec /bin/sleep 60; }
 printf 'provider-ready\n'
-exec /bin/sleep 60
-`), 0o700); err != nil {
-		t.Fatal(err)
-	}
+while IFS= read -r line; do :; done # Windows shows typed text only to a program that reads it.
+`)
 	store, _ := sqliteFixture(t)
 	seedSQLiteWorktrees(t, store)
 	sqliteExec(t, store, "UPDATE project_host_bindings SET root_path = ? WHERE id = 'binding'", dir)
@@ -1195,57 +1197,59 @@ exec /bin/sleep 60
 		t.Fatalf("a removed account ended the running agent: %v", err)
 	}
 
-	// An agent slow to end holds up only its own Terminal, and one that was
-	// ended is replaced even when the request is given up.
-	idle := func() {
-		hooks.mu.Lock()
-		defer hooks.mu.Unlock()
-		hooks.bindings[service.panes[key].activityHookToken()].activity.parent = "idle"
+	if runtime.GOOS != "windows" {
+		// An agent slow to end holds up only its own Terminal, and one that was
+		// ended is replaced even when the request is given up.
+		idle := func() {
+			hooks.mu.Lock()
+			defer hooks.mu.Unlock()
+			hooks.bindings[service.panes[key].activityHookToken()].activity.parent = "idle"
+		}
+		stubborn := filepath.Join(filepath.Dir(binary), "stubborn")
+		if err := os.WriteFile(stubborn, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		back := move
+		back.ProviderAccountID = nil
+		idle()
+		if err := call("agent.continueOnAccount", back); err != nil {
+			t.Fatal(err)
+		}
+		slow := service.panes[key]
+		waitForOutput(slow, "provider-ready")
+		if err := os.Remove(stubborn); err != nil {
+			t.Fatal(err)
+		}
+		idle()
+		params, _ := json.Marshal(move)
+		abandoned, abandon := context.WithCancel(ctx)
+		finished := make(chan error, 1)
+		go func() {
+			_, err := service.Handle(abandoned, c.Request{Method: "terminal.agent.continueOnAccount", Params: params})
+			finished <- err
+		}()
+		for restarting := false; !restarting; time.Sleep(time.Millisecond) {
+			service.mu.Lock()
+			restarting = slow.restarting != nil
+			service.mu.Unlock()
+		}
+		abandon()
+		if _, err := service.Handle(ctx, c.Request{Method: "terminal.inventory", Params: json.RawMessage(`{}`)}); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case err := <-finished:
+			t.Fatal("other Terminals waited for this one's agent to end", err)
+		default:
+		}
+		if err := <-finished; err != nil {
+			t.Fatal(err)
+		}
+		if now := service.panes[key]; now == slow || now.account == nil || *now.account != other {
+			t.Fatal("the ended agent was not replaced")
+		}
+		waitForOutput(service.panes[key], "resumed:conversation.jsonl")
 	}
-	stubborn := filepath.Join(filepath.Dir(binary), "stubborn")
-	if err := os.WriteFile(stubborn, nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	back := move
-	back.ProviderAccountID = nil
-	idle()
-	if err := call("agent.continueOnAccount", back); err != nil {
-		t.Fatal(err)
-	}
-	slow := service.panes[key]
-	waitForOutput(slow, "provider-ready")
-	if err := os.Remove(stubborn); err != nil {
-		t.Fatal(err)
-	}
-	idle()
-	params, _ := json.Marshal(move)
-	abandoned, abandon := context.WithCancel(ctx)
-	finished := make(chan error, 1)
-	go func() {
-		_, err := service.Handle(abandoned, c.Request{Method: "terminal.agent.continueOnAccount", Params: params})
-		finished <- err
-	}()
-	for restarting := false; !restarting; time.Sleep(time.Millisecond) {
-		service.mu.Lock()
-		restarting = slow.restarting != nil
-		service.mu.Unlock()
-	}
-	abandon()
-	if _, err := service.Handle(ctx, c.Request{Method: "terminal.inventory", Params: json.RawMessage(`{}`)}); err != nil {
-		t.Fatal(err)
-	}
-	select {
-	case err := <-finished:
-		t.Fatal("other Terminals waited for this one's agent to end", err)
-	default:
-	}
-	if err := <-finished; err != nil {
-		t.Fatal(err)
-	}
-	if now := service.panes[key]; now == slow || now.account == nil || *now.account != other {
-		t.Fatal("the ended agent was not replaced")
-	}
-	waitForOutput(service.panes[key], "resumed:conversation.jsonl")
 
 	// A restored Terminal goes on with the account it ran on, not the
 	// default one, until that account is removed.

@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/JonZhang3/hearth/apps/desktop/internal/runtime/providers"
 	c "github.com/JonZhang3/hearth/internal/contracts"
 )
 
@@ -717,6 +718,108 @@ func fakeCLI(t *testing.T, name, behavior string) string {
 	return path
 }
 
+// fakeProgram installs a script as an executable and returns its path. Windows
+// runs no scripts, so there it is this test binary, which runs the script beside
+// it. The script starts with "#!/bin/sh" or "#!" and fixturePython.
+func fakeProgram(t *testing.T, path, script string) string {
+	t.Helper()
+	if runtime.GOOS != "windows" {
+		if err := os.WriteFile(path, []byte(script), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	if body, ok := strings.CutPrefix(script, "#!/bin/sh\n"); ok {
+		shell, found := providers.InstallerShell(t.TempDir(), os.Environ())
+		if !found {
+			t.Skip("Git for Windows is not installed")
+		}
+		script = "#!" + shell + "\n" + body
+	} else {
+		// Python there writes "\r\n" for "\n", which no Provider does.
+		first, body, _ := strings.Cut(script, "\n")
+		script = first + `
+import sys
+sys.stdout.reconfigure(newline='\n')
+def open(file, mode='r', *args, _open=open, **options):
+    if 'b' not in mode: options.setdefault('newline', '\n')
+    return _open(file, mode, *args, **options)
+` + body
+	}
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	path += ".exe"
+	if err := os.WriteFile(path+".script", []byte(script), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(path); err == nil {
+		return path // Only the script changes.
+	}
+	// A copy takes far longer; it is for a temporary folder on another drive.
+	if err := os.Link(self, path); err != nil {
+		program, err := os.ReadFile(self)
+		if err == nil {
+			err = os.WriteFile(path, program, 0o700)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	return path
+}
+
+// runFakeProgram runs the script that fakeProgram put beside this program, and
+// returns false if there is none.
+func runFakeProgram() (int, bool) {
+	self, err := os.Executable()
+	if err != nil {
+		return 0, false
+	}
+	script := self + ".script"
+	raw, err := os.ReadFile(script)
+	if err != nil {
+		return 0, false
+	}
+	first, _, _ := strings.Cut(string(raw), "\n")
+	command := exec.Command(strings.TrimPrefix(first, "#!"), append([]string{filepath.ToSlash(script)}, os.Args[1:]...)...)
+	command.Stdin, command.Stdout, command.Stderr = os.Stdin, os.Stdout, os.Stderr
+	if err := command.Run(); err != nil && command.ProcessState == nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 126, true
+	}
+	return command.ProcessState.ExitCode(), true
+}
+
+// fixtureEnded reports whether the fakeProgram that holds the file at path open
+// has ended. Elsewhere it removes the file when asked to stop; Windows only
+// ends a program, and removes no file that a running one holds.
+func fixtureEnded(path string) bool {
+	if runtime.GOOS == "windows" {
+		return os.Remove(path) == nil
+	}
+	_, err := os.Stat(path)
+	return errors.Is(err, os.ErrNotExist)
+}
+
+// fixturePython returns a working Python 3 for the scripts of fakeProgram.
+// Windows puts a "python3" on PATH that only opens the Store.
+func fixturePython(t *testing.T) string {
+	t.Helper()
+	for _, name := range []string{"python3", "python"} {
+		path, err := exec.LookPath(name)
+		if err != nil {
+			continue
+		}
+		if output, err := exec.Command(path, "--version").Output(); err == nil && strings.HasPrefix(string(output), "Python 3") {
+			return path
+		}
+	}
+	t.Skip("Python is not installed")
+	return ""
+}
+
 func runFakeCLI(behavior string, args []string) int {
 	key := os.Getenv("OPENAI_API_KEY")
 	if key == "" {
@@ -745,6 +848,9 @@ func TestMain(m *testing.M) {
 	}
 	if behavior, err := os.ReadFile(os.Args[0] + ".fake"); err == nil {
 		os.Exit(runFakeCLI(string(behavior), os.Args[1:]))
+	}
+	if code, ok := runFakeProgram(); ok {
+		os.Exit(code)
 	}
 	switch os.Getenv("HEARTH_TEST_TASK") {
 	case "tree":

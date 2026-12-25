@@ -1418,8 +1418,8 @@ func (p *holderProcess) working() bool                            { return false
 // next turn must launch fresh. An unchanged process is reused.
 func TestIdleProviderProcessIsReusedOnlyWhileUnchanged(t *testing.T) {
 	t.Parallel()
-	if runtime.GOOS != "darwin" {
-		t.Skip("the stand-in Codex process uses the macOS cat binary")
+	if runtime.GOOS != "darwin" && runtime.GOOS != "windows" {
+		t.Skip("the stand-in Codex process uses the macOS lsof path")
 	}
 	rollout := filepath.Join(t.TempDir(), "rollout-2026-11-24T10-00-00-"+uuid.NewString()+".jsonl")
 	if err := os.WriteFile(rollout, []byte("{}\n"), 0o600); err != nil {
@@ -1473,7 +1473,7 @@ func TestIdleProviderProcessIsReusedOnlyWhileUnchanged(t *testing.T) {
 // the user's own work.
 func TestWarmUpServesTheSendAndYieldsToMemoryPressure(t *testing.T) {
 	t.Parallel()
-	if runtime.GOOS != "darwin" {
+	if runtime.GOOS != "darwin" && runtime.GOOS != "windows" {
 		t.Skip("the stand-in Codex process uses the macOS lsof path")
 	}
 	rollout := filepath.Join(t.TempDir(), "rollout-2026-11-24T10-00-00-"+uuid.NewString()+".jsonl")
@@ -1658,9 +1658,6 @@ func TestPiInTheSessionsDirectoryMayWriteIt(t *testing.T) {
 // be visible while the Turn is running and durable in full when it completes.
 func TestCodexBurstProjectsCompleteReply(t *testing.T) {
 	t.Parallel()
-	if runtime.GOOS == "windows" {
-		t.Skip("the stand-in app-server uses a POSIX shell")
-	}
 	const fragments = 1500
 	dir := t.TempDir()
 	path := filepath.Join(dir, "codex")
@@ -1687,9 +1684,7 @@ while IFS= read -r line; do
 	esac
 done
 `, fragments)
-	if err := os.WriteFile(path, []byte(fixture), 0o700); err != nil {
-		t.Fatal(err)
-	}
+	path = fakeProgram(t, path, fixture)
 	client, err := codex.Start(providers.Launch{Path: path}, dir, os.Environ(), nil)
 	if err != nil {
 		t.Fatal(err)
@@ -1799,9 +1794,6 @@ waitForStreaming:
 // the account would then wait for the others' running Turns.
 func TestCodexHostRestartsOnlyAfterRunningWorkEnds(t *testing.T) {
 	t.Parallel()
-	if runtime.GOOS == "windows" {
-		t.Skip("the stand-in app-server uses a POSIX shell")
-	}
 	root := t.TempDir()
 	binary := filepath.Join(root, "codex")
 	fixture := `#!/bin/sh
@@ -1814,9 +1806,7 @@ while IFS= read -r line; do
 	esac
 done
 `
-	if err := os.WriteFile(binary, []byte(fixture), 0o700); err != nil {
-		t.Fatal(err)
-	}
+	binary = fakeProgram(t, binary, fixture)
 	codexHome := filepath.Join(root, "codex-home")
 	if err := os.Mkdir(codexHome, 0o700); err != nil {
 		t.Fatal(err)
@@ -1927,9 +1917,6 @@ done
 // stop is killed, and closing has to wait for that: the Runtime exits next.
 func TestCloseWaitsForCodexToolsToEnd(t *testing.T) {
 	t.Parallel()
-	if runtime.GOOS == "windows" {
-		t.Skip("the stand-in app-server uses a POSIX shell")
-	}
 	root := t.TempDir()
 	binary := filepath.Join(root, "codex")
 	fixture := `#!/bin/sh
@@ -1944,9 +1931,7 @@ while IFS= read -r line; do
 done
 sleep 30
 `
-	if err := os.WriteFile(binary, []byte(fixture), 0o700); err != nil {
-		t.Fatal(err)
-	}
+	binary = fakeProgram(t, binary, fixture)
 	service := &ChatService{resources: NewWorktreeResources(), live: map[string]*chatExecution{}}
 	config := c.ProviderInstanceConfig{InstanceID: "codex", Kind: "codex", Enabled: true, BinaryPath: binary}
 	launch := codexHostLaunch{config: config, usageConfig: config, env: map[string]string{"CODEX_HOME": filepath.Join(root, "codex-home"), "PATH": os.Getenv("PATH")}, home: root}
@@ -1973,9 +1958,6 @@ sleep 30
 // MCP bindings after it is gone would leave Hearth's proxy open to nobody's
 // thread. The next use must load the thread again rather than assume it.
 func TestIdleCodexThreadUnloadsOnlyOutsideItsTurns(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("the stand-in app-server uses a POSIX shell")
-	}
 	t.Parallel()
 	root := t.TempDir()
 	binary := filepath.Join(root, "codex")
@@ -1991,9 +1973,7 @@ while IFS= read -r line; do
 	esac
 done
 `
-	if err := os.WriteFile(binary, []byte(fixture), 0o700); err != nil {
-		t.Fatal(err)
-	}
+	binary = fakeProgram(t, binary, fixture)
 	service := &ChatService{resources: NewWorktreeResources()}
 	t.Cleanup(service.shutdownCodexHosts)
 	config := c.ProviderInstanceConfig{InstanceID: "codex", Kind: "codex", Enabled: true, BinaryPath: binary}
@@ -2043,9 +2023,6 @@ done
 // turns. Hearth's own Turns, a Turn still running, and Codex trusting another
 // Chat's Worktree must not cause that.
 func TestLoadedCodexThreadReloadsAfterOutsideChanges(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("the stand-in app-server uses a POSIX shell")
-	}
 	t.Parallel()
 	root := t.TempDir()
 	binary := filepath.Join(root, "codex")
@@ -2059,9 +2036,7 @@ while IFS= read -r line; do
 	esac
 done
 `
-	if err := os.WriteFile(binary, []byte(fixture), 0o700); err != nil {
-		t.Fatal(err)
-	}
+	binary = fakeProgram(t, binary, fixture)
 	codexHome := filepath.Join(root, "codex-home")
 	sessions := filepath.Join(codexHome, "sessions", "2026", "11", "28")
 	if err := os.MkdirAll(sessions, 0o700); err != nil {
@@ -2140,9 +2115,6 @@ done
 // Chat's thread, and the parameters of each resume the app-server received.
 func codexLoadFixture(t *testing.T, codexHome, settings string) (load func() error, resumes func() []map[string]any) {
 	t.Helper()
-	if runtime.GOOS == "windows" {
-		t.Skip("the stand-in app-server uses a POSIX shell")
-	}
 	root := t.TempDir()
 	binary := filepath.Join(root, "codex")
 	requests := filepath.Join(root, "requests")
@@ -2162,9 +2134,7 @@ while IFS= read -r line; do
 	esac
 done
 `
-	if err := os.WriteFile(binary, []byte(fixture), 0o700); err != nil {
-		t.Fatal(err)
-	}
+	binary = fakeProgram(t, binary, fixture)
 	service := &ChatService{resources: NewWorktreeResources(), remoteBrowserTools: true}
 	t.Cleanup(service.shutdownCodexHosts)
 	config := c.ProviderInstanceConfig{InstanceID: "codex", Kind: "codex", Enabled: true, BinaryPath: binary}
@@ -2275,9 +2245,6 @@ func TestCodexThreadKeepsUserPluginsAndSummaryChoice(t *testing.T) {
 // loads the thread again, as after outside changes, must wait for that, or it
 // resumes the closing thread and its Turn fails.
 func TestCodexThreadUnloadWaitsUntilClosed(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("the stand-in app-server uses a POSIX shell")
-	}
 	t.Parallel()
 	root := t.TempDir()
 	binary := filepath.Join(root, "codex")
@@ -2294,9 +2261,7 @@ while IFS= read -r line; do
 	esac
 done
 `
-	if err := os.WriteFile(binary, []byte(fixture), 0o700); err != nil {
-		t.Fatal(err)
-	}
+	binary = fakeProgram(t, binary, fixture)
 	service := &ChatService{resources: NewWorktreeResources()}
 	t.Cleanup(service.shutdownCodexHosts)
 	config := c.ProviderInstanceConfig{InstanceID: "codex", Kind: "codex", Enabled: true, BinaryPath: binary}

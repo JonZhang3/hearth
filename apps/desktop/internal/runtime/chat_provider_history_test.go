@@ -200,10 +200,7 @@ func TestPiResumedTurnBindsUserInLargeHistory(t *testing.T) {
 	if os.Getenv("HEARTH_RUN_NATIVE_RUNTIME_TESTS") != "1" {
 		t.Skip("opt-in isolated Pi protocol check")
 	}
-	python, err := exec.LookPath("python3")
-	if err != nil {
-		t.Skip("Python fixture unavailable")
-	}
+	python := fixturePython(t)
 	root := t.TempDir()
 	journal := filepath.Join(root, "session.jsonl")
 	if err := os.WriteFile(journal, []byte(`{"id":"old","message":{"text":"`+strings.Repeat("x", 17<<20)+`"}}`+"\n"), 0600); err != nil {
@@ -253,9 +250,7 @@ for line in sys.stdin:
         sys.exit(2)
     emit({'type':'response','success':True,'id':req['id'],'data':data})
 `
-	if err := os.WriteFile(fixture, []byte(script), 0700); err != nil {
-		t.Fatal(err)
-	}
+	fixture = fakeProgram(t, fixture, script)
 	db, _ := sqliteFixture(t)
 	seedSQLiteWorktrees(t, db, "ws")
 	seedSQLiteThread(t, db, "ws", "chat", map[string]any{"status": "running", "latestTurn": map[string]string{"turnId": "turn", "state": "running"}, "activeTurnId": "turn"})
@@ -445,13 +440,7 @@ func TestPiComposerForkKeepsSourceTranscript(t *testing.T) {
 // with the permission mode belonging to the new turn.
 func TestClaudeComposerForkUsesChildAndSelectedPermissions(t *testing.T) {
 	t.Parallel()
-	if runtime.GOOS == "windows" {
-		t.Skip("Unix protocol fixture")
-	}
-	python, err := exec.LookPath("python3")
-	if err != nil {
-		t.Skip("Python fixture unavailable")
-	}
+	python := fixturePython(t)
 	root := t.TempDir()
 	fixture := filepath.Join(root, "fixture")
 	script := "#!" + python + "\n" + `import json, sys, os
@@ -472,9 +461,7 @@ if os.environ.get('REJECT_PROMPT'):
 print(json.dumps({'type':'assistant','uuid':'new-assistant','message':{'id':'reply','content':[]}}),flush=True)
 print(json.dumps({'type':'result','subtype':'success'}),flush=True)
 `
-	if err := os.WriteFile(fixture, []byte(script), 0700); err != nil {
-		t.Fatal(err)
-	}
+	fixture = fakeProgram(t, fixture, script)
 	db, _ := sqliteFixture(t)
 	seedSQLiteWorktrees(t, db, "ws")
 	seedSQLiteThread(t, db, "ws", "child-chat", map[string]any{"status": "running", "latestTurn": map[string]string{"turnId": "turn", "state": "running"}, "activeTurnId": "turn"})
@@ -502,13 +489,7 @@ print(json.dumps({'type':'result','subtype':'success'}),flush=True)
 // after the process started must not be rejected as unavailable.
 func TestClaudeNextTurnReusesProcessWithSelectedModel(t *testing.T) {
 	t.Parallel()
-	if runtime.GOOS == "windows" {
-		t.Skip("Unix protocol fixture")
-	}
-	python, err := exec.LookPath("python3")
-	if err != nil {
-		t.Skip("Python fixture unavailable")
-	}
+	python := fixturePython(t)
 	root := t.TempDir()
 	fixture, launches, models, commands := filepath.Join(root, "fixture"), filepath.Join(root, "launches"), filepath.Join(root, "models"), filepath.Join(root, "commands")
 	if err := os.WriteFile(commands, nil, 0o600); err != nil {
@@ -554,9 +535,7 @@ for line in sys.stdin:
         print(json.dumps({'type':'assistant','uuid':'reply','message':{'id':'reply','content':[{'type':'text','text':'answer'}]}}),flush=True)
         print(json.dumps({'type':'result','subtype':'success'}),flush=True)
 `
-	if err := os.WriteFile(fixture, []byte(script), 0700); err != nil {
-		t.Fatal(err)
-	}
+	fixture = fakeProgram(t, fixture, script)
 	claudeDir := filepath.Join(root, "claude")
 	if err := os.MkdirAll(filepath.Join(claudeDir, "projects", "worktree"), 0o755); err != nil {
 		t.Fatal(err)
@@ -660,21 +639,13 @@ for line in sys.stdin:
 // its CLI, with a Chat named "chat" whose transcript already exists.
 func fixtureChatService(t *testing.T, kind, session, script string) (*ChatService, *SQLiteStorage, string) {
 	t.Helper()
-	if runtime.GOOS == "windows" {
-		t.Skip("Unix protocol fixture")
-	}
-	python, err := exec.LookPath("python3")
-	if err != nil {
-		t.Skip("Python fixture unavailable")
-	}
+	python := fixturePython(t)
 	root, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
 	binary, home := filepath.Join(root, "fixture"), filepath.Join(root, "home")
-	if err := os.WriteFile(binary, []byte("#!"+python+"\n"+script), 0o700); err != nil {
-		t.Fatal(err)
-	}
+	binary = fakeProgram(t, binary, "#!"+python+"\n"+script)
 	transcript := filepath.Join(home, ".claude", "projects", "worktree", session+".jsonl")
 	if err := os.MkdirAll(filepath.Dir(transcript), 0o755); err != nil {
 		t.Fatal(err)
@@ -787,8 +758,9 @@ finish, session = `+strconv.Quote(finish)+", "+strconv.Quote(session)+"\nquits =
 queued, replied = threading.Event(), threading.Event()
 def stop(*_):
     # Like Claude, end the background work when asked to stop.
-    if not os.path.exists(finish): open(finish + '.ended', 'w').close()
+    if not os.path.exists(finish): os.remove(finish + '.running')
     os._exit(0)
+running = open(finish + '.running', 'w')
 signal.signal(signal.SIGTERM, stop)
 def out(**event):
     event['session_id'] = session
@@ -873,7 +845,7 @@ while not os.path.exists(finish): time.sleep(.005)
 				if _, err := removal.Handle(t.Context(), c.Request{Method: "project.remove", Params: json.RawMessage(`{"projectId":"project"}`)}); err != nil {
 					t.Fatal(err)
 				}
-				if _, err := os.Stat(finish + ".ended"); err != nil || process.process.alive() {
+				if !fixtureEnded(finish+".running") || process.process.alive() {
 					t.Fatal("background work went on in a removed Project")
 				}
 				return
@@ -1009,7 +981,7 @@ if '--version' in sys.argv:
     print('1.10.0'); sys.exit(0)
 open(os.path.join(root, 'launches'), 'a').write('launch ')
 alive = os.path.join(root, 'alive')
-open(alive, 'w').close()
+running = open(alive, 'w')
 def stop(*_):
     time.sleep(0.4)
     os.remove(alive)
@@ -1043,8 +1015,8 @@ for line in sys.stdin:
 			if err := service.Interrupt(t.Context(), "chat"); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := os.Stat(filepath.Join(root, "alive")); (err == nil) != obeys {
-				t.Fatalf("the stop returned with its process running=%v", err == nil)
+			if ended := fixtureEnded(filepath.Join(root, "alive")); ended == obeys {
+				t.Fatalf("the stop returned with its process running=%v", !ended)
 			}
 			stopped := settledReplies(t, service, storage, "working")
 			if stopped.Thread.LatestTurn.State != "interrupted" {
@@ -2034,7 +2006,7 @@ if `+map[bool]string{true: "True", false: "False"}[strings.HasSuffix(scenario, "
 root, scenario, session = os.path.dirname(os.path.realpath(__file__)), `+strconv.Quote(scenario)+", "+strconv.Quote(session)+`
 alive = os.path.join(root, 'alive')
 open(os.path.join(root, 'launches'), 'a').write('overlap ' if os.path.exists(alive) else 'launch ')
-open(alive, 'w').close()
+running = open(alive, 'w')
 def stop(*_):
     time.sleep(0.4)
     os.remove(alive)
@@ -2071,8 +2043,8 @@ for line in sys.stdin:
 			if err := service.Interrupt(t.Context(), "chat"); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := os.Stat(filepath.Join(root, "alive")); (err == nil) != (scenario == "obeys" || scenario == "background") {
-				t.Fatalf("the stop returned with its process running=%v", err == nil)
+			if ended := fixtureEnded(filepath.Join(root, "alive")); ended == (scenario == "obeys" || scenario == "background") {
+				t.Fatalf("the stop returned with its process running=%v", !ended)
 			}
 			if stopped := settledReplies(t, service, storage, "working"); stopped.Thread.LatestTurn.State != "interrupted" {
 				t.Fatalf("the stopped turn settled as %s", stopped.Thread.LatestTurn.State)
@@ -2386,13 +2358,7 @@ func TestOpenCodeComposerCompactionRequiresOwnedCompletion(t *testing.T) {
 // and until Claude has saved it: ending Claude earlier loses the compaction.
 func TestClaudeComposerMetadataAndCompactionOwnership(t *testing.T) {
 	t.Parallel()
-	if runtime.GOOS == "windows" {
-		t.Skip("Unix protocol fixture")
-	}
-	python, err := exec.LookPath("python3")
-	if err != nil {
-		t.Skip("Python unavailable")
-	}
+	python := fixturePython(t)
 	dir := t.TempDir()
 	fixture := filepath.Join(dir, "provider")
 	body := "#!" + python + "\n" + `import json,sys,time
@@ -2411,9 +2377,7 @@ else:
  open('saved-'+sys.argv[1],'w')
  emit({'type':'result','subtype':'success','session_id':sys.argv[1]})
 `
-	if err := os.WriteFile(fixture, []byte(body), 0700); err != nil {
-		t.Fatal(err)
-	}
+	fixture = fakeProgram(t, fixture, body)
 	cfg := c.ProviderInstanceConfig{Kind: "claude", BinaryPath: fixture}
 	env := map[string]string{"PATH": os.Getenv("PATH"), "HOME": dir}
 	rows, err := (&ChatService{}).composerProviderMCPStatus(t.Context(), cfg, env, dir)
@@ -3511,13 +3475,7 @@ func TestDirectSteerWaitsForSelectedNextTurnConfiguration(t *testing.T) {
 
 func TestLineProvidersDeliverDirectMessageDuringTool(t *testing.T) {
 	t.Parallel()
-	if runtime.GOOS == "windows" {
-		t.Skip("Unix protocol fixture")
-	}
-	python, err := exec.LookPath("python3")
-	if err != nil {
-		t.Skip("Python fixture unavailable")
-	}
+	python := fixturePython(t)
 	for _, scenario := range []struct {
 		name, kind string
 		next       bool
@@ -3608,9 +3566,7 @@ for line in sys.stdin:
             emit({'type':'message_end','message':{'role':'assistant','timestamp':3,'content':[{'type':'text','text':'received'}]}})
             emit({'type':'agent_settled'})
 `
-			if err := os.WriteFile(fixture, []byte(script), 0700); err != nil {
-				t.Fatal(err)
-			}
+			fixture = fakeProgram(t, fixture, script)
 			db, _ := sqliteFixture(t)
 			seedSQLiteWorktrees(t, db, "ws")
 			seedSQLiteThread(t, db, "ws", "chat", map[string]any{"status": "running", "latestTurn": map[string]string{"turnId": "turn", "state": "running"}, "activeTurnId": "turn", "providerInstanceId": kind, "modelId": "provider/model", "runtimeMode": "provider-default"})
@@ -3870,9 +3826,6 @@ func TestCodexHistoryKeepsOrderAroundOversizedResponses(t *testing.T) {
 // import, beside one that only its file records.
 func TestCodexHistoryListsThreadsMovedIntoTheWorktree(t *testing.T) {
 	t.Parallel()
-	if runtime.GOOS == "windows" {
-		t.Skip("Fixture app server uses a POSIX shell.")
-	}
 	for _, indexed := range []bool{true, false} {
 		cwd := t.TempDir()
 		row := func(id string, updated int) string {
@@ -3897,9 +3850,7 @@ while IFS= read -r line; do
 	printf '{"id":%s,%s}\n' "${id%%[,\}]*}" "$reply"
 done
 `
-		if err := os.WriteFile(binary, []byte(script), 0700); err != nil {
-			t.Fatal(err)
-		}
+		binary = fakeProgram(t, binary, script)
 		adapter, err := openCodexHistory(t.Context(), c.ProviderInstanceConfig{Kind: "codex", BinaryPath: binary}, map[string]string{"PATH": os.Getenv("PATH"), "HOME": t.TempDir()}, cwd)
 		if err != nil {
 			t.Fatal(err)
