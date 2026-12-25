@@ -3,7 +3,9 @@ package runtime
 import (
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -395,5 +397,44 @@ func TestAntigravityHistoryBoundaries(t *testing.T) {
 	}
 	if len(h.activities) != 2 || h.activities[0].Status != "failed" || h.activities[0].Detail != "broken" || !strings.Contains(string(h.activities[1].Interaction), `"multiple":true`) {
 		t.Fatalf("the tools read %+v", h.activities)
+	}
+}
+
+// Antigravity in a terminal keeps the database of its session open. A Chat must
+// not write that session, while Hearth's own Antigravity process never blocks it.
+func TestAntigravitySessionAccessFindsAnotherProgram(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "linux" {
+		if _, err := exec.LookPath("lsof"); err != nil {
+			t.Skip("the check needs lsof on Linux")
+		}
+	}
+	home, session := t.TempDir(), uuid.NewString()
+	config := c.ProviderInstanceConfig{Kind: "antigravity"}
+	access := func() string {
+		return antigravitySessionAccess(t.Context(), config, map[string]string{}, home, session)
+	}
+	folder := antigravityConversations(config, map[string]string{}, home)
+	if err := os.MkdirAll(folder, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if status := access(); status != "missing" {
+		t.Fatalf("a deleted session reported %s, want missing", status)
+	}
+	database := filepath.Join(folder, session+".db")
+	if err := os.WriteFile(database, []byte("stand-in"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if status := access(); status != "available" {
+		t.Fatalf("a session nobody has open reported %s, want available", status)
+	}
+	client := startIdleHolder(t, "agy", database)
+	if status := access(); status != "occupied" {
+		t.Fatalf("a session open in another program reported %s, want occupied", status)
+	}
+	process := newHolderProcess(client)
+	t.Cleanup(process.close)
+	if status := access(); status != "available" {
+		t.Fatalf("a session open in Hearth's own process reported %s, want available", status)
 	}
 }

@@ -1296,11 +1296,11 @@ func TestOpenCodeRecoveredCommandAcknowledgesDispatch(t *testing.T) {
 	}
 }
 
-// TestCodexHolderProcess is the stand-in idle app-server, not a scenario: it
-// keeps the rollout open and waits on stdin like Codex between turns.
-func TestCodexHolderProcess(t *testing.T) {
+// TestSessionHolderProcess is the stand-in Provider process, not a scenario: it
+// keeps the session file open and waits on stdin like a Provider between turns.
+func TestSessionHolderProcess(t *testing.T) {
 	t.Parallel()
-	path := os.Getenv("HEARTH_TEST_ROLLOUT")
+	path := os.Getenv("HEARTH_TEST_SESSION_FILE")
 	if path == "" {
 		t.Skip("helper process only")
 	}
@@ -1313,47 +1313,51 @@ func TestCodexHolderProcess(t *testing.T) {
 	os.Exit(0)
 }
 
-// startIdleCodexHolder starts a process named like Codex that keeps the rollout
-// open, as an idle app-server does between turns.
-func startIdleCodexHolder(t *testing.T, rollout string) *codex.Client {
+// startIdleHolder starts a process named like program that keeps the session file
+// open, as an idle Codex app-server or an open Antigravity session does.
+func startIdleHolder(t *testing.T, program, session string) *codex.Client {
 	t.Helper()
 	self, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
-	holder := filepath.Join(dir, "codex-holder")
+	holder := filepath.Join(dir, program+"-holder")
 	if runtime.GOOS == "windows" {
 		holder += ".exe"
 	}
 	if err := os.Link(self, holder); err != nil {
-		t.Skipf("cannot name a stand-in Codex process: %v", err)
+		t.Skipf("cannot name a stand-in %s process: %v", program, err)
 	}
-	script := filepath.Join(dir, "codex")
-	if err := os.WriteFile(script, []byte("#!/bin/sh\nexec \"$HEARTH_TEST_HOLDER\" -test.run='^TestCodexHolderProcess$'\n"), 0o755); err != nil {
+	script := filepath.Join(dir, program)
+	if err := os.WriteFile(script, []byte("#!/bin/sh\nexec \"$HEARTH_TEST_HOLDER\" -test.run='^TestSessionHolderProcess$'\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	launch := providers.Launch{Path: script}
 	if runtime.GOOS == "windows" {
-		launch = providers.Launch{Path: holder, Args: []string{"-test.run=^TestCodexHolderProcess$"}}
+		launch = providers.Launch{Path: holder, Args: []string{"-test.run=^TestSessionHolderProcess$"}}
 	}
-	client, err := codex.Start(launch, dir, append(os.Environ(), "HEARTH_TEST_ROLLOUT="+rollout, "HEARTH_TEST_HOLDER="+holder), nil)
+	client, err := codex.Start(launch, dir, append(os.Environ(), "HEARTH_TEST_SESSION_FILE="+session, "HEARTH_TEST_HOLDER="+holder), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(client.Close)
+	lsof := "/usr/sbin/lsof"
+	if runtime.GOOS == "linux" {
+		lsof = "lsof"
+	}
 	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
 		if runtime.GOOS == "windows" {
-			if inspectSessionFile(t.Context(), rollout, "codex") == "occupied" {
+			if inspectSessionFile(t.Context(), session, program) == "occupied" {
 				return client
 			}
 			continue
 		}
-		if out, _ := exec.Command("/usr/sbin/lsof", "-n", "-t", "--", rollout).Output(); strings.Contains(string(out), strconv.Itoa(client.PID())) {
+		if out, _ := exec.Command(lsof, "-n", "-t", "--", session).Output(); strings.Contains(string(out), strconv.Itoa(client.PID())) {
 			return client
 		}
 	}
-	t.Fatal("stand-in Codex process never opened the rollout")
+	t.Fatalf("stand-in %s process never opened the session file", program)
 	return nil
 }
 
@@ -1372,7 +1376,7 @@ func TestIdleCodexAppServerIsNotAnotherWriter(t *testing.T) {
 	if status := inspectSessionFile(context.Background(), rollout, "codex"); status != "available" {
 		t.Fatalf("a rollout nobody has open reported %s, want available", status)
 	}
-	client := startIdleCodexHolder(t, rollout)
+	client := startIdleHolder(t, "codex", rollout)
 	if status := inspectSessionFile(context.Background(), rollout, "codex"); status != "occupied" {
 		t.Fatalf("another Codex process holding the rollout reported %s, want occupied", status)
 	}
@@ -1431,7 +1435,7 @@ func TestIdleProviderProcessIsReusedOnlyWhileUnchanged(t *testing.T) {
 		return &pooledProcess{threadID: "chat", fingerprint: "launch", sessionFile: rollout, process: process}
 	}
 	keep := func() *holderProcess {
-		process := newHolderProcess(startIdleCodexHolder(t, rollout))
+		process := newHolderProcess(startIdleHolder(t, "codex", rollout))
 		pool.checkin(entry(process), providerKeepTTL)
 		return process
 	}
@@ -1491,7 +1495,7 @@ func TestWarmUpServesTheSendAndYieldsToMemoryPressure(t *testing.T) {
 	if _, again := pool.reserveWarm("chat"); again {
 		t.Fatal("a second warm-up started for the same Chat")
 	}
-	warmed := newHolderProcess(startIdleCodexHolder(t, rollout))
+	warmed := newHolderProcess(startIdleHolder(t, "codex", rollout))
 	go func() {
 		time.Sleep(200 * time.Millisecond)
 		pool.checkin(&pooledProcess{threadID: "chat", fingerprint: "launch", sessionFile: rollout, process: warmed}, providerWarmTTL)
