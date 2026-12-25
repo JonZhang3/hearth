@@ -342,7 +342,11 @@ func TestClaudeLaunchHookSavesItsSessionForRecovery(t *testing.T) {
 	}
 	// Antigravity begins another conversation when it does not have the one asked for.
 	antigravity := &terminalRecovery{kind: "antigravity", session: "0d0c5b0e-6a35-4c0f-9d0e-3f1f5a1f8f10"}
-	conversations := filepath.Join(root, "antigravity", "conversations")
+	// Windows hands programs variables without a name, which are not its home.
+	conversations := filepath.Join(hookTarget("antigravity", map[string]string{"": "ExitCode=00000000"}, root, root).Directory, "conversations")
+	if conversations != filepath.Join(root, ".gemini", "antigravity-cli", "conversations") {
+		t.Fatalf("Antigravity conversations = %s", conversations)
+	}
 	if err := os.MkdirAll(conversations, 0o700); err != nil {
 		t.Fatal(err)
 	}

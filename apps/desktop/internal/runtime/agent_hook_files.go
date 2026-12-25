@@ -53,7 +53,12 @@ func hookTarget(kind string, env map[string]string, home, cwd string) agentHookT
 	case "antigravity":
 		fallback = "~/.gemini/antigravity-cli"
 	}
-	value := env[key]
+	value := ""
+	// Antigravity has no such variable. Windows keeps nameless ones, such as
+	// "=C:=C:\work", which a lookup without a name would find.
+	if key != "" {
+		value = env[key]
+	}
 	if value == "" {
 		value = fallback
 		if kind == "opencode" && env["XDG_CONFIG_HOME"] != "" {

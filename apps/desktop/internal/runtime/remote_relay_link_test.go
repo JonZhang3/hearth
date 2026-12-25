@@ -1492,6 +1492,14 @@ func TestSSHChatRunsOnItsHostAfterFirstSend(t *testing.T) {
 	if worktree, _ := desktopStore.chatThreadWorktree(ctx, forked.Snapshot.Thread.ID); worktree != "" {
 		t.Fatal("the desktop holds a copy of the fork")
 	}
+	// The Chat list has no row for a fork, so the host's navigation lists it,
+	// also while it is idle and no Tab here places it.
+	if summary, active, err := hostChats.projectAgentSummary(forked.Snapshot.Thread.ID); err != nil || !active || summary.Activity != "idle" {
+		t.Fatalf("the host does not list the idle fork: %+v, %v, %v", summary, active, err)
+	}
+	if _, active, err := hostChats.projectAgentSummary(thread); err != nil || active {
+		t.Fatal("the host lists a Chat twice, in its history and as active", active, err)
+	}
 
 	// Editing a message takes the Chat back on its host, which sends it there.
 	// The user turned suggestions off meanwhile; the host must not pay for one.
