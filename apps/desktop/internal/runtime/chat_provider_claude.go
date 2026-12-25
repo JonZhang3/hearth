@@ -62,7 +62,7 @@ func (p *chatProviderTurn) runClaude(parent context.Context) error {
 			// The Chat's own record outlives Claude's. Continue from it in a new
 			// session, or every later message would fail the same way.
 			if p.handoff == "" {
-				history, readErr := p.service.conversationHandoff(ctx, p.thread.ID, p.execution.input.MessageID)
+				history, readErr := p.service.conversationHandoff(ctx, p.thread, p.execution.input.MessageID)
 				if readErr != nil {
 					return readErr
 				}

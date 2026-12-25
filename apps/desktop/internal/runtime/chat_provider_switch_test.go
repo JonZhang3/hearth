@@ -737,7 +737,95 @@ func seedConversation(t *testing.T, storage *SQLiteStorage, messages ...string) 
 	}
 }
 
-// A new session is told a long Chat as far as it fits: the first message, the
+// seedCompaction has the agent of the Chat compact its context now.
+func seedCompaction(t *testing.T, storage *SQLiteStorage, status string) {
+	t.Helper()
+	if err := storage.mutateChat("chat", func(th *c.ChatThread, w *chatWrite) error {
+		w.Activities = append(w.Activities, c.ChatActivity{ID: uuid.NewString(), ThreadID: th.ID, Ordinal: th.NextOrdinal, Kind: "compaction", Status: status, Payload: map[string]any{}, CreatedAt: chatNow(), UpdatedAt: chatNow()})
+		th.NextOrdinal++
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A new session receives whole what the agent before had since it last compacted
+// its context, or the whole Chat if it never did, as far as the model holds it.
+func TestHandoffIsWholeSinceTheLastCompaction(t *testing.T) {
+	t.Parallel()
+	storage := sqliteWorktreeFixture(t, "ws")
+	seedSQLiteThread(t, storage, "ws", "chat", nil)
+	message := func(name string) string { return name + strings.Repeat("长", 20_000) + name }
+	seedConversation(t, storage, message("one"), message("two"))
+	const omission = "characters omitted"
+	handoff := func(budget int, whole ...string) string {
+		t.Helper()
+		text, err := storage.earlierConversation(t.Context(), "chat", "", budget)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, name := range whole {
+			if !strings.Contains(text, message(name)) {
+				t.Fatalf("%q is not whole", name)
+			}
+		}
+		return text
+	}
+	// The sizes in bytes: a message has a bit over 60,000.
+	if text := handoff(900_000, "one", "two"); strings.Contains(text, omission) {
+		t.Fatal("a Chat that fits was shortened")
+	}
+	// One that ended without result leaves the agent all it had.
+	for _, status := range []string{"failed", "interrupted", "running"} {
+		seedCompaction(t, storage, status)
+	}
+	handoff(900_000, "one", "two")
+
+	// Before a compaction, long messages are shortened; after it, none is.
+	for _, status := range []string{"done", "completed"} {
+		seedCompaction(t, storage, status)
+		seedConversation(t, storage, message(status+"-question"), message(status+"-answer"))
+	}
+	text := handoff(900_000, "completed-question", "completed-answer")
+	if count := strings.Count(text, omission); count != 4 {
+		t.Fatalf("%d messages were shortened, want the four before the last compaction", count)
+	}
+	// A model with less room gets the newest whole and the rest shortened.
+	text = handoff(100_000, "completed-answer")
+	if strings.Contains(text, message("completed-question")) || !strings.Contains(text, "User: completed-question") || len(text) > 160_000 {
+		t.Fatalf("the budget was not kept: %d bytes", len(text))
+	}
+}
+
+// The model a Chat changes to decides how much it is handed.
+func TestHandoffFitsTheModel(t *testing.T) {
+	t.Parallel()
+	f := newSwitchFixture(t, switchStandIns[0])
+	thread := func(instance, model string) c.ChatThread {
+		return c.ChatThread{ProviderInstanceID: &instance, ModelID: &model}
+	}
+	known := switchStandIns[0]
+	snapshot := f.service.registry.Snapshot(known.id())
+	if budget := f.service.handoffBudget(thread(known.id(), known.model)); budget != 300_000 {
+		t.Errorf("a model that does not tell its context is handed %d bytes", budget)
+	}
+	for window, want := range map[float64]int{32_000: 48_000, 1_000_000: handoffByteLimit} {
+		snapshot.Models[0].ContextWindowTokens = &window
+		config, _ := f.storage.ProviderSettings().Instance(known.id())
+		adapter := &ProviderProbeAdapter{InstanceID: known.id(), Checking: func() c.ProviderSnapshot { return *snapshot }, Probe: func(context.Context) (c.ProviderSnapshot, error) { return *snapshot, nil }}
+		if err := f.service.registry.ReplaceAdapter(config, adapter, nil); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.service.registry.ProbeTasks().Probe(t.Context(), adapter); err != nil {
+			t.Fatal(err)
+		}
+		if budget := f.service.handoffBudget(thread(known.id(), known.model)); budget != want {
+			t.Errorf("a context of %.0f tokens is handed %d bytes, want %d", window, budget, want)
+		}
+	}
+}
+
+// What came before a compaction is told as far as it fits: the first message, the
 // newest ones, and where to read what lies between, down to the last character.
 func TestLongChatIsHandedOverWithAWayToTheRest(t *testing.T) {
 	t.Parallel()
@@ -754,7 +842,8 @@ func TestLongChatIsHandedOverWithAWayToTheRest(t *testing.T) {
 		messages = append(messages, question(i), answer(i))
 	}
 	seedConversation(t, storage, append(messages, "the last question", long)...)
-	text, err := service.conversationHandoff(t.Context(), "chat", "")
+	seedCompaction(t, storage, "completed")
+	text, err := service.conversationHandoff(t.Context(), c.ChatThread{ID: "chat"}, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -853,6 +942,7 @@ func TestEveryProviderTakesALongHandoff(t *testing.T) {
 				messages = append(messages, fmt.Sprintf("question-%03d%s", i, strings.Repeat("问", 500)), fmt.Sprintf("answer-%03d%s", i, strings.Repeat("答", 500)))
 			}
 			seedConversation(t, f.storage, messages...)
+			seedCompaction(t, f.storage, "completed")
 			f.send("go on")
 			waitUntil(t, standIn.name+" answers", func() bool {
 				snapshot, err := f.storage.ReadChatSnapshot("chat", 1, nil)
@@ -1045,9 +1135,9 @@ func TestLiveProvidersContinueOneChat(t *testing.T) {
 	}
 }
 
-// A real agent that takes over a Chat far longer than what it is told still
-// knows it: what the Chat began with, what was said last, and, by looking it up,
-// what was left out between them and inside a long message.
+// A real agent that takes over a long Chat knows, without a tool, all that was
+// said since the last compaction and what the Chat began with. It can look up
+// what was left out from before.
 func TestLiveProvidersContinueALongChat(t *testing.T) {
 	for _, selected := range liveProviders(t) {
 		t.Run(selected, func(t *testing.T) {
@@ -1055,31 +1145,41 @@ func TestLiveProvidersContinueALongChat(t *testing.T) {
 			// An answer would tell the next agent, so each has a Chat of its own.
 			f, agents := newLiveFixture(t, []string{selected})
 			fact := func() string { return "fact" + uuid.NewString()[:8] }
-			goal, middle, inside, last := fact(), fact(), fact(), fact()
+			goal, middle, old, after, inside, last := fact(), fact(), fact(), fact(), fact(), fact()
 			filler := strings.Repeat("We compared the options, kept the current design and noted the open points for later. ", 12)
-			messages := []string{"We plan the rollout of 150 services. The codename of the project is " + goal + ".", "Understood. " + filler}
-			for i := 1; i < 150; i++ {
-				code := fact()
-				if i == 60 {
-					code = middle
+			report := func(number string) string {
+				return "The report begins. " + strings.Repeat(filler, 20) + "The approval number of this report is " + number + ". " + strings.Repeat(filler, 20) + "The report ends."
+			}
+			// discuss gives each service a deploy code, that of one a known code.
+			discuss := func(from, to, known int, code string) (messages []string) {
+				for i := from; i < to; i++ {
+					deploy := fact()
+					if i == known {
+						deploy = code
+					}
+					messages = append(messages, fmt.Sprintf("Service %d: its deploy code is %s. %s", i, deploy, filler), fmt.Sprintf("Noted for service %d. %s", i, filler))
 				}
-				messages = append(messages, fmt.Sprintf("Service %d: its deploy code is %s. %s", i, code, filler), fmt.Sprintf("Noted for service %d. %s", i, filler))
+				return messages
 			}
-			messages = append(messages, "Write the full report.", "The report begins. "+strings.Repeat(filler, 25)+"The approval number of the report is "+inside+". "+strings.Repeat(filler, 25)+"The report ends.",
-				"The release day is "+last+".", "Noted.")
-			seedConversation(t, f.storage, messages...)
-			size := 0
-			for _, message := range messages {
-				size += len([]rune(message))
-			}
-			t.Logf("the Chat has %d messages with %d characters", len(messages), size)
+			before := slices.Concat([]string{"We plan the rollout of 200 services. The codename of the project is " + goal + ".", "Understood. " + filler},
+				discuss(1, 150, 60, middle), []string{"Write the first report.", report(old)})
+			since := slices.Concat(discuss(150, 200, 151, after), []string{"Write the second report.", report(inside), "The release day is " + last + ".", "Noted."})
+			seedConversation(t, f.storage, before...)
+			seedCompaction(t, f.storage, "completed")
+			seedConversation(t, f.storage, since...)
+			t.Logf("the Chat has %d characters before the compaction and %d after it", len(strings.Join(before, "")), len(strings.Join(since, "")))
 			f.choose(agents[0])
-			answer := f.askLive(agents[0], "From this conversation: what is the codename of the project, the deploy code of service 60, the approval number of the report, and the release day? Look up what you were not given. Reply only with the four values in this order, separated by commas.")
-			for name, want := range map[string]string{"the first message": goal, "an omitted message": middle, "the omitted part of a message": inside, "the last message": last} {
-				if !strings.Contains(answer, want) {
-					t.Errorf("%s does not know %s", agents[0].name, name)
+			ask := func(question string, wants ...string) {
+				t.Helper()
+				answer := f.askLive(agents[0], "From this conversation: "+question+" Reply only with the values in this order, separated by commas.")
+				for i, want := range wants {
+					if !strings.Contains(answer, want) {
+						t.Errorf("%s does not know value %d, %s", agents[0].name, i+1, want)
+					}
 				}
 			}
+			ask("what is the codename of the project, the deploy code of service 151, the approval number of the second report, and the release day? Use no tools.", goal, after, inside, last)
+			ask("what is the deploy code of service 60, and the approval number of the first report? Look up what you were not given.", middle, old)
 		})
 	}
 }

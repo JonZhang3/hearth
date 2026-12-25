@@ -370,7 +370,7 @@
   "chat.placeholder": "來改變這個世界吧。輸入 / 使用命令，@ 加入引用",
   "chat.providerChanged": "已從 {previous} 切換到 {current}。",
   "chat.providerSwitch.confirm": "切換",
-  "chat.providerSwitch.description": "{provider} 會建立新的工作階段，並收到這個對話的文字內容。過長的訊息可能會被縮短，工具輸出不會直接附上，但它可以自行查閱。傳送下一則訊息後，先前的訊息將無法再編輯或回復。",
+  "chat.providerSwitch.description": "{provider} 會建立新的工作階段，並收到這個對話的文字內容。對話很長時，較早的訊息可能會被省略。工具輸出也不會直接附上，但它可以自行查閱這些內容。傳送下一則訊息後，先前的訊息將無法再編輯或回復。",
   "chat.providerSwitch.title": "切換到 {provider}？",
   "chat.searchBaseBranches": "搜尋基準分支",
   "chat.searchBranches": "搜尋分支",

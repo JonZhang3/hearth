@@ -150,9 +150,9 @@ func (s *ChatService) readThreadTool(ctx context.Context, caller string, raw jso
 	return string(b), err
 }
 
-// Bounds, in characters, on the history a new native session is given. The
-// newest messages win, and the first one is always there: it usually says what
-// the conversation is about.
+// Bounds, in characters, on what a new native session is given from before the
+// last compaction. The newest messages win. What follows the compaction is given
+// whole, as the session before had it.
 const (
 	earlierConversationLimit = 60_000
 	earlierMessageLimit      = 8_000
@@ -162,16 +162,22 @@ const (
 )
 
 // earlierConversation renders a Chat's messages before one it is about to send,
-// for a Provider session that has no record of them. Whatever it leaves out is
-// marked with the read_thread cursor that returns it.
-func (s *SQLiteStorage) earlierConversation(ctx context.Context, thread, message string) (string, error) {
+// for a Provider session that has no record of them. All of it takes about budget
+// bytes at most. The first message is always there, since it usually says what the
+// conversation is about. Whatever is left out is marked with the read_thread
+// cursor that returns it.
+func (s *SQLiteStorage) earlierConversation(ctx context.Context, thread, message string, budget int) (string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	rows, err := s.conn.QueryContext(ctx, `WITH entries AS (`+liveReferenceItems+`)
-		SELECT id,ordinal,kind,substr(body,1,?),CASE WHEN length(body)>? THEN substr(body,-?) ELSE '' END,length(body)
-		FROM entries WHERE kind IN ('user','assistant') AND body<>''
-		AND ordinal<coalesce((SELECT CAST(json_extract(snapshot_json,'$.ordinal') AS INTEGER) FROM chat_messages WHERE message_id=?),?)
-		ORDER BY ordinal DESC,id DESC`, thread, earlierMessageLimit, earlierMessageLimit, earlierMessageTail, message, math.MaxInt64)
+	// Without a compaction every message counts as after it.
+	rows, err := s.conn.QueryContext(ctx, `WITH entries AS (`+liveReferenceItems+`),
+		sent AS (SELECT coalesce((SELECT CAST(json_extract(snapshot_json,'$.ordinal') AS INTEGER) FROM chat_messages WHERE message_id=?),?) AS ordinal),
+		compacted AS (SELECT max(CAST(json_extract(snapshot_json,'$.ordinal') AS INTEGER)) AS ordinal FROM chat_activities
+			WHERE thread_id=? AND json_extract(snapshot_json,'$.kind')='compaction' AND json_extract(snapshot_json,'$.status') NOT IN ('running','failed','interrupted')
+			AND CAST(json_extract(snapshot_json,'$.ordinal') AS INTEGER)<(SELECT ordinal FROM sent))
+		SELECT id,ordinal,kind,substr(body,1,?),substr(body,-?),length(body),ordinal>coalesce((SELECT ordinal FROM compacted),-1)
+		FROM entries WHERE kind IN ('user','assistant') AND body<>'' AND ordinal<(SELECT ordinal FROM sent)
+		ORDER BY ordinal DESC,id DESC`, thread, message, math.MaxInt64, thread, max(budget, earlierMessageLimit), earlierMessageTail)
 	if err != nil {
 		return "", err
 	}
@@ -180,24 +186,28 @@ func (s *SQLiteStorage) earlierConversation(ctx context.Context, thread, message
 	// first is the oldest message, and omitted counts those that do not fit.
 	// oldest is the position of the last one that does.
 	var first string
-	var omitted, size int
+	var omitted, size, compacted int
 	var oldest int64
 	for rows.Next() {
 		pos := threadReadCursor{Thread: thread}
 		var kind, body, tail string
 		var length int
-		if err := rows.Scan(&pos.ItemID, &pos.Before, &kind, &body, &tail, &length); err != nil {
+		var recent bool
+		if err := rows.Scan(&pos.ItemID, &pos.Before, &kind, &body, &tail, &length, &recent); err != nil {
 			return "", err
 		}
-		if length > earlierMessageLimit {
+		if length > earlierMessageLimit && (!recent || omitted > 0 || size+len(body) > budget) {
 			// Cut by characters, as SQLite counts.
 			head := int64(earlierMessageLimit - earlierMessageTail)
 			pos.Offset = &head
 			body = fmt.Sprintf("%s\n[%d characters omitted: contentCursor %q]\n%s", string([]rune(body)[:head]), length-earlierMessageLimit, pos.encode(), tail)
 		}
 		entry := map[string]string{"user": "User", "assistant": "Assistant"}[kind] + ": " + body
-		size += min(length, earlierMessageLimit)
-		if omitted > 0 || size > earlierConversationLimit {
+		size += len(body)
+		if !recent {
+			compacted += min(length, earlierMessageLimit)
+		}
+		if len(entries) > 0 && (omitted > 0 || size > budget || compacted > earlierConversationLimit) {
 			omitted++
 			first = entry
 			continue

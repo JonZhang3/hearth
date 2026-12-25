@@ -370,7 +370,7 @@
   "chat.placeholder": "Let''s change the world。 / for commands， @ for references",
   "chat.providerChanged": "Switched from {previous} to {current}.",
   "chat.providerSwitch.confirm": "Switch",
-  "chat.providerSwitch.description": "{provider} starts a new session with the text of this chat. Long messages may be shortened and tool results are left out, but it can look them up. After your next message, earlier messages can't be edited or rewound to.",
+  "chat.providerSwitch.description": "{provider} starts a new session with the text of this chat. In a very long chat, older messages may be left out. Tool results are left out too, but it can look all of this up. After your next message, earlier messages can't be edited or rewound to.",
   "chat.providerSwitch.title": "Switch to {provider}?",
   "chat.searchBaseBranches": "Search base branches",
   "chat.searchBranches": "Search branches",

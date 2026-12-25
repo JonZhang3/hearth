@@ -30,6 +30,12 @@ const (
 
 	// handoffFileLimit bounds how many attachments a handoff names. The newest win.
 	handoffFileLimit = 50
+
+	// handoffDefaultWindow is the context, in tokens, assumed for a model whose
+	// Provider does not tell. handoffByteLimit keeps a handoff below the
+	// 1,048,576 characters Codex takes in one message.
+	handoffDefaultWindow = 200_000
+	handoffByteLimit     = 900_000
 )
 
 // checkProviderSwitchLocked refuses to change the Provider of a Chat in which
@@ -136,7 +142,7 @@ func (service *ChatService) sessionHandoff(ctx context.Context, thread c.ChatThr
 	if err != nil || !known {
 		return "", err
 	}
-	return service.conversationHandoff(ctx, thread.ID, message)
+	return service.conversationHandoff(ctx, thread, message)
 }
 
 // chatHasAcceptedMessage tells whether a Provider took any message of the Chat
@@ -160,11 +166,29 @@ func (s *SQLiteStorage) settleHandoffLocked(thread string, delivered bool) error
 	return err
 }
 
+// handoffBudget is how many bytes of conversation the model of a Chat is handed:
+// about half its context, so that it has room to work. A token is taken as three
+// bytes, which is one Chinese character or a short piece of English.
+func (service *ChatService) handoffBudget(thread c.ChatThread) int {
+	window := float64(handoffDefaultWindow)
+	if service.registry != nil && thread.ProviderInstanceID != nil && thread.ModelID != nil {
+		if snapshot := service.registry.Snapshot(*thread.ProviderInstanceID); snapshot != nil {
+			for _, model := range snapshot.Models {
+				if model.ID == *thread.ModelID && model.ContextWindowTokens != nil && *model.ContextWindowTokens > 0 {
+					window = *model.ContextWindowTokens
+				}
+			}
+		}
+	}
+	return int(min(window/2*3, handoffByteLimit))
+}
+
 // conversationHandoff is the text that lets a new session continue a Chat: its
 // earlier messages, where their attachments are, and how to read the rest. It
 // is empty when there are none.
-func (service *ChatService) conversationHandoff(ctx context.Context, thread, message string) (string, error) {
-	conversation, err := service.storage.earlierConversation(ctx, thread, message)
+func (service *ChatService) conversationHandoff(ctx context.Context, chat c.ChatThread, message string) (string, error) {
+	thread := chat.ID
+	conversation, err := service.storage.earlierConversation(ctx, thread, message, service.handoffBudget(chat))
 	if err != nil || conversation == "" {
 		return "", err
 	}
