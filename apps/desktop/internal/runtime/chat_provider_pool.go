@@ -159,6 +159,14 @@ func (p *pooledProcess) working() bool {
 	}
 }
 
+// worksFor tells whether work a Chat started still runs in its idle process.
+func (pool *providerProcessPool) worksFor(threadID string) bool {
+	pool.mu.Lock()
+	defer pool.mu.Unlock()
+	p := pool.idle[threadID]
+	return p != nil && p.working()
+}
+
 // restingLocked lists the idle processes that may be closed to make room.
 func (pool *providerProcessPool) restingLocked() []*pooledProcess {
 	return slices.DeleteFunc(slices.Collect(maps.Values(pool.idle)), (*pooledProcess).working)

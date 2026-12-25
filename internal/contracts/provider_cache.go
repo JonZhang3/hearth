@@ -17,7 +17,7 @@ type ProviderSnapshotCache struct {
 
 func ParseProviderModelCatalog(data []byte) (*ProviderModelCatalog, error) {
 	o := readSchemaObject(data)
-	value := &ProviderModelCatalog{InstanceID: o.text("instanceId", 1, -1), Kind: o.oneOf("kind", "codex", "claude", "opencode", "pi"), ConfigFingerprint: o.text("configFingerprint", 1, -1), Models: []ProviderModel{}, DiscoveredAt: o.dateTime("discoveredAt")}
+	value := &ProviderModelCatalog{InstanceID: o.text("instanceId", 1, -1), Kind: o.oneOf("kind", ProviderKinds...), ConfigFingerprint: o.text("configFingerprint", 1, -1), Models: []ProviderModel{}, DiscoveredAt: o.dateTime("discoveredAt")}
 	for index, raw := range o.array("models", 1, -1) {
 		model, err := ParseProviderModel(raw)
 		o.acceptIndex("models", index, err)
@@ -27,7 +27,7 @@ func ParseProviderModelCatalog(data []byte) (*ProviderModelCatalog, error) {
 }
 func ParseProviderSnapshotCache(data []byte) (*ProviderSnapshotCache, error) {
 	o := readSchemaObject(data)
-	value := &ProviderSnapshotCache{InstanceID: o.text("instanceId", 1, -1), Kind: o.oneOf("kind", "codex", "claude", "opencode", "pi"), ConfigFingerprint: o.text("configFingerprint", 1, -1), CheckedAt: o.dateTime("checkedAt")}
+	value := &ProviderSnapshotCache{InstanceID: o.text("instanceId", 1, -1), Kind: o.oneOf("kind", ProviderKinds...), ConfigFingerprint: o.text("configFingerprint", 1, -1), CheckedAt: o.dateTime("checkedAt")}
 	snapshot, err := ParseProviderSnapshot(o.fields["snapshot"])
 	o.accept("snapshot", err)
 	value.Snapshot = *snapshot

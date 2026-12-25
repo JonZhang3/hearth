@@ -30,6 +30,22 @@ var sqliteMigrations = []sqliteMigration{
 	{version: 3, apply: migrateSharedCodexHistory},
 	{version: 4, apply: migrateProviderAccountRotation},
 	{version: 5, apply: migrateChatReplacedItems},
+	{version: 6, apply: migrateChatPastSessions},
+}
+
+// migrateChatPastSessions adds where a Chat that goes on with another Provider
+// keeps the session it leaves. ended_ordinal is the first position in the Chat
+// that is not part of that session.
+func migrateChatPastSessions(ctx context.Context, s *SQLiteStorage) error {
+	_, err := s.conn.ExecContext(ctx, `CREATE TABLE chat_past_sessions (
+  id INTEGER PRIMARY KEY,
+  thread_id TEXT NOT NULL REFERENCES chat_threads(thread_id) ON DELETE CASCADE,
+  ended_ordinal INTEGER NOT NULL,
+  snapshot_json TEXT NOT NULL,
+  ended_at TEXT NOT NULL
+);
+CREATE INDEX chat_past_sessions_thread ON chat_past_sessions(thread_id, ended_ordinal);`)
+	return err
 }
 
 // migrateChatReplacedItems adds where a rewind moves what it takes out of a

@@ -250,6 +250,11 @@ func (s *ChatService) startDirectLocked(id string) bool {
 			write.Messages = append(write.Messages, *message)
 			thread.PendingPlanRequest = nil
 			beginDirectTurnConfiguration(thread, send.process != nil)
+			if send.process == nil {
+				if err := s.storage.leaveOtherProviderLocked(thread, write); err != nil {
+					return err
+				}
+			}
 			thread.Status, thread.ActiveTurnID = "running", &logical
 			thread.LatestTurn = &c.ChatLatestTurn{TurnID: logical, State: "running", RequestedAt: send.input.CreatedAt}
 			return nil

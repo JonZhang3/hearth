@@ -157,7 +157,7 @@ func (service *ChatService) commitSideChat(parent c.ChatThread, native chatNativ
 		ID: id, WorktreeID: parent.WorktreeID, ParentThreadID: &parent.ID, CreatedBy: c.ChatCreatedBySide,
 		Title: c.DefaultChatTitle, SideMode: mode,
 		ProviderInstanceID: parent.ProviderInstanceID, ProviderAccountID: parent.ProviderAccountID,
-		ModelID: parent.ModelID, ModelOptions: maps.Clone(parent.ModelOptions), LastAcceptedModelID: parent.LastAcceptedModelID, LastAcceptedAccountID: parent.LastAcceptedAccountID,
+		ModelID: parent.ModelID, ModelOptions: maps.Clone(parent.ModelOptions), LastAcceptedModelID: parent.LastAcceptedModelID, LastAcceptedAccountID: parent.LastAcceptedAccountID, LastAcceptedProviderID: parent.LastAcceptedProviderID,
 		RuntimeMode: parent.RuntimeMode, InteractionMode: "default", AutoAcceptPermissions: parent.AutoAcceptPermissions,
 		// The forked session belongs to the parent's Provider and account.
 		ConfigurationLocked: true, PlacedElsewhere: parent.PlacedElsewhere, Status: "idle", NextOrdinal: 1, CreatedAt: now, UpdatedAt: now,

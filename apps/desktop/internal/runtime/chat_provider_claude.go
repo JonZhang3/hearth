@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"slices"
 	"strings"
 	"time"
 
@@ -27,7 +28,6 @@ func (p *chatProviderTurn) runClaude(parent context.Context) error {
 	// A fork starts from its own launch arguments; otherwise a kept process of
 	// this session serves the turn after switching its model settings and permission mode.
 	var process *claudeProcess
-	recovered := "" // The Chat's earlier messages, for a session that lost them.
 	adopted := p.execution.directProcess != nil
 	if adopted {
 		process = p.execution.directProcess.claude
@@ -61,12 +61,18 @@ func (p *chatProviderTurn) runClaude(parent context.Context) error {
 		if errors.Is(err, errClaudeSessionMissing) && p.claudeFork == nil && p.resume != "" && !p.thread.IsSideChat() {
 			// The Chat's own record outlives Claude's. Continue from it in a new
 			// session, or every later message would fail the same way.
-			history, readErr := p.service.storage.earlierConversation(ctx, p.thread.ID, p.execution.input.MessageID)
-			if readErr != nil {
-				return readErr
+			if p.handoff == "" {
+				history, readErr := p.service.conversationHandoff(ctx, p.thread.ID, p.execution.input.MessageID)
+				if readErr != nil {
+					return readErr
+				}
+				p.handoff, p.begins = history, true
+				if history != "" {
+					p.input = slices.Insert(p.input, 0, codex.TurnInput{Type: "text", Text: history})
+				}
 			}
 			log.Printf("Claude session of Chat %s is gone; continuing from the Chat's own history", p.thread.ID)
-			p.resume, p.priorAssistant, p.claudeRewind, recovered = "", "", "", history
+			p.resume, p.priorAssistant, p.claudeRewind = "", "", ""
 			start()
 		}
 		if err != nil {
@@ -130,9 +136,6 @@ func (p *chatProviderTurn) runClaude(parent context.Context) error {
 		blocks, err := claudeChatInput(p.input)
 		if err != nil {
 			return err
-		}
-		if recovered != "" {
-			blocks = append([]map[string]any{{"type": "text", "text": recovered}}, blocks...)
 		}
 		if err := p.service.commitChatDispatch(p.execution); err != nil {
 			return err

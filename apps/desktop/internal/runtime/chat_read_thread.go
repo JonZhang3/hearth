@@ -156,7 +156,7 @@ const (
 )
 
 // earlierConversation renders a Chat's messages before one it is about to send,
-// for a Provider that lost its own record of them.
+// for a Provider session that has no record of them.
 func (s *SQLiteStorage) earlierConversation(ctx context.Context, thread, message string) (string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -188,7 +188,7 @@ func (s *SQLiteStorage) earlierConversation(ctx context.Context, thread, message
 		return "", err
 	}
 	slices.Reverse(entries)
-	return "This conversation continues from an earlier session that is no longer available. Its messages are below, oldest first, as reference. Tool results are not included. The user's new message follows them.\n\n<earlier_conversation>\n" +
+	return "<earlier_conversation>\n" +
 		strings.Join(entries, "\n\n") + "\n</earlier_conversation>", nil
 }
 

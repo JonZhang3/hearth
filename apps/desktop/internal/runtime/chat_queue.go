@@ -128,6 +128,9 @@ func (service *ChatService) dispatchQueuedLocked(id string, stopped bool) {
 			queue.Paused, paused = true, true
 			return nil
 		}
+		if err := service.storage.leaveOtherProviderLocked(thread, write); err != nil {
+			return err
+		}
 		queued := queue.Items[0]
 		item = &queued
 		next = &c.ChatSendInput{ThreadID: id, CommandID: queued.CommandID, MessageID: queued.MessageID, Content: queued.Content, Document: queued.Document, CreatedAt: queued.CreatedAt, Source: "user"}

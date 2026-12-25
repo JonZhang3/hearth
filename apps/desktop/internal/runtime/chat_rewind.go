@@ -576,6 +576,7 @@ func (s *SQLiteStorage) takeBackLocked(thread *c.ChatThread, write *chatWrite, r
 	if thread.LastAcceptedModelID, err = s.forkModelBaseline(ctx, thread, kept); err != nil {
 		return err
 	}
+	thread.LastAcceptedProviderID = acceptedChatProvider(kept)
 	if rewound.moved != nil {
 		for _, item := range kept {
 			if item.Role != "user" || len(item.EditBoundary) == 0 {

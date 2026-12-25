@@ -41,7 +41,7 @@ var providerRuntimeModeValues = []string{"provider-default", "codex-default", "c
 // similar capabilities across Providers are not interchangeable.
 func ParseProviderCapabilities(data []byte) (*ProviderCapabilities, error) {
 	o := readSchemaObject(data)
-	value := &ProviderCapabilities{Provider: o.oneOf("provider", "codex", "claude", "opencode", "pi"), Resume: o.boolean("resume")}
+	value := &ProviderCapabilities{Provider: o.oneOf("provider", ProviderKinds...), Resume: o.boolean("resume")}
 	if !value.Resume {
 		o.fail("resume", "expected true")
 	}
@@ -68,7 +68,7 @@ func ParseProviderAuth(data []byte) (*ProviderAuth, error) {
 }
 func ParseProviderSnapshot(data []byte) (*ProviderSnapshot, error) {
 	o := readSchemaObject(data)
-	value := &ProviderSnapshot{InstanceID: o.text("instanceId", 1, -1), Kind: o.oneOf("kind", "codex", "claude", "opencode", "pi"), DisplayName: o.text("displayName", 1, -1), Status: o.oneOf("status", "checking", "ready", "unavailable", "unauthenticated", "incompatible", "error"), Installed: o.boolean("installed"), Version: o.nullableText("version", 0, -1), Message: o.optionalText("message", 0, -1), NeededVersion: o.optionalText("neededVersion", 1, -1), Models: []ProviderModel{}, DefaultRuntimeMode: o.optionalEnum("defaultRuntimeMode", providerRuntimeModeValues...), CheckedAt: o.dateTime("checkedAt")}
+	value := &ProviderSnapshot{InstanceID: o.text("instanceId", 1, -1), Kind: o.oneOf("kind", ProviderKinds...), DisplayName: o.text("displayName", 1, -1), Status: o.oneOf("status", "checking", "ready", "unavailable", "unauthenticated", "incompatible", "error"), Installed: o.boolean("installed"), Version: o.nullableText("version", 0, -1), Message: o.optionalText("message", 0, -1), NeededVersion: o.optionalText("neededVersion", 1, -1), Models: []ProviderModel{}, DefaultRuntimeMode: o.optionalEnum("defaultRuntimeMode", providerRuntimeModeValues...), CheckedAt: o.dateTime("checkedAt")}
 	auth, err := ParseProviderAuth(o.fields["auth"])
 	o.accept("auth", err)
 	value.Auth = *auth

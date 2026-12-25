@@ -350,6 +350,7 @@ func (service *ChatService) commitReplyFork(ctx context.Context, source c.ChatTh
 			return e
 		}
 		prior = slices.DeleteFunc(prior, func(item c.ChatMessage) bool { return slices.Contains(current.FailedComposerMessageIDs, item.ID) })
+		child.LastAcceptedProviderID = acceptedChatProvider(prior)
 		child.LastAcceptedModelID, e = s.forkModelBaseline(ctx, current, prior)
 		if e != nil {
 			return e
@@ -466,6 +467,17 @@ func (service *ChatService) commitReplyFork(ctx context.Context, source c.ChatTh
 		return nil, err
 	}
 	return service.openReplyFork(child, input)
+}
+
+// acceptedChatProvider is the Provider instance that accepted the last of a
+// Chat's messages, or nil when they do not tell.
+func acceptedChatProvider(messages []c.ChatMessage) *string {
+	for _, message := range slices.Backward(messages) {
+		if message.Role == "user" && message.AcceptedProviderID != "" {
+			return &message.AcceptedProviderID
+		}
+	}
+	return nil
 }
 
 // Use the last accepted user message inside the copied prefix. Older transcripts

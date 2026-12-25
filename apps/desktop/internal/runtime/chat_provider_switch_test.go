@@ -1,0 +1,721 @@
+package runtime
+
+import (
+	"cmp"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"maps"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+
+	c "github.com/JonZhang3/hearth/internal/contracts"
+	"github.com/google/uuid"
+)
+
+// switchStandIn is a Provider stand-in for the tests every Provider must pass.
+// It gives each session it starts an ID of its own, refuses to resume one it
+// does not know, and writes every message it takes to the file "prompts" of its
+// directory, as a switchPrompt per line. It answers "<instance>:<last line of the
+// message>". While the file "refuse" exists it takes no message, and while
+// "hold" exists it does not finish an answer.
+type switchStandIn struct {
+	kind string
+	// name tells the stand-ins of one kind apart, for kinds with several protocols.
+	name string
+	// instance is the ID of the Provider instance, its kind unless set.
+	instance string
+	model    string
+	// script is a Python program that is the Provider's CLI. It follows
+	// switchPrelude.
+	script string
+	// serve is used instead for a Provider reached through a server.
+	serve func(t *testing.T, dir, instance string) http.Handler
+	// home points the instance at the directory that holds its sessions.
+	home func(config *c.ProviderInstanceConfig, dir string)
+}
+
+type switchPrompt struct{ Session, Text string }
+
+const switchPrelude = `import glob, json, os, sys, time, uuid
+root = os.path.dirname(os.path.realpath(__file__))
+instance = os.path.basename(root)
+if '--version' in sys.argv:
+    print('99.0.0'); sys.exit(0)
+def exists(name): return os.path.exists(os.path.join(root, name))
+def out(**event): print(json.dumps(event), flush=True)
+def take(session, text):
+    with open(os.path.join(root, 'prompts'), 'a') as log: log.write(json.dumps({'session': session, 'text': text}) + '\n')
+    return instance + ':' + text.strip().split('\n')[-1]
+def hold():
+    while exists('hold'): time.sleep(.005)
+`
+
+// switchStandIns has a stand-in for each protocol Hearth speaks. A new Provider
+// kind joins every test below by adding its own here.
+var switchStandIns = []switchStandIn{
+	{kind: "codex", name: "codex", model: "fixture/model", home: func(config *c.ProviderInstanceConfig, dir string) { config.HomePath = &dir }, script: `
+turns, day = 0, os.path.join(root, 'sessions', '2026', '01', '01')
+for line in sys.stdin:
+    event = json.loads(line)
+    if 'id' not in event or 'method' not in event: continue
+    method, params, result = event['method'], event.get('params') or {}, {}
+    if method == 'thread/start':
+        session = str(uuid.uuid4())
+        os.makedirs(day, exist_ok=True)
+        open(os.path.join(day, 'rollout-2026-01-01T00-00-00-' + session + '.jsonl'), 'w').write('{}\n')
+    if method == 'thread/resume':
+        session = params['threadId']
+        if not glob.glob(os.path.join(day, '*' + session + '.jsonl')):
+            out(id=event['id'], error={'code':-32600,'message':'no rollout found'}); continue
+    if method in ('thread/start', 'thread/resume'): result = {'thread':{'id':session},'model':'fixture/model'}
+    if method == 'turn/start':
+        if exists('refuse'):
+            out(id=event['id'], error={'code':-32000,'message':'refused'}); continue
+        turns += 1
+        turn, session = 'turn-%s-%d' % (uuid.uuid4(), turns), params['threadId']
+        result = {'turn':{'id':turn,'status':'inProgress'}}
+    out(id=event['id'], result=result)
+    if method != 'turn/start': continue
+    reply = take(session, '\n\n'.join(part['text'] for part in params['input'] if part['type'] == 'text'))
+    hold()
+    out(method='item/completed', params={'threadId':session,'turnId':turn,'item':{'id':'reply-' + turn,'type':'agentMessage','text':reply}})
+    out(method='turn/completed', params={'threadId':session,'turn':{'id':turn,'status':'completed'}})
+`},
+	{kind: "claude", name: "claude", model: "model", home: func(config *c.ProviderInstanceConfig, dir string) { config.HomePath = &dir }, script: `
+def argument(name): return sys.argv[sys.argv.index(name) + 1] if name in sys.argv else ''
+projects = os.path.join(root, '.claude', 'projects', 'worktree')
+os.makedirs(projects, exist_ok=True)
+session = argument('--resume')
+if session and not os.path.exists(os.path.join(projects, session + '.jsonl')):
+    print('No conversation found with session ID: ' + session, file=sys.stderr); sys.exit(1)
+session = session or str(uuid.uuid4())
+def say(**event): out(session_id=session, **event)
+for line in sys.stdin:
+    event = json.loads(line)
+    if event['type'] == 'control_request':
+        say(type='control_response', response={'request_id':event['request_id'],'subtype':'success','response':{}})
+    if event['type'] != 'user': continue
+    if exists('refuse'): sys.exit(1)
+    open(os.path.join(projects, session + '.jsonl'), 'a').write('{}\n')
+    say(type='system', subtype='init')
+    reply, id = take(session, '\n\n'.join(part['text'] for part in event['message']['content'] if part['type'] == 'text')), str(uuid.uuid4())
+    hold()
+    say(type='stream_event', event={'type':'message_start','message':{'id':id}})
+    say(type='assistant', uuid=id, message={'id':id,'content':[{'type':'text','text':reply}]})
+    say(type='result', subtype='success')
+`},
+	{kind: "pi", name: "pi", model: "fixture/model", home: func(config *c.ProviderInstanceConfig, dir string) { config.AgentDir = &dir }, script: `
+journal, asked = sys.argv[sys.argv.index('--session') + 1] if '--session' in sys.argv else '', 0
+if journal and not os.path.exists(journal):
+    print('no such session', file=sys.stderr); sys.exit(1)
+journal = journal or os.path.join(root, str(uuid.uuid4()) + '.jsonl')
+session = os.path.basename(journal)[:-len('.jsonl')]
+open(journal, 'a').write('{}\n')
+for line in sys.stdin:
+    event = json.loads(line)
+    kind = event['type']
+    if kind == 'prompt' and exists('refuse'):
+        out(type='response', id=event.get('id'), command=kind, success=False, error='refused'); continue
+    out(type='response', id=event.get('id'), command=kind, success=True, data={'sessionFile':journal,'sessionId':session,'isStreaming':False} if kind == 'get_state' else {})
+    if kind != 'prompt': continue
+    asked += 1
+    reply = take(session, event['message'])
+    message = {'role':'assistant','timestamp':asked,'content':[{'type':'text','text':reply}]}
+    out(type='message_start', message={**message, 'content':[]})
+    hold()
+    out(type='message_end', message=message)
+    out(type='agent_settled')
+`},
+	{kind: "opencode", name: "opencode-1", model: "fixture/model", serve: func(t *testing.T, dir, instance string) http.Handler {
+		server := newSwitchServer(t, dir, instance)
+		return openCode1Fixture(server.serveOpenCode1)
+	}},
+	{kind: "opencode", name: "opencode-2", model: "fixture/model", serve: func(t *testing.T, dir, instance string) http.Handler {
+		server := newSwitchServer(t, dir, instance)
+		return http.HandlerFunc(server.serveOpenCode2)
+	}},
+}
+
+// A second instance of a kind keeps sessions of its own, which the first cannot
+// read.
+func init() {
+	second := switchStandIns[slices.IndexFunc(switchStandIns, func(s switchStandIn) bool { return s.kind == "claude" })]
+	second.name, second.instance = "claude-second", "claude-second"
+	switchStandIns = append(switchStandIns, second)
+}
+
+func (s switchStandIn) id() string { return cmp.Or(s.instance, s.kind) }
+
+// switchServer is an OpenCode server that holds any number of sessions.
+type switchServer struct {
+	t             *testing.T
+	dir, instance string
+
+	mu       sync.Mutex
+	sessions map[string][]string // The messages of each, as its protocol lists them.
+	streams  map[chan string]bool
+}
+
+func newSwitchServer(t *testing.T, dir, instance string) *switchServer {
+	return &switchServer{t: t, dir: dir, instance: instance, sessions: map[string][]string{}, streams: map[chan string]bool{}}
+}
+
+// send writes one event to every open stream.
+func (s *switchServer) send(event any) {
+	raw, _ := json.Marshal(event)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for stream := range s.streams {
+		stream <- string(raw)
+	}
+}
+
+func (s *switchServer) stream(w http.ResponseWriter, r *http.Request, hello string) {
+	events := make(chan string, 64)
+	s.mu.Lock()
+	s.streams[events] = true
+	s.mu.Unlock()
+	defer func() {
+		s.mu.Lock()
+		delete(s.streams, events)
+		s.mu.Unlock()
+	}()
+	_, _ = io.WriteString(w, hello)
+	w.(http.Flusher).Flush()
+	for {
+		select {
+		case event := <-events:
+			_, _ = fmt.Fprintf(w, "data: %s\n\n", event)
+			w.(http.Flusher).Flush()
+		case <-r.Context().Done():
+			return
+		}
+	}
+}
+
+func (s *switchServer) create() string {
+	id := "ses_" + strings.ReplaceAll(uuid.NewString(), "-", "")
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.sessions[id] = []string{}
+	return id
+}
+
+// take records a message and returns the answer to it, or false to refuse it.
+func (s *switchServer) take(session, text string) (string, bool) {
+	if _, err := os.Stat(filepath.Join(s.dir, "refuse")); err == nil {
+		return "", false
+	}
+	raw, _ := json.Marshal(switchPrompt{Session: session, Text: text})
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	file, err := os.OpenFile(filepath.Join(s.dir, "prompts"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		s.t.Error(err)
+		return "", false
+	}
+	defer func() { _ = file.Close() }()
+	_, _ = file.Write(append(raw, '\n'))
+	lines := strings.Split(strings.TrimSpace(text), "\n")
+	return s.instance + ":" + lines[len(lines)-1], true
+}
+
+func (s *switchServer) hold() {
+	waitUntil(s.t, "the stand-in may answer", func() bool {
+		_, err := os.Stat(filepath.Join(s.dir, "hold"))
+		return err != nil
+	})
+}
+
+// known tells whether a request names a session of the server, and what follows
+// its ID in the path.
+func (s *switchServer) known(path, prefix string) (session, rest string, messages []string, ok bool) {
+	path, ok = strings.CutPrefix(path, prefix)
+	if !ok {
+		return "", "", nil, false
+	}
+	session, rest, _ = strings.Cut(path, "/")
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	messages, ok = s.sessions[session]
+	return session, rest, slices.Clone(messages), ok
+}
+
+func (s *switchServer) keep(session string, rows ...string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.sessions[session] = append(s.sessions[session], rows...)
+}
+
+func (s *switchServer) serveOpenCode1(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	switch r.Method + " " + r.URL.Path {
+	case "POST /session":
+		_, _ = fmt.Fprintf(w, `{"id":%q}`, s.create())
+		return
+	case "GET /session/status", "GET /mcp":
+		_, _ = io.WriteString(w, `{}`)
+		return
+	case "GET /event":
+		s.stream(w, r, "")
+		return
+	}
+	session, rest, messages, ok := s.known(r.URL.Path, "/session/")
+	switch {
+	case !ok:
+		http.NotFound(w, r)
+	case rest == "message":
+		_, _ = io.WriteString(w, "["+strings.Join(messages, ",")+"]")
+	case rest == "prompt_async":
+		var prompt struct {
+			MessageID string
+			Parts     []struct{ Type, Text string }
+		}
+		_ = json.NewDecoder(r.Body).Decode(&prompt)
+		var text []string
+		for _, part := range prompt.Parts {
+			if part.Type == "text" {
+				text = append(text, part.Text)
+			}
+		}
+		reply, taken := s.take(session, strings.Join(text, "\n\n"))
+		if !taken {
+			http.Error(w, "refused", http.StatusBadRequest)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+		go func() {
+			answer := "msg_" + uuid.NewString()
+			info := map[string]any{"sessionID": session, "id": answer, "parentID": prompt.MessageID, "role": "assistant", "finish": "stop", "time": map[string]int{"created": 1, "completed": 2}}
+			part := map[string]any{"sessionID": session, "messageID": answer, "id": "prt_" + answer, "type": "text", "text": reply}
+			s.send(map[string]any{"type": "message.updated", "properties": map[string]any{"info": map[string]any{"sessionID": session, "id": prompt.MessageID, "role": "user"}}})
+			s.hold()
+			s.keep(session, mcpJSON(map[string]any{"info": map[string]any{"sessionID": session, "id": prompt.MessageID, "role": "user"}, "parts": []any{}}), mcpJSON(map[string]any{"info": info, "parts": []any{part}}))
+			started := maps.Clone(info)
+			delete(started, "finish")
+			started["time"] = map[string]int{"created": 1}
+			s.send(map[string]any{"type": "message.updated", "properties": map[string]any{"info": started}})
+			s.send(map[string]any{"type": "message.part.updated", "properties": map[string]any{"part": part}})
+			s.send(map[string]any{"type": "message.updated", "properties": map[string]any{"info": info}})
+			s.send(map[string]any{"type": "session.idle", "properties": map[string]any{"sessionID": session}})
+		}()
+	case rest == "" && r.Method == http.MethodGet:
+		_, _ = fmt.Fprintf(w, `{"id":%q}`, session)
+	default:
+		http.NotFound(w, r)
+	}
+}
+
+func (s *switchServer) serveOpenCode2(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	switch r.Method + " " + r.URL.Path {
+	case "GET /global/health":
+		w.Header().Set("Content-Type", "text/html")
+		_, _ = io.WriteString(w, "<!doctype html>")
+		return
+	case "GET /api/info":
+		_, _ = io.WriteString(w, `{"version":"2.5.1"}`)
+		return
+	case "GET /api/plugin":
+		_, _ = io.WriteString(w, `{"data":[{"id":"fixture"}]}`)
+		return
+	case "GET /api/session/active":
+		_, _ = io.WriteString(w, `{"data":{}}`)
+		return
+	case "GET /api/experimental/migration/v1":
+		http.NotFound(w, r)
+		return
+	case "POST /api/session":
+		_, _ = fmt.Fprintf(w, `{"data":{"id":%q}}`, s.create())
+		return
+	case "GET /api/event":
+		s.stream(w, r, "data: {\"type\":\"server.connected\"}\n\n")
+		return
+	}
+	session, rest, messages, ok := s.known(r.URL.Path, "/api/session/")
+	switch {
+	case !ok && strings.HasPrefix(r.URL.Path, "/api/session/"):
+		http.NotFound(w, r)
+	case ok && rest == "" && r.Method == http.MethodGet:
+		_, _ = fmt.Fprintf(w, `{"data":{"id":%q}}`, session)
+	case ok && rest == "message":
+		slices.Reverse(messages) // Newest first.
+		_, _ = io.WriteString(w, `{"data":[`+strings.Join(messages, ",")+`]}`)
+	case ok && rest == "prompt":
+		var prompt struct{ ID, Text string }
+		_ = json.NewDecoder(r.Body).Decode(&prompt)
+		reply, taken := s.take(session, prompt.Text)
+		if !taken {
+			http.Error(w, "refused", http.StatusBadRequest)
+			return
+		}
+		_, _ = io.WriteString(w, `{"data":{}}`)
+		go func() {
+			answer := "msg_" + strings.ReplaceAll(uuid.NewString(), "-", "")
+			event := func(kind string, data map[string]any) {
+				data["sessionID"] = session
+				s.send(map[string]any{"id": "evt_" + uuid.NewString(), "type": kind, "data": data})
+			}
+			event("session.inbox.delivered", map[string]any{"inboxID": prompt.ID})
+			event("session.execution.started", map[string]any{})
+			event("session.step.started", map[string]any{"assistantMessageID": answer})
+			s.hold()
+			s.keep(session, mcpJSON(map[string]any{"id": prompt.ID, "type": "user"}),
+				mcpJSON(map[string]any{"id": answer, "type": "assistant", "time": map[string]int{"completed": 1}, "content": []any{map[string]string{"type": "text", "text": reply}}}),
+				mcpJSON(map[string]any{"id": "msg_end" + answer, "type": "idle", "outcome": "succeeded"}))
+			event("session.text.ended", map[string]any{"assistantMessageID": answer, "ordinal": 0, "text": reply})
+			event("session.execution.succeeded", map[string]any{})
+		}()
+	default:
+		_, _ = io.WriteString(w, `{"data":[]}`)
+	}
+}
+
+// switchFixture is a Chat that can use several Provider instances.
+type switchFixture struct {
+	t       *testing.T
+	service *ChatService
+	storage *SQLiteStorage
+	root    string
+	replies []string
+}
+
+// newSwitchFixture has an instance per stand-in, named after it. The Chat
+// starts with the first.
+func newSwitchFixture(t *testing.T, standIns ...switchStandIn) *switchFixture {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("Unix protocol fixture")
+	}
+	python, err := exec.LookPath("python3")
+	if err != nil {
+		t.Skip("Python fixture unavailable")
+	}
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := &switchFixture{t: t, root: root}
+	worktree := filepath.Join(root, "worktree")
+	if err := os.Mkdir(worktree, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	f.storage, _ = sqliteFixture(t)
+	seedSQLiteWorktrees(t, f.storage, "ws")
+	sqliteExec(t, f.storage, "UPDATE worktrees SET path=? WHERE id='ws'", worktree)
+	var configs []c.ProviderInstanceConfig
+	for _, standIn := range standIns {
+		dir := filepath.Join(root, standIn.name)
+		if err := os.Mkdir(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		config := c.ProviderInstanceConfig{InstanceID: standIn.id(), Kind: standIn.kind, DisplayName: standIn.name, Enabled: true, BinaryPath: filepath.Join(dir, "cli"), LaunchArgs: []string{}, EnvironmentVariables: []c.ProviderEnvironmentVariable{}}
+		if standIn.serve != nil {
+			server := httptest.NewServer(standIn.serve(t, dir, standIn.name))
+			t.Cleanup(server.Close)
+			config.ServerURL = &server.URL
+		} else if err := os.WriteFile(config.BinaryPath, []byte("#!"+python+"\n"+switchPrelude+standIn.script), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if standIn.home != nil {
+			standIn.home(&config, dir)
+		}
+		if err := f.storage.UpsertProvider(config); err != nil {
+			t.Fatal(err)
+		}
+		configs = append(configs, config)
+	}
+	registry, err := NewProviderRegistryState(f.storage, configs, "en")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, config := range configs {
+		mode := "provider-default"
+		if config.Kind == "claude" || config.Kind == "codex" {
+			mode = config.Kind + "-default"
+		}
+		checking := c.ProviderSnapshot{InstanceID: config.InstanceID, Kind: config.Kind, DisplayName: config.DisplayName, Status: "unavailable", Auth: c.ProviderAuth{Status: "unknown"}, Models: []c.ProviderModel{}, Capabilities: c.ProviderCapabilities{Provider: config.Kind, Resume: true, Features: []string{}}, CheckedAt: "2026-01-01T00:00:00.000Z"}
+		ready := checking
+		ready.Status, ready.Installed, ready.Auth.Status = "ready", true, "authenticated"
+		ready.RuntimeModes, ready.DefaultRuntimeMode = &[]string{mode}, &mode
+		ready.Models = []c.ProviderModel{{ID: standIns[i].model, Name: "Model", IsDefault: true, Availability: "available", ReasoningEfforts: []string{}, ServiceTiers: []string{}}}
+		adapter := &ProviderProbeAdapter{InstanceID: config.InstanceID, Checking: func() c.ProviderSnapshot { return checking }, Probe: func(context.Context) (c.ProviderSnapshot, error) { return ready, nil }}
+		if err := registry.ReplaceAdapter(config, adapter, nil); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := registry.ProbeTasks().Probe(t.Context(), adapter); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.service = sqliteChatServiceWith(t, f.storage, sqliteChatViews(t, f.storage), registry, NewWorktreeResources())
+	f.service.providerProcesses.pressure = nil
+	t.Cleanup(f.service.shutdownCodexHosts)
+	seedSQLiteThread(t, f.storage, "ws", "chat", map[string]any{"interactionMode": "default"})
+	f.choose(standIns[0])
+	return f
+}
+
+func (f *switchFixture) configure(to switchStandIn) error {
+	_, err := f.service.UpdateConfiguration(c.ChatThreadConfigurationInput{ThreadID: "chat", ProviderInstanceID: to.id(), ModelID: to.model})
+	return err
+}
+
+func (f *switchFixture) choose(to switchStandIn) {
+	f.t.Helper()
+	if err := f.configure(to); err != nil {
+		f.t.Fatalf("the Chat did not change to %s: %v", to.name, err)
+	}
+}
+
+func (f *switchFixture) send(content string) string {
+	f.t.Helper()
+	id := uuid.NewString()
+	if _, err := f.service.StartTurn(c.ChatSendInput{ThreadID: "chat", CommandID: uuid.NewString(), MessageID: id, Content: content, CreatedAt: chatNow()}); err != nil {
+		f.t.Fatal(err)
+	}
+	return id
+}
+
+// ask sends a message to the Chat's Provider, waits for its answer, and returns
+// the message's ID and what the Provider received for it.
+func (f *switchFixture) ask(of switchStandIn, content string) (string, switchPrompt) {
+	f.t.Helper()
+	before := len(f.prompts(of))
+	id := f.send(content)
+	f.replies = append(f.replies, of.name+":"+content)
+	settledReplies(f.t, f.service, f.storage, f.replies...)
+	prompts := f.prompts(of)
+	if len(prompts) != before+1 {
+		f.t.Fatalf("%s took %d messages for one", of.name, len(prompts)-before)
+	}
+	return id, prompts[before]
+}
+
+// prompts are the messages a Provider took, oldest first.
+func (f *switchFixture) prompts(of switchStandIn) []switchPrompt {
+	f.t.Helper()
+	raw, err := os.ReadFile(filepath.Join(f.root, of.name, "prompts"))
+	if err != nil && !os.IsNotExist(err) {
+		f.t.Fatal(err)
+	}
+	var prompts []switchPrompt
+	for line := range strings.Lines(string(raw)) {
+		var prompt switchPrompt
+		if err := json.Unmarshal([]byte(line), &prompt); err != nil {
+			f.t.Fatal(err)
+		}
+		prompts = append(prompts, prompt)
+	}
+	return prompts
+}
+
+// mark creates one of the files a stand-in obeys, and returns how to remove it.
+func (f *switchFixture) mark(of switchStandIn, name string) func() {
+	f.t.Helper()
+	path := filepath.Join(f.root, of.name, name)
+	if err := os.WriteFile(path, nil, 0o600); err != nil {
+		f.t.Fatal(err)
+	}
+	return func() { _ = os.Remove(path) }
+}
+
+// carries checks that a prompt holds these parts of the Chat in this order and
+// ends with the message itself.
+func (f *switchFixture) carries(prompt switchPrompt, message string, earlier ...string) {
+	f.t.Helper()
+	rest := prompt.Text
+	for _, part := range append(earlier, message) {
+		at := strings.Index(rest, part)
+		if at < 0 {
+			f.t.Fatalf("%q is missing or out of order in:\n%s", part, prompt.Text)
+		}
+		rest = rest[at+len(part):]
+	}
+	if strings.TrimSpace(rest) != "" || strings.Count(prompt.Text, message) != 1 {
+		f.t.Fatalf("the message is not the end of the prompt:\n%s", prompt.Text)
+	}
+}
+
+// eachSwitch runs a scenario for every ordered pair of stand-ins.
+func eachSwitch(t *testing.T, scenario func(t *testing.T, from, to switchStandIn)) {
+	for _, from := range switchStandIns {
+		for _, to := range switchStandIns {
+			if from.id() == to.id() {
+				continue
+			}
+			t.Run(from.name+" to "+to.name, func(t *testing.T) {
+				t.Parallel()
+				scenario(t, from, to)
+			})
+		}
+	}
+}
+
+// otherStandIn is a stand-in of another kind.
+func otherStandIn(than switchStandIn) switchStandIn {
+	return switchStandIns[slices.IndexFunc(switchStandIns, func(s switchStandIn) bool { return s.kind != than.kind })]
+}
+
+// Every Provider Hearth can run takes part in the tests of this file, so one
+// added later cannot ship without continuing, and handing over, a Chat.
+func TestEveryProviderHasASwitchStandIn(t *testing.T) {
+	t.Parallel()
+	for _, kind := range c.ProviderKinds {
+		if !slices.ContainsFunc(switchStandIns, func(s switchStandIn) bool { return s.kind == kind }) {
+			t.Errorf("Provider %q has no stand-in: add one to switchStandIns", kind)
+		}
+	}
+}
+
+// A Chat goes on with any other Provider without losing its conversation: the
+// new session receives every earlier message once, in order, before the new
+// one, and is resumed after that. The Chat still owns the session it left, so it
+// is not offered as someone else's. Going back begins another session, which
+// receives what was said meanwhile.
+func TestChatContinuesWithAnotherProvider(t *testing.T) {
+	t.Parallel()
+	eachSwitch(t, func(t *testing.T, from, to switchStandIn) {
+		f := newSwitchFixture(t, from, to)
+		_, alpha := f.ask(from, "alpha")
+		f.carries(alpha, "alpha")
+
+		// Until a message is sent nothing is left behind.
+		f.choose(to)
+		f.choose(from)
+		if _, second := f.ask(from, "bravo"); second.Session != alpha.Session || second.Text != "bravo" {
+			t.Fatalf("changing back before a message lost the session: %+v after %+v", second, alpha)
+		}
+
+		f.choose(to)
+		thread, err := f.storage.ReadChatSnapshot("chat", 1, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if view, _ := f.service.registry.Capture(); thread.Thread.RuntimeMode != *view.find(to.id()).Snapshot.DefaultRuntimeMode {
+			t.Fatalf("the Chat runs %s with the permissions %q", to.name, thread.Thread.RuntimeMode)
+		}
+		_, charlie := f.ask(to, "charlie")
+		f.carries(charlie, "charlie", "User: alpha", from.name+":alpha", "User: bravo", from.name+":bravo")
+		if _, delta := f.ask(to, "delta"); delta.Session != charlie.Session || delta.Text != "delta" {
+			t.Fatalf("the session was not simply resumed: %+v after %+v", delta, charlie)
+		}
+
+		f.choose(from)
+		_, echo := f.ask(from, "echo")
+		f.carries(echo, "echo", "User: bravo", "User: charlie", to.name+":charlie", "User: delta")
+		if echo.Session == alpha.Session {
+			t.Fatal("a session that misses part of the Chat was resumed")
+		}
+
+		var notes [][2]any
+		for _, activity := range settledReplies(t, f.service, f.storage, f.replies...).Activities {
+			switch activity.EventType {
+			case c.ChatProviderChanged:
+				notes = append(notes, [2]any{activity.Payload["previousProvider"], activity.Payload["provider"]})
+			case c.ChatModelChanged, c.ChatAccountChanged, "turn.failed":
+				t.Errorf("unexpected note %s: %+v", activity.EventType, activity.Payload)
+			}
+		}
+		if want := [][2]any{{from.id(), to.id()}, {to.id(), from.id()}}; !slices.Equal(notes, want) {
+			t.Fatalf("the Chat notes the changes %v, want %v", notes, want)
+		}
+		for instance, sessions := range map[string][]string{from.id(): {alpha.Session, echo.Session}, to.id(): {charlie.Session}} {
+			config, _ := f.storage.ProviderSettings().Instance(instance)
+			owners, err := f.storage.historyOwners(config)
+			if err != nil || len(owners) != len(sessions) {
+				t.Fatalf("%s: the Chat owns %v, want the sessions %v: %v", instance, owners, sessions, err)
+			}
+			for key, owner := range owners {
+				if owner != "chat" || !slices.ContainsFunc(sessions, func(id string) bool { return strings.Contains(key, id) }) {
+					t.Fatalf("%s: session %s belongs to %q", instance, key, owner)
+				}
+			}
+		}
+	})
+}
+
+// A Provider that fails before it takes the first message after a change has
+// received nothing, even if its session exists. The next message must bring the
+// conversation again, or the Provider answers without knowing of it.
+func TestFailedFirstMessageStillHandsOverTheChat(t *testing.T) {
+	t.Parallel()
+	for _, to := range switchStandIns {
+		from := otherStandIn(to)
+		t.Run(to.name, func(t *testing.T) {
+			t.Parallel()
+			f := newSwitchFixture(t, from, to)
+			f.ask(from, "alpha")
+			f.choose(to)
+			accept := f.mark(to, "refuse")
+			f.send("bravo")
+			if failed := settledReplies(t, f.service, f.storage, f.replies...); failed.Thread.Status != "failed" {
+				t.Fatalf("a refused message left the Chat %s", failed.Thread.Status)
+			}
+			accept()
+			_, charlie := f.ask(to, "charlie")
+			f.carries(charlie, "charlie", "User: alpha", from.name+":alpha")
+		})
+	}
+}
+
+// Going back to the message that began a session discards that session, so the
+// one that follows must receive the conversation too. Messages from before the
+// change stay, but their Provider can no longer be taken back to them.
+func TestRewindToTheFirstMessageAfterAProviderChange(t *testing.T) {
+	t.Parallel()
+	eachSwitch(t, func(t *testing.T, from, to switchStandIn) {
+		f := newSwitchFixture(t, from, to)
+		f.ask(from, "alpha")
+		bravo, _ := f.ask(from, "bravo")
+		f.choose(to)
+		charlie, first := f.ask(to, "charlie")
+		f.ask(to, "delta")
+		if _, err := f.service.RewindChat(t.Context(), c.ChatRewindInput{ThreadID: "chat", MessageID: bravo, OperationID: uuid.NewString()}); err == nil {
+			t.Fatal("the Chat went back within a session it left")
+		}
+		if _, err := f.service.RewindChat(t.Context(), c.ChatRewindInput{ThreadID: "chat", MessageID: charlie, OperationID: uuid.NewString()}); err != nil {
+			t.Fatal(err)
+		}
+		f.replies = f.replies[:2]
+		_, echo := f.ask(to, "echo")
+		f.carries(echo, "echo", "User: alpha", "User: bravo", from.name+":bravo")
+		if echo.Session == first.Session || strings.Contains(echo.Text, "charlie") {
+			t.Fatalf("the Provider still knows the message taken back: %+v", echo)
+		}
+	})
+}
+
+// A Chat keeps its Provider while that one works on it: the answer under way
+// must end where it began, and the change is possible right after.
+func TestProviderChangeWaitsForTheTurn(t *testing.T) {
+	t.Parallel()
+	for _, from := range switchStandIns {
+		to := otherStandIn(from)
+		t.Run(from.name, func(t *testing.T) {
+			t.Parallel()
+			f := newSwitchFixture(t, from, to)
+			release := f.mark(from, "hold")
+			f.send("alpha")
+			waitUntil(t, from.name+" has the message", func() bool { return len(f.prompts(from)) == 1 })
+			if err := f.configure(to); err == nil || !strings.Contains(err.Error(), "CHAT_THREAD_BUSY") {
+				t.Fatalf("the Chat changed its Provider during a Turn: %v", err)
+			}
+			release()
+			f.replies = []string{from.name + ":alpha"}
+			settledReplies(t, f.service, f.storage, f.replies...)
+			f.choose(to)
+			_, bravo := f.ask(to, "bravo")
+			f.carries(bravo, "bravo", "User: alpha", from.name+":alpha")
+		})
+	}
+}

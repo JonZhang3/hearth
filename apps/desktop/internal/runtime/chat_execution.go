@@ -11,6 +11,7 @@ import (
 	"log"
 	"net/url"
 	"os"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -139,10 +140,13 @@ type chatNativeSession struct {
 		Provider string `json:"provider"`
 		ThreadID string `json:"threadId"`
 	} `json:"resumeCursor,omitempty"`
-	ActiveTurnID string `json:"activeTurnId,omitempty"`
-	CreatedAt    string `json:"createdAt"`
-	UpdatedAt    string `json:"updatedAt"`
-	LastError    string `json:"lastError,omitempty"`
+	// HandoffPending is set while the session has yet to receive the messages
+	// the Chat held before it began.
+	HandoffPending bool   `json:"handoffPending,omitempty"`
+	ActiveTurnID   string `json:"activeTurnId,omitempty"`
+	CreatedAt      string `json:"createdAt"`
+	UpdatedAt      string `json:"updatedAt"`
+	LastError      string `json:"lastError,omitempty"`
 }
 
 // StartTurn registers the command durably before slow Provider startup. A retry
@@ -323,8 +327,11 @@ func (service *ChatService) startTurn(input c.ChatSendInput, browserRoute c.Brow
 			if err != nil {
 				return err
 			}
-			thread.ModelID = parent.ModelID
-			thread.ModelOptions = parent.ModelOptions
+			// The parent may go on with a Provider this side chat's session does
+			// not belong to.
+			if reflect.DeepEqual(parent.ProviderInstanceID, thread.ProviderInstanceID) {
+				thread.ModelID, thread.ModelOptions = parent.ModelID, parent.ModelOptions
+			}
 		}
 		if thread.IsSideChat() {
 			if err := service.storage.captureSideReferenceLocked(thread, input); err != nil {
@@ -379,6 +386,9 @@ func (service *ChatService) startTurn(input c.ChatSendInput, browserRoute c.Brow
 				return err
 			}
 			beginChatTurnConfiguration(thread)
+			if err := service.storage.leaveOtherProviderLocked(thread, write); err != nil {
+				return err
+			}
 			delete(service.storage.resending, thread.ID)
 			thread.Status = "running"
 			thread.ActiveTurnID = &logical
@@ -587,7 +597,11 @@ func (service *ChatService) resolveChatLaunch(thread c.ChatThread) (*chatLaunchT
 	if target.native, err = service.storage.readChatNativeSession(thread.ID); err != nil {
 		return nil, err
 	}
-	if n := target.native; n != nil && (n.CWD != worktree.Path || n.ProviderInstanceID != target.config.InstanceID || n.Provider != target.config.Kind) {
+	if n := target.native; n != nil && n.ProviderInstanceID != target.config.InstanceID {
+		// The Chat goes on with this Provider once its next Turn begins.
+		target.native = nil
+	}
+	if n := target.native; n != nil && (n.CWD != worktree.Path || n.Provider != target.config.Kind) {
 		return nil, errors.New("Provider session ownership mismatch")
 	}
 	if target.native != nil {
@@ -729,9 +743,17 @@ func (service *ChatService) runTurn(ctx context.Context, execution *chatExecutio
 	execution.browserSource = host.browserSource(opened.Thread.ID)
 	// Record the transcript as this Turn leaves it; its idle time starts then.
 	defer host.settle(opened.Thread.ID)
+	// The boundary of a message that began its session is the session's start.
+	begins := native == nil || native.HandoffPending
+	handoff, err := service.sessionHandoff(ctx, thread, native, execution.input.MessageID)
+	if err != nil {
+		finish(err)
+		return
+	}
 	if native == nil {
 		native = &chatNativeSession{ThreadID: thread.ID, ProviderInstanceID: config.InstanceID, Provider: "codex", ProviderAccountID: thread.ProviderAccountID, CWD: worktree.Path, RuntimeMode: thread.RuntimeMode, CreatedAt: chatNow()}
 	}
+	native.HandoffPending = handoff != ""
 	native.NativeSessionID = opened.Thread.ID
 	native.Status = "ready"
 	native.ModelSelection = selection
@@ -894,6 +916,9 @@ func (service *ChatService) runTurn(ctx context.Context, execution *chatExecutio
 		giveUp(err)
 		return
 	}
+	if handoff != "" {
+		turnInput = slices.Insert(turnInput, 0, codex.TurnInput{Type: "text", Text: handoff})
+	}
 	execution.timing.mark("prompt")
 	if err := service.commitChatDispatch(execution); err != nil {
 		giveUp(err)
@@ -916,13 +941,15 @@ func (service *ChatService) runTurn(ctx context.Context, execution *chatExecutio
 		if err != nil {
 			return err
 		}
+		if err := service.storage.settleHandoffLocked(thread.ID, native.HandoffPending); err != nil {
+			return err
+		}
 		if message != nil && message.ThreadID == thread.ID {
 			service.storage.recordAcceptedChatConfigurationLocked(current, write, message, thread.ModelID, thread.ProviderAccountID)
 			message.Status = "done"
 			if result.Turn.ID != "" && message.Source != "agent-notification" {
 				boundary := chatEditBoundary{Provider: "codex", SourceThreadID: thread.ID, SessionID: opened.Thread.ID, Kind: "before-turn", NativeID: result.Turn.ID}
-				var earlier bool
-				if err := service.storage.conn.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM chat_messages WHERE thread_id=? AND json_extract(snapshot_json,'$.role')='user' AND COALESCE(json_extract(snapshot_json,'$.source'),'user')<>'agent-notification' AND json_extract(snapshot_json,'$.ordinal')<?)`, thread.ID, message.Ordinal).Scan(&earlier); err == nil && !earlier {
+				if begins {
 					boundary.Kind, boundary.NativeID = "empty", ""
 				}
 				message.EditBoundary, _ = json.Marshal(boundary)

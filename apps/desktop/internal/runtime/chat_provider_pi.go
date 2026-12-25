@@ -229,7 +229,7 @@ func (p *chatProviderTurn) runPi(parent context.Context) (result error) {
 		if err := p.service.commitChatDispatch(p.execution); err != nil {
 			return err
 		}
-		if p.resume == "" && p.boundSessionID != "" {
+		if p.begins && p.boundSessionID != "" {
 			if err := p.recordEditBoundary(p.boundSessionID, "empty", ""); err != nil {
 				return err
 			}
