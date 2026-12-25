@@ -17,6 +17,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	c "github.com/JonZhang3/hearth/internal/contracts"
 	"github.com/google/uuid"
@@ -717,5 +718,150 @@ func TestProviderChangeWaitsForTheTurn(t *testing.T) {
 			_, bravo := f.ask(to, "bravo")
 			f.carries(bravo, "bravo", "User: alpha", from.name+":alpha")
 		})
+	}
+}
+
+// Real agents continue each other's work in one Chat: each knows every code word
+// given to the ones before it, and can look up what a tool returned to another.
+// It uses the signed-in agents of this computer and costs a few short messages
+// of each. HEARTH_LIVE_PROVIDERS lists them, each with an optional model, such as
+// "codex,claude:haiku,opencode,pi".
+func TestLiveProvidersContinueOneChat(t *testing.T) {
+	selected := os.Getenv("HEARTH_LIVE_PROVIDERS")
+	if selected == "" {
+		t.Skip("opt-in real Providers")
+	}
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := &switchFixture{t: t, root: root}
+	f.storage, _ = sqliteFixture(t)
+	seedSQLiteWorktrees(t, f.storage, "ws")
+	sqliteExec(t, f.storage, "UPDATE worktrees SET path=? WHERE id='ws'", root)
+	bus, err := NewRuntimeEventBus("live")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(bus.Close)
+	providers, err := OpenHostProviders(t.Context(), f.storage, bus, home, environmentMap)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var agents []switchStandIn
+	for entry := range strings.SplitSeq(selected, ",") {
+		kind, model, _ := strings.Cut(strings.TrimSpace(entry), ":")
+		if _, err := providers.Registry.Refresh(t.Context(), kind); err != nil {
+			t.Fatal(err)
+		}
+		snapshot := providers.Registry.Snapshot(kind)
+		if snapshot == nil || snapshot.Status != "ready" {
+			t.Fatalf("%s is not ready: %+v", kind, snapshot)
+		}
+		at := slices.IndexFunc(snapshot.Models, func(m c.ProviderModel) bool {
+			return m.Availability == "available" && (m.ID == model || model == "" && m.IsDefault)
+		})
+		if at < 0 && model == "" {
+			at = 0
+		}
+		if at < 0 || len(snapshot.Models) == 0 {
+			t.Fatalf("%s does not offer the model %q", kind, model)
+		}
+		agents = append(agents, switchStandIn{kind: kind, name: kind, model: snapshot.Models[at].ID})
+		t.Logf("%s %s with %s", kind, *cmp.Or(snapshot.Version, new(string)), snapshot.Models[at].ID)
+	}
+	f.service = sqliteChatServiceWith(t, f.storage, sqliteChatViews(t, f.storage), providers.Registry, NewWorktreeResources())
+	t.Cleanup(f.service.shutdownCodexHosts)
+	t.Cleanup(func() { f.service.openCodeHosts.stop("") })
+	seedSQLiteThread(t, f.storage, "ws", "chat", map[string]any{"interactionMode": "default"})
+
+	// ask returns the answer of the agent the Chat uses now.
+	ask := func(agent switchStandIn, content string) string {
+		t.Helper()
+		id := f.send(content)
+		started := time.Now()
+		for time.Since(started) < 4*time.Minute {
+			time.Sleep(200 * time.Millisecond)
+			snapshot, err := f.storage.ReadChatSnapshot("chat", 100, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(snapshot.PendingInteractions) > 0 {
+				t.Fatalf("%s asks for permission: %s", agent.name, snapshot.PendingInteractions[0].Title)
+			}
+			if snapshot.Thread.Status == "running" || f.service.working("chat") {
+				continue
+			}
+			at := slices.IndexFunc(snapshot.Messages, func(m c.ChatMessage) bool { return m.ID == id })
+			answer := ""
+			for _, message := range snapshot.Messages[at+1:] {
+				if message.Role == "assistant" && message.Stream != "reasoning" {
+					answer += message.Content + "\n"
+				}
+			}
+			tools := []string{}
+			for _, activity := range snapshot.Activities {
+				if activity.Ordinal > snapshot.Messages[at].Ordinal && activity.Kind == "tool" {
+					tools = append(tools, activity.Title)
+				}
+			}
+			t.Logf("%-8s %4.1fs tools %q: %s", agent.name, time.Since(started).Seconds(), tools, strings.TrimSpace(answer))
+			if snapshot.Thread.Status != "idle" {
+				t.Fatalf("%s ended %s: %+v", agent.name, snapshot.Thread.Status, snapshot.Activities)
+			}
+			return answer
+		}
+		t.Fatalf("%s did not answer", agent.name)
+		return ""
+	}
+
+	// The marker is only in the output of a tool the first agent uses.
+	marker := uuid.NewString()
+	path := filepath.Join(root, "marker.txt")
+	if err := os.WriteFile(path, []byte(marker+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f.choose(agents[0])
+	if answer := ask(agents[0], "Read the file marker.txt in the working directory with a tool. Do not repeat its content; reply only with: done"); strings.Contains(answer, marker) {
+		t.Fatal("the agent repeated the marker, so the tool lookup would prove nothing")
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	var words []string
+	visit := func(agent switchStandIn) {
+		t.Helper()
+		word := fmt.Sprintf("word%s", uuid.NewString()[:6])
+		words = append(words, word)
+		answer := ask(agent, "The next code word is "+word+". Reply only with all code words given in this conversation so far, in order, separated by commas. Use no tools.")
+		rest := answer
+		for _, word := range words {
+			at := strings.Index(rest, word)
+			if at < 0 {
+				t.Errorf("%s does not know %s, or its place", agent.name, word)
+				return
+			}
+			rest = rest[at:]
+		}
+	}
+	// Every change from one agent to another happens once in each direction.
+	for i, from := range agents {
+		f.choose(from)
+		visit(from)
+		for _, to := range agents[i+1:] {
+			f.choose(to)
+			visit(to)
+			if i == 0 {
+				if answer := ask(to, "marker.txt has been deleted since. What did it contain when it was read earlier in this conversation? Look the tool's output up with the read_thread tool. Reply only with the content."); !strings.Contains(answer, marker) {
+					t.Errorf("%s could not look up what the tool returned", to.name)
+				}
+			}
+			f.choose(from)
+			visit(from)
+		}
 	}
 }
