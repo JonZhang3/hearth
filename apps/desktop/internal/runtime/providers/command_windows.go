@@ -48,7 +48,7 @@ func RunCommand(name string, args []string, options CommandOptions) (CommandOutp
 	stdout := &providerCommandCapture{name: "stdout", maximum: options.MaxBuffer, overflow: overflow}
 	stderr := &providerCommandCapture{name: "stderr", maximum: options.MaxBuffer, overflow: overflow}
 	// An update must not stop halfway because the Runtime ends.
-	err = runOwnedCommand(ctx, program, args, options.Cwd, options.Env, stdout, stderr, (*processes.Tree).Keep)
+	err = runOwnedCommand(ctx, program, args, options.Cwd, options.Env, nil, stdout, stderr, (*processes.Tree).Keep)
 	output := CommandOutput{Stdout: decodeCommandUTF8(stdout.data.Bytes()), Stderr: decodeCommandUTF8(stderr.data.Bytes())}
 	if cause := context.Cause(ctx); cause != nil {
 		return output, cause
@@ -77,13 +77,13 @@ func checkScriptArguments(program Launch, args []string) error {
 
 // runOwnedCommand runs program to its end, and ends it with everything it started
 // when ctx does. What it leaves running when it exits by itself stays.
-func runOwnedCommand(ctx context.Context, program Launch, args []string, cwd string, env []string, stdout, stderr io.Writer, started func(*processes.Tree)) error {
+func runOwnedCommand(ctx context.Context, program Launch, args []string, cwd string, env []string, stdin io.Reader, stdout, stderr io.Writer, started func(*processes.Tree)) error {
 	if err := checkScriptArguments(program, args); err != nil {
 		return err
 	}
 	command := program.Command(ctx, args...)
 	command.Dir, command.Env = cwd, append([]string{}, env...)
-	command.Stdout, command.Stderr = stdout, stderr
+	command.Stdin, command.Stdout, command.Stderr = stdin, stdout, stderr
 	// A process the command left behind can hold its output open.
 	command.WaitDelay = time.Second
 	tree, err := processes.StartTree(command)

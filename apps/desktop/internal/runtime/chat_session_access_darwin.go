@@ -82,3 +82,6 @@ func processStart(pid int) (path string, args, environment []string) {
 	}
 	return string(name), args, environment
 }
+
+// inspectOpenCodexRollout is unavailable here; the rollout check uses lsof.
+func inspectOpenCodexRollout(string) string { return "unknown" }

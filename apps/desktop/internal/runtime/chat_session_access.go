@@ -325,23 +325,7 @@ func fileSessionAccess(ctx context.Context, kind, id, cwd string, ownedPID int) 
 	// Pi launchers may retain a shell or node wrapper. Exclude the RPC process
 	// owned by this turn, the processes kept between turns, and their
 	// descendants from the writer check.
-	parents := make(map[int]int, len(rows))
-	for _, row := range rows {
-		parents[row.pid] = row.ppid
-	}
-	others := rows[:0:0]
-	for _, row := range rows {
-		owned := false
-		for pid := row.pid; pid > 0 && !owned; pid = parents[pid] {
-			owned = pid == ownedPID || own[pid]
-			if parents[pid] == pid {
-				break
-			}
-		}
-		if !owned {
-			others = append(others, row)
-		}
-	}
+	others := processesOutside(rows, func(pid int) bool { return pid == ownedPID || own[pid] })
 	if goruntime.GOOS == "windows" {
 		// The table there has no argv, which names the script node runs.
 		for i, row := range others {
@@ -367,6 +351,29 @@ func fileSessionAccess(ctx context.Context, kind, id, cwd string, ownedPID int) 
 		}
 	}
 	return "available"
+}
+
+// processesOutside returns the rows that are neither owned nor started, directly
+// or not, by an owned process.
+func processesOutside(rows []processRow, owned func(pid int) bool) []processRow {
+	parents := make(map[int]int, len(rows))
+	for _, row := range rows {
+		parents[row.pid] = row.ppid
+	}
+	var others []processRow
+	for _, row := range rows {
+		inside := false
+		for pid := row.pid; pid > 0 && !inside; pid = parents[pid] {
+			inside = owned(pid)
+			if parents[pid] == pid {
+				break
+			}
+		}
+		if !inside {
+			others = append(others, row)
+		}
+	}
+	return others
 }
 
 // otherDirectory tells whether two paths are known to name different directories.
@@ -529,7 +536,12 @@ func locateCodexRollout(ctx context.Context, home, id string) (string, string) {
 	return "", "missing"
 }
 
+// inspectNativeCodexRollout tells whether a Codex process that is not Hearth's
+// has the rollout at path open.
 func inspectNativeCodexRollout(ctx context.Context, path string) string {
+	if goruntime.GOOS == "windows" {
+		return inspectOpenCodexRollout(path)
+	}
 	command := "/usr/sbin/lsof"
 	if goruntime.GOOS == "linux" {
 		resolved, err := exec.LookPath("lsof")

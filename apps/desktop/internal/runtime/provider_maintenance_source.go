@@ -106,13 +106,14 @@ func ResolveProviderUpdateCommand(config c.ProviderInstanceConfig, latestPackage
 			if err != nil {
 				return nil, err
 			}
-			command := updateSourceCommand("OpenCode installer", "standalone", "bash", []string{"-s", "--", "--version", version, "--no-modify-path"}, "standalone:opencode:"+executable.RealPath)
+			// Without Git for Windows only the person can run the script.
+			shell, direct := providers.InstallerShell(cwd, env)
+			command := updateSourceCommand("OpenCode installer", "standalone", shell, []string{"-s", "--", "--version", version, "--no-modify-path"}, "standalone:opencode:"+executable.RealPath)
 			preview := "curl -fsSL " + url + " | bash -s -- --version " + version + " --no-modify-path"
 			command.ScriptURL = &url
 			command.CommandPreview = &preview
 			command.TargetVersion = &version
-			if goruntime.GOOS == "windows" {
-				// Hearth cannot run the script there yet.
+			if !direct {
 				command.ID, command.Direct = "update-manual", false
 			}
 			return command, nil

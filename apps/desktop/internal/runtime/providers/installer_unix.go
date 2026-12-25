@@ -25,6 +25,9 @@ func RunInstallerCommand(name string, args []string, body []byte, options Comman
 	})
 }
 
+// InstallerShell is the shell that runs installer scripts, found on PATH.
+func InstallerShell(string, []string) (string, bool) { return "bash", true }
+
 type installerStreamResult struct {
 	output CommandOutput
 	err    error
