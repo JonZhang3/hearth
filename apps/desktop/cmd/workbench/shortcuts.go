@@ -62,8 +62,10 @@ type shortcutSettings struct {
 	query    string
 	editing  shortcuts.CommandID
 	recorded *shortcuts.Binding
-	open     bool
-	dialog   u.DialogState
+	// recordedMods are the modifiers of recorded that are still held.
+	recordedMods n.Modifiers
+	open         bool
+	dialog       u.DialogState
 }
 
 // syncShortcutPreferences reloads overrides only when the stored document
@@ -569,6 +571,13 @@ func (d *desktop) shortcutRowControls(ctx *n.Context, command shortcuts.Command,
 	})
 }
 
+const (
+	// shortcutRecorderHeight fits one row of keycaps, so that the dialog keeps
+	// its height as they replace the instruction.
+	shortcutRecorderHeight = 80
+	shortcutKeycapSize     = 32
+)
+
 // shortcutRecordDialog captures one combination while it is open; window
 // dispatch is paused so the recorded keys never run their current command.
 func (d *desktop) shortcutRecordDialog(ctx *n.Context) {
@@ -581,10 +590,6 @@ func (d *desktop) shortcutRecordDialog(ctx *n.Context) {
 	if s.editing != "" {
 		title += " · " + tr.ShortcutCommand(string(s.editing))
 	}
-	description := tr.ShortcutsInstruction()
-	if shortcuts.IsIndex(s.editing) {
-		description += " " + tr.ShortcutsIndexInvalid()
-	}
 	var normalized shortcuts.Binding
 	valid, invalid := false, false
 	var conflicts []shortcuts.CommandID
@@ -596,55 +601,33 @@ func (d *desktop) shortcutRecordDialog(ctx *n.Context) {
 			conflicts = shortcuts.Conflicts(s.editing, normalized, p, d.keymap.overrides)
 		}
 	}
-	opts := u.DialogOptions{Title: title, Description: description, CloseLabel: tr.ShortcutsCancel()}
+	// The note under the field tells what is wrong with the recorded keys. An
+	// index command shows its rule there from the start.
+	note, failed := "", invalid || len(conflicts) > 0
+	switch {
+	case shortcuts.IsIndex(s.editing) && len(conflicts) == 0:
+		note = tr.ShortcutsIndexInvalid()
+	case invalid:
+		note = tr.ShortcutsInvalid()
+	case failed:
+		note = d.shortcutConflictText(conflicts)
+	}
+	opts := u.DialogOptions{Title: title, Description: tr.ShortcutsInstruction(), CloseLabel: tr.ShortcutsCancel()}
 	t.DialogContent(ctx, &s.dialog, &s.open, opts, func(_ n.Element) {
-		t.DialogHeader(ctx).Children(func() {
-			t.DialogTitle(ctx, title)
-			t.DialogDescription(ctx, description)
-		})
+		t.DialogHeader(ctx).Children(func() { t.DialogTitle(ctx, title) })
 		n.Column(ctx).FillWidth().Gap(8).Children(func() {
-			n.Text(ctx, tr.ShortcutsRecord()).FontWeight(500)
-			text := "…"
-			if s.recorded != nil {
-				shown := *s.recorded
-				if valid {
-					shown = normalized
-				}
-				if formatted := shortcuts.Format(shown, p); formatted != "" {
-					text = formatted
+			shown := normalized
+			if s.recorded != nil && !valid {
+				shown = *s.recorded
+			}
+			d.shortcutRecorder(ctx, shown, failed)
+			if note != "" {
+				text := n.Text(ctx, note).FillWidth().TextColor(t.Tokens.Color("muted-foreground"))
+				if failed {
+					text.TextColor(t.Tokens.Color("destructive")).Role(n.RoleAlert)
 				}
 			}
-			recorder := n.Row(ctx.Key("recorder")).TabStop(true).AutoFocus().Label(tr.ShortcutsRecord())
-			recorder.HandleInput(func(ev n.InputEvent) bool {
-				if ev.Kind != n.InputKeyDown || ev.Repeat {
-					return false
-				}
-				if ev.Key == n.KeyEscape && ev.Mods == 0 {
-					return false // the dialog's own Escape closes it
-				}
-				b, ok := shortcuts.FromToolkit(ev.Mods, ev.Key)
-				if !ok || ev.Key == n.KeyTab && ev.Mods&^n.Shift == 0 {
-					return false // keep Tab for focus movement inside the dialog
-				}
-				if !shortcuts.Recordable(b.Key) {
-					b.Key = n.KeyUnknown
-				}
-				s.recorded = &b
-				return true
-			})
-			recorder.Children(func() { t.Kbd(ctx, text, false) })
 		})
-		if invalid || len(conflicts) > 0 {
-			message := tr.ShortcutsInvalid()
-			if invalid && shortcuts.IsIndex(s.editing) {
-				message = tr.ShortcutsIndexInvalid()
-			} else if !invalid {
-				message = d.shortcutConflictText(conflicts)
-			}
-			t.Alert(ctx, u.AlertOptions{Variant: u.AlertDestructive, Content: func() {
-				n.Text(ctx, message).FillWidth()
-			}})
-		}
 		t.DialogFooter(ctx).Children(func() {
 			if t.Button(ctx, u.ButtonOptions{Label: tr.ShortcutsCancel(), Variant: u.ButtonOutline}).Clicked() {
 				s.open = false
@@ -655,6 +638,65 @@ func (d *desktop) shortcutRecordDialog(ctx *n.Context) {
 				}
 			}
 		})
+	})
+}
+
+// shortcutRecorder is the field that takes the keys of the record dialog. It
+// shows modifiers as they go down, then the recorded combination in shown.
+func (d *desktop) shortcutRecorder(ctx *n.Context, shown shortcuts.Binding, failed bool) {
+	s, t, tr := &d.settings.shortcuts, d.theme, d.tr
+	field := n.Row(ctx.Key("recorder")).FillWidth().MinHeight(shortcutRecorderHeight).Padding(12).Gap(6).Center().
+		Radius(u.RadiusLG).Background(t.Tokens.Color("sunken")).
+		TabStop(true).AutoFocus().Label(tr.ShortcutsRecord())
+	field.HandleInput(func(ev n.InputEvent) bool {
+		if ev.Kind != n.InputKeyDown || ev.Repeat {
+			return false
+		}
+		if ev.Key == n.KeyEscape && ev.Mods == 0 {
+			return false // the dialog's own Escape closes it
+		}
+		b, ok := shortcuts.FromToolkit(ev.Mods, ev.Key)
+		if !ok || ev.Key == n.KeyTab && ev.Mods&^n.Shift == 0 {
+			return false // keep Tab for focus movement inside the dialog
+		}
+		if !shortcuts.Recordable(b.Key) {
+			b.Key = n.KeyUnknown
+		}
+		s.recorded, s.recordedMods = &b, ev.Mods
+		return true
+	})
+	// Letting go of the recorded keys keeps them shown. A modifier pressed
+	// after that starts the next combination.
+	held := ctx.Modifiers()
+	s.recordedMods &= held
+	pressing := field.Focused() && held&^s.recordedMods != 0
+	if pressing {
+		shown = shortcuts.Binding{Mods: shortcuts.FromToolkitMods(held)}
+	}
+	failed = failed && !pressing
+	// Read focus at paint time: autofocus sets it later in the same frame.
+	field.FocusRing(false).DrawOver(func(p *n.Painter, box n.Rect) {
+		edge, width := t.Tokens.Color("edge"), float32(1)
+		switch {
+		case failed:
+			edge, width = t.Tokens.Color("destructive"), 1.5
+		case field.FocusVisible():
+			edge, width = t.Tokens.Color("ring"), 1.5
+		case field.Focused():
+			edge = t.Tokens.Color("edge-strong")
+		}
+		p.Stroke(box, edge, u.RadiusLG, width)
+	})
+	caps := shortcuts.Keycaps(shown, shortcuts.Current())
+	field.Children(func() {
+		if len(caps) == 0 {
+			n.Text(ctx, tr.ShortcutsInstruction()).TextAlign(n.Center).TextColor(t.Tokens.Color("muted-foreground"))
+			return
+		}
+		for _, label := range caps {
+			t.Kbd(ctx, label, false).Height(shortcutKeycapSize).MinWidth(shortcutKeycapSize).PaddingX(8).
+				FontSize(t.TitleFontSize()).TextColor(t.Tokens.Color("foreground"))
+		}
 	})
 }
 
