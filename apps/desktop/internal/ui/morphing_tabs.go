@@ -245,13 +245,15 @@ func (t *Theme) MorphingTabs(c *native.Context, v *MorphingTabsView, o MorphingT
 							hovered := wrapper.Hovered() && !reordering
 							wrapper.Children(func() {
 								if selected {
-									// The rail is almost as light as the tab, so a shadow sets it apart.
-									elevation := "tab"
-									if isDragging {
-										elevation = "floating"
-									}
 									layer := native.Box(c.Key("tab-fill")).Absolute().Fill().PassThrough().AccessHidden(true)
-									t.styleTabFill(layer, t.Tokens.Color("raised"), elevation)
+									if isDragging {
+										t.styleTabFill(layer, t.Tokens.Color("raised"), "floating")
+									} else {
+										// The token draws the tab's only edge: a shadow in light
+										// themes, a hairline in dark ones. A border would double it.
+										layer.Radius(RadiusMD).Background(t.Tokens.Color("raised"))
+										t.Tokens.Elevate(layer, "tab")
+									}
 								}
 								leading, trailing := morphingTabPadding(item.Icon != nil)
 								selectWidth := slot.Width
