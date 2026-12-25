@@ -635,6 +635,32 @@ func (conn openCodeConnection) generate(ctx context.Context, prompt string, mode
 	}
 }
 
+// openCodeLoadTimeout bounds the first request of a 1.x project. OpenCode
+// answers it only after installing what its plugins need, which downloads
+// packages the first time.
+var openCodeLoadTimeout = 3 * time.Minute
+
+// loadProject waits until the server has loaded its directory, so that the
+// requests after it answer within their own short limits. Only a server that
+// is still loading fails here; the request that needs the directory reports
+// anything else that is wrong.
+func (conn openCodeConnection) loadProject(parent context.Context) error {
+	if conn.v2 {
+		conn.waitLoaded(parent)
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(parent, openCodeLoadTimeout)
+	defer cancel()
+	_, _ = conn.request(ctx, http.MethodGet, "/config", nil, nil)
+	if err := parent.Err(); err != nil {
+		return err
+	}
+	if ctx.Err() != nil {
+		return errors.New("OpenCode is still installing its plugins, try again in a few minutes")
+	}
+	return nil
+}
+
 // waitLoaded gives a 2.x server time to load its directory. Until its plugins
 // are in, which include the built-in ones, every list of it is empty.
 func (conn openCodeConnection) waitLoaded(parent context.Context) {

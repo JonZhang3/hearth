@@ -213,7 +213,7 @@ func buildRelease(root string, r releaseBuild) error {
 		}
 	}
 	if runtime.GOOS == "linux" {
-		return registerDebianCEFProfile(root, r.out, r.version)
+		return finishDebianPackage(root, r.out, r.version)
 	}
 	return nil
 }

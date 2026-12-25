@@ -145,6 +145,7 @@ type ChatLatestTurn struct {
 // The steps a Turn can wait on before its Provider starts it.
 const (
 	ChatTurnStageLaunching = "launching" // the Provider's process starts
+	ChatTurnStageLoading   = "loading"   // the Provider prepares the project, installing what its plugins need
 	ChatTurnStageOpening   = "opening"   // the Provider creates the Chat's session
 	ChatTurnStageResuming  = "resuming"  // the Provider loads the Chat's session
 	// The Provider converts the history of an earlier version, which it does

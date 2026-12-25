@@ -71,32 +71,24 @@ func ListExternalApplications() ([]ExternalApplication, error) {
 	}
 	return applications, nil
 }
+
+// externalPathExists reports an installed application. An executable may be a
+// symbolic link, as most commands on Linux are.
 func externalPathExists(path string, executable bool) bool {
-	info, err := os.Lstat(path)
-	if err != nil {
-		return false
-	}
 	if executable {
+		info, err := os.Stat(path)
+		if err != nil {
+			return false
+		}
 		return info.Mode().IsRegular() && (runtime.GOOS == "windows" || info.Mode().Perm()&0111 != 0)
 	}
-	return info.Mode().IsRegular() || info.IsDir()
+	info, err := os.Lstat(path)
+	return err == nil && (info.Mode().IsRegular() || info.IsDir())
 }
-func externalRealPath(path string) string {
-	absolute, err := filepath.Abs(path)
-	if err == nil {
-		if resolved, err := filepath.EvalSymlinks(absolute); err == nil {
-			return resolved
-		}
-	}
-	return path
-}
+
+// externalCommand finds a command on PATH. It keeps a link's own path: Snap
+// links every command to one launcher, which tells them apart by that name.
 func externalCommand(command string) string {
-	if strings.ContainsAny(command, "/\\") {
-		if externalPathExists(command, true) {
-			return externalRealPath(command)
-		}
-		return ""
-	}
 	extensions := []string{""}
 	if runtime.GOOS == "windows" && filepath.Ext(command) == "" {
 		value, ok := os.LookupEnv("PATHEXT")
@@ -118,7 +110,7 @@ func externalCommand(command string) string {
 		for _, extension := range extensions {
 			candidate := filepath.Join(directory, command+extension)
 			if externalPathExists(candidate, true) {
-				return externalRealPath(candidate)
+				return candidate
 			}
 		}
 	}

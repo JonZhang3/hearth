@@ -787,7 +787,7 @@ func (d *desktop) render(ctx *n.Context) {
 			menuButton = d.applicationMenuButton
 		}
 		n.Box(ctx).Key("retained-workbench").Fill().Hidden(d.settings.open).ObserveInput(func(ev n.InputEvent) { d.chatSwitcherReleased(ev) }).Children(func() {
-			t.Workbench(ctx, &d.shell, u.WorkbenchOptions{Layout: d.layout, Translate: tr, ToolsVisible: d.rightSidebarVisible(), ToolsWidth: d.rightSidebarWidth(), Mac: runtime.GOOS == "darwin", TitleBar: windowTitleBarHeight, MenuButton: menuButton, FullScreen: d.window != nil && d.window.IsFullScreen(), ToggleRequested: toggleSidebar}, u.WorkbenchSlots{
+			t.Workbench(ctx, &d.shell, u.WorkbenchOptions{Layout: d.layout, Translate: tr, ToolsVisible: d.rightSidebarVisible(), ToolsWidth: d.rightSidebarWidth(ctx), Mac: runtime.GOOS == "darwin", TitleBar: windowTitleBarHeight, MenuButton: menuButton, FullScreen: d.window != nil && d.window.IsFullScreen(), ToggleRequested: toggleSidebar}, u.WorkbenchSlots{
 				Sidebar: func() { d.sidebar(ctx) }, Main: func(widths app.ShellWidths) { d.main(ctx, widths) }, Status: func() { d.workbenchStatus(ctx) },
 			})
 			d.dialogs(ctx)
@@ -872,7 +872,7 @@ func (d *desktop) renderToasts(ctx *n.Context, w *mygo.Window, state *u.ToasterS
 // main lays out the presented Worktree beside its right Sidebar.
 func (d *desktop) main(ctx *n.Context, widths app.ShellWidths) {
 	row := n.Row(ctx).Key("worktree-with-tools").Fill().MinWidth(0)
-	sidebar := d.layoutRightSidebar(row, widths)
+	sidebar := d.layoutRightSidebar(ctx, row, widths)
 	watch := d.explorerWatchTarget(sidebar.view)
 	d.activateExplorerView(watch)
 	row.Children(func() {

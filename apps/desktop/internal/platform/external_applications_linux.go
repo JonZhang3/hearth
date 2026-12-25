@@ -53,7 +53,7 @@ func discoverExternalApplications() map[string]string {
 				candidate = externalCommand(candidate)
 			}
 			if externalPathExists(candidate, true) {
-				found[name] = externalRealPath(candidate)
+				found[name] = candidate
 			}
 		}
 	}
@@ -87,14 +87,28 @@ func desktopEntryExecutable(contents string) string {
 	if executable == "" {
 		executable = values["Exec"]
 	}
-	match := firstDesktopExecutable.FindStringSubmatch(executable)
-	if len(match) == 0 {
-		return ""
+	name, rest := nextDesktopArgument(executable)
+	if filepath.Base(name) != "env" {
+		return name
 	}
-	for _, value := range match[1:] {
-		if value != "" {
-			return escapedDesktopCharacter.ReplaceAllString(value, "$1")
+	// Snap starts its applications as "env NAME=value /snap/bin/command". The
+	// variables only help the desktop match windows to launchers.
+	for name, rest = nextDesktopArgument(rest); name != ""; name, rest = nextDesktopArgument(rest) {
+		if name == "-u" || name == "--unset" {
+			_, rest = nextDesktopArgument(rest)
+		} else if !strings.HasPrefix(name, "-") && !strings.Contains(name, "=") {
+			return name
 		}
 	}
 	return ""
+}
+
+// nextDesktopArgument splits the first argument off an Exec value.
+func nextDesktopArgument(command string) (argument, rest string) {
+	match := firstDesktopExecutable.FindStringSubmatch(command)
+	if len(match) == 0 {
+		return "", ""
+	}
+	argument = match[1] + match[2] + match[3] // only one alternative matches
+	return escapedDesktopCharacter.ReplaceAllString(argument, "$1"), command[len(match[0]):]
 }
