@@ -1128,7 +1128,7 @@ func (d *desktop) terminalAccountNotice(ctx *n.Context, view *desktopTerminal) {
 	var text []n.Span
 	notice, target, found := "", (*string)(nil), false
 	t := d.theme
-	if !equalAccountID(state.ActiveAccountID, view.agentAccount) {
+	if !equalAccountID(state.ActiveAccountID, view.agentAccount) && (state.ActiveAccountID != nil || !c.ProviderSharesLogin(state.Provider)) {
 		text = emphasizedSpans(func(names ...string) string { return d.tr.TerminalAccountChanged(names[0], names[1]) }, t.Tokens.Color("foreground"), d.providerAccountLabel(state, view.agentAccount), d.providerAccountLabel(state, state.ActiveAccountID))
 		notice = "default:" + accountKey(view.agentAccount) + ":" + accountKey(state.ActiveAccountID)
 		target, found = state.ActiveAccountID, true
@@ -1273,6 +1273,10 @@ func accountKey(account *string) string {
 // terminalNextAccount is the first account after the given one, in switching
 // order, that is neither paused, waiting for its limit, nor signed out.
 func terminalNextAccount(state c.ProviderAccountState, account *string, now time.Time) (*string, bool) {
+	if c.ProviderSharesLogin(state.Provider) {
+		// The Terminal goes where the sign-in goes, which the person changes.
+		return nil, false
+	}
 	rotation := providerAccountRotation(state)
 	start := slices.IndexFunc(rotation, func(entry c.ProviderAccountRotationEntry) bool { return equalAccountID(entry.AccountID, account) })
 	for step := 1; step < len(rotation); step++ {

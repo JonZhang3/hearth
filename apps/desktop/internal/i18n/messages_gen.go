@@ -5722,6 +5722,21 @@ func (t Translator) SettingsProviderAccountsRename() string {
 func (t Translator) SettingsProviderAccountsReorder() string {
 	return catalog.Format(t.Locale, "settings.providerAccounts.reorder", map[string]any{})
 }
+func (t Translator) SettingsProviderAccountsSharedActive() string {
+	return catalog.Format(t.Locale, "settings.providerAccounts.sharedActive", map[string]any{})
+}
+func (t Translator) SettingsProviderAccountsSharedDescription() string {
+	return catalog.Format(t.Locale, "settings.providerAccounts.sharedDescription", map[string]any{})
+}
+func (t Translator) SettingsProviderAccountsSharedRemoveDescription(email string) string {
+	return catalog.Format(t.Locale, "settings.providerAccounts.sharedRemoveDescription", map[string]any{"email": email})
+}
+func (t Translator) SettingsProviderAccountsSharedSave() string {
+	return catalog.Format(t.Locale, "settings.providerAccounts.sharedSave", map[string]any{})
+}
+func (t Translator) SettingsProviderAccountsSharedUse() string {
+	return catalog.Format(t.Locale, "settings.providerAccounts.sharedUse", map[string]any{})
+}
 func (t Translator) SettingsProviderAccountsSignIn() string {
 	return catalog.Format(t.Locale, "settings.providerAccounts.signIn", map[string]any{})
 }
@@ -8771,6 +8786,18 @@ func (t Translator) UserErrorsProjectRunningChanged() string {
 }
 func (t Translator) UserErrorsProjectTarget() string {
 	return catalog.Format(t.Locale, "userErrors.projectTarget", map[string]any{})
+}
+func (t Translator) UserErrorsProviderLoginMissing() string {
+	return catalog.Format(t.Locale, "userErrors.providerLoginMissing", map[string]any{})
+}
+func (t Translator) UserErrorsProviderLoginNotReplaced() string {
+	return catalog.Format(t.Locale, "userErrors.providerLoginNotReplaced", map[string]any{})
+}
+func (t Translator) UserErrorsProviderLoginStorage() string {
+	return catalog.Format(t.Locale, "userErrors.providerLoginStorage", map[string]any{})
+}
+func (t Translator) UserErrorsProviderLoginUnreadable() string {
+	return catalog.Format(t.Locale, "userErrors.providerLoginUnreadable", map[string]any{})
 }
 func (t Translator) UserErrorsProviderSecretUnavailable() string {
 	return catalog.Format(t.Locale, "userErrors.providerSecretUnavailable", map[string]any{})

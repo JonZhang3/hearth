@@ -46,7 +46,7 @@ func ApplyProviderSettingsPatch(current c.ProviderInstanceConfig, patch c.Provid
 	if instance != current.InstanceID {
 		return nil, sshPromptError("PROVIDER_NOT_FOUND", "Provider instance "+instance+" is not configured.")
 	}
-	for key, allowed := range map[string]bool{"homePath": current.Kind == "codex" || current.Kind == "claude", "launchArgs": current.Kind == "claude", "serverUrl": current.Kind == "opencode", "agentDir": current.Kind == "pi", "accountSwitching": c.ProviderSupportsAccounts(current.Kind)} {
+	for key, allowed := range map[string]bool{"homePath": current.Kind == "codex" || current.Kind == "claude", "launchArgs": current.Kind == "claude", "serverUrl": current.Kind == "opencode", "agentDir": current.Kind == "pi", "accountSwitching": c.ProviderSwitchesAccounts(current.Kind)} {
 		if _, present := patch[key]; present && !allowed {
 			return nil, sshPromptError("INVALID_PROVIDER_CONFIG", "Provider settings do not match "+current.Kind+".")
 		}

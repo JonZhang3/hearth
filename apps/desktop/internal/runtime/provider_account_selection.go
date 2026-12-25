@@ -52,6 +52,17 @@ func (s *ProviderAccountSelection) Select(input c.ProviderAccountSelectionInput)
 			return nil, unsupportedAccounts()
 		}
 		owner := s.executions
+		if c.ProviderSharesLogin(config.Kind) {
+			// The Provider's own sign-in is always one of the accounts here, or
+			// becomes one, so there is none to go back to.
+			if checked.AccountID == nil {
+				return nil, errors.New("Provider account does not exist.")
+			}
+			if err := owner.logins.Select(*config, *checked.AccountID); err != nil {
+				return nil, err
+			}
+			return s.snapshots.Snapshot(*config)
+		}
 		owner.mu.Lock()
 		if checked.AccountID != nil {
 			if owner.removing[*checked.AccountID] {

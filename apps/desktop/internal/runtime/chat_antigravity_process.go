@@ -128,7 +128,13 @@ func (service *ChatService) antigravityLaunchFingerprint(config c.ProviderInstan
 	for _, dir := range antigravityProjectDirs(cwd) {
 		files = append(files, filepath.Join(dir, ".agents", antigravityServersFile))
 	}
-	return service.providerLaunchFingerprint(config, cwd, env, files...) + ":" + service.skills.disabledRevision()
+	// A process keeps the sign-in it started with, so another account needs another.
+	account := ""
+	if service.accounts != nil {
+		active, _ := service.accounts.ActiveAccountID(config.InstanceID)
+		account = rotationKey(active)
+	}
+	return service.providerLaunchFingerprint(config, cwd, env, files...) + ":" + service.skills.disabledRevision() + ":" + account
 }
 
 // startAntigravityProcess launches Antigravity and opens a session, if given one.

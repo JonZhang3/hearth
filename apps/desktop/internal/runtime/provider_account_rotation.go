@@ -47,7 +47,7 @@ func (r *ProviderAccountRuntime) rename(input c.ProviderAccountRenameInput) (*c.
 		if account == nil || removing || account.Summary.ProviderInstanceID != input.ProviderInstanceID {
 			return nil, errors.New("Provider account does not exist.")
 		}
-		if input.Name == nil && account.Summary.Email == "" && config.Kind != "pi" {
+		if input.Name == nil && account.Summary.Email == "" && config.Kind != "pi" && !c.ProviderSharesLogin(config.Kind) {
 			// Nothing else names an account that signed in with an API key.
 			return r.snapshots.Snapshot(config)
 		}
@@ -280,7 +280,9 @@ func (r *ProviderAccountRuntime) changed(instance string) {
 // it only inherits.
 func (r *ProviderAccountRuntime) rotates(config c.ProviderInstanceConfig, account *string) bool {
 	if config.Kind != "claude" {
-		return true
+		// A shared sign-in belongs to everything on the computer: only the
+		// person changes it.
+		return !c.ProviderSharesLogin(config.Kind)
 	}
 	names, inherited := claudeBackendVariables, map[string]string(nil)
 	if account == nil {

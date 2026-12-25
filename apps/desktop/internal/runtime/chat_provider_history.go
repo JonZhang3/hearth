@@ -258,7 +258,7 @@ func (s *ChatService) listProviderHistory(ctx context.Context, worktreeID string
 
 func (s *ChatService) listProviderHistoryInstance(ctx context.Context, config c.ProviderInstanceConfig, cwd string) ([]c.ProviderHistorySession, error) {
 	var account *string
-	if s.accounts != nil && c.ProviderSupportsAccounts(config.Kind) {
+	if s.accounts != nil && c.ProviderSupportsAccounts(config.Kind) && !c.ProviderSharesLogin(config.Kind) {
 		var err error
 		account, err = s.accounts.ActiveAccountID(config.InstanceID)
 		if err != nil {

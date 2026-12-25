@@ -97,6 +97,7 @@ func (d *desktop) openProviderDetail(instance string) {
 		return
 	}
 	s.selected, s.tab = instance, ""
+	d.rereadSharedLogin()
 	// The detail page opens at its top.
 	delete(d.settings.scroll, "providers/"+instance)
 }
@@ -382,8 +383,13 @@ func (d *desktop) providerDetailPage(ctx *n.Context, entry c.ProviderSettingsEnt
 	usage := d.providerUsageFor(id, accounts.ActiveAccountID, ctx.Now())
 	// With more than one account each account's row shows its own usage.
 	hasUsage := (hasAccounts || !c.ProviderSupportsAccounts(entry.Config.Kind)) && len(accounts.Accounts) == 0 && (usage.Session != nil || usage.Weekly != nil || usage.Status == "fetching")
-	if hasAccounts && len(accounts.Accounts) > 0 && c.ProviderReportsUsage(entry.Config.Kind) && s.usageRead != id && !d.providerUsage.refreshing {
-		s.usageRead = id
+	read := id
+	if active := accounts.ActiveAccountID; active != nil && c.ProviderSharesLogin(entry.Config.Kind) {
+		// Only the account in use can be read, so each one is read as it comes into use.
+		read += "/" + *active
+	}
+	if hasAccounts && len(accounts.Accounts) > 0 && c.ProviderReportsUsage(entry.Config.Kind) && s.usageRead != read && !d.providerUsage.refreshing {
+		s.usageRead = read
 		d.requestProviderUsage(c.ProviderUsageRefresh{ProviderInstanceID: &id, AllAccounts: true}, false)
 	}
 	manualUpdate := action == "update" && method != nil && !method.Direct && method.CommandPreview != nil

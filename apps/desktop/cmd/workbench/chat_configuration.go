@@ -1674,7 +1674,7 @@ func (d *desktop) chatDetailsAccount(ctx *n.Context, view *chatView) bool {
 // detailsAccountChoice is the details card's row for the account an agent
 // runs on, nil for the system's own sign-in, and the choice of another. It
 // shows only where the instance has accounts of Hearth's, or runs on one
-// that is gone.
+// that is gone, and not where all agents share one sign-in.
 func (d *desktop) detailsAccountChoice(ctx *n.Context, accounts c.ProviderAccountState, current *string, disabled bool, disabledReason string, choose func(*string)) bool {
 	const systemDefault = "system"
 	value := systemDefault
@@ -1682,7 +1682,7 @@ func (d *desktop) detailsAccountChoice(ctx *n.Context, accounts c.ProviderAccoun
 		value = *current
 	}
 	missing := current != nil && !slices.ContainsFunc(accounts.Accounts, func(a c.ProviderManagedAccountSummary) bool { return a.AccountID == *current })
-	if len(accounts.Accounts) == 0 && !missing {
+	if len(accounts.Accounts) == 0 && !missing || c.ProviderSharesLogin(accounts.Provider) {
 		return false
 	}
 	t, tr := d.theme, d.tr

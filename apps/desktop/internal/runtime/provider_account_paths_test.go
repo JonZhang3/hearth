@@ -3,12 +3,14 @@ package runtime
 import (
 	"context"
 	"database/sql"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"github.com/JonZhang3/hearth/apps/desktop/internal/runtime/providers"
 	c "github.com/JonZhang3/hearth/internal/contracts"
 	"io"
+	"io/fs"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -2227,5 +2229,164 @@ func TestCodexTerminalOnAnAccountReadsSharedTitles(t *testing.T) {
 	read := (&ChatService{}).providerTerminalTitleReader(c.ProviderInstanceConfig{Kind: "codex"}, map[string]string{"CODEX_HOME": account, "CODEX_SQLITE_HOME": shared}, account, account, nil)
 	if title := read(t.Context(), "native", ""); title.text != "Named by Codex" {
 		t.Fatalf("the Terminal is titled %q", title.text)
+	}
+}
+
+// Antigravity has one sign-in per computer, and the CLI may hold the only copy of
+// one. Switching accounts loses none, not even those renewed or made meanwhile, and
+// leaves their tokens readable only to the CLI and the vault.
+func TestAntigravityAccountsShareTheComputersSignIn(t *testing.T) {
+	root := t.TempDir()
+	vault := func(operation, text string) (string, error) {
+		if operation == "encrypt" {
+			return "sealed:" + base64.StdEncoding.EncodeToString([]byte(text)), nil
+		}
+		raw, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(text, "sealed:"))
+		return string(raw), err
+	}
+	SetProviderSecretVault(vault)
+	t.Cleanup(func() { SetProviderSecretVault(nil) })
+	storage := sqliteOpen(t, filepath.Join(root, "state.sqlite"))
+	owner, err := NewProviderAccountRuntime(storage, filepath.Join(root, "managed"), root, root, func() map[string]string {
+		return map[string]string{"HOME": root, "USERPROFILE": root, "AGY_CLI_FORCE_FILE_TOKEN_STORAGE": "1"}
+	}, ProviderAccountRuntimeEffects{
+		CloseTerminals: func(string, string) error { return errors.New("a Terminal was closed") }, DisposeAdapter: func(string, string) error { return errors.New("a Chat was stopped") }, RefreshProvider: func(string) error { return nil }, RefreshAccountUsage: func(string, *string) error { return nil }, RefreshInstanceUsage: func(string) error { return nil }, RefreshAllAccountUsage: func(string) error { return nil }, Warn: func(string, error) {},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	config, _ := storage.ProviderSettings().Instance("antigravity")
+	folder := filepath.Join(root, ".gemini", "antigravity-cli")
+	login := func(name, grant string) string {
+		return fmt.Sprintf(`{"token":{"access_token":"access-%s","refresh_token":"secret-%s"},"id_token_email":"%s@example.com"}`, grant, grant, name)
+	}
+	signIn := func(text string) {
+		t.Helper()
+		if err := writeFileAtomically(filepath.Join(folder, "antigravity-oauth-token"), []byte(text)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	signedIn := func(want string) {
+		t.Helper()
+		store, err := owner.executions.logins.store(config)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if current, _, err := store.read(); err != nil || current == nil || current.text != want {
+			t.Fatalf("the CLI is signed in with %+v, want %s: %v", current, want, err)
+		}
+	}
+	request := func(method string, params any) (*c.ProviderAccountState, error) {
+		raw, _ := json.Marshal(params)
+		result, err := owner.Handle(c.Request{Method: method, Params: raw})
+		if login, ok := result.(*c.ProviderAccountLoginResult); ok && login != nil {
+			return login.State, err
+		}
+		state, _ := result.(*c.ProviderAccountState)
+		return state, err
+	}
+	must := func(state *c.ProviderAccountState, err error) *c.ProviderAccountState {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return state
+	}
+	add := func() (*c.ProviderAccountState, error) {
+		return request("provider.accounts.add", c.ProviderAccountAddInput{ProviderInstanceID: "antigravity"})
+	}
+	use := func(id string) (*c.ProviderAccountState, error) {
+		return request("provider.accounts.select", c.ProviderAccountSelectionInput{ProviderInstanceID: "antigravity", AccountID: &id})
+	}
+	launch := func() string {
+		t.Helper()
+		owner.executions.logins.seen = map[string]sharedLoginSight{}
+		execution, err := owner.executions.Resolve(config, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return rotationKey(execution.AccountID)
+	}
+
+	var failure *c.RuntimeError
+	if _, err := add(); !errors.As(err, &failure) || failure.Code != "PROVIDER_LOGIN_MISSING" {
+		t.Fatal("an account was saved without a sign-in", err)
+	}
+	signIn(login("first", "1"))
+	state := must(add())
+	if len(state.Accounts) != 1 || state.ActiveAccountID == nil || state.Accounts[0].Email != "first@example.com" {
+		t.Fatalf("the current sign-in did not become the account in use: %+v", state)
+	}
+	first := *state.ActiveAccountID
+
+	// The person signs in to another account, which only the CLI knows.
+	signIn(login("second", "2"))
+	if launch() != "" {
+		t.Fatal("work on an unsaved sign-in was put down to a saved account")
+	}
+	SetProviderSecretVault(nil)
+	if _, err := use(first); !errors.As(err, &failure) || failure.Code != "PROVIDER_LOGIN_STORAGE_UNAVAILABLE" {
+		t.Fatal("switching went on without a place to save the sign-in it replaces", err)
+	}
+	signedIn(login("second", "2"))
+	SetProviderSecretVault(vault)
+	state = must(use(first))
+	signedIn(login("first", "1"))
+	if len(state.Accounts) != 2 || rotationKey(state.ActiveAccountID) != first {
+		t.Fatalf("the sign-in that was replaced was not saved: %+v", state)
+	}
+	second := state.Accounts[slices.IndexFunc(state.Accounts, func(a c.ProviderManagedAccountSummary) bool { return a.AccountID != first })].AccountID
+
+	// A CLI still running since before the switch writes its own sign-in back.
+	signIn(login("second", "2"))
+	if launch() != first {
+		t.Fatal("work started on an account that was not chosen")
+	}
+	signedIn(login("first", "1"))
+
+	// The person signs in to a saved account again: that is their choice, and
+	// the new sign-in is the one to come back to.
+	signIn(login("second", "3"))
+	if launch() != second {
+		t.Fatal("the person's own sign-in was taken for an old one")
+	}
+	signedIn(login("second", "3"))
+	must(use(first))
+	must(use(second))
+	signedIn(login("second", "3"))
+
+	// A sign-in of the newer kind has a place of its own.
+	unified := strings.Replace(login("third", "4"), `{"token"`, `{"unified":true,"token"`, 1)
+	for name, text := range map[string]string{"antigravity-oauth-token-unified": unified, "antigravity-oauth-token-unified-session": ""} {
+		if err := os.WriteFile(filepath.Join(folder, name), []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	third := rotationKey(must(add()).ActiveAccountID)
+	must(use(first))
+	signedIn(login("first", "1"))
+	must(use(third))
+	signedIn(unified)
+
+	// Removing an account deletes the copy, not the CLI's sign-in.
+	state = must(request("provider.accounts.remove", c.ProviderAccountTargetInput{ProviderInstanceID: "antigravity", AccountID: third}))
+	signedIn(unified)
+	if len(state.Accounts) != 2 || state.ActiveAccountID != nil {
+		t.Fatalf("the removed account is still in use: %+v", state)
+	}
+	if limit, err := owner.LimitReached("antigravity", nil, nil, ""); err != nil || limit.Switched {
+		t.Fatal("a limit replaced the computer's sign-in by itself", limit, err)
+	}
+	err = filepath.WalkDir(filepath.Join(root, "managed"), func(path string, entry fs.DirEntry, err error) error {
+		if err != nil || entry.IsDir() {
+			return err
+		}
+		if raw, err := os.ReadFile(path); err != nil || strings.Contains(string(raw), "secret-") || strings.Contains(string(raw), "access-") {
+			t.Errorf("%s shows a sign-in's tokens: %v", path, err)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
 }

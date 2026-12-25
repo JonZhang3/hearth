@@ -27,15 +27,25 @@ func providerSecretUnavailable() error {
 	return &c.RuntimeError{Code: "PROVIDER_SECRET_UNAVAILABLE", Message: "System secure storage is unavailable for sensitive Provider environment variables."}
 }
 
-func sealProviderSecret(value string) (string, error) {
+// providerVault seals or opens a value with the desktop's vault and keeps
+// nothing in memory.
+func providerVault(operation, text string) (string, error) {
 	providerSecrets.mu.Lock()
 	vault := providerSecrets.vault
 	providerSecrets.mu.Unlock()
 	if vault == nil {
 		return "", providerSecretUnavailable()
 	}
-	sealed, err := vault("encrypt", value)
-	if err != nil || sealed == "" {
+	result, err := vault(operation, text)
+	if err == nil && result == "" {
+		err = providerSecretUnavailable()
+	}
+	return result, err
+}
+
+func sealProviderSecret(value string) (string, error) {
+	sealed, err := providerVault("encrypt", value)
+	if err != nil {
 		return "", providerSecretUnavailable()
 	}
 	providerSecrets.mu.Lock()
