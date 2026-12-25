@@ -287,7 +287,10 @@ func (service *ChatService) projectAgentSummary(id string) (c.ChatSummary, bool,
 	// An unsent Chat joins navigation with its first message, like Codex, and
 	// stays there when that message is taken back.
 	// A side chat is presented beside its parent, never as a top-level Chat.
-	active := !t.IsSideChat() && t.ArchivedAt == nil && (t.MessageCount > 0 || t.Rewinds > 0 || activity != "idle") && (tabID != nil || slices.Contains([]string{"connecting", "working", "waiting-input", "waiting-permission", "plan-ready"}, activity))
+	// A fork has no row of its own in the Chat list, so its Tab keeps it here.
+	// On an SSH host that Tab is on the desktop, and the host stands in for it.
+	placed := tabID != nil || t.PlacedElsewhere && !metadata.listed && t.CreatedBy != "agent" && len(t.Branch) == 0
+	active := !t.IsSideChat() && t.ArchivedAt == nil && (t.MessageCount > 0 || t.Rewinds > 0 || activity != "idle") && (placed || slices.Contains([]string{"connecting", "working", "waiting-input", "waiting-permission", "plan-ready"}, activity))
 	return summary, active, nil
 }
 
@@ -295,6 +298,8 @@ func (service *ChatService) projectAgentSummary(id string) (c.ChatSummary, bool,
 type chatNavigationMetadata struct {
 	chat, project, sortAt string
 	response, kind        *string
+	// listed reports whether the Chat list has a row that presents the Thread.
+	listed bool
 }
 
 // readChatNavigationMetadata reads the Chat a Thread belongs to and, when the
@@ -325,7 +330,7 @@ func (s *SQLiteStorage) readChatNavigationMetadata(thread c.ChatThread) (chatNav
 	// table writes, so the two sort by time as text.
 	result.sortAt = c.ChatSortAt(result.sortAt)
 	if sortAt.Valid {
-		result.sortAt = sortAt.String
+		result.sortAt, result.listed = sortAt.String, true
 	}
 	return result, err
 }
