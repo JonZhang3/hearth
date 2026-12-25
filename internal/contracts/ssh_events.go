@@ -7,8 +7,8 @@ import (
 	"strings"
 )
 
-// SSHKeyUnprotected is a sign-in that failed because others can access the
-// private key. Its details name the "file" and, if known, an "account" of them.
+// SSHKeyUnprotected is a refused sign-in that did not use a private key, because
+// others can access it. Its details name the "file" and, if known, an "account" of them.
 const SSHKeyUnprotected = "SSH_KEY_UNPROTECTED"
 
 type SSHError struct {
