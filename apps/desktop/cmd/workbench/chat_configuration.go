@@ -446,9 +446,30 @@ func chatConfigurationProvider(entry c.ProviderSettingsEntry) c.ChatConfiguratio
 	return c.ChatConfigurationProvider{InstanceID: cfg.InstanceID, Kind: cfg.Kind, DisplayName: cfg.DisplayName, Enabled: cfg.Enabled, Snapshot: entry.Snapshot}
 }
 
+// chatCatalogEntries lists the Providers whose models the Chat can use now.
 func (d *desktop) chatCatalogEntries(view *chatView) []c.ChatConfigurationProvider {
-	result := []c.ChatConfigurationProvider{}
+	entries, thread := d.chatHostCatalog(view), view.snapshot.Thread
+	if chatStarted(view) {
+		host, _ := d.chatViewHost(view)
+		if host.Kind == "ssh" || thread.IsSideChat() || d.chatMessageEditBusy(view) && !view.configuration.busy {
+			// The Chat keeps its Provider here, or while something runs in it.
+			entries = slices.DeleteFunc(entries, func(entry c.ChatConfigurationProvider) bool {
+				return thread.ProviderInstanceID == nil || *thread.ProviderInstanceID != entry.InstanceID
+			})
+		}
+	}
+	return entries
+}
+
+// chatStarted reports a Chat whose conversation belongs to a Provider already.
+func chatStarted(view *chatView) bool {
 	thread := view.snapshot.Thread
+	return view.sending || thread.ConfigurationLocked || thread.MessageCount > 0
+}
+
+// chatHostCatalog lists the enabled Providers of the Chat's host.
+func (d *desktop) chatHostCatalog(view *chatView) []c.ChatConfigurationProvider {
+	result := []c.ChatConfigurationProvider{}
 	host, ok := d.chatViewHost(view)
 	if !ok {
 		return result
@@ -461,13 +482,9 @@ func (d *desktop) chatCatalogEntries(view *chatView) []c.ChatConfigurationProvid
 		catalog = view.configuration.remoteCatalog
 	}
 	for _, entry := range catalog {
-		if !entry.Enabled || entry.Snapshot == nil {
-			continue
+		if entry.Enabled && entry.Snapshot != nil {
+			result = append(result, entry)
 		}
-		if (view.sending || thread.ConfigurationLocked || thread.MessageCount > 0) && (thread.ProviderInstanceID == nil || *thread.ProviderInstanceID != entry.InstanceID) {
-			continue
-		}
-		result = append(result, entry)
 	}
 	return result
 }
@@ -502,8 +519,79 @@ func (d *desktop) chooseChatModel(view *chatView, entry c.ChatConfigurationProvi
 			selection = core.NormalizeModelSelection(c.ModelSelection{InstanceID: entry.InstanceID, Model: model.ID, Options: saved.ModelOptions}, model)
 		}
 	}
+	switching := input.ProviderInstanceID != entry.InstanceID && chatStarted(view)
 	input.ProviderInstanceID, input.ModelID, input.ModelOptions = selection.InstanceID, selection.Model, selection.Options
+	// Going back before a message was sent loses nothing.
+	if last := view.snapshot.Thread.LastAcceptedProviderID; switching && (last == nil || *last != entry.InstanceID) {
+		view.configuration.open = false
+		d.providerSwitch = providerSwitchState{view: view, entry: entry, input: input, open: true}
+		return
+	}
 	d.configureChat(view, input)
+}
+
+// providerSwitchState is a started Chat's change to another Provider, which
+// waits for the person to agree to what it leaves behind.
+type providerSwitchState struct {
+	view   *chatView
+	entry  c.ChatConfigurationProvider
+	input  c.ChatThreadConfigurationInput
+	open   bool
+	dialog u.DialogState
+}
+
+func (d *desktop) providerSwitchDialog(ctx *n.Context) {
+	state, t, tr := &d.providerSwitch, d.theme, d.tr
+	title, description := tr.ChatProviderSwitchTitle(state.entry.DisplayName), tr.ChatProviderSwitchDescription(state.entry.DisplayName)
+	t.DialogContent(ctx, &state.dialog, &state.open, u.DialogOptions{Title: title, Description: description, CloseLabel: tr.CommonClose()}, func(n.Element) {
+		t.DialogHeader(ctx).Children(func() {
+			t.DialogTitle(ctx, title)
+			t.DialogDescription(ctx, description)
+		})
+		if mode, unrestricted := d.chatAccessLabel(state.entry, state.input); mode != "" {
+			value := t.Tokens.Color("foreground")
+			if unrestricted {
+				value = n.Oklch(.705, .213, 47.604)
+			}
+			n.Row(ctx).FillWidth().Gap(16).AlignItems(n.Center).Children(func() {
+				n.Text(ctx, tr.ChatRuntimeMode()).Grow(1).FontSize(t.UIFontSize).TextColor(t.Tokens.Color("muted-foreground"))
+				n.Text(ctx, mode).FontSize(t.UIFontSize).TextColor(value)
+			})
+		}
+		t.DialogFooter(ctx).Children(func() {
+			if t.Button(ctx, u.ButtonOptions{Label: tr.CommonCancel(), Variant: u.ButtonOutline}).Clicked() {
+				state.open = false
+			}
+			if t.Button(ctx, u.ButtonOptions{Label: tr.ChatProviderSwitchConfirm()}).Clicked() {
+				state.open = false
+				d.configureChat(state.view, state.input)
+			}
+		})
+	})
+}
+
+// chatAccessLabel names what a Provider may do without asking under a
+// configuration, and whether that is everything. It is empty where the
+// Provider's own rules decide.
+func (d *desktop) chatAccessLabel(entry c.ChatConfigurationProvider, input c.ChatThreadConfigurationInput) (string, bool) {
+	if entry.Kind == "pi" {
+		return d.tr.ChatPermissionPiFull(), true // Pi never asks.
+	}
+	if input.AutoAcceptPermissions != nil && *input.AutoAcceptPermissions && entry.Snapshot.SupportsAutoAcceptPermissions != nil && *entry.Snapshot.SupportsAutoAcceptPermissions {
+		return d.tr.ChatAutoAcceptPermissions(), true
+	}
+	mode := ""
+	if entry.Snapshot.DefaultRuntimeMode != nil {
+		mode = *entry.Snapshot.DefaultRuntimeMode
+	}
+	if entry.Snapshot.RuntimeModes != nil && input.RuntimeMode != nil && slices.Contains(*entry.Snapshot.RuntimeModes, *input.RuntimeMode) && *input.RuntimeMode != "provider-default" {
+		mode = *input.RuntimeMode
+	}
+	name, description := d.tr.ChatPermissionLabel(mode)
+	if description == "" {
+		return "", false
+	}
+	return name, chatUnrestrictedPermission(mode)
 }
 
 // chatConfigurationLoading reports a Chat whose model cannot be named yet:

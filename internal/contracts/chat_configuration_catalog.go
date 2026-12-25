@@ -20,7 +20,7 @@ func ParseChatConfigurationCatalog(data []byte) ([]ChatConfigurationProvider, er
 	seen := map[string]bool{}
 	for i, raw := range o.array("providers", 0, -1) {
 		child := readSchemaObject(raw)
-		entry := ChatConfigurationProvider{InstanceID: child.text("instanceId", 1, -1), Kind: child.oneOf("kind", "codex", "claude", "opencode", "pi"), DisplayName: child.text("displayName", 1, -1), Enabled: child.boolean("enabled")}
+		entry := ChatConfigurationProvider{InstanceID: child.text("instanceId", 1, -1), Kind: child.oneOf("kind", ProviderKinds...), DisplayName: child.text("displayName", 1, -1), Enabled: child.boolean("enabled")}
 		if !child.isNull("snapshot") {
 			var err error
 			entry.Snapshot, err = ParseProviderSnapshot(child.fields["snapshot"])

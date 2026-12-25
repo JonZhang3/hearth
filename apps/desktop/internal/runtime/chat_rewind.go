@@ -576,6 +576,7 @@ func (s *SQLiteStorage) takeBackLocked(thread *c.ChatThread, write *chatWrite, r
 	if thread.LastAcceptedModelID, err = s.forkModelBaseline(ctx, thread, kept); err != nil {
 		return err
 	}
+	thread.LastAcceptedProviderID = acceptedChatProvider(kept)
 	if rewound.moved != nil {
 		for _, item := range kept {
 			if item.Role != "user" || len(item.EditBoundary) == 0 {
@@ -651,6 +652,15 @@ func (s *SQLiteStorage) takeBackLocked(thread *c.ChatThread, write *chatWrite, r
 	thread.Status, thread.ActiveTurnID, thread.LatestTurn = "idle", nil, nil
 	thread.TurnConfiguration, thread.Usage, thread.AgentTurn, thread.PendingPlanRequest = nil, nil, nil, nil
 	thread.EditDraft = nil
+	// A copy the Chat moves to replaces the session, as a new one does.
+	current, err := s.readChatNativeSessionLocked(id)
+	if err != nil {
+		return err
+	}
+	replacedSession := rewound.native == nil || current == nil || current.ResumeCursor == nil || rewound.native.ResumeCursor == nil || current.ResumeCursor.ThreadID != rewound.native.ResumeCursor.ThreadID
+	if err := s.divergeSessionsLocked(id, message.Ordinal, replacedSession); err != nil {
+		return err
+	}
 	if rewound.native == nil {
 		_, err = s.conn.ExecContext(ctx, `DELETE FROM provider_sessions WHERE thread_id=?`, id)
 		return err

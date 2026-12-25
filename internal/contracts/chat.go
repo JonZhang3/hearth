@@ -51,7 +51,10 @@ type ChatThread struct {
 	LastAcceptedModelID   *string         `json:"lastAcceptedModelId,omitempty"`
 	// LastAcceptedAccountID is the account of the last accepted message, empty
 	// for the Provider's own sign-in.
-	LastAcceptedAccountID       *string         `json:"lastAcceptedAccountId,omitempty"`
+	LastAcceptedAccountID *string `json:"lastAcceptedAccountId,omitempty"`
+	// LastAcceptedProviderID is the Provider instance of the last accepted
+	// message, which the Chat's Provider session belongs to.
+	LastAcceptedProviderID      *string         `json:"lastAcceptedProviderId,omitempty"`
 	TurnConfiguration           json.RawMessage `json:"turnConfiguration,omitempty"`
 	AgentTurn                   json.RawMessage `json:"agentTurn"`
 	ContextAttachmentReferences json.RawMessage `json:"contextAttachmentReferences,omitempty"`
@@ -156,37 +159,43 @@ type ChatMessage struct {
 	// CodexImageNames lists display names in native image order, without importing image bytes.
 	CodexImageNames []string `json:"codexImageNames,omitempty"`
 	// AcceptedModelID identifies the model at this position when forking history.
-	AcceptedModelID string          `json:"acceptedModelId,omitempty"`
-	ID              string          `json:"id"`
-	ThreadID        string          `json:"threadId"`
-	TurnID          string          `json:"turnId,omitempty"`
-	LogicalTurnID   string          `json:"logicalTurnId,omitempty"`
-	ItemID          string          `json:"itemId,omitempty"`
-	NativeRefs      json.RawMessage `json:"nativeRefs,omitempty"`
-	EditBoundary    json.RawMessage `json:"editBoundary,omitempty"`
-	BlockID         string          `json:"blockId,omitempty"`
-	Ordinal         int             `json:"ordinal"`
-	VersionKey      string          `json:"versionKey,omitempty"`
-	TurnTiming      json.RawMessage `json:"turnTiming,omitempty"`
-	Role            string          `json:"role"`
-	Direct          bool            `json:"direct,omitempty"`
-	SentDuringTurn  bool            `json:"sentDuringTurn,omitempty"`
-	ReceiptUnknown  bool            `json:"receiptUnknown,omitempty"`
-	Source          string          `json:"source"`
-	Stream          string          `json:"stream"`
-	Content         string          `json:"content"`
-	Document        json.RawMessage `json:"document,omitempty"`
-	InteractionMode string          `json:"interactionMode,omitempty"`
-	Status          string          `json:"status"`
-	Interrupted     bool            `json:"interrupted,omitempty"`
-	Phase           string          `json:"phase,omitempty"`
-	ProposedPlan    bool            `json:"proposedPlan,omitempty"`
-	CreatedAt       string          `json:"createdAt"`
-	UpdatedAt       string          `json:"updatedAt"`
-	LastContentAt   string          `json:"lastContentAt,omitempty"`
+	AcceptedModelID string `json:"acceptedModelId,omitempty"`
+	// AcceptedProviderID is the Provider instance that model was used with.
+	AcceptedProviderID string          `json:"acceptedProviderId,omitempty"`
+	ID                 string          `json:"id"`
+	ThreadID           string          `json:"threadId"`
+	TurnID             string          `json:"turnId,omitempty"`
+	LogicalTurnID      string          `json:"logicalTurnId,omitempty"`
+	ItemID             string          `json:"itemId,omitempty"`
+	NativeRefs         json.RawMessage `json:"nativeRefs,omitempty"`
+	EditBoundary       json.RawMessage `json:"editBoundary,omitempty"`
+	BlockID            string          `json:"blockId,omitempty"`
+	Ordinal            int             `json:"ordinal"`
+	VersionKey         string          `json:"versionKey,omitempty"`
+	TurnTiming         json.RawMessage `json:"turnTiming,omitempty"`
+	Role               string          `json:"role"`
+	Direct             bool            `json:"direct,omitempty"`
+	SentDuringTurn     bool            `json:"sentDuringTurn,omitempty"`
+	ReceiptUnknown     bool            `json:"receiptUnknown,omitempty"`
+	Source             string          `json:"source"`
+	Stream             string          `json:"stream"`
+	Content            string          `json:"content"`
+	Document           json.RawMessage `json:"document,omitempty"`
+	InteractionMode    string          `json:"interactionMode,omitempty"`
+	Status             string          `json:"status"`
+	Interrupted        bool            `json:"interrupted,omitempty"`
+	Phase              string          `json:"phase,omitempty"`
+	ProposedPlan       bool            `json:"proposedPlan,omitempty"`
+	CreatedAt          string          `json:"createdAt"`
+	UpdatedAt          string          `json:"updatedAt"`
+	LastContentAt      string          `json:"lastContentAt,omitempty"`
 }
 
 const ChatModelChanged = "chat.model.changed"
+
+// ChatProviderChanged notes a Chat that went on with another Provider
+// instance, in a session of its own.
+const ChatProviderChanged = "chat.provider.changed"
 
 // ChatAccountChanged notes a Chat that moved to another account, "automatic"
 // in its payload when the one it ran on reached its limit;
@@ -199,7 +208,7 @@ const (
 // ConfigurationNotice reports a note of what the person changed for the message
 // at its position, rather than of work in the conversation.
 func (a *ChatActivity) ConfigurationNotice() bool {
-	return a.EventType == ChatModelChanged || a.EventType == ChatAccountChanged && a.Payload["automatic"] != true
+	return a.EventType == ChatModelChanged || a.EventType == ChatProviderChanged || a.EventType == ChatAccountChanged && a.Payload["automatic"] != true
 }
 
 // HasConversationActivity excludes configuration history when checking whether

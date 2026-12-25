@@ -286,7 +286,7 @@ func chatResponseFooters(snapshot *c.ChatThreadSnapshot, entries []chatTimelineE
 			host = m.ID
 		} else {
 			a := e.activity
-			if e.generatedImage() || a.Kind == "approval" || a.Kind == "tool-phase" || a.Kind == "hook-run" || a.Kind == "hook-feedback" || a.EventType == "chat.turn.stopped" || a.EventType == c.ChatModelChanged || a.EventType == c.ChatAccountChanged || a.EventType == c.ChatAccountsExhausted {
+			if e.generatedImage() || a.Kind == "approval" || a.Kind == "tool-phase" || a.Kind == "hook-run" || a.Kind == "hook-feedback" || a.EventType == "chat.turn.stopped" || a.EventType == c.ChatModelChanged || a.EventType == c.ChatProviderChanged || a.EventType == c.ChatAccountChanged || a.EventType == c.ChatAccountsExhausted {
 				continue
 			}
 			key = turnKey(a.LogicalTurnID, a.TurnID, segment)

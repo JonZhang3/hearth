@@ -88,7 +88,7 @@ func (service *ChatService) updateConfiguration(ctx context.Context, input c.Cha
 	// Whether something runs in the Chat must not change until the choice is
 	// saved.
 	service.mu.Lock()
-	switched := false
+	switched, moved := false, false
 	err = service.storage.mutateChat(input.ThreadID, func(thread *c.ChatThread, write *chatWrite) error {
 		if thread.SideMode == c.ChatSideModeReadOnly {
 			return errors.New("This side chat uses its parent’s model and read-only permissions")
@@ -104,7 +104,8 @@ func (service *ChatService) updateConfiguration(ctx context.Context, input c.Cha
 			return sshPromptError("CHAT_ARCHIVED", "Restore the Chat before changing its configuration.")
 		}
 		requested := input.ModelOptions
-		if requested == nil {
+		if requested == nil && thread.ProviderInstanceID != nil && *thread.ProviderInstanceID == input.ProviderInstanceID {
+			// Another Provider may not know these options, such as an effort.
 			requested = thread.ModelOptions
 		}
 		selection := c.ModelSelection{InstanceID: input.ProviderInstanceID, Model: input.ModelID, Options: requested}
@@ -136,10 +137,21 @@ func (service *ChatService) updateConfiguration(ctx context.Context, input c.Cha
 		}
 		accountID := func(raw json.RawMessage) string { var id string; _ = json.Unmarshal(raw, &id); return id }
 		started := thread.ConfigurationLocked || thread.MessageCount > 0
-		if started && (thread.ProviderInstanceID == nil || *thread.ProviderInstanceID != selection.InstanceID) {
-			return sshPromptError("CHAT_THREAD_CONFIGURATION_LOCKED", "Start a new conversation to change Provider instances or accounts.")
+		moved = started && (thread.ProviderInstanceID == nil || *thread.ProviderInstanceID != selection.InstanceID)
+		if moved {
+			if host.Kind == "ssh" || thread.IsSideChat() {
+				return sshPromptError("CHAT_THREAD_CONFIGURATION_LOCKED", "Start a new conversation to change Provider instances or accounts.")
+			}
+			if err := service.checkProviderSwitchLocked(thread); err != nil {
+				return err
+			}
+			if account == nil {
+				if account, err = service.switchedChatAccountLocked(thread, selection.InstanceID); err != nil {
+					return err
+				}
+			}
 		}
-		switched = started && accountID(thread.ProviderAccountID) != accountID(account)
+		switched = started && !moved && accountID(thread.ProviderAccountID) != accountID(account)
 		if switched {
 			// Every account of an instance reads the same conversations, so a
 			// Chat moves to another one and resumes there. A running Turn or
@@ -190,7 +202,7 @@ func (service *ChatService) updateConfiguration(ctx context.Context, input c.Cha
 		thread.ProviderInstanceID = &selection.InstanceID
 		thread.ModelID = &selection.Model
 		thread.ModelOptions = selection.Options
-		if switched && account == nil {
+		if (switched || moved) && account == nil {
 			account = json.RawMessage("null")
 		}
 		thread.ProviderAccountID = account
@@ -206,6 +218,10 @@ func (service *ChatService) updateConfiguration(ctx context.Context, input c.Cha
 	service.mu.Unlock()
 	if err != nil {
 		return nil, err
+	}
+	if moved {
+		// The idle process belongs to the Provider the Chat leaves.
+		service.releaseIdleProvider(input.ThreadID)
 	}
 	if previous != nil {
 		// An idle Provider process keeps the account it started with.
@@ -235,8 +251,9 @@ func beginChatTurnConfiguration(thread *c.ChatThread) {
 }
 
 // recordAcceptedChatConfigurationLocked notes in the Chat what changed for an
-// accepted message: the model and account its Turn was launched with.
+// accepted message: the Provider, model and account its Turn was launched with.
 func (s *SQLiteStorage) recordAcceptedChatConfigurationLocked(thread *c.ChatThread, write *chatWrite, message *c.ChatMessage, model *string, account json.RawMessage) {
+	recordAcceptedChatProvider(thread, write, message, model, account)
 	recordAcceptedChatModel(thread, write, message, model)
 	var current *string
 	_ = json.Unmarshal(account, &current)
@@ -255,6 +272,34 @@ func (s *SQLiteStorage) recordAcceptedChatConfigurationLocked(thread *c.ChatThre
 		})
 	}
 	thread.LastAcceptedAccountID = &key
+}
+
+// recordAcceptedChatProvider notes that a message was accepted by another
+// Provider than the one before it. The note names the models too, so neither
+// they nor the accounts get one of their own.
+func recordAcceptedChatProvider(thread *c.ChatThread, write *chatWrite, message *c.ChatMessage, model *string, account json.RawMessage) {
+	if thread.ProviderInstanceID == nil || model == nil {
+		return
+	}
+	provider := *thread.ProviderInstanceID
+	message.AcceptedProviderID = provider
+	if last := thread.LastAcceptedProviderID; last != nil && *last != provider {
+		payload := map[string]any{"previousProvider": *last, "provider": provider, "current": *model}
+		if thread.LastAcceptedModelID != nil {
+			payload["previous"] = *thread.LastAcceptedModelID
+		}
+		now := chatNow()
+		write.Activities = append(write.Activities, c.ChatActivity{
+			ID: uuid.NewString(), ThreadID: thread.ID, Ordinal: message.Ordinal,
+			Kind: "status", EventType: c.ChatProviderChanged, Status: "done", Title: "Provider changed",
+			Payload: payload, CreatedAt: now, UpdatedAt: now,
+		})
+		var current *string
+		_ = json.Unmarshal(account, &current)
+		key := rotationKey(current)
+		thread.LastAcceptedModelID, thread.LastAcceptedAccountID = model, &key
+	}
+	thread.LastAcceptedProviderID = &provider
 }
 
 // Record the switch with the accepted message, using the launch model even if

@@ -71,6 +71,7 @@ type desktop struct {
 	appIcon                     applicationIcon
 	terminalClose               terminalCloseState
 	messageRewind               messageRewindState
+	providerSwitch              providerSwitchState
 	terminalLink                *pendingTerminalLink
 	sidebarTerminal             *c.TerminalTarget
 	terminalLinkGeneration      uint64
@@ -824,6 +825,7 @@ func (d *desktop) render(ctx *n.Context) {
 		d.fileCloseDialog(ctx)
 		d.terminalCloseDialog(ctx)
 		d.messageRewindDialog(ctx)
+		d.providerSwitchDialog(ctx)
 		d.simulatorSaveCloseDialog(ctx)
 		d.sshAuthenticationDialog(ctx)
 		d.updateFileAutoSave()

@@ -5,6 +5,10 @@ import (
 	"strings"
 )
 
+// ProviderKinds are the agents Hearth can run. A new one also joins the
+// Provider conformance tests of the Runtime, which fail until it has a stand-in.
+var ProviderKinds = []string{"codex", "claude", "opencode", "pi"}
+
 // ProviderEnvironmentVariable is one variable a Provider starts with. A
 // sensitive value is kept sealed by the desktop's secret vault: Secret holds the
 // sealed text and Value stays empty. Only the Runtime opens it, at launch.
@@ -54,7 +58,7 @@ func ParseProviderInstanceConfig(data []byte) (*ProviderInstanceConfig, error) {
 	o := readSchemaObject(data)
 	o.defaultValue("launchArgs", "[]")
 	o.defaultValue("environmentVariables", "[]")
-	value := &ProviderInstanceConfig{InstanceID: o.text("instanceId", 1, -1), Kind: o.oneOf("kind", "codex", "claude", "opencode", "pi"), DisplayName: o.text("displayName", 1, -1), Enabled: o.boolean("enabled"), BinaryPath: o.text("binaryPath", 1, -1), HomePath: o.optionalText("homePath", 1, -1), LaunchArgs: o.stringArray("launchArgs", 32, 1, 1024), AgentDir: o.optionalText("agentDir", 1, -1)}
+	value := &ProviderInstanceConfig{InstanceID: o.text("instanceId", 1, -1), Kind: o.oneOf("kind", ProviderKinds...), DisplayName: o.text("displayName", 1, -1), Enabled: o.boolean("enabled"), BinaryPath: o.text("binaryPath", 1, -1), HomePath: o.optionalText("homePath", 1, -1), LaunchArgs: o.stringArray("launchArgs", 32, 1, 1024), AgentDir: o.optionalText("agentDir", 1, -1)}
 	if _, exists := o.fields["terminalLaunchArgs"]; exists {
 		args := o.stringArray("terminalLaunchArgs", 64, 1, 1024)
 		for _, arg := range args {

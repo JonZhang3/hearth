@@ -100,6 +100,13 @@ versions AS NOT MATERIALIZED (SELECT v.* FROM chat_side_versions v JOIN boundary
 messages AS (` + frozenReferenceSource("chat_messages", "message_id") + `),
 activities AS (` + frozenReferenceSource("chat_activities", "activity_id") + `) ` + referenceProjection
 
+// referenceToolDetail is what an activity says of itself, such as the output of a
+// command, wherever its Provider's events left it.
+const referenceToolDetail = `coalesce(nullif(json_extract(snapshot_json,'$.detail'),''), json_extract(snapshot_json,'$.payload.detail'),
+	             json_extract(snapshot_json,'$.payload.outputDelta'), json_extract(snapshot_json,'$.payload.aggregatedOutput'),
+	             json_extract(snapshot_json,'$.payload.data.item.aggregatedOutput'),
+	             json_extract(snapshot_json,'$.payload.data.params.item.aggregatedOutput'))`
+
 const referenceProjection = `SELECT 'message:' || message_id AS id, CAST(json_extract(snapshot_json,'$.ordinal') AS INTEGER) AS ordinal,
 	 CASE WHEN json_extract(snapshot_json,'$.source')='agent-notification' THEN 'agent-notification' ELSE json_extract(snapshot_json,'$.role') END AS kind, coalesce(json_extract(snapshot_json,'$.source'),'') AS source, coalesce(json_extract(snapshot_json,'$.status'),'') AS status,
 	 concat_ws(char(10), nullif(json_extract(snapshot_json,'$.content'),''),
@@ -121,10 +128,7 @@ const referenceProjection = `SELECT 'message:' || message_id AS id, CAST(json_ex
 	    CASE WHEN json_extract(snapshot_json,'$.kind')='user-input' THEN json_extract(snapshot_json,'$.payload.answers') END,
 	    CASE WHEN json_extract(snapshot_json,'$.kind')='approval' THEN json_extract(snapshot_json,'$.interaction.description') END,
 	    CASE WHEN json_extract(snapshot_json,'$.kind')='tool' THEN json_extract(snapshot_json,'$.payload.input') END,
-	    coalesce(nullif(json_extract(snapshot_json,'$.detail'),''), json_extract(snapshot_json,'$.payload.detail'),
-	             json_extract(snapshot_json,'$.payload.outputDelta'), json_extract(snapshot_json,'$.payload.aggregatedOutput'),
-	             json_extract(snapshot_json,'$.payload.data.item.aggregatedOutput'),
-	             json_extract(snapshot_json,'$.payload.data.params.item.aggregatedOutput')),
+	    ` + referenceToolDetail + `,
 	    CASE WHEN json_extract(snapshot_json,'$.payload.type') IN ('mcpToolCall','dynamicToolCall') AND json_array_length(snapshot_json,'$.tool.results')>0
 	         THEN (SELECT group_concat(coalesce(nullif(json_extract(value,'$.text'),''),json_extract(value,'$.uri')),char(10)) FROM json_each(snapshot_json,'$.tool.results'))
 	         ELSE coalesce(json_extract(snapshot_json,'$.payload.result'),json_extract(snapshot_json,'$.payload.output')) END,

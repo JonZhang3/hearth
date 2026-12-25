@@ -1121,6 +1121,18 @@ func (t Translator) ChatPlayLogoAnimation() string {
 func (t Translator) ChatProcessing() string {
 	return catalog.Format(t.Locale, "chat.processing", map[string]any{})
 }
+func (t Translator) ChatProviderChanged(previous string, current string) string {
+	return catalog.Format(t.Locale, "chat.providerChanged", map[string]any{"previous": previous, "current": current})
+}
+func (t Translator) ChatProviderSwitchConfirm() string {
+	return catalog.Format(t.Locale, "chat.providerSwitch.confirm", map[string]any{})
+}
+func (t Translator) ChatProviderSwitchDescription(provider string) string {
+	return catalog.Format(t.Locale, "chat.providerSwitch.description", map[string]any{"provider": provider})
+}
+func (t Translator) ChatProviderSwitchTitle(provider string) string {
+	return catalog.Format(t.Locale, "chat.providerSwitch.title", map[string]any{"provider": provider})
+}
 func (t Translator) ChatRetryEarlier() string {
 	return catalog.Format(t.Locale, "chat.retryEarlier", map[string]any{})
 }
