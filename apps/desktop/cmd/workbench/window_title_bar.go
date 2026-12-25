@@ -10,12 +10,12 @@ import (
 )
 
 // windowTitleBarHeight is the height of the title bar across the main window,
-// or 0 where the window buttons sit over the Sidebar or the Tab headers.
+// or 0 on macOS, where the window buttons sit over the Sidebar.
 var windowTitleBarHeight = func() float32 {
-	if runtime.GOOS == "windows" {
-		return u.WindowTitleBarHeight
+	if runtime.GOOS == "darwin" {
+		return 0
 	}
-	return 0
+	return u.WindowTitleBarHeight
 }()
 
 // sidebarHeaderSpace is the room above a Sidebar's first row. Without a title
@@ -29,10 +29,12 @@ func sidebarHeaderSpace(ctx *n.Context) {
 }
 
 // windowTitleBar draws the title bar over the canvas of the Workbench and of
-// Settings, which both leave its height free. The window buttons fill its end.
+// Settings, which both leave its height free. The window buttons fill its end,
+// and on Linux its start where the desktop puts some there.
 func (d *desktop) windowTitleBar(ctx *n.Context) {
+	buttons := ctx.TitleBar()
 	n.Row(ctx).Absolute().Left(0).Right(0).Top(0).Height(windowTitleBarHeight).
-		Padding(0, ctx.TitleBar().Right, 0, 8).Gap(4).AlignItems(n.Center).DragWindow().Children(func() {
+		Padding(0, buttons.Right, 0, buttons.Left+8).Gap(4).AlignItems(n.Center).DragWindow().Children(func() {
 		if d.theme.SidebarToggle(ctx, d.tr.NavigationToggleSidebar(), d.layout.Open, d.settings.open).Clicked() {
 			d.quickOpen.toggleSidebar = true
 			ctx.Invalidate()

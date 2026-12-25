@@ -39,9 +39,7 @@ type MorphingTabsOptions struct {
 	StartContent, TabEndContent, EmptyContent, PanelOverlay func(*native.Context)
 	// SkipExit drops the panel that stops being active in this build at once,
 	// so its content never lays out at a width meant for the next one.
-	SkipExit bool
-	// EndInset keeps the header's end clear of window controls drawn over it.
-	EndInset                                                                      float32
+	SkipExit                                                                      bool
 	EndContent                                                                    func(*native.Context, float32)
 	RenderTab                                                                     func(MorphingTabsItem, func())
 	Insertion                                                                     *MorphingTabsInsertion
@@ -150,7 +148,7 @@ func (t *Theme) MorphingTabs(c *native.Context, v *MorphingTabsView, o MorphingT
 	root.Children(func() {
 		// Only empty rail space moves the window. Interactive descendants keep
 		// their own tab, close and creation gestures before this ancestor.
-		header := native.Row(c.Key("header")).FillWidth().Height(MorphingTabsHeaderHeight).Shrink(0).Padding(0, o.EndInset, 0, 0).DragWindow()
+		header := native.Row(c.Key("header")).FillWidth().Height(MorphingTabsHeaderHeight).Shrink(0).DragWindow()
 		observeTabsSize(c, header)
 		header.Children(func() {
 			startWidth := float32(0)
@@ -199,7 +197,7 @@ func (t *Theme) MorphingTabs(c *native.Context, v *MorphingTabsView, o MorphingT
 			if insertion != nil {
 				preferredWidths[insertion.Index] = morphingTabMaxWidth
 			}
-			layout := MeasureMorphingTabs(width, header.Bounds().W-o.EndInset-railInsets, startWidth, morphingTabGap, preferredWidths, o.TabEndContent != nil)
+			layout := MeasureMorphingTabs(width, header.Bounds().W-railInsets, startWidth, morphingTabGap, preferredWidths, o.TabEndContent != nil)
 			drag, dragged := s.DragSnapshot()
 			// While a tab follows the pointer, the tabs it passes are not hovered.
 			reordering := dragged && drag.Moved && !drag.External

@@ -211,11 +211,9 @@ func (d *desktop) rightSidebarVisible() bool {
 
 // rightSidebarWidth is the width asked for what the Sidebar shows: tools stay
 // narrow, and Tabs take half of the main area until one is resized.
-// The saved width of tools leaves out the window buttons drawn over the header,
-// so the same width shows as much of the rail on every system.
-func (d *desktop) rightSidebarWidth(ctx *n.Context) app.ToolsWidth {
-	content, controls := d.rightSidebar.content, windowControlsInset(ctx)
-	width := app.ToolsWidth{Min: c.MinViewSidebarWidth + controls, Max: c.MaxViewSidebarWidth + controls}
+func (d *desktop) rightSidebarWidth() app.ToolsWidth {
+	content := d.rightSidebar.content
+	width := app.ToolsWidth{Min: c.MinViewSidebarWidth, Max: c.MaxViewSidebarWidth}
 	if content {
 		width = app.ToolsWidth{Min: c.MinViewSidebarContentWidth}
 	}
@@ -229,11 +227,8 @@ func (d *desktop) rightSidebarWidth(ctx *n.Context) app.ToolsWidth {
 	}
 	if intent := d.rightSidebar.widthIntents[sidebarWidthKey{d.data.Session.WorktreeID, content}]; intent != nil {
 		width.Width = float32(*intent)
-		if !content {
-			width.Width += controls
-		}
 	} else if sidebar := d.data.Session.Sidebar; !content {
-		width.Width = float32(sidebar.Width) + controls
+		width.Width = float32(sidebar.Width)
 	} else if sidebar.ContentWidth != nil {
 		width.Width = float32(*sidebar.ContentWidth)
 	}
@@ -343,7 +338,7 @@ func containsTool(items []string, s string) bool {
 
 // layoutRightSidebar resolves the shown width on the row that hosts the
 // Sidebar, and the file tree view it presents while open or closing.
-func (d *desktop) layoutRightSidebar(ctx *n.Context, row n.Element, widths app.ShellWidths) rightSidebarFrame {
+func (d *desktop) layoutRightSidebar(row n.Element, widths app.ShellWidths) rightSidebarFrame {
 	f := rightSidebarFrame{open: d.rightSidebarVisible()}
 	switched := d.rightSidebar.switched
 	d.rightSidebar.switched = false
@@ -365,7 +360,7 @@ func (d *desktop) layoutRightSidebar(ctx *n.Context, row n.Element, widths app.S
 	}
 	// Half of the main area changes with the window, which a resize must not
 	// animate behind. Toggling the navigation animates both Sidebars together.
-	cause := sidebarWidthCause{edge: d.rightSidebarEdge(), open: f.open, expanded: f.expanded, navigation: d.layout.Open, width: d.rightSidebarWidth(ctx).Width}
+	cause := sidebarWidthCause{edge: d.rightSidebarEdge(), open: f.open, expanded: f.expanded, navigation: d.layout.Open, width: d.rightSidebarWidth().Width}
 	follows := !f.expanded && cause == d.rightSidebar.cause && target != d.rightSidebar.target
 	d.rightSidebar.cause, d.rightSidebar.target = cause, target
 	switch {
@@ -426,7 +421,7 @@ func (d *desktop) renderRightSidebar(ctx *n.Context, widths app.ShellWidths, f r
 		} else {
 			tools.Width(d.rightSidebar.panelWidth)
 		}
-		tools.Children(func() { d.rightSidebarTools(ctx, v, max(0, d.windowStartInset(ctx)-f.start)) })
+		tools.Children(func() { d.rightSidebarTools(ctx, v, max(0, d.windowStartInset()-f.start)) })
 		// A border, like the tool headers' rules, so both lines render alike.
 		// Opaque, because the sunken fill below it is not the color of the panels
 		// on either side and would tint a translucent edge.
@@ -481,7 +476,7 @@ func (d *desktop) rightSidebarTools(ctx *n.Context, v *explorerView, startInset 
 			d.sourcePanel(ctx.Key("source-control"), v.worktree)
 		}
 	}
-	d.theme.MorphingTabs(ctx, d.rightSidebar.tools, u.MorphingTabsOptions{Items: items, Value: active, AriaLabel: d.tr.ViewTools(), StartContent: headerStartSpace(startInset), EndInset: windowControlsInset(ctx), PanelOverlay: renderActiveTool, Callbacks: u.MorphingTabsCallbacks{OnValueChange: func(id string) {
+	d.theme.MorphingTabs(ctx, d.rightSidebar.tools, u.MorphingTabsOptions{Items: items, Value: active, AriaLabel: d.tr.ViewTools(), StartContent: headerStartSpace(startInset), PanelOverlay: renderActiveTool, Callbacks: u.MorphingTabsCallbacks{OnValueChange: func(id string) {
 		if resources[id] != nil {
 			d.activateChatTab(id)
 			return
@@ -603,7 +598,7 @@ func (d *desktop) resizeRightSidebar(ctx *n.Context, widths app.ShellWidths, sho
 		}
 	} else if d.rightSidebar.drag = (sidebarEdge{}); d.rightSidebar.resizing {
 		d.rightSidebar.resizing = false
-		d.setRightSidebarWidth(ctx, d.rightSidebar.width, widths)
+		d.setRightSidebarWidth(d.rightSidebar.width, widths)
 		ctx.Invalidate()
 	}
 	// Match the left sidebar's line, one point inside the tools pane edge.
@@ -621,22 +616,19 @@ func (d *desktop) resizeRightSidebar(ctx *n.Context, widths app.ShellWidths, sho
 			case n.KeyEnd:
 				w = widths.MaxTools
 			}
-			d.setRightSidebarWidth(ctx, w, widths)
+			d.setRightSidebarWidth(w, widths)
 		}
 	}
 }
 
 // setRightSidebarWidth saves the width chosen for the kind of content shown.
 // A window with no room to choose leaves the saved width alone.
-func (d *desktop) setRightSidebarWidth(ctx *n.Context, chosen float32, widths app.ShellWidths) {
+func (d *desktop) setRightSidebarWidth(chosen float32, widths app.ShellWidths) {
 	worktree, content := d.data.Session.WorktreeID, d.rightSidebar.content
 	if d.worktreeBusy(worktree) || widths.MinTools >= widths.MaxTools {
 		return
 	}
 	width := int(max(widths.MinTools, min(chosen, widths.MaxTools)))
-	if !content {
-		width = max(c.MinViewSidebarWidth, width-int(windowControlsInset(ctx)))
-	}
 	if d.rightSidebar.widthIntents == nil {
 		d.rightSidebar.widthIntents = make(map[sidebarWidthKey]*int)
 	}
