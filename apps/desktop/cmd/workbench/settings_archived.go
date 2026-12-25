@@ -72,7 +72,7 @@ func (d *desktop) archivedSettingsPage(ctx *n.Context, windowWidth float32) {
 		if s.menus == nil {
 			s.menus = map[[2]string]*u.ContextMenuState{}
 		}
-		d.loadArchivedChats()
+		d.loadArchivedChats(false)
 	}
 	n.Column(ctx).FillWidth().MinWidth(0).Gap(32).Children(func() {
 		n.Row(ctx).FillWidth().Wrap().Gap(16).AlignItems(n.Center).Justify(n.SpaceBetween).Children(func() {
@@ -334,8 +334,12 @@ func (d *desktop) archiveLoadStatus(ctx *n.Context) {
 				}
 			})
 		}, Action: func() {
-			if t.Button(ctx, u.ButtonOptions{Label: tr.CommonRefresh(), Variant: u.ButtonGhost, Disabled: s.loading}).Clicked() {
-				d.loadArchivedChats()
+			label := tr.CommonRefresh()
+			if slices.ContainsFunc(s.failures, func(failure c.ArchivedChatHostFailure) bool { return failure.Code == "SSH_CONNECTION_REQUIRED" }) {
+				label = tr.SshConnect()
+			}
+			if t.Button(ctx, u.ButtonOptions{Label: label, Variant: u.ButtonGhost, Disabled: s.loading}).Clicked() {
+				d.loadArchivedChats(true)
 			}
 		}})
 	}
@@ -343,7 +347,7 @@ func (d *desktop) archiveLoadStatus(ctx *n.Context) {
 		n.Row(ctx).FillWidth().AlignItems(n.Center).Gap(8).Children(func() {
 			n.Box(ctx).Grow(1).MinWidth(0).Children(func() { d.errorNotice(ctx, s.err, "userErrors.chat") })
 			if t.Button(ctx, u.ButtonOptions{Label: tr.CommonRefresh(), Variant: u.ButtonGhost}).Clicked() {
-				d.loadArchivedChats()
+				d.loadArchivedChats(true)
 			}
 		})
 	}
@@ -422,15 +426,21 @@ func (d *desktop) leaveArchivedSettings() {
 	}
 }
 
-func (d *desktop) loadArchivedChats() {
+// loadArchivedChats lists the archived Chats of every host. Only connect, which
+// is the person's own request, may connect an SSH host and ask for a sign-in;
+// otherwise a host that is not connected is listed as unavailable.
+func (d *desktop) loadArchivedChats(connect bool) {
 	s := &d.archived
 	s.generation++
 	generation := s.generation
 	s.loading, s.err = true, nil
-	release := d.authorizeArchive(nil)
+	release := func() {}
+	if connect {
+		release = d.authorizeArchive(nil)
+	}
 	go func() {
 		var result c.ArchivedChatListResult
-		err := d.client.Request(context.Background(), "chat.archived.list", struct{}{}, &result)
+		err := d.client.Request(context.Background(), "chat.archived.list", c.ArchivedChatListInput{ConnectedOnly: !connect}, &result)
 		mygo.RunOnMain(func() {
 			release()
 			if s.generation != generation {
@@ -474,7 +484,7 @@ func (d *desktop) restoreArchivedChat(item c.ArchivedChat) {
 			d.invalidateSidebarHistory(item.Thread.WorktreeID)
 		}
 		if s.active && (err == nil || len(s.items) == 0) {
-			d.loadArchivedChats()
+			d.loadArchivedChats(false)
 		}
 	})
 }
@@ -516,7 +526,7 @@ func (d *desktop) deleteArchivedChats() {
 				}
 			}
 			if s.active && (err == nil || len(s.items) == 0) {
-				d.loadArchivedChats()
+				d.loadArchivedChats(false)
 			}
 			d.window.Invalidate()
 		})

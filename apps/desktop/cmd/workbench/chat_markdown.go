@@ -820,24 +820,31 @@ func (d *desktop) markdownCode(ctx *n.Context, state *chatMarkdownState, part ch
 	})
 }
 
+// codeLanguageLabels name the languages of code blocks by their usual fence
+// tags, in lower case.
+var codeLanguageLabels = map[string]string{
+	"": "Plain Text", "text": "Plain Text", "txt": "Plain Text", "plain": "Plain Text", "plaintext": "Plain Text",
+	"sh": "Shell", "shell": "Shell", "bash": "Shell", "zsh": "Shell", "console": "Shell", "shellscript": "Shell",
+	"fish": "Fish", "powershell": "PowerShell", "ps1": "PowerShell", "pwsh": "PowerShell", "bat": "Batch", "cmd": "Batch",
+	"ts": "TypeScript", "typescript": "TypeScript", "tsx": "TSX", "js": "JavaScript", "javascript": "JavaScript", "mjs": "JavaScript", "jsx": "JSX",
+	"json": "JSON", "jsonc": "JSON", "json5": "JSON5", "jsonl": "JSON Lines", "yaml": "YAML", "yml": "YAML", "toml": "TOML", "ini": "INI", "xml": "XML",
+	"html": "HTML", "svg": "SVG", "css": "CSS", "scss": "SCSS", "sass": "Sass", "less": "Less", "vue": "Vue", "svelte": "Svelte",
+	"go": "Go", "golang": "Go", "py": "Python", "python": "Python", "rb": "Ruby", "ruby": "Ruby", "rs": "Rust", "rust": "Rust",
+	"java": "Java", "kt": "Kotlin", "kotlin": "Kotlin", "swift": "Swift", "scala": "Scala", "dart": "Dart", "php": "PHP", "perl": "Perl", "lua": "Lua", "r": "R",
+	"c": "C", "h": "C", "cpp": "C++", "c++": "C++", "cc": "C++", "hpp": "C++", "cs": "C#", "csharp": "C#", "c#": "C#", "fsharp": "F#",
+	"objc": "Objective-C", "objective-c": "Objective-C", "objectivec": "Objective-C", "zig": "Zig", "ex": "Elixir", "elixir": "Elixir", "haskell": "Haskell", "hs": "Haskell",
+	"sql": "SQL", "graphql": "GraphQL", "gql": "GraphQL", "proto": "Protocol Buffers", "protobuf": "Protocol Buffers",
+	"dockerfile": "Dockerfile", "docker": "Dockerfile", "makefile": "Makefile", "make": "Makefile", "cmake": "CMake", "nix": "Nix", "hcl": "HCL", "terraform": "Terraform", "tf": "Terraform",
+	"md": "Markdown", "markdown": "Markdown", "tex": "LaTeX", "latex": "LaTeX", "diff": "Diff", "patch": "Diff", "mermaid": "Mermaid",
+}
+
+// markdownLanguageLabel names a code block's language. One without a known name
+// keeps the tag that the author wrote.
 func markdownLanguageLabel(language string) string {
-	switch language {
-	case "sh", "shell", "bash":
-		return "Shell"
-	case "ts", "typescript":
-		return "TypeScript"
-	case "js", "jsx", "tsx":
-		return "TSX"
-	case "json":
-		return "JSON"
+	if label, ok := codeLanguageLabels[strings.ToLower(language)]; ok {
+		return label
 	}
-	if strings.EqualFold(language, "mermaid") {
-		return "Mermaid"
-	}
-	if strings.EqualFold(language, "diff") || strings.EqualFold(language, "patch") {
-		return "Diff"
-	}
-	return "Plain Text"
+	return language
 }
 
 func markdownLinkContainsImage(link *ast.Link) bool {

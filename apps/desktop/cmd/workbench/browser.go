@@ -1277,7 +1277,8 @@ func (d *desktop) browserContent(ctx *n.Context, tab *c.BrowserTab) {
 		ctx.AnimationFrame()
 	}
 	pane.Children(func() {
-		n.Row(ctx.Key("browser-toolbar")).FillWidth().Height(39).Shrink(0).PaddingX(toolbarInset).Gap(toolbarGap).AlignItems(n.Center).Children(func() {
+		toolbar := n.Row(ctx.Key("browser-toolbar")).FillWidth().Height(39).Shrink(0).PaddingX(toolbarInset).Gap(toolbarGap).AlignItems(n.Center)
+		toolbar.Children(func() {
 			if d.browserButton(ctx, tr.BrowserBack(), "ArrowLeft02Icon", !page.back || page.page == nil) {
 				d.browserCommand(page, shortcuts.BrowserBack)
 			}
@@ -1336,9 +1337,11 @@ func (d *desktop) browserContent(ctx *n.Context, tab *c.BrowserTab) {
 						view.IgnoreInput(true).AccessHidden(true)
 					}
 					if page.dialog != nil {
-						// The page waits on its dialog, which the keyboard follows only
-						// from the page. Elsewhere the user may be typing.
-						page.dialog.takeFocus = page.dialog.takeFocus || view.Focused()
+						// The page waits on its dialog, which the keyboard follows from
+						// the page, or from the toolbar whose Reload, Back or address
+						// asked to leave. Elsewhere the user may be typing.
+						leaving := page.dialog.Type == "beforeunload" && toolbar.FocusWithin()
+						page.dialog.takeFocus = page.dialog.takeFocus || view.Focused() || leaving
 						view.IgnoreInput(true)
 					} else if focusPage {
 						view.Focus()

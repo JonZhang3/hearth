@@ -535,12 +535,12 @@ func TestRemoteFileFlowsPreserveHostAndResourceOwnership(t *testing.T) {
 		}
 	}
 	archiveOffline = false
-	list, err := archives.list(ctx)
+	list, err := archives.list(ctx, c.ArchivedChatListInput{})
 	if err != nil || len(list.Failures) != 0 || len(list.Items) != 2 {
 		t.Fatalf("archive must list each owned remote Chat once and exclude unowned Worktree: %+v, %v", list, err)
 	}
 	archiveOffline = true
-	partial, err := archives.list(ctx)
+	partial, err := archives.list(ctx, c.ArchivedChatListInput{})
 	if err != nil || len(partial.Items) != 0 || len(partial.Failures) != 1 || partial.Failures[0].ConnectionProfileID != target.ID {
 		t.Fatalf("an unavailable host must report incomplete archives without showing mirrors: %+v, %v", partial, err)
 	}
@@ -1614,6 +1614,16 @@ func TestSidebarHistoryOfSSHHosts(t *testing.T) {
 	unasked := NewRemoteChatArchive(f.desktopChats, hosts.Relay, hosts.ConnectedRelay)
 	_, err = unasked.ReadHistory(f.ctx, navigation, read)
 	requireSSHCode(t, err, "SSH_CONNECTION_REQUIRED")
+	// Opening the archived Chats asks for no host either: it is reported beside
+	// what this computer holds.
+	raw, _ := json.Marshal(c.ArchivedChatListInput{ConnectedOnly: true})
+	listed, _, err := unasked.Handle(f.ctx, c.Request{Method: "chat.archived.list", Params: raw})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if failures := listed.(c.ArchivedChatListResult).Failures; len(failures) != 1 || failures[0].Code != "SSH_CONNECTION_REQUIRED" {
+		t.Fatalf("the host that is not connected was not reported: %+v", failures)
+	}
 	if dials != 0 {
 		t.Fatal("listing Chats connected a host nobody asked to connect")
 	}
