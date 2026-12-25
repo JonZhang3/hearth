@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -338,6 +339,21 @@ func TestClaudeLaunchHookSavesItsSessionForRecovery(t *testing.T) {
 	}
 	if !terminalConversationWritten(codex, nil, root, root, filepath.Join(root, "codex")) {
 		t.Fatal("a compressed conversation would start anew")
+	}
+	// Antigravity begins another conversation when it does not have the one asked for.
+	antigravity := &terminalRecovery{kind: "antigravity", session: "0d0c5b0e-6a35-4c0f-9d0e-3f1f5a1f8f10"}
+	conversations := filepath.Join(root, "antigravity", "conversations")
+	if err := os.MkdirAll(conversations, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if terminalConversationWritten(antigravity, nil, root, root, filepath.Dir(conversations)) {
+		t.Fatal("a deleted conversation would be resumed")
+	}
+	if err := os.WriteFile(filepath.Join(conversations, antigravity.session+".db"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if !terminalConversationWritten(antigravity, nil, root, root, filepath.Dir(conversations)) {
+		t.Fatal("a saved conversation would start anew")
 	}
 }
 
@@ -899,6 +915,50 @@ func TestCodexTerminalReportsDriveActivity(t *testing.T) {
 	}
 }
 
+// Antigravity's TUI reports its state with the title and the answer in Base64.
+// Its hooks only name the session: SessionStart does not run for one the user
+// resumed, and the hooks of a subagent carry the subagent's own ID.
+func TestAntigravityTerminalReportsDriveActivity(t *testing.T) {
+	t.Parallel()
+	hooks, err := NewAgentHooks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(hooks.Close)
+	token, _, err := hooks.registerPane("antigravity", terminalKey{"worktree", "tab", "pane"}, "antigravity", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hooks.statusFromTerminal(token)
+	text := func(value string) string { return base64.StdEncoding.EncodeToString([]byte(value)) }
+	for _, step := range []struct{ hook, report, status, title, reply string }{
+		{report: "state=blocked:kind=auth:app=antigravity:msg=" + text("Sign in required"), status: "idle"},
+		{report: "state=idle:app=antigravity", status: "idle"},
+		{report: "state=working:app=antigravity:title=" + text("Fix the build"), status: "working", title: "Fix the build"},
+		{hook: `{"conversationId":"subagent","rootConversationId":"main"}`, status: "working", title: "Fix the build"},
+		{report: "state=blocked:kind=permission:app=antigravity:title=" + text("Fix the build"), status: "waiting-permission", title: "Fix the build"},
+		{report: "state=done:app=antigravity:title=" + text("Fix the build") + ":msg=" + text("The build\npasses."), status: "done", title: "Fix the build", reply: "The build passes."},
+		{hook: `{"conversationId":"main","rootConversationId":"main"}`, status: "done", title: "Fix the build", reply: "The build passes."},
+		{report: "state=error:app=antigravity", status: "failed"}, // A new conversation.
+	} {
+		if step.hook != "" {
+			request := httptest.NewRequest(http.MethodPost, "/hook/antigravity", strings.NewReader(step.hook))
+			request.Header.Set("X-Hearth-Agent-Session-Token", token)
+			hooks.handle(httptest.NewRecorder(), request)
+		} else {
+			hooks.terminalReport(token, "antigravity", step.report)
+		}
+		_, status, _ := hooks.status(token)
+		hooks.mu.Lock()
+		activity := hooks.bindings[token].activity
+		title, reply, session := activity.title.text, activity.reply, activity.session
+		hooks.mu.Unlock()
+		if status != step.status || title != step.title || step.reply != "" && reply != step.reply || step.hook != "" && session != "main" {
+			t.Fatalf("after %q%q: status %q, title %q, answer %q, session %q", step.hook, step.report, status, title, reply, session)
+		}
+	}
+}
+
 // A Terminal Chat's tab may hold agents in several panes. A pane that
 // finishes while another works must still notify, and one pane's agent ending
 // must not hide another's completion the user has yet to see. The session row
@@ -1091,7 +1151,7 @@ func TestSettingsPreviewShowsWhereTheStatusHooksGo(t *testing.T) {
 	for _, tc := range []struct {
 		kind string
 		v2   bool
-	}{{"codex", false}, {"claude", false}, {"opencode", false}, {"opencode", true}, {"pi", false}} {
+	}{{"codex", false}, {"claude", false}, {"opencode", false}, {"opencode", true}, {"pi", false}, {"antigravity", false}} {
 		launch := mcpLaunch{cleanup: func() {}, openCode2: tc.v2}
 		env := map[string]string{"HOME": t.TempDir()}
 		if err := hooks.attachLaunch(tc.kind, t.TempDir(), &launch, env); err != nil {
@@ -1113,9 +1173,9 @@ func TestSettingsPreviewShowsWhereTheStatusHooksGo(t *testing.T) {
 			t.Fatalf("%s v2=%v: the preview shows no status hooks", tc.kind, tc.v2)
 		}
 		for _, text := range shown {
-			if strings.HasPrefix(text, "OPENCODE_CONFIG_CONTENT=") {
-				if env["OPENCODE_CONFIG_CONTENT"] == "" {
-					t.Fatalf("%s v2=%v: the preview shows %q, the launch has no such variable", tc.kind, tc.v2, text)
+			if name, value, _ := strings.Cut(text, "="); name == "OPENCODE_CONFIG_CONTENT" || name == "AGY_CLI_OSC7501" {
+				if env[name] == "" || !strings.Contains(value, "…") && env[name] != value {
+					t.Fatalf("%s v2=%v: the preview shows %q, the launch has %q", tc.kind, tc.v2, text, env[name])
 				}
 				continue
 			}

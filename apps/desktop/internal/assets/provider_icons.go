@@ -12,8 +12,25 @@ import (
 var providerIconSource []byte
 var providerMarks sync.Map
 
-// ProviderLogo preserves the original SVG fills and lets currentColor inherit the theme.
+// antigravityIconSource is https://svgl.app/library/antigravity.svg drawn at 128
+// pixels: its colors come from blur filters, which n.SVG does not draw.
+//
+//go:embed provider-antigravity.png
+var antigravityIconSource []byte
+
+var antigravityMark = sync.OnceValue(func() *n.Bitmap {
+	mark, err := n.DecodeBitmap(antigravityIconSource)
+	if err != nil {
+		panic(err)
+	}
+	return mark
+})
+
+// ProviderLogo preserves the original fills and lets currentColor inherit the theme.
 func ProviderLogo(ctx *n.Context, kind string, dark bool) n.Element {
+	if kind == "antigravity" {
+		return n.Image(ctx, antigravityMark()).AccessHidden(true)
+	}
 	return n.Image(ctx, providerMark(kind, dark)).AccessHidden(true)
 }
 

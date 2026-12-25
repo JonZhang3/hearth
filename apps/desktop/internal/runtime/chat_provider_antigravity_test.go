@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	c "github.com/JonZhang3/hearth/internal/contracts"
 	"github.com/google/uuid"
@@ -498,5 +499,62 @@ func TestAntigravitySessionAccessFindsAnotherProgram(t *testing.T) {
 	t.Cleanup(process.close)
 	if status := access(); status != "available" {
 		t.Fatalf("a session open in Hearth's own process reported %s, want available", status)
+	}
+}
+
+// Antigravity saves a session for each title and commit message. None may appear
+// in the user's own list or stay on disk, also after a request that failed.
+func TestAntigravityTextLeavesNoSession(t *testing.T) {
+	t.Parallel()
+	agent := switchStandIns[slices.IndexFunc(switchStandIns, func(s switchStandIn) bool { return s.kind == "antigravity" })]
+	f := newSwitchFixture(t, agent)
+	home := filepath.Join(f.root, agent.name)
+	directory := filepath.Join(home, ".gemini", "antigravity-cli")
+	other := filepath.Join(directory, "brain", uuid.NewString())
+	if err := os.MkdirAll(other, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	configs, err := f.storage.ListProviders()
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := func() (string, error) {
+		return generateAntigravityText(t.Context(), configs[slices.IndexFunc(configs, func(config c.ProviderInstanceConfig) bool { return config.InstanceID == agent.id() })], &c.ModelSelection{Model: agent.model}, filepath.Join(f.root, "storage.db"), map[string]string{"HOME": home, "USERPROFILE": home, "PATH": os.Getenv("PATH")}, home, "Name\nthis")
+	}
+	if answer, err := request(); err != nil || answer != "antigravity:this" {
+		t.Fatalf("answered %q: %v", answer, err)
+	}
+	defer f.mark(agent, "refuse")()
+	if answer, err := request(); err == nil {
+		t.Fatalf("a failed request answered %q", answer)
+	}
+	if len(f.prompts(agent)) != 2 {
+		t.Fatal("the stand-in was not asked twice")
+	}
+	sessions, _ := os.ReadDir(filepath.Join(directory, "conversations"))
+	records, _ := os.ReadDir(filepath.Join(directory, "brain"))
+	if len(sessions) != 0 || len(records) != 1 || records[0].Name() != filepath.Base(other) {
+		t.Fatalf("left sessions %v and records %v", sessions, records)
+	}
+}
+
+// Each group of models has limits of its own. The one with the least left shows,
+// and a limit that is off or not metered does not.
+func TestAntigravityQuotaWindows(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	session, weekly := antigravityQuotaWindows([]byte(`{"status":"SUCCESS","response":"Gemini Models\t75%\n","command":{"name":"usage","data":{"groups":[
+ {"name":"Gemini Models","buckets":[
+  {"id":"gemini-weekly","name":"Weekly Limit Remaining","window":"weekly","remaining_fraction":0.75,"reset_time":"2026-01-01T05:00:00Z"},
+  {"name":"Five hours","remaining_fraction":0.5,"reset_time":"2026-01-01T03:00:00Z"}]},
+ {"name":"Other models","buckets":[
+  {"name":"Limit","remaining_fraction":0.25,"reset_time":"2026-01-06T00:00:00Z"},
+  {"name":"Off","disabled":true,"remaining_fraction":0,"reset_time":"2026-01-01T03:00:00Z"},
+  {"name":"Not metered"}]}]}}}`), now)
+	if session == nil || session.UsedPercent != 50 || session.WindowMinutes != 300 || session.ResetsAt == nil || !session.ResetsAt.Equal(now.Add(3*time.Hour)) {
+		t.Fatalf("the session window is %+v", session)
+	}
+	if weekly == nil || weekly.UsedPercent != 75 || weekly.WindowMinutes != 7*24*60 {
+		t.Fatalf("the weekly window is %+v", weekly)
 	}
 }

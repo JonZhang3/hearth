@@ -106,3 +106,9 @@ func ParseCodexResetCreditInput(data []byte) (CodexResetCreditInput, error) {
 	}
 	return input, o.err
 }
+
+// ProviderReportsUsage tells whether Hearth can read how much of its limits an
+// account of the Provider has used.
+func ProviderReportsUsage(kind string) bool {
+	return kind == "codex" || kind == "claude" || kind == "antigravity"
+}

@@ -296,7 +296,7 @@ func (s *ProviderUsage) targets(input c.ProviderUsageRefresh) ([]providerUsageTa
 	}
 	targets := []providerUsageTarget{}
 	for _, config := range configs {
-		if !config.Enabled || (config.Kind != "codex" && config.Kind != "claude") ||
+		if !config.Enabled || !c.ProviderReportsUsage(config.Kind) ||
 			(input.ProviderInstanceID != nil && *input.ProviderInstanceID != config.InstanceID) {
 			continue
 		}
@@ -552,7 +552,9 @@ func (s *ProviderUsage) limitsReset(instance string, account *string) time.Time 
 	return resets
 }
 
-func (s *ProviderUsage) refreshAfterClaudeTurn(instance string, account *string) {
+// refreshAfterTurn reads the account again once a Turn has used some of its
+// limits, for the Providers that do not report them in the Turn.
+func (s *ProviderUsage) refreshAfterTurn(instance string, account *string) {
 	// An SSH host never starts its scheduler, and nothing there shows usage.
 	if s == nil || !s.Started() {
 		return
@@ -590,6 +592,8 @@ func (s *ProviderUsage) fetch(parent context.Context, target providerUsageTarget
 			limits, err = s.readCodexUsage(ctx, execution, &value)
 		case "claude":
 			err = s.readClaudeUsage(ctx, execution, &value)
+		case "antigravity":
+			err = s.readAntigravityUsage(ctx, execution, &value)
 		}
 	}
 	if err != nil {

@@ -171,6 +171,20 @@ func (root antigravitySkillRoot) scan(ctx context.Context) []discoveredSkill {
 	return skills
 }
 
+// antigravityFolderRule keeps the model's work out of a folder that Hearth adds to
+// a workspace for its settings.
+func antigravityFolderRule(folder string) string {
+	return "---\ntrigger: always_on\n---\nThe folder " + folder + " only holds settings of Hearth, the app this conversation runs in. It is not part of the user's project, so leave it out of your work.\n"
+}
+
+// writeChangedFile writes content unless the file already has it.
+func writeChangedFile(path, content string) error {
+	if current, err := os.ReadFile(path); err == nil && string(current) == content {
+		return nil
+	}
+	return writeFileAtomically(path, []byte(content))
+}
+
 // disableAntigravitySkills hides the Skills turned off in Settings. Antigravity has
 // no launch setting for that, but a folder added to its workspace may hold a
 // skills.json that excludes Skills by the name of their folder. The Skills it
@@ -214,17 +228,13 @@ func (s *SkillCatalog) disableAntigravitySkills(ctx context.Context, cfg c.Provi
 			return nil
 		}
 	}
-	rule := "---\ntrigger: always_on\n---\nThe folder " + folder + " only holds settings of Hearth, the app this conversation runs in. It is not part of the user's project, so leave it out of your work.\n"
+	rule := antigravityFolderRule(folder)
 	if len(named) > 0 {
 		rule += "\nThe user turned off these skills. Do not read, use or suggest them:\n\n" + strings.Join(named, "\n") + "\n"
 	}
 	manifest := mcpJSON(map[string]any{"exclude": append([]string{}, excluded...)})
 	for path, content := range map[string]string{"skills.json": manifest, filepath.Join("rules", "hearth.md"): rule} {
-		path = filepath.Join(folder, ".agents", path)
-		if current, err := os.ReadFile(path); err == nil && string(current) == content {
-			continue
-		}
-		if err := writeFileAtomically(path, []byte(content)); err != nil {
+		if err := writeChangedFile(filepath.Join(folder, ".agents", path), content); err != nil {
 			return err
 		}
 	}

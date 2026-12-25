@@ -381,8 +381,8 @@ func (d *desktop) providerDetailPage(ctx *n.Context, entry c.ProviderSettingsEnt
 	accounts, hasAccounts := d.providerAccountState(id)
 	usage := d.providerUsageFor(id, accounts.ActiveAccountID, ctx.Now())
 	// With more than one account each account's row shows its own usage.
-	hasUsage := hasAccounts && len(accounts.Accounts) == 0 && (usage.Session != nil || usage.Weekly != nil || usage.Status == "fetching")
-	if hasAccounts && len(accounts.Accounts) > 0 && providerAccountUsageKind(entry.Config.Kind) && s.usageRead != id && !d.providerUsage.refreshing {
+	hasUsage := (hasAccounts || !c.ProviderSupportsAccounts(entry.Config.Kind)) && len(accounts.Accounts) == 0 && (usage.Session != nil || usage.Weekly != nil || usage.Status == "fetching")
+	if hasAccounts && len(accounts.Accounts) > 0 && c.ProviderReportsUsage(entry.Config.Kind) && s.usageRead != id && !d.providerUsage.refreshing {
 		s.usageRead = id
 		d.requestProviderUsage(c.ProviderUsageRefresh{ProviderInstanceID: &id, AllAccounts: true}, false)
 	}
@@ -449,7 +449,7 @@ func (d *desktop) providerDetailPage(ctx *n.Context, entry c.ProviderSettingsEnt
 			d.errorNotice(ctx, card.err, "userErrors.settings")
 		}
 		tabs := []u.TabItem{}
-		if hasAccounts || manualUpdate {
+		if hasAccounts || hasUsage || manualUpdate {
 			tabs = append(tabs, u.TabItem{Value: providerTabOverview, Label: tr.SettingsProvidersOverview(), Content: func(ctx *n.Context) {
 				d.providerOverviewTab(ctx, entry, accounts, hasAccounts, usage, hasUsage, method, manualUpdate)
 			}})

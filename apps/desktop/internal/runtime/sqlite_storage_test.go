@@ -420,6 +420,16 @@ func TestSQLiteUpgradeListsEveryChatInItsProject(t *testing.T) {
 	if written, err := storage.ReadChatSnapshot("plain", 25, nil); err != nil || written.SnapshotSequence <= 40 {
 		t.Fatalf("the first write after upgrading is not past every revision given before: %v", err)
 	}
+	// The agent's Terminal session goes on, and one of any Provider kind can be kept.
+	terminal := terminalKey{"worktree", "session", "pane"}
+	if saved, err := storage.terminalRecovery(t.Context(), terminal); err != nil || saved == nil || saved.session != "native" {
+		t.Fatalf("the upgraded Terminal session is %+v: %v", saved, err)
+	}
+	for _, kind := range c.ProviderKinds {
+		if err := storage.saveTerminalRecovery(terminal, terminalRecovery{kind: kind, session: "native", cwd: "/project/worktree"}); err != nil {
+			t.Fatalf("the session of a %s Terminal was not kept: %v", kind, err)
+		}
+	}
 	sqliteExec(t, storage, `DELETE FROM chats WHERE id='session'`)
 	if got := sqliteCount(t, storage, `SELECT count(*) FROM chat_views`); got != 0 {
 		t.Fatal("the agent Terminal session's view outlived its Chat")

@@ -95,6 +95,14 @@ func (a *terminalActivity) consume(kind string, data map[string]any, replayed bo
 // whose Provider reports its activity in its output. It reports whether to
 // read the session's title.
 func (a *terminalActivity) identify(kind string, data map[string]any) (readTitle bool) {
+	if kind == "antigravity" {
+		// Its hooks run for the session on screen and its subagents, which name it
+		// as their root. Its output has everything else.
+		if id := hookText(data, "rootConversationId"); id != "" && len(id) <= 512 {
+			a.kind, a.session = kind, id
+		}
+		return false
+	}
 	props, ok := data["properties"].(map[string]any)
 	if !ok {
 		props = data

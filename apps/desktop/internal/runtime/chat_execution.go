@@ -736,8 +736,8 @@ func (service *ChatService) runTurn(ctx context.Context, execution *chatExecutio
 	execution.timing.mark("access")
 	if config.Kind != "codex" {
 		failure := service.runOtherChatProvider(ctx, execution, thread, *config, selection, worktree.Path, env, home)
-		if config.Kind == "claude" && errors.Is(failure, errChatTurnComplete) {
-			service.usage.refreshAfterClaudeTurn(config.InstanceID, usageAccount)
+		if c.ProviderReportsUsage(config.Kind) && errors.Is(failure, errChatTurnComplete) {
+			service.usage.refreshAfterTurn(config.InstanceID, usageAccount)
 		}
 		finish(failure)
 		return

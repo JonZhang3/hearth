@@ -132,6 +132,11 @@ func (d *desktop) terminalDisplayTitle(tab *c.TerminalTab) string {
 		if view.agentTitle != "" {
 			return view.agentTitle
 		}
+		if kind == "antigravity" {
+			// Its OSC title holds its own name and what waits for the user, never
+			// the conversation's title.
+			return d.terminalFallbackTitle(tab)
+		}
 		if view.title != "" {
 			if kind == "claude" {
 				title := claudeTerminalTitleMarker.ReplaceAllString(view.title, "")

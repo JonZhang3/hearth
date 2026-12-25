@@ -294,7 +294,7 @@ func hookCommand(path string) string {
 
 func nativeCommandScript(kind string) string {
 	reply := ""
-	if kind == "claude" {
+	if kind == "claude" || kind == "antigravity" {
 		reply = "printf '{}\\n'\n"
 	}
 	return nativeCommandMarker + reply +
