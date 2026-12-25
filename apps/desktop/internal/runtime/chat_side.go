@@ -73,7 +73,7 @@ func (service *ChatService) CreateSideChat(ctx context.Context, input c.ChatSide
 			return nil, err
 		}
 		return service.publish(child.ID)
-	case "opencode", "codex", "pi":
+	case "opencode", "codex", "pi", "antigravity":
 	default:
 		return nil, sshPromptError("CHAT_SIDE_UNSUPPORTED", "Side chat isn't available for this Provider yet.")
 	}
@@ -103,13 +103,13 @@ func (service *ChatService) CreateSideChat(ctx context.Context, input c.ChatSide
 	}
 	forkCtx, cancel := context.WithTimeout(ctx, sideForkLimit)
 	defer cancel()
-	cursor, nativeID, err := service.forkSideSession(forkCtx, owned, worktree.Path, env, *native)
+	cursor, nativeID, err := service.forkSideSession(forkCtx, thread, owned, worktree.Path, env, *native)
 	if err != nil {
 		return nil, err
 	}
 	child, err := service.commitSideChat(thread, *native, input.OperationID, cursor, nativeID, c.ChatSideModeFull)
 	if err != nil {
-		service.discardSideSession(owned, worktree.Path, env, native.Provider, cursor)
+		service.discardSideSession(owned, worktree.Path, env, home, native.Provider, cursor)
 		return nil, err
 	}
 	return service.publish(child.ID)
@@ -117,11 +117,15 @@ func (service *ChatService) CreateSideChat(ctx context.Context, input c.ChatSide
 
 // forkSideSession copies the parent's session at its latest position and
 // returns the child's resume cursor and native session ID.
-func (service *ChatService) forkSideSession(ctx context.Context, config c.ProviderInstanceConfig, cwd string, env map[string]string, native chatNativeSession) (string, string, error) {
+func (service *ChatService) forkSideSession(ctx context.Context, thread c.ChatThread, config c.ProviderInstanceConfig, cwd string, env map[string]string, native chatNativeSession) (string, string, error) {
 	source := native.ResumeCursor.ThreadID
 	if native.Provider == "pi" {
 		// `--fork` reads the source file; the parent's Pi process may keep writing it.
 		return forkPiChat(ctx, config, cwd, env, source, native.NativeSessionID, "", "", nil)
+	}
+	if native.Provider == "antigravity" {
+		child, err := service.forkAntigravity(ctx, thread, config, cwd, env, source, "")
+		return child, child, err
 	}
 	conn, closeServer, err := service.openCodeWorktree(ctx, config, cwd, env)
 	if err != nil {
@@ -134,13 +138,17 @@ func (service *ChatService) forkSideSession(ctx context.Context, config c.Provid
 
 // discardSideSession removes a forked session no Chat owns. It is best effort:
 // a leftover fork is an orphan Provider session, never a lost conversation.
-func (service *ChatService) discardSideSession(config c.ProviderInstanceConfig, cwd string, env map[string]string, provider, cursor string) {
+func (service *ChatService) discardSideSession(config c.ProviderInstanceConfig, cwd string, env map[string]string, home, provider, cursor string) {
 	if cursor == "" || provider == "codex" {
 		// Codex deletes its fork through the app-server that may hold it.
 		return
 	}
 	if provider == "pi" {
 		_ = os.Remove(cursor)
+		return
+	}
+	if provider == "antigravity" {
+		discardAntigravitySession(config, cwd, env, home, cursor)
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
@@ -366,7 +374,7 @@ func (service *ChatService) discardSideChatSessions(sessions []chatNativeSession
 			cancel()
 			continue
 		}
-		service.discardSideSession(*config, native.CWD, env, native.Provider, native.ResumeCursor.ThreadID)
+		service.discardSideSession(*config, native.CWD, env, home, native.Provider, native.ResumeCursor.ThreadID)
 	}
 }
 

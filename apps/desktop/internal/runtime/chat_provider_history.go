@@ -21,18 +21,18 @@ type historySession struct {
 }
 
 type historyTranscript struct {
-	turnDiffs           map[string][]c.SourceControlDiff
-	editedFiles         map[string]map[string]bool
-	worktreePath        string
-	session             historySession
-	messages            []c.ChatMessage
-	activities          []c.ChatActivity
-	nextOrdinal         int
-	lastClaudeAssistant string
-	lastUsedModelID     string
-	files               []historyFile
-	images              map[int][]historyImage
-	toolCalls           map[[2]string]int
+	turnDiffs       map[string][]c.SourceControlDiff
+	editedFiles     map[string]map[string]bool
+	worktreePath    string
+	session         historySession
+	messages        []c.ChatMessage
+	activities      []c.ChatActivity
+	nextOrdinal     int
+	lastAssistant   string
+	lastUsedModelID string
+	files           []historyFile
+	images          map[int][]historyImage
+	toolCalls       map[[2]string]int
 	// codexHome holds generated images whose inline data was not kept.
 	codexHome string
 }
@@ -124,6 +124,8 @@ func (s *ChatService) historyAdapter(ctx context.Context, config c.ProviderInsta
 		return openCodexHistory(ctx, config, env, cwd)
 	case "opencode":
 		return s.openOpenCodeHistory(ctx, config, env, cwd)
+	case "antigravity":
+		return openAntigravityHistory(config, env, home, cwd), nil
 	case "claude", "pi":
 		return fileProviderHistory(config, env, home, cwd), nil
 	default:

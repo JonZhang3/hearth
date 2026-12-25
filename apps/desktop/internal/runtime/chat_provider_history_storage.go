@@ -208,7 +208,7 @@ func (s *ChatService) importProviderHistory(ctx context.Context, input c.Provide
 	if next, err = insertChatTabFirst(next, tab); err != nil {
 		return nil, err
 	}
-	native := chatNativeSession{NativeSessionID: key.ID, LastAssistantUUID: history.lastClaudeAssistant, ThreadID: thread.ID, Provider: config.Kind, ProviderInstanceID: config.InstanceID, ProviderAccountID: account, CWD: worktree.Path,
+	native := chatNativeSession{NativeSessionID: key.ID, LastAssistantUUID: history.lastAssistant, ThreadID: thread.ID, Provider: config.Kind, ProviderInstanceID: config.InstanceID, ProviderAccountID: account, CWD: worktree.Path,
 		RuntimeMode: mode, Status: "ready", ModelSelection: &model, CreatedAt: thread.CreatedAt, UpdatedAt: now}
 	native.ResumeCursor = &struct {
 		Provider string `json:"provider"`
@@ -458,7 +458,7 @@ func (s *SQLiteStorage) refreshDormantHistory(id string, history historyTranscri
 			return err
 		}
 		if history.session.id == binding.id {
-			if _, err = s.conn.ExecContext(ctx, `UPDATE provider_sessions SET snapshot_json=json_set(snapshot_json,'$.nativeSessionId',?,'$.lastAssistantUuid',?) WHERE thread_id=?`, binding.id, history.lastClaudeAssistant, id); err != nil {
+			if _, err = s.conn.ExecContext(ctx, `UPDATE provider_sessions SET snapshot_json=json_set(snapshot_json,'$.nativeSessionId',?,'$.lastAssistantUuid',?) WHERE thread_id=?`, binding.id, history.lastAssistant, id); err != nil {
 				return err
 			}
 		}

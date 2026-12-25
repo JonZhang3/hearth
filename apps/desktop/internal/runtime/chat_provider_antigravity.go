@@ -68,7 +68,7 @@ func (p *chatProviderTurn) runAntigravity(parent context.Context) (result error)
 	defer cancel()
 	fingerprint := p.service.antigravityLaunchFingerprint(p.config, p.worktree, p.env, p.home)
 	process, _ := p.service.providerProcesses.checkout(ctx, p.thread.ID, fingerprint).(*antigravityProcess)
-	if process != nil && process.session != p.resume {
+	if process != nil && (process.session != p.resume || process.side != p.thread.IsSideChat()) {
 		go process.close()
 		process = nil
 	}
@@ -94,7 +94,7 @@ func (p *chatProviderTurn) runAntigravity(parent context.Context) (result error)
 			_ = p.service.storage.recordHistoryBoundary(context.Background(), p.thread.ID, process.session, t.step)
 		}
 		if p.settled && ctx.Err() == nil || rested {
-			p.keep(process, process.fingerprint, "")
+			p.keep(process, process.fingerprint, antigravitySessionLog(p.config, p.env, p.home, process.session))
 		} else {
 			// The next message opens the same session, so the turn ends only
 			// once this process has.
@@ -137,6 +137,10 @@ func (p *chatProviderTurn) runAntigravity(parent context.Context) (result error)
 		content := []map[string]string{{"type": "text", "text": text}}
 		last := i == len(prompts)-1
 		if last {
+			if p.thread.IsSideChat() {
+				reference := sideChatBoundary + "\n\n" + sideReadInstruction(*p.thread.ParentThreadID)
+				content = append(content, map[string]string{"type": "text", "text": reference})
+			}
 			content = append(content, images...)
 		}
 		partial = !last || partial
@@ -273,7 +277,9 @@ func (t *antigravityTurn) exchange(ctx context.Context, content []map[string]str
 		if err := t.service.storage.recordHistoryBoundary(context.Background(), t.thread.ID, t.process.session, ""); err != nil {
 			return err
 		}
-		wake = t.service.directSignal(t.execution)
+		if !t.thread.IsSideChat() {
+			wake = t.service.directSignal(t.execution)
+		}
 		return nil
 	}
 
@@ -531,8 +537,12 @@ func (t *antigravityTurn) text(update map[string]any) error {
 		return nil
 	}
 	t.begun[method+step] = true
-	return t.emit(method, map[string]any{"itemId": cmp.Or(step, "reply"), "delta": delta}, "")
+	return t.emit(method, map[string]any{"itemId": antigravityItem(t.process.session, cmp.Or(step, "reply")), "delta": delta}, "")
 }
+
+// antigravityItem identifies a step of a session. Its number alone could also be
+// that of a step in another session of the Chat.
+func antigravityItem(session, step string) string { return session + "/" + step }
 
 // tool shows the state of a tool call. Antigravity writes a plan with the tool
 // for files, and then ends its turn to wait for what the user says to it.
@@ -547,16 +557,12 @@ func (t *antigravityTurn) tool(update map[string]any) error {
 		return nil
 	}
 	path := antigravityToolPath(update)
-	plan := t.isPlan(path, args)
+	plan := antigravityPlan(antigravityDirectory(t.env, t.home), path, args)
 	if plan && status != "failed" {
 		if status != "completed" {
 			return nil
 		}
-		text := chatProviderString(args, "Content")
-		for _, diff := range antigravityDiffs(update) {
-			text = chatProviderString(diff, "newText")
-		}
-		return t.emit("item/completed", map[string]any{"item": map[string]string{"id": "plan:" + path, "type": "plan", "text": text}}, "")
+		return t.emit("item/completed", map[string]any{"item": map[string]string{"id": "plan:" + path, "type": "plan", "text": antigravityPlanText(update)}}, "")
 	}
 	item := map[string]any{"id": id, "type": "tool", "command": cmp.Or(name, chatProviderString(update, "title"), "tool"), "input": args}
 	if status != "completed" && status != "failed" {
@@ -577,11 +583,21 @@ func (t *antigravityTurn) tool(update map[string]any) error {
 	return nil
 }
 
-// isPlan tells whether a file is the plan Antigravity asks the user about.
-func (t *antigravityTurn) isPlan(path string, args map[string]any) bool {
-	documents := filepath.Join(antigravityDirectory(t.env, t.home), "brain", t.process.session)
-	return path != "" && sameHistoryPath(filepath.Dir(path), documents) &&
+// antigravityPlan tells whether a file is the plan Antigravity asks the user about.
+// Each session has a folder for its documents, and a copied session names that of
+// the first one for what came before.
+func antigravityPlan(directory, path string, args map[string]any) bool {
+	return path != "" && sameHistoryPath(filepath.Dir(filepath.Dir(path)), filepath.Join(directory, "brain")) &&
 		(chatProviderObject(args, "ArtifactMetadata")["RequestFeedback"] == true || filepath.Base(path) == "implementation_plan.md")
+}
+
+// antigravityPlanText is the plan that a completed tool call wrote.
+func antigravityPlanText(call map[string]any) string {
+	text := chatProviderString(chatProviderObject(call, "args"), "Content")
+	for _, diff := range antigravityDiffs(call) {
+		text = chatProviderString(diff, "newText")
+	}
+	return text
 }
 
 // antigravityToolPath is the file a tool call works on, if it names one.

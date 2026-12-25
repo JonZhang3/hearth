@@ -8,13 +8,13 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// codexProcessCandidates is unavailable here; Windows names a file's processes.
-func codexProcessCandidates() ([]int, bool) { return nil, false }
+// processCandidates is unavailable here; Windows names a file's processes.
+func processCandidates(string) ([]int, bool) { return nil, false }
 
-// inspectOpenCodexRollout tells whether a Codex process that this Runtime did
-// not start has the rollout open. It is "unknown" where Windows does not say,
+// inspectOpenSessionFile tells whether a process that this Runtime did not start,
+// with program in its name, has the session file open. It is "unknown" where Windows does not say,
 // such as on a network drive.
-func inspectOpenCodexRollout(path string) string {
+func inspectOpenSessionFile(path, program string) string {
 	var users []int
 	var rows []processRow
 	var err error
@@ -35,7 +35,7 @@ func inspectOpenCodexRollout(path string) string {
 	}
 	// npm starts Codex from a Node process, which is the one Hearth knows.
 	for _, row := range processesOutside(rows, func(pid int) bool { return own[pid] }) {
-		if slices.Contains(users, row.pid) && strings.Contains(executableName(row.exe), "codex") {
+		if slices.Contains(users, row.pid) && strings.Contains(executableName(row.exe), program) {
 			return "occupied"
 		}
 	}

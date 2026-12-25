@@ -432,11 +432,11 @@ func scanHistoryFile(ctx context.Context, path, cwd string, config c.ProviderIns
 				result.setEditBoundary(before, "pi", "before-entry", item)
 			}
 			if config.Kind == "claude" {
-				result.lastClaudeAssistant = ""
+				result.lastAssistant = ""
 				if role == "assistant" {
 					if id := chatProviderString(row, "uuid"); id != "" {
 						assistantIDs[id] = true
-						result.lastClaudeAssistant = id
+						result.lastAssistant = id
 					}
 				} else if parent := chatProviderString(row, "parentUuid"); assistantIDs[parent] {
 					result.setEditBoundary(before, "claude", "through-message", parent)

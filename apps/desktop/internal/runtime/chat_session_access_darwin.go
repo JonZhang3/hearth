@@ -9,10 +9,10 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// codexProcessCandidates lists the running processes whose command names
-// Codex, so the rollout check only asks lsof about those. Reading the process
+// processCandidates lists the running processes with program in their command
+// names, so the session file check only asks lsof about those. Reading the process
 // table takes a few milliseconds; a full lsof scan takes over a hundred.
-func codexProcessCandidates() ([]int, bool) {
+func processCandidates(program string) ([]int, bool) {
 	procs, err := unix.SysctlKinfoProcSlice("kern.proc.all")
 	if err != nil {
 		return nil, false
@@ -20,7 +20,7 @@ func codexProcessCandidates() ([]int, bool) {
 	var pids []int
 	for _, proc := range procs {
 		name := unix.ByteSliceToString(proc.Proc.P_comm[:])
-		if strings.Contains(strings.ToLower(name), "codex") {
+		if strings.Contains(strings.ToLower(name), program) {
 			pids = append(pids, int(proc.Proc.P_pid))
 		}
 	}
@@ -83,5 +83,5 @@ func processStart(pid int) (path string, args, environment []string) {
 	return string(name), args, environment
 }
 
-// inspectOpenCodexRollout is unavailable here; the rollout check uses lsof.
-func inspectOpenCodexRollout(string) string { return "unknown" }
+// inspectOpenSessionFile is unavailable here; the session file check uses lsof.
+func inspectOpenSessionFile(string, string) string { return "unknown" }
