@@ -12,6 +12,7 @@ import (
 
 	"github.com/JonZhang3/hearth/apps/desktop/internal/app"
 	b "github.com/JonZhang3/hearth/apps/desktop/internal/browser"
+	"github.com/JonZhang3/hearth/apps/desktop/internal/i18n"
 	u "github.com/JonZhang3/hearth/apps/desktop/internal/ui"
 	c "github.com/JonZhang3/hearth/internal/contracts"
 	"github.com/egoist/mygo"
@@ -244,7 +245,7 @@ func (d *desktop) browserClearDataDialog(ctx *n.Context) {
 				LabelledBy(n.Text(ctx, label).Unselectable().Cursor(t.ActionCursor(disabled)))
 		})
 		if state.failed {
-			n.Text(ctx, tr.BrowserClearDataFailed()).Role(n.RoleAlert).TextColor(t.Tokens.Color("destructive"))
+			d.failureNotice(ctx, "", i18n.UserMessage{Text: tr.BrowserClearDataFailed()})
 		}
 	})
 }

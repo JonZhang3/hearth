@@ -929,7 +929,7 @@ func (d *desktop) sendTerminalClose(target viewTabTarget, profile string, confir
 		delete(d.closingTerminals, target)
 		if err != nil {
 			delete(d.replacingTerminals, target)
-			d.reportWorktreeError(err, "terminalErrors.unavailable")
+			d.toastError(d.tr.ErrorTitlesCloseTerminal(), err, "terminalErrors.unavailable")
 		} else if len(result.Processes) > 0 {
 			if !d.terminatingTerminals[target] {
 				d.terminalClose.queue = append(d.terminalClose.queue, terminalCloseRequest{worktreeID: worktreeID, tabID: id, processes: result.Processes})
@@ -1202,7 +1202,7 @@ func (d *desktop) terminalDetailsAccount(ctx *n.Context, view *desktopTerminal) 
 		d.continueTerminalOnAccount(view, account)
 	})
 	if shown && view.accountError != nil {
-		d.theme.FieldError(ctx, d.tr.UserError(view.accountError, "terminal.continueOnAccountFailed"))
+		d.errorNotice(ctx, view.accountError, "terminal.continueOnAccountFailed")
 	}
 	return shown
 }

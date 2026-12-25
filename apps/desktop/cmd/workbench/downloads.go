@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"os"
 	"path"
 	"path/filepath"
@@ -89,7 +90,7 @@ func (d *desktop) chooseDownloadDestination(worktree, relativePath string, folde
 		}
 		mygo.RunOnMain(func() {
 			if err != nil {
-				d.toasts.Show(u.ToastError, d.tr.DownloadsFailed(), u.ToastOptions{Description: err.Error()})
+				d.toastError(d.tr.DownloadsFailed(), err, "userErrors.files")
 				d.window.Invalidate()
 				return
 			}
@@ -155,7 +156,7 @@ func (d *desktop) chooseUpload(worktree, relativePath string, folder bool) {
 		paths, err := mygo.Dialog.Open(dialog)
 		mygo.RunOnMain(func() {
 			if err != nil {
-				d.toasts.Show(u.ToastError, d.tr.DownloadsUploadFailed(), u.ToastOptions{Description: err.Error()})
+				d.toastError(d.tr.DownloadsUploadFailed(), err, "userErrors.files")
 				d.window.Invalidate()
 				return
 			}
@@ -272,7 +273,8 @@ func (d *desktop) finishDownload(task *downloadTask, err error, canceled bool) {
 	}
 }
 
-// transferFailure explains a name that this computer cannot store.
+// transferFailure is what the list says about a failed transfer. The history
+// keeps it as text, so a name that this computer cannot store is named here.
 func (d *desktop) transferFailure(err error) error {
 	var failure *c.RuntimeError
 	if errors.As(err, &failure) {
@@ -288,7 +290,11 @@ func (d *desktop) transferFailure(err error) error {
 			return errors.New(d.tr.DownloadsNameTaken(name))
 		}
 	}
-	return err
+	if err == nil {
+		return nil
+	}
+	log.Printf("Transfer: %v", err)
+	return errors.New(d.tr.UserError(err, "userErrors.files"))
 }
 
 func (d *desktop) removeDownload(task *downloadTask) {

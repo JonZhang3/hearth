@@ -198,7 +198,7 @@ func (d *desktop) requestProviderUsage(input c.ProviderUsageRefresh, list bool) 
 			view.refreshing = false
 			view.loaded = view.loaded || err == nil
 			if err != nil && !list {
-				d.toasts.Show(u.ToastError, d.tr.ProviderUsageRefreshFailed(), u.ToastOptions{})
+				d.toastError(d.tr.ProviderUsageRefreshFailed(), err, "errors.generic")
 			}
 			for _, value := range values {
 				d.applyProviderUsage(value)
@@ -446,7 +446,7 @@ func (d *desktop) providerQuotaAccountPicker(ctx *n.Context, state c.ProviderAcc
 			d.mutateProviderAccount(row, func(ctx context.Context) (*c.ProviderAccountState, error) {
 				result, err := d.client.SelectProviderAccount(ctx, c.ProviderAccountSelectionInput{ProviderInstanceID: state.ProviderInstanceID, AccountID: account})
 				if err != nil {
-					mygo.RunOnMain(func() { d.toasts.Show(u.ToastError, tr.UserError(err, "userErrors.settings"), u.ToastOptions{}) })
+					mygo.RunOnMain(func() { d.toastError(d.tr.ErrorTitlesSwitchAccount(), err, "userErrors.settings") })
 				}
 				return result, err
 			})

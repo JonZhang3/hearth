@@ -444,7 +444,7 @@ func (d *desktop) openChatInCurrentWorktree(session *c.ChatView, threadID, openM
 			return
 		}
 		if err != nil {
-			d.reportWorktreeError(err, "userErrors.chat")
+			d.toastError(d.tr.ErrorTitlesOpenChat(), err, "userErrors.chat")
 			return
 		}
 		if opened == nil || d.data.Session == nil || d.data.Session.WorktreeID != worktree || d.data.Session.ViewID != opened.ChatView.ViewID {
@@ -496,7 +496,7 @@ func (d *desktop) finishUnresolvedNotificationNavigation(current func() bool, er
 	d.sidebarNavigating = false
 	d.applyNavigation(nil)
 	if err != nil {
-		d.reportWorktreeError(err, "userErrors.chat")
+		d.toastError(d.tr.ErrorTitlesOpenChat(), err, "userErrors.chat")
 	}
 }
 
@@ -561,7 +561,7 @@ func (d *desktop) openChatInWorktree(threadID, worktreeID, openMode string, curr
 		}
 		d.sidebarNavigating = false
 		if navigationErr != nil {
-			d.reportWorktreeError(navigationErr, "userErrors.chat")
+			d.toastError(d.tr.ErrorTitlesOpenChat(), navigationErr, "userErrors.chat")
 		}
 		if opened != nil {
 			d.acceptOpenedChat(opened)
@@ -628,7 +628,7 @@ func (d *desktop) presentTerminalView(worktreeID, tabID string, created *c.Termi
 		}
 		d.sidebarNavigating = false
 		if navigationErr != nil {
-			d.reportWorktreeError(navigationErr, "terminalErrors.unavailable")
+			d.toastError(d.tr.ErrorTitlesOpenTerminal(), navigationErr, "terminalErrors.unavailable")
 		} else if created != nil {
 			d.invalidateSidebarHistory(worktreeID)
 		}

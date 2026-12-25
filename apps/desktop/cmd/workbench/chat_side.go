@@ -113,7 +113,7 @@ func (d *desktop) openNewSideChatWith(parent *chatView, question, draft string) 
 				d.openSideChatTab(thread.WorktreeID, thread.ID, snapshot.Thread.ID)
 			}
 			if err != nil {
-				d.showChatError(err)
+				d.showChatError(d.tr.ErrorTitlesSideChat(), err)
 			}
 			if d.window != nil {
 				d.window.Invalidate()

@@ -109,7 +109,7 @@ func (d *desktop) respondInteraction(view *chatView, activity c.ChatActivity, de
 		}
 		mygo.RunOnMain(func() {
 			view.interactionBusy = false
-			d.showChatError(err)
+			d.showChatError(d.tr.ErrorTitlesSendAnswer(), err)
 			if err == nil {
 				delete(view.questions, activity.ID)
 				d.acceptChat(view, snapshot)

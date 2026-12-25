@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/JonZhang3/hearth/apps/desktop/internal/app"
+	"github.com/JonZhang3/hearth/apps/desktop/internal/i18n"
 	"github.com/JonZhang3/hearth/apps/desktop/internal/icons"
 	"github.com/JonZhang3/hearth/apps/desktop/internal/platform"
 	u "github.com/JonZhang3/hearth/apps/desktop/internal/ui"
@@ -171,14 +172,15 @@ func (d *desktop) sourceChatDetails(ctx *n.Context, worktree string, p chatDetai
 			n.Text(ctx, d.worktreeSSHStatusLabel(connection.Status)).Shrink(0).Role(n.RoleStatus).TextColor(color)
 		}
 	})
-	note, renews, updating := "", false, false
+	var note i18n.UserMessage
+	renews, updating := false, false
 	switch source := d.sourceControl.worktrees[worktree]; {
 	case connection.Status == "error":
 		note, renews = d.sshHostOwnFailure(*binding.Host.ConnectionProfileID)
 	case connection.Status == "connected" && source != nil && source.hostUpdating:
-		note, updating = tr.SshRelayMessagesREMOTERELAYUPGRADEPENDING(), true
+		note.Text, updating = tr.SshRelayMessagesREMOTERELAYUPGRADEPENDING(), true
 	}
-	if note != "" {
+	if note.Text != "" {
 		// Lined up with the host's name and closed off from the rows below, so it
 		// reads as the host's and not the Project's. A failed status is already
 		// red, so the reason stays quiet.
@@ -187,7 +189,7 @@ func (d *desktop) sourceChatDetails(ctx *n.Context, worktree string, p chatDetai
 			if connection.Status == "error" {
 				role = n.RoleAlert
 			}
-			n.Text(ctx, note).FillWidth().Wrap().Role(role).
+			n.Text(ctx, note.Text).FillWidth().Wrap().Role(role).
 				FontSize(t.CaptionFontSize()).LineHeight(1.5).TextColor(t.Tokens.Color("muted-foreground"))
 			// A compact button, not a row: the rows below are the Project's.
 			if renews && t.Button(ctx, u.ButtonOptions{Label: tr.SshTrustAgain(), Variant: u.ButtonSecondary, Size: "sm"}).
@@ -235,7 +237,7 @@ func (d *desktop) sourceChatDetails(ctx *n.Context, worktree string, p chatDetai
 		// Reveal Git rows together while the PR action is still being resolved.
 		// Refreshes keep showing the last results for this worktree.
 		if s.status == nil {
-			loadingGit = s.statusFailure == ""
+			loadingGit = s.statusFailure.Text == ""
 		} else {
 			loadingGit = s.status.Branch != nil && !s.refs.remotesReady
 		}
@@ -289,7 +291,7 @@ func (d *desktop) chatDetailsGitRows(ctx *n.Context, worktree string, p chatDeta
 	}
 	if s.status == nil {
 		if !s.hostUpdating { // The host's own row says why.
-			n.Text(ctx, s.statusFailure).FillWidth().Padding(6, 14, 8, 14).Wrap().Role(n.RoleStatus).
+			n.Text(ctx, s.statusFailure.Text).FillWidth().Padding(6, 14, 8, 14).Wrap().Role(n.RoleStatus).
 				FontSize(t.CaptionFontSize()).LineHeight(1.5).TextColor(t.Tokens.Color("muted-foreground"))
 		}
 		return
@@ -443,7 +445,7 @@ func (d *desktop) chatDetailsProjectMenu(ctx *n.Context, project c.ProjectWithWo
 		application := strings.TrimPrefix(action, "open:")
 		if remote {
 			if err := d.openRemoteIn(w.ID, "", application, false); err != nil {
-				d.toasts.Show(u.ToastError, tr.UserError(err, "userErrors.project"), u.ToastOptions{})
+				d.toastError(d.tr.ErrorTitlesOpenWith(), err, "userErrors.project")
 			}
 			return
 		}
@@ -454,7 +456,7 @@ func (d *desktop) chatDetailsProjectMenu(ctx *n.Context, project c.ProjectWithWo
 			}
 			mygo.RunOnMain(func() {
 				if err != nil {
-					d.toasts.Show(u.ToastError, tr.UserError(err, "userErrors.project"), u.ToastOptions{})
+					d.toastError(d.tr.ErrorTitlesOpenWith(), err, "userErrors.project")
 				} else if d.preferences != nil {
 					d.preferences.Update(func(p *app.Preferences) { p.DefaultExternalApplicationID = &application })
 				}
@@ -465,7 +467,7 @@ func (d *desktop) chatDetailsProjectMenu(ctx *n.Context, project c.ProjectWithWo
 
 func (d *desktop) openChatDetailURL(address string) {
 	if err := mygo.Shell.OpenExternal(address); err != nil {
-		d.toasts.Show(u.ToastError, d.tr.UserError(err, "userErrors.project"), u.ToastOptions{})
+		d.toastError(d.tr.ErrorTitlesOpenLink(), err, "userErrors.project")
 	}
 }
 

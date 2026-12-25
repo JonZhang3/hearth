@@ -764,7 +764,7 @@ func (d *desktop) markdownCode(ctx *n.Context, state *chatMarkdownState, part ch
 				button := t.Button(ctx, u.ButtonOptions{Label: copyLabel, Variant: u.ButtonGhost, Size: "icon-xs", Children: func() { n.Icon(ctx, icons.Get(icon, false)).Size(14, 14) }})
 				if t.Tooltip(ctx, button, copyLabel).Clicked() {
 					if err := mygo.Clipboard.Write(transfer.TextData(value)); err != nil {
-						d.toasts.Show(u.ToastError, tr.UserError(err, "userErrors.copy"), u.ToastOptions{})
+						d.toastError(d.tr.ErrorTitlesCopy(), err, "userErrors.copy")
 					} else {
 						state.copied[key] = ctx.Now().Add(1600 * time.Millisecond)
 						time.AfterFunc(1600*time.Millisecond, func() {

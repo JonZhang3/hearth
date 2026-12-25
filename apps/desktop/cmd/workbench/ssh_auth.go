@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/JonZhang3/hearth/apps/desktop/internal/app"
+	"github.com/JonZhang3/hearth/apps/desktop/internal/i18n"
 	"github.com/JonZhang3/hearth/apps/desktop/internal/icons"
 	u "github.com/JonZhang3/hearth/apps/desktop/internal/ui"
 	c "github.com/JonZhang3/hearth/internal/contracts"
@@ -168,7 +169,7 @@ func (d *desktop) sshHostAlert(ctx *n.Context, id string) {
 	}
 	message, renews := d.sshHostFailure(id)
 	if renews {
-		title = message
+		title = message.Text
 	}
 	options := u.AlertOptions{
 		Icon: func() {
@@ -196,26 +197,26 @@ func (d *desktop) sshHostAlert(ctx *n.Context, id string) {
 
 // sshHostFailure says why a host is not connected, naming the machine at fault.
 // renews reports a changed key that Hearth can replace once the person agrees.
-func (d *desktop) sshHostFailure(id string) (message string, renews bool) {
+func (d *desktop) sshHostFailure(id string) (message i18n.UserMessage, renews bool) {
 	state := d.sshAuth.connections[id]
 	if state.Error == nil || state.Status != "error" {
-		return "", false
+		return i18n.UserMessage{}, false
 	}
 	failure, tr := state.Error, d.tr
 	if failure.Code != "SSH_HOST_KEY_CHANGED" {
 		details := map[string]any{"file": failure.KeyFile, "account": failure.KeyAccount}
-		return tr.UserError(&c.RuntimeError{Code: failure.Code, Message: failure.Message, Details: details}, "userErrors.ssh"), false
+		return tr.ExplainError(&c.RuntimeError{Code: failure.Code, Message: failure.Message, Details: details}, "userErrors.ssh"), false
 	}
 	host, jump, file := d.sshAuth.targets[id].Label, knownHostAddress(failure.JumpHost), failure.KnownHosts
 	switch {
 	case jump != "" && file != "":
-		message = tr.SshJumpKeyChangedFile(jump, file)
+		message.Text = tr.SshJumpKeyChangedFile(jump, file)
 	case jump != "":
-		message = tr.SshJumpKeyChanged(jump)
+		message.Text = tr.SshJumpKeyChanged(jump)
 	case file != "":
-		message = tr.SshKeyChangedFile(host, file)
+		message.Text = tr.SshKeyChangedFile(host, file)
 	default:
-		message = tr.SshKeyChanged(host)
+		message.Text = tr.SshKeyChanged(host)
 	}
 	return message, file == ""
 }
@@ -231,10 +232,10 @@ func knownHostAddress(name string) string {
 
 // sshHostOwnFailure is sshHostFailure for a place right under the host's name,
 // which a changed key need not repeat. A jump host is still named.
-func (d *desktop) sshHostOwnFailure(id string) (message string, renews bool) {
+func (d *desktop) sshHostOwnFailure(id string) (message i18n.UserMessage, renews bool) {
 	message, renews = d.sshHostFailure(id)
 	if renews && d.sshAuth.connections[id].Error.JumpHost == "" {
-		message = d.tr.UserErrorsHostKeyChanged()
+		message.Text = d.tr.UserErrorsHostKeyChanged()
 	}
 	return message, renews
 }
@@ -243,11 +244,11 @@ func (d *desktop) sshHostOwnFailure(id string) (message string, renews bool) {
 // it. It belongs right under the host's name.
 func (d *desktop) sshHostFailureNote(ctx *n.Context, id string) {
 	message, renews := d.sshHostOwnFailure(id)
-	if message == "" {
+	if message.Text == "" {
 		return
 	}
 	n.Column(ctx).FillWidth().Gap(8).AlignItems(n.Start).Children(func() {
-		d.theme.FieldError(ctx, message).FillWidth().Wrap()
+		d.failureNotice(ctx, "", message)
 		if renews && d.theme.Button(ctx, u.ButtonOptions{Label: d.tr.SshTrustAgain(), Variant: u.ButtonOutline, Size: "sm"}).Clicked() {
 			d.connectSSHHost(id, true)
 		}
@@ -277,7 +278,7 @@ func (d *desktop) connectSSHHost(id string, trust bool) {
 			var failure *c.RuntimeError
 			shown := errors.As(err, &failure) && failure.Code == "SSH_HOST_KEY_CHANGED"
 			if err != nil && !shown && !sshSignInCanceled(err) {
-				d.toasts.Show(u.ToastError, d.sshAuth.targets[id].Label+" · "+d.tr.UserError(err, "userErrors.ssh"), u.ToastOptions{})
+				d.toastError(d.tr.ErrorTitlesConnectHost(d.sshAuth.targets[id].Label), err, "userErrors.ssh")
 			}
 			d.window.Invalidate()
 		})
@@ -424,7 +425,7 @@ func (d *desktop) sshAuthenticationDialog(ctx *n.Context) {
 					})
 				}
 				if snapshot.Error != "" {
-					d.sshAlert(ctx, snapshot.Error)
+					d.failureNotice(ctx, "", i18n.UserMessage{Text: snapshot.Error})
 				}
 			})
 		})
@@ -506,12 +507,6 @@ func sshPromptSubject(prompt c.SSHPrompt) string {
 
 func sshAddress(target c.SSHTarget) string {
 	return fmt.Sprintf("%s@%s:%d", target.Username, target.Host, target.Port)
-}
-func (d *desktop) sshAlert(ctx *n.Context, message string) {
-	t := d.theme
-	n.Column(ctx).FillWidth().Padding(8, 10).Gap(2).Radius(u.RadiusXL).Border(1, t.Tokens.Color("edge")).Background(t.Tokens.Color("card")).Role(n.RoleAlert).Children(func() {
-		n.Text(ctx, message).FontSize(t.UIFontSize).LineHeight(20 / t.UIFontSize).TextColor(t.Tokens.Color("destructive").Alpha(.9)).Balance()
-	})
 }
 
 // projectSSHHosts authorizes only the remote bindings used by this operation.

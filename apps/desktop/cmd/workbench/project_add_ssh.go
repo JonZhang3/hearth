@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 
 	"github.com/JonZhang3/hearth/apps/desktop/internal/app"
+	"github.com/JonZhang3/hearth/apps/desktop/internal/i18n"
 	u "github.com/JonZhang3/hearth/apps/desktop/internal/ui"
 	c "github.com/JonZhang3/hearth/internal/contracts"
 	"github.com/egoist/mygo"
@@ -30,7 +31,7 @@ func (d *desktop) loadProjectAddHosts(s *projectAddState) {
 				return
 			}
 			if err != nil {
-				d.failure = d.tr.UserError(err, "userErrors.ssh")
+				d.failure = d.tr.ExplainError(err, "userErrors.ssh")
 			} else {
 				s.remote.targets = targets
 				d.setSSHTargets(targets)
@@ -78,7 +79,8 @@ func (d *desktop) selectProjectAddHost(s *projectAddState, id string) {
 	r.path, r.url, r.name, r.parent, r.confirmation = "", "", "", "~", ""
 	r.signature, r.added = "", nil
 	s.step = "source"
-	d.failure = ""
+	s.invalidFirst, s.invalidParent = "", ""
+	d.failure = i18n.UserMessage{}
 	d.query = ""
 }
 
@@ -106,10 +108,10 @@ func (d *desktop) submitSSHProject(s *projectAddState, mode string) {
 	input := c.RemoteProjectAddInput{ConnectionProfileID: host, OperationID: r.receipt, Source: c.RemoteProjectAddSource{Kind: kind, Input: params}}
 	raw, _ := json.Marshal(input)
 	if _, err := c.ParseRemoteProjectAddInput(raw); err != nil {
-		d.failure = d.tr.ProjectAddRemoteInvalid()
+		d.failure = i18n.UserMessage{Text: d.tr.ProjectAddRemoteInvalid()}
 		return
 	}
-	d.projectAdding, d.failure = true, ""
+	d.projectAdding, d.failure = true, i18n.UserMessage{}
 	current := d.beginProjectNavigation()
 	s.operationID, s.phase, s.percent = input.OperationID, "preparing", 0
 	release := d.authorizeSSH([]string{host})
@@ -158,7 +160,7 @@ func (d *desktop) submitSSHProject(s *projectAddState, mode string) {
 			d.projectAdding = false
 			r.added = added
 			if err != nil {
-				d.failure = d.tr.UserError(err, "userErrors.ssh")
+				d.failure = d.tr.ExplainError(err, "userErrors.ssh")
 				if added == nil && !app.IsRemoteOperationOutcomeUnknown(err) {
 					r.signature = ""
 				}

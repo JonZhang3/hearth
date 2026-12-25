@@ -240,7 +240,7 @@ func (d *desktop) terminalCommandBlock(ctx *n.Context, spans []n.Span, command s
 			}
 			if t.Tooltip(ctx, t.Button(ctx, u.ButtonOptions{Label: label, Variant: u.ButtonGhost, Size: "icon-xs", Children: func() { n.Icon(ctx, icons.Get(icon, false)).Size(14, 14).AccessHidden(true) }}), label).Clicked() {
 				if err := mygo.Clipboard.Write(transfer.TextData(command)); err != nil {
-					d.toasts.Show(u.ToastError, tr.UserError(err, "userErrors.copy"), u.ToastOptions{})
+					d.toastError(d.tr.ErrorTitlesCopy(), err, "userErrors.copy")
 				} else {
 					*copied = ctx.Now().Add(1600 * time.Millisecond)
 					time.AfterFunc(1600*time.Millisecond, func() {
@@ -421,7 +421,7 @@ func (d *desktop) providerDeleteControl(ctx *n.Context, entry c.ProviderSettings
 			t.AlertDialogDescription(ctx, options.Description)
 		})
 		if card.err != nil {
-			t.FieldError(ctx, tr.UserError(card.err, "userErrors.settings"))
+			d.errorNotice(ctx, card.err, "userErrors.settings")
 		}
 		t.AlertDialogFooter(ctx, options).Children(func() {
 			t.AlertDialogCancel(ctx, &card.deleteOpen, options, u.ButtonOptions{Label: tr.CommonCancel(), Disabled: card.deleting})

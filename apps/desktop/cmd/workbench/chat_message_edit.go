@@ -146,7 +146,7 @@ func (d *desktop) saveMessageEdit(view *chatView, cancel bool) {
 			state.writeDone, state.saveError = nil, err
 			if err != nil {
 				state.saving, state.failedCancel = false, cancel
-				d.showChatError(err)
+				d.showChatError(d.tr.ErrorTitlesEditMessage(), err)
 				if d.quitRequest != nil {
 					d.cancelApplicationClose(err)
 				}
@@ -189,7 +189,7 @@ func (d *desktop) forkChatReply(view *chatView, params any) {
 	}, func(err error) {
 		view.messageEdit.busy = false
 		if err != nil {
-			d.showChatError(err)
+			d.showChatError(d.tr.ErrorTitlesForkChat(), err)
 		} else if result.ChatView != nil {
 			view.messageEdit = messageEditState{}
 			if result.Snapshot != nil {
@@ -295,7 +295,7 @@ func (d *desktop) rewindChat(view *chatView, input c.ChatRewindInput, done func(
 		mygo.RunOnMain(func() {
 			done(result.Thread, err)
 			if err != nil {
-				d.showChatError(err)
+				d.showChatError(d.tr.ErrorTitlesRewindChat(), err)
 			} else {
 				d.acceptChat(view, &result)
 			}
@@ -448,7 +448,7 @@ func (d *desktop) attachToMessageEdit(view *chatView) {
 			}
 			state.busy, state.imports = false, nil
 			if err != nil && !errors.Is(err, context.Canceled) {
-				d.showChatError(err)
+				d.showChatError(d.tr.ErrorTitlesAddAttachment(), err)
 			}
 			fields := composerAttachmentDocument(state.draft.Document)
 			for _, item := range imported {

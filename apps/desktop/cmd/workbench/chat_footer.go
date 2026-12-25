@@ -389,7 +389,7 @@ func (d *desktop) chatMessageFooter(ctx *n.Context, view *chatView, root n.Eleme
 		visible = visible || copy.FocusVisible()
 		if copy.Clicked() {
 			if err := mygo.Clipboard.Write(transfer.TextData(message.Content)); err != nil {
-				d.toasts.Show(u.ToastError, tr.UserError(err, "userErrors.copy"), u.ToastOptions{})
+				d.toastError(d.tr.ErrorTitlesCopy(), err, "userErrors.copy")
 				return
 			}
 			if view.messageCopied == nil {

@@ -217,7 +217,7 @@ func (d *desktop) runSidebarChatActionThen(item c.ChatSummary, action, title str
 			if action == "rename" {
 				s.err = err
 			} else {
-				d.toasts.Show(u.ToastError, d.tr.UserError(err, "userErrors.chat"), u.ToastOptions{})
+				d.toastError(d.tr.ErrorTitlesUpdateChat(), err, "userErrors.chat")
 			}
 		} else if !keptActive {
 			switch action {
@@ -313,7 +313,7 @@ func (d *desktop) sidebarChatDialogs(ctx *n.Context) {
 		input := t.Input(ctx, &s.title, u.FieldOptions{Label: tr.NavigationAgentTitle()}).MaxLength(limit)
 
 		if s.err != nil {
-			t.FieldError(ctx, tr.UserError(s.err, "userErrors.chat"))
+			d.errorNotice(ctx, s.err, "userErrors.chat")
 		}
 		save := false
 		disabled := s.saving || d.sidebarAgentActionPending(s.rename) || strings.TrimSpace(s.title) == ""

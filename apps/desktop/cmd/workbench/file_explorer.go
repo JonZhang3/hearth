@@ -147,9 +147,9 @@ func (d *desktop) worktreeAvailable(id string) bool {
 
 // explorerError replaces the one shown before: one cause often fails several
 // directories at once.
-func (d *desktop) explorerError(err error) {
-	if err != nil && d.toasts != nil {
-		d.toasts.Show(u.ToastError, d.tr.UserError(err, "userErrors.files"), u.ToastOptions{ID: "file-explorer"})
+func (d *desktop) explorerError(title string, err error) {
+	if err != nil {
+		d.toastFailure("file-explorer", title, d.tr.ExplainError(err, "userErrors.files"))
 	}
 }
 
@@ -176,7 +176,7 @@ func (d *desktop) loadExplorerDirectory(v *explorerView, p string, force bool) {
 				return
 			}
 			if err != nil {
-				d.explorerError(err)
+				d.explorerError(d.tr.ErrorTitlesReadFolder(), err)
 			} else if v.loader.Current(p, revision) {
 				v.dirty = true
 			}
@@ -314,7 +314,7 @@ func (d *desktop) startExplorerRefresh(v *explorerView) {
 				}
 			}
 			d.purgeExplorerSubtrees(v, purge)
-			d.explorerError(failure)
+			d.explorerError(d.tr.ErrorTitlesReadFolder(), failure)
 			if len(v.pendingRefresh) != 0 {
 				d.startExplorerRefresh(v)
 			}
@@ -572,7 +572,7 @@ func (d *desktop) expandExplorer(v *explorerView, p string) {
 					}
 				}
 				v.dirty = true
-				d.explorerError(failure)
+				d.explorerError(d.tr.ErrorTitlesReadFolder(), failure)
 				d.window.Invalidate()
 			})
 			select {
@@ -664,7 +664,11 @@ func (d *desktop) submitExplorerEdit(v *explorerView) {
 				e.invalid = true
 				e.focus = true
 				e.hadFocus = false
-				d.explorerError(err)
+				title := d.tr.ErrorTitlesCreateEntry()
+				if e.original != "" {
+					title = d.tr.ErrorTitlesRenameEntry()
+				}
+				d.explorerError(title, err)
 			} else {
 				v.edit = nil
 				v.dirty = true
