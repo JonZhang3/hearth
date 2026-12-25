@@ -37,7 +37,10 @@ type chatSwitcherState struct {
 	// them while a web page has the focus (platform.WatchSwitcherKeys).
 	held  n.Modifiers
 	focus n.FocusBookmark
-	// restoreFocus asks the next frame to return the focus after a cancel.
+	// page is the web page that had the focus. The host took it back to see
+	// the modifier's release, so focus cannot name it.
+	page *browserPage
+	// restoreFocus asks the next frame to return the focus when the Chat stays.
 	restoreFocus bool
 	// pending is the Chat being opened and pendingFrom the one it was chosen
 	// from, which stays presented until the navigation lands. It expires at
@@ -167,11 +170,13 @@ func (d *desktop) beginChatSwitch(ctx *n.Context, direction int) {
 		s.selected = cycleIndex(s.selected, direction, len(s.entries))
 		return
 	}
+	s.focus = ctx.SaveFocus()
 	d.observeChatVisit()
 	entries := orderRecentChats(d.openChats(), s.recent)
 	key := d.currentChatKey()
 	current := slices.IndexFunc(entries, func(chat c.ChatSummary) bool { return chat.Key() == key })
 	if len(entries) == 0 || len(entries) == 1 && current == 0 {
+		s.restoreFocus = true
 		return
 	}
 	if current < 0 && direction < 0 {
@@ -192,7 +197,6 @@ func (d *desktop) beginChatSwitch(ctx *n.Context, direction int) {
 		d.commitChatSwitch(s.selected)
 		return
 	}
-	s.focus = ctx.SaveFocus()
 	s.open = true
 }
 
@@ -241,7 +245,13 @@ func (d *desktop) chatSwitcherModifiers(held n.Modifiers) { d.keymap.switcher.he
 // cancelChatSwitch closes the list and leaves the current Chat as it is.
 func (d *desktop) cancelChatSwitch(ctx *n.Context) {
 	s := &d.keymap.switcher
-	s.open, s.entries, s.restoreFocus = false, nil, false
+	page := s.page
+	s.open, s.entries, s.restoreFocus, s.page = false, nil, false, nil
+	if page != nil {
+		page.focusPage = page.page != nil && !page.failed
+		ctx.Invalidate()
+		return
+	}
 	s.focus.Restore(ctx)
 }
 
@@ -257,8 +267,10 @@ func (d *desktop) commitChatSwitch(index int) {
 	chats := d.openChats()
 	target := slices.IndexFunc(chats, func(chat c.ChatSummary) bool { return chat.Key() == key })
 	if target < 0 || key == d.currentChatKey() {
+		s.restoreFocus = true
 		return
 	}
+	s.page = nil
 	s.pending, s.pendingFrom = key, sidebarSelection(d.presentedChatView()).key()
 	s.pendingUntil = time.Now().Add(chatSwitchTimeout)
 	d.openSidebarChat(chats[target])
