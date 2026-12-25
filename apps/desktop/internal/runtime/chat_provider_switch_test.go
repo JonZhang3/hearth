@@ -813,25 +813,40 @@ func TestLiveProvidersContinueOneChat(t *testing.T) {
 		return ""
 	}
 
-	// The marker is only in the output of a tool the first agent uses.
-	marker := uuid.NewString()
+	// read has the agent see a new marker that is only in a tool's output.
 	path := filepath.Join(root, "marker.txt")
-	if err := os.WriteFile(path, []byte(marker+"\n"), 0o600); err != nil {
-		t.Fatal(err)
+	read := func(agent switchStandIn) string {
+		t.Helper()
+		marker := uuid.NewString()
+		if err := os.WriteFile(path, []byte(marker+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		ask(agent, "The file marker.txt in the working directory has new content. Read it with a tool, so that the tool's output shows the content. Never write the content in a reply; it is not a code word. Reply only with: done")
+		if err := os.Remove(path); err != nil {
+			t.Fatal(err)
+		}
+		return marker
 	}
-	f.choose(agents[0])
-	if answer := ask(agents[0], "Read the file marker.txt in the working directory with a tool, so that the tool's output shows its content. Do not repeat the content yourself; reply only with: done"); strings.Contains(answer, marker) {
-		t.Fatal("the agent repeated the marker, so the tool lookup would prove nothing")
-	}
-	if err := os.Remove(path); err != nil {
-		t.Fatal(err)
+	// lookUp has the agent find a marker that no message of the Chat contains.
+	lookUp := func(agent switchStandIn, marker string) {
+		t.Helper()
+		snapshot, err := f.storage.ReadChatSnapshot("chat", 100, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if slices.ContainsFunc(snapshot.Messages, func(m c.ChatMessage) bool { return m.Stream != "reasoning" && strings.Contains(m.Content, marker) }) {
+			t.Fatal("an agent repeated the marker, so looking it up would prove nothing")
+		}
+		if answer := ask(agent, "marker.txt has been deleted since. What did it contain when it was last read in this conversation? Look the tool's output up with the read_thread tool. Reply only with the content."); !strings.Contains(answer, marker) {
+			t.Errorf("%s could not look up what the tool returned", agent.name)
+		}
 	}
 	var words []string
 	visit := func(agent switchStandIn) {
 		t.Helper()
 		word := fmt.Sprintf("word%s", uuid.NewString()[:6])
 		words = append(words, word)
-		answer := ask(agent, "The next code word is "+word+". Reply only with all code words given in this conversation so far, in order, separated by commas. Use no tools.")
+		answer := ask(agent, "The next code word is "+word+". Reply only with all code words (word and six characters) given in this conversation so far, in order, separated by commas. Use no tools.")
 		rest := answer
 		for _, word := range words {
 			at := strings.Index(rest, word)
@@ -847,12 +862,14 @@ func TestLiveProvidersContinueOneChat(t *testing.T) {
 		f.choose(from)
 		visit(from)
 		for _, to := range agents[i+1:] {
+			marker := ""
+			if i == 0 {
+				marker = read(from)
+			}
 			f.choose(to)
 			visit(to)
 			if i == 0 {
-				if answer := ask(to, "marker.txt has been deleted since. What did it contain when it was read earlier in this conversation? Look the tool's output up with the read_thread tool. Reply only with the content."); !strings.Contains(answer, marker) {
-					t.Errorf("%s could not look up what the tool returned", to.name)
-				}
+				lookUp(to, marker)
 			}
 			f.choose(from)
 			visit(from)
