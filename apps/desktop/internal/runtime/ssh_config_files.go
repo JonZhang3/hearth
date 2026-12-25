@@ -101,8 +101,14 @@ func sshUTF16Less(a, b string) bool {
 	}
 	return len(x) < len(y)
 }
+
+// sshDefaultUsername is the user OpenSSH signs in as when the config names none.
+// Windows puts the computer's name before a local account, which OpenSSH drops.
 func sshDefaultUsername() string {
 	if value, err := user.Current(); err == nil {
+		if owner, name, found := strings.Cut(value.Username, `\`); found && strings.EqualFold(owner, os.Getenv("COMPUTERNAME")) {
+			return name
+		}
 		return value.Username
 	}
 	if value := os.Getenv("USER"); value != "" {

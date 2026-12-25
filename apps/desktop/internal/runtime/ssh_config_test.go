@@ -299,6 +299,22 @@ func TestSSHProfileCanRemoveIdentityOverride(t *testing.T) {
 	}
 }
 
+// An imported host without a user must show the one OpenSSH signs in as.
+func TestSSHImportNamesTheUserOpenSSHUses(t *testing.T) {
+	t.Parallel()
+	ssh := FindSystemSSH()
+	if ssh == "" {
+		t.Skip("system OpenSSH unavailable")
+	}
+	output, err := exec.Command(ssh, "-F", "none", "-G", "--", "hearth-user.invalid").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if user := sshDefaultUsername(); !slices.Contains(strings.Split(strings.ReplaceAll(string(output), "\r", ""), "\n"), "user "+user) {
+		t.Fatalf("import would show %q", user)
+	}
+}
+
 // Cyclic and duplicate Includes must not duplicate imported profiles or execute
 // directives. File order determines which duplicate destination is selected.
 func TestSSHIncludeGraphPreservesOrderAndStopsCycles(t *testing.T) {
