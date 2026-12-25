@@ -71,13 +71,7 @@ class AutomationObserver final : public CefDevToolsMessageObserver {
     reply_(id, success, size ? std::string(static_cast<const char*>(result), size) : "{}");
   }
 
-  static int64_t Now() {
-    return std::chrono::duration_cast<std::chrono::milliseconds>(
-        std::chrono::steady_clock::now().time_since_epoch()).count();
-  }
-
- private:
-
+  // Truncate shortens UTF-8 text to at most limit bytes without splitting a character.
   static std::string Truncate(std::string text, size_t limit) {
     if (text.size() <= limit) return text;
     size_t end = limit;
@@ -86,6 +80,12 @@ class AutomationObserver final : public CefDevToolsMessageObserver {
     return text;
   }
 
+  static int64_t Now() {
+    return std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now().time_since_epoch()).count();
+  }
+
+ private:
   static std::string CompactDialog(const std::string& raw) {
     auto compact = CefDictionaryValue::Create();
     auto value = CefParseJSON(raw, JSON_PARSER_RFC);

@@ -44,6 +44,10 @@ const (
 	GuestClosed
 	AutomationReply
 	AutomationEvent
+	// DialogChanged carries the JavaScript dialog that blocks the page as a
+	// JSON Dialog, or no text once it closed. Engines that show dialogs
+	// themselves never send it.
+	DialogChanged
 )
 
 type Command int32
@@ -67,7 +71,19 @@ const (
 	RestrictToHost
 	ViewportCommand
 	BackgroundSurface
+	answerDialog
 )
+
+// Dialog is a JavaScript dialog a page waits on. The page controls its text.
+type Dialog struct {
+	ID int `json:"id"`
+	// Type is alert, confirm, prompt or beforeunload.
+	Type    string `json:"type"`
+	Origin  string `json:"origin"`
+	Message string `json:"message"`
+	// Value is the text a prompt starts with.
+	Value string `json:"value"`
+}
 
 // Page retains a guest until Close.
 type Page struct {
@@ -92,6 +108,19 @@ func (p *Page) View(ctx *n.Context) n.Element {
 
 func (p *Page) Send(cmd Command, value string, number float64) { p.send(cmd, value, number) }
 func (p *Page) Close()                                         { p.close() }
+
+// AnswerDialog closes the dialog with this ID and lets the page continue. The
+// text answers a prompt.
+func (p *Page) AnswerDialog(id int, accept bool, text string) {
+	answer, err := json.Marshal(struct {
+		ID     int    `json:"id"`
+		Accept bool   `json:"accept"`
+		Text   string `json:"text"`
+	}{id, accept, text})
+	if err == nil {
+		p.Send(answerDialog, string(answer), 0)
+	}
+}
 
 // HasAutomationPointer reports whether this surface has a visible position to continue from.
 func (p *Page) HasAutomationPointer() bool { return p.hasPointer != nil && p.hasPointer() }

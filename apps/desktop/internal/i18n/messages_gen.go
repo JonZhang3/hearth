@@ -436,6 +436,24 @@ func (t Translator) BrowserDesktop() string {
 func (t Translator) BrowserDeviceLaptop() string {
 	return catalog.Format(t.Locale, "browser.deviceLaptop", map[string]any{})
 }
+func (t Translator) BrowserDialogLeave() string {
+	return catalog.Format(t.Locale, "browser.dialogLeave", map[string]any{})
+}
+func (t Translator) BrowserDialogLeaveDescription() string {
+	return catalog.Format(t.Locale, "browser.dialogLeaveDescription", map[string]any{})
+}
+func (t Translator) BrowserDialogLeaveTitle() string {
+	return catalog.Format(t.Locale, "browser.dialogLeaveTitle", map[string]any{})
+}
+func (t Translator) BrowserDialogPageSays() string {
+	return catalog.Format(t.Locale, "browser.dialogPageSays", map[string]any{})
+}
+func (t Translator) BrowserDialogSiteSays(site string) string {
+	return catalog.Format(t.Locale, "browser.dialogSiteSays", map[string]any{"site": site})
+}
+func (t Translator) BrowserDialogStay() string {
+	return catalog.Format(t.Locale, "browser.dialogStay", map[string]any{})
+}
 func (t Translator) BrowserElementPickerFailed() string {
 	return catalog.Format(t.Locale, "browser.elementPickerFailed", map[string]any{})
 }

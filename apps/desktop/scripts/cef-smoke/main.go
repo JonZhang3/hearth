@@ -88,13 +88,15 @@ func main() {
 	var page *browser.Page
 	typed := make(chan struct{}, 1)
 	automation := make(chan browser.Event, 8)
+	dialogs := make(chan string, 8)
 	found, passed := false, false
 	timer := time.AfterFunc(90*time.Second, func() { log.Fatal("timed out waiting for page layout, find result or guest shutdown") })
 	defer timer.Stop()
 	mygo.App.WhenReady(func() {
 		w := mygo.NewWindow(mygo.WindowOptions{Title: "Hearth CEF verification", Width: 640, Height: 480, Content: n.View(func(ctx *n.Context) {
 			if page != nil {
-				page.View(ctx).Fill()
+				// Dark, so that a page without a canvas of its own shows.
+				page.View(ctx).Fill().Background(n.RGB(0x14, 0x14, 0x14))
 			}
 		})})
 		engine, err = browser.StartWithLanguage(root, browser.LanguageFor("ja"))
@@ -112,6 +114,8 @@ func main() {
 			switch ev.Kind {
 			case browser.AutomationReply:
 				automation <- ev
+			case browser.DialogChanged:
+				dialogs <- ev.Text
 			case browser.Popup:
 				if keyboardPopupOnly {
 					log.Fatal("automated keyboard input handed a page to the system browser")
@@ -145,8 +149,10 @@ func main() {
 							return
 						}
 						if runtime.GOOS != "darwin" {
-							verifyPixels(w)
+							verifyPixels(w, 0x238a58)
 							verifyDisplayScale(w, page, automation)
+							verifyCanvas(w, page, automation)
+							verifyDialogs(page, automation, dialogs)
 						}
 						verifyAutomation(engine, page, automation, typed)
 						verifyDeviceViewport(page, automation)
@@ -226,20 +232,93 @@ func main() {
 
 // On the off-screen-rendered platforms, read the final composited MyGo image.
 // Chromium may deliver the title and find result before its first paint.
-func verifyPixels(w *mygo.Window) {
+func verifyPixels(w *mygo.Window, want uint32) {
 	deadline := time.Now().Add(12 * time.Second)
 	for time.Now().Before(deadline) {
 		if data, err := w.CapturePage(); err == nil {
 			if img, err := png.Decode(bytes.NewReader(data)); err == nil {
 				r, g, b, _ := img.At(img.Bounds().Dx()/2, img.Bounds().Dy()/2).RGBA()
-				if r>>8 == 0x23 && g>>8 == 0x8a && b>>8 == 0x58 {
+				if r>>8<<16|g>>8<<8|b>>8 == want {
 					return
 				}
 			}
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
-	log.Fatal("CEF page background missing from the MyGo window")
+	log.Fatalf("CEF page background #%06x missing from the MyGo window", want)
+}
+
+// verifyCanvas checks that a page which sets no background stays readable: it is
+// white like in every browser, whatever Hearth's own theme is.
+func verifyCanvas(w *mygo.Window, page *browser.Page, events <-chan browser.Event) {
+	setBackground := func(id int, value string) {
+		browserAutomationRequest(page, events, id, 0, "Runtime.evaluate", map[string]any{"expression": "document.body.style.background='" + value + "'"})
+	}
+	setBackground(904, "")
+	verifyPixels(w, 0xffffff)
+	setBackground(905, "#238a58")
+	verifyPixels(w, 0x238a58)
+	fmt.Println("PASS: a page without a background is white")
+}
+
+// verifyDialogs checks that a page waits on its dialogs and gets the answer that
+// was given, from Hearth's own dialog or from an Agent, instead of a refusal
+// nobody made.
+func verifyDialogs(page *browser.Page, events <-chan browser.Event, dialogs <-chan string) {
+	next := func() string {
+		select {
+		case raw := <-dialogs:
+			return raw
+		case <-time.After(8 * time.Second):
+			log.Fatal("CEF did not report a JavaScript dialog")
+			return ""
+		}
+	}
+	// The page runs its dialog after this returns, as the dialog blocks replies.
+	open := func(id int, expression string) browser.Dialog {
+		browserAutomationRequest(page, events, id, 0, "Runtime.evaluate", map[string]any{"expression": "setTimeout(()=>{globalThis.answer=" + expression + "}, 0); 0"})
+		var dialog browser.Dialog
+		if err := json.Unmarshal([]byte(next()), &dialog); err != nil {
+			log.Fatal(err)
+		}
+		return dialog
+	}
+	expect := func(id int, want string) {
+		reply := browserAutomationRequest(page, events, id, 0, "Runtime.evaluate", map[string]any{"expression": "JSON.stringify(answer)", "returnByValue": true})
+		var result struct{ Result struct{ Value string } }
+		if json.Unmarshal([]byte(reply.Text), &result) != nil || result.Result.Value != want {
+			log.Fatalf("the page got a wrong answer to its dialog, want %s: %s", want, reply.Text)
+		}
+	}
+	answer := func(id int, accept bool, text string) {
+		mygo.RunOnMain(func() { page.AnswerDialog(id, accept, text) })
+	}
+
+	confirm := open(906, "confirm('Delete it?')")
+	if confirm.Type != "confirm" || confirm.Message != "Delete it?" || !strings.HasPrefix(confirm.Origin, "http://127.0.0.1:") {
+		log.Fatalf("CEF described the dialog wrongly: %+v", confirm)
+	}
+	answer(confirm.ID, true, "")
+	expect(907, "true")
+
+	prompt := open(908, "prompt('Name', 'old')")
+	if prompt.Type != "prompt" || prompt.Value != "old" {
+		log.Fatalf("CEF described the prompt wrongly: %+v", prompt)
+	}
+	// An answer to the dialog before this one must not reach it.
+	answer(confirm.ID, false, "")
+	answer(prompt.ID, true, "新名字")
+	expect(909, `"新名字"`)
+
+	browserAutomationRequest(page, events, 910, 0, "Page.enable", nil)
+	open(911, "confirm('For the Agent')")
+	browserAutomationRequest(page, events, 912, 0, "Page.handleJavaScriptDialog", map[string]any{"accept": true})
+	if raw := next(); raw != "" {
+		log.Fatalf("the dialog an Agent answered stayed open: %s", raw)
+	}
+	expect(913, "true")
+	browserAutomationRequest(page, events, 914, 0, "Page.disable", nil)
+	fmt.Println("PASS: JavaScript dialogs waited for and returned their answers")
 }
 
 // Exercise the actual MyGo pointer and keyboard paths on an X11 test display.
