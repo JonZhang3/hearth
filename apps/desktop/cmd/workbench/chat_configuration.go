@@ -1265,9 +1265,9 @@ func chatPermissionIcon(mode string) string {
 	switch mode {
 	case "codex-full-access", "claude-bypass":
 		return "ShieldOffIcon"
-	case "codex-auto-review", "claude-auto":
+	case "codex-auto-review", "claude-auto", "antigravity-auto":
 		return "ShieldCheckIcon"
-	case "claude-accept-edits":
+	case "claude-accept-edits", "antigravity-accept-edits":
 		return "ShieldPlusIcon"
 	default:
 		return "ShieldQuestionMarkIcon"
@@ -1315,7 +1315,7 @@ func (d *desktop) chatModePicker(ctx *n.Context, view *chatView, compact bool) {
 		return
 	}
 	snapshot := entry.Snapshot
-	if snapshot.RuntimeModes == nil || (entry.Kind != "codex" && entry.Kind != "claude") {
+	if snapshot.RuntimeModes == nil || (entry.Kind != "codex" && entry.Kind != "claude" && entry.Kind != "antigravity") {
 		state.permissionOpen = false
 		return
 	}

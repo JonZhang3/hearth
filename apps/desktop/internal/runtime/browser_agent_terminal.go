@@ -74,7 +74,8 @@ func terminalServerNames(kind, cwd, home string, env map[string]string, args []s
 }
 
 func (s *TerminalService) attachTerminalBrowser(launch *mcpLaunch, config c.ProviderInstanceConfig, cwd, home string, env map[string]string, key terminalKey) error {
-	if s.chats == nil || s.chats.browserHost == nil ||
+	// Antigravity Terminals do not have the browser tools yet.
+	if s.chats == nil || s.chats.browserHost == nil || config.Kind == "antigravity" ||
 		(config.Kind == "opencode" && (config.ServerURL != nil || slices.Contains(launch.arguments, "attach"))) {
 		return nil
 	}

@@ -108,6 +108,9 @@ func (p *chatProviderTurn) bind(cursor, sessionID string) error {
 	if p.config.Kind == "claude" && p.resume == cursor {
 		session.LastAssistantUUID, session.ClaudeRewind = p.priorAssistant, p.claudeRewind
 	}
+	if p.config.Kind == "antigravity" && p.resume == cursor {
+		session.LastAssistantUUID = p.priorAssistant
+	}
 	if err := p.service.storage.writeChatNativeSession(session); err != nil {
 		return err
 	}
@@ -121,6 +124,9 @@ func (p *chatProviderTurn) bind(cursor, sessionID string) error {
 			// session tells what came before it.
 			return p.recordEditBoundary(sessionID, "before-message", p.execution.input.MessageID)
 		}
+		return p.recordEditBoundary(sessionID, "through-message", p.priorAssistant)
+	}
+	if session.Provider == "antigravity" && session.LastAssistantUUID != "" {
 		return p.recordEditBoundary(sessionID, "through-message", p.priorAssistant)
 	}
 	return nil
@@ -324,6 +330,8 @@ func (service *ChatService) runOtherChatProvider(ctx context.Context, execution 
 		err = p.runPi(ctx)
 	case "opencode":
 		err = p.runOpenCode(ctx)
+	case "antigravity":
+		err = p.runAntigravity(ctx)
 	default:
 		return errors.New("Unsupported Chat Provider")
 	}

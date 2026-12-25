@@ -23,7 +23,7 @@ import (
 // account, if given, returns the variables that run the instance as its
 // default account: the models Pi offers depend on who is signed in.
 func NewCatalogProbe(config c.ProviderInstanceConfig, home, cwd string, environment func() map[string]string, account func() (map[string]*string, error)) (*ProviderProbeAdapter, error) {
-	if config.Kind != "pi" && config.Kind != "opencode" && config.Kind != "claude" {
+	if config.Kind != "pi" && config.Kind != "opencode" && config.Kind != "claude" && config.Kind != "antigravity" {
 		return nil, fmt.Errorf("unsupported native catalog: %s", config.Kind)
 	}
 	base := func(env map[string]string) c.ProviderSnapshot {
@@ -38,6 +38,11 @@ func NewCatalogProbe(config c.ProviderInstanceConfig, home, cwd string, environm
 		}
 		if config.Kind == "claude" && env != nil {
 			modes, mode = claudeRuntimeModes(env)
+			supported := true
+			snapshot.SupportsPlan = &supported
+		}
+		if config.Kind == "antigravity" {
+			modes, mode = []string{"antigravity-default", "antigravity-accept-edits"}, "antigravity-default"
 			supported := true
 			snapshot.SupportsPlan = &supported
 		}
@@ -90,6 +95,11 @@ func NewCatalogProbe(config c.ProviderInstanceConfig, home, cwd string, environm
 				if err != nil {
 					return fail(err)
 				}
+				if config.Kind == "antigravity" && strings.Contains(strings.TrimSpace(version.Stdout), "\n") {
+					// The editor of the same name can own the command. It also prints
+					// its commit and architecture, and would open a window for "acp".
+					return fail(errors.New(config.BinaryPath + " starts the Antigravity editor, not the Antigravity CLI"))
+				}
 				snapshot.Installed = true
 				text := providers.PrintedVersion(version.Stdout, version.Stderr)
 				if text != "" {
@@ -111,6 +121,13 @@ func NewCatalogProbe(config c.ProviderInstanceConfig, home, cwd string, environm
 				}
 			case "claude":
 				snapshot.Auth, models, err = readClaudeCatalog(ctx, config, options)
+			case "antigravity":
+				var catalog antigravityCatalog
+				catalog, err = readAntigravityCatalog(ctx, config, options, env, home)
+				snapshot.Auth, models = catalog.auth, catalog.models
+				if len(catalog.modes) > 0 {
+					snapshot.RuntimeModes = &catalog.modes
+				}
 			}
 			if err != nil {
 				return fail(err)
@@ -121,7 +138,7 @@ func NewCatalogProbe(config c.ProviderInstanceConfig, home, cwd string, environm
 				snapshot.SupportsPlan = &supported
 				snapshot.SupportsAutoAcceptPermissions = &supported
 			}
-			if config.Kind != "claude" {
+			if config.Kind != "claude" && config.Kind != "antigravity" {
 				snapshot.Auth.Status = "not_required"
 			} else if snapshot.Auth.Status == "unauthenticated" {
 				snapshot.Status = "unauthenticated"

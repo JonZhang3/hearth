@@ -124,6 +124,9 @@ func (r providerVersionReader) latestPackage(name string) (string, error) {
 	return *version, nil
 }
 func (r providerVersionReader) latest(config c.ProviderInstanceConfig, command *ProviderMaintenanceCommand) (*string, error) {
+	if config.Kind == "antigravity" {
+		return nil, nil // Nothing publishes its latest version. The CLI updates itself.
+	}
 	if config.Kind == "pi" {
 		body, err := r.fetch("https://pi.dev/api/latest-version")
 		if err != nil {

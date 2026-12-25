@@ -20,7 +20,7 @@ var externalApplicationDefinitions = []externalApplicationDefinition{
 	{ID: "xcode", Label: "Xcode", Category: "ide", Commands: []string{"xed"}, MacBundleNames: []string{"Xcode.app", "Xcode-beta.app"}},
 	{ID: "warp", Label: "Warp", Category: "terminal", Commands: []string{}, MacBundleNames: []string{"Warp.app"}},
 	{ID: "terminal", Label: "Terminal", Category: "terminal", Commands: []string{}, MacBundleNames: []string{"Terminal.app"}},
-	{ID: "antigravity", Label: "Antigravity", Category: "editor", Commands: []string{"agy"}, MacBundleNames: []string{"Antigravity.app"}, WindowsExecutables: []string{"agy.exe"}},
+	{ID: "antigravity", Label: "Antigravity", Category: "editor", Commands: []string{"antigravity"}, MacBundleNames: []string{"Antigravity.app"}, WindowsExecutables: []string{"Antigravity.exe"}},
 	{ID: "idea", Label: "IntelliJ IDEA", Category: "ide", Commands: []string{"idea", "intellij-idea-ultimate", "intellij-idea-community"}, MacBundleNames: []string{"IntelliJ IDEA.app", "IntelliJ IDEA CE.app"}, WindowsExecutables: []string{"idea64.exe", "idea.exe"}},
 	{ID: "aqua", Label: "Aqua", Category: "ide", Commands: []string{"aqua"}, MacBundleNames: []string{"Aqua.app"}, WindowsExecutables: []string{"aqua64.exe", "aqua.exe"}},
 	{ID: "clion", Label: "CLion", Category: "ide", Commands: []string{"clion"}, MacBundleNames: []string{"CLion.app"}, WindowsExecutables: []string{"clion64.exe", "clion.exe"}},

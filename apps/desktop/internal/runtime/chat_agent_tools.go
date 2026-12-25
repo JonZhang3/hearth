@@ -121,7 +121,10 @@ func (s *ChatService) prepareNamedAgentLaunch(ctx context.Context, cfg c.Provide
 	if cfg.Kind == "opencode" {
 		launch.openCodeAgent = &openCodeAgentBinding{}
 	}
-	launch.browserPolicy = s.browserPolicy(thread)
+	// Antigravity Chats do not have the browser tools yet.
+	if cfg.Kind != "antigravity" {
+		launch.browserPolicy = s.browserPolicy(thread)
+	}
 	browserName := c.HearthBrowserMCPServer
 	if launch.browserPolicy == browserRoutingInstruction && (cfg.Kind == "codex" || cfg.Kind == "claude") {
 		browserName, err = launch.browserServerName(ctx, cfg, cwd, env, args, source)
@@ -290,6 +293,8 @@ export default function(pi) {
 			err = os.WriteFile(path, []byte(script), 0600)
 			launch.arguments = append(launch.arguments, "--extension", path)
 		}
+	case "antigravity":
+		launch.acpServers = []map[string]any{{"type": "http", "name": name, "url": url, "headers": []map[string]string{{"name": "Authorization", "value": auth["Authorization"]}}}}
 	default:
 		err = errors.New("Unsupported Chat Provider")
 	}

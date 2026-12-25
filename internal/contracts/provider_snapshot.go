@@ -30,12 +30,13 @@ type ProviderSnapshot struct {
 }
 
 var providerFeatureValues = map[string][]string{
-	"codex":    {"turn.steer", "session.compact", "thread.read", "thread.fork", "model.list", "skills.list", "mcp.status", "mcp.oauth", "account.usage", "account.rateLimits", "approval", "userInput"},
-	"claude":   {"turn.steer", "session.compact", "session.fork", "files.rewind", "session.configure", "models.list", "commands.list", "agents.list", "skills.reload", "mcp.status", "usage.context", "permission", "userInput"},
-	"opencode": {"turn.steer", "session.compact", "session.messages", "session.fork", "session.diff", "commands.list", "commands.run", "agents.list", "mcp.status", "mcp.connect", "mcp.disconnect", "mcp.oauth", "permission", "question"},
-	"pi":       {"turn.steer", "turn.followUp", "turn.clearQueue", "session.fork", "session.compact", "session.stats", "session.setModel", "session.setThinkingLevel", "resources.skills", "resources.extensions", "resources.agents", "resources.commands", "resources.reload", "commands.run", "extensionUi"},
+	"codex":       {"turn.steer", "session.compact", "thread.read", "thread.fork", "model.list", "skills.list", "mcp.status", "mcp.oauth", "account.usage", "account.rateLimits", "approval", "userInput"},
+	"claude":      {"turn.steer", "session.compact", "session.fork", "files.rewind", "session.configure", "models.list", "commands.list", "agents.list", "skills.reload", "mcp.status", "usage.context", "permission", "userInput"},
+	"opencode":    {"turn.steer", "session.compact", "session.messages", "session.fork", "session.diff", "commands.list", "commands.run", "agents.list", "mcp.status", "mcp.connect", "mcp.disconnect", "mcp.oauth", "permission", "question"},
+	"pi":          {"turn.steer", "turn.followUp", "turn.clearQueue", "session.fork", "session.compact", "session.stats", "session.setModel", "session.setThinkingLevel", "resources.skills", "resources.extensions", "resources.agents", "resources.commands", "resources.reload", "commands.run", "extensionUi"},
+	"antigravity": {"turn.steer", "session.fork", "permission", "userInput"},
 }
-var providerRuntimeModeValues = []string{"provider-default", "codex-default", "codex-auto-review", "codex-full-access", "claude-default", "claude-accept-edits", "claude-auto", "claude-bypass"}
+var providerRuntimeModeValues = []string{"provider-default", "codex-default", "codex-auto-review", "codex-full-access", "claude-default", "claude-accept-edits", "claude-auto", "claude-bypass", "antigravity-default", "antigravity-accept-edits", "antigravity-auto"}
 
 // ParseProviderCapabilities validates each Provider's own feature vocabulary;
 // similar capabilities across Providers are not interchangeable.

@@ -278,6 +278,11 @@ func (service *ChatService) providerSessionAccess(parent context.Context, sessio
 		defer closeClient()
 		status, _ := conn.writerAccess(ctx, id, "")
 		return status
+	case "antigravity":
+		// It keeps nothing that tells who else uses a session.
+		if antigravitySessionGone(config, env, home, id) {
+			return "missing"
+		}
 	}
 	return "unknown"
 }

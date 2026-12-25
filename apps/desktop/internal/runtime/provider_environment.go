@@ -112,9 +112,9 @@ func BuildProviderEnvironment(config c.ProviderInstanceConfig, source map[string
 
 // providerHomeVariable names the variable that a Provider takes its home from.
 // Claude Code reads USERPROFILE on Windows, where a HOME set for other
-// programs, such as Git, can name another folder.
+// programs, such as Git, can name another folder. So does Antigravity.
 func providerHomeVariable(kind string) string {
-	if kind == "claude" && runtime.GOOS == "windows" {
+	if (kind == "claude" || kind == "antigravity") && runtime.GOOS == "windows" {
 		return "USERPROFILE"
 	}
 	return "HOME"

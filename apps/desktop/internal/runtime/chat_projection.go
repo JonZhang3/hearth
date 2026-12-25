@@ -717,7 +717,7 @@ func (service *ChatService) projectProviderTurn(execution *chatExecution, provid
 					activity.Payload = params.Item
 					applyOpenCodeTool(activity, part)
 				}
-				if provider == "pi" {
+				if provider == "pi" || provider == "antigravity" {
 					if nested := activity.Payload["nestedTools"]; nested != nil {
 						params.Item["nestedTools"] = nested
 					}
