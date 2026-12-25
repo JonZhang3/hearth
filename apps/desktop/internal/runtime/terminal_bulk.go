@@ -248,8 +248,9 @@ func (s *TerminalService) beginTerminalRetirement(ctx context.Context, key termi
 func (s *TerminalService) closeTabProcessesLocked(ctx context.Context, key terminalKey) (*terminalRetirement, error) {
 	pending := &terminalRetirement{}
 	panes := s.tabPanesLocked(key)
+	index := make(map[terminalKey]int) // Each pane's place in pending.exits.
 	sessions := make(map[int]bool)
-	for _, pane := range panes {
+	for owner, pane := range panes {
 		done := pane.term.Done()
 		pid, err := awaitTerminalLaunch(ctx, pane.term)
 		if err != nil {
@@ -264,6 +265,7 @@ func (s *TerminalService) closeTabProcessesLocked(ctx context.Context, key termi
 		default:
 			exit.live = pid > 0
 		}
+		index[owner] = len(pending.exits)
 		pending.exits = append(pending.exits, exit)
 		if exit.session > 0 {
 			sessions[exit.session] = true
@@ -291,7 +293,7 @@ func (s *TerminalService) closeTabProcessesLocked(ctx context.Context, key termi
 		}
 	}
 	for owner, pane := range panes {
-		pane.close()
+		pending.exits[index[owner]].done = pane.close()
 		s.forgetPaneLocked(owner)
 	}
 	if s.stopping == nil {
