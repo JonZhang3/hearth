@@ -64,7 +64,7 @@ func (d *desktop) saveCheckout(view *chatView) {
 			}
 			saved := s.saved
 			s.saving, s.wanted, s.saved = false, nil, nil
-			d.showChatError(err)
+			d.showChatError(d.tr.ErrorTitlesChatSettings(), err)
 			d.window.Invalidate()
 			if err == nil {
 				for _, then := range saved {
@@ -177,7 +177,7 @@ func (d *desktop) prepareCheckout(tab *c.ChatTab, view *chatView, title string, 
 			if created := result.Created; created != nil {
 				d.adoptProject(created.Project)
 				if created.Warning != nil {
-					d.toasts.Show(u.ToastWarning, *created.Warning, u.ToastOptions{})
+					d.toasts.Show(u.ToastWarning, d.tr.UserErrorsWorktreeFetch(), u.ToastOptions{})
 				}
 				s.created = created.Worktree.ID
 				d.enterNewWorktree(tab, view, time.Now().Add(15*time.Second), fail, then)

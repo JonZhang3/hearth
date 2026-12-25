@@ -272,7 +272,7 @@ func (d *desktop) simulatorSetupActions(ctx *n.Context, state *simulatorTabView,
 	n.Row(ctx).FillWidth().Wrap().Justify(n.Center).Gap(8).Children(func() {
 		if path != "" && t.Button(ctx, u.ButtonOptions{Label: label, Variant: u.ButtonOutline, Size: "sm"}).Clicked() {
 			if err := mygo.Shell.OpenPath(path); err != nil {
-				d.toasts.Show(u.ToastError, d.tr.SimulatorOperationFailed(err.Error()), u.ToastOptions{})
+				d.toastError(d.tr.ErrorTitlesSimulator(), err, "userErrors.simulator")
 			}
 		}
 		if t.Button(ctx, u.ButtonOptions{Label: d.tr.SimulatorRecheckEnvironment(), Variant: u.ButtonGhost, Size: "sm", Disabled: state.loading}).Clicked() {
@@ -1146,7 +1146,7 @@ func (d *desktop) saveSimulatorScreenshot(state *simulatorTabView, input c.Simul
 				if pending != "" {
 					d.captures.Remove(pending)
 				}
-				d.toasts.Show(u.ToastError, d.tr.SimulatorOperationFailed(err.Error()), u.ToastOptions{})
+				d.toastError(d.tr.ErrorTitlesSimulator(), err, "userErrors.simulator")
 			case pending != "":
 				// Keep the picture that flew in if the file is turned from it.
 				if preview != nil && livePortrait != simulatorPortrait(preview) {
@@ -1386,7 +1386,7 @@ func (d *desktop) importSimulatorFiles(id string, paths []string) {
 		}
 		if failed != nil {
 			mygo.RunOnMain(func() {
-				d.toasts.Show(u.ToastError, d.tr.SimulatorOperationFailed(failed.Error()), u.ToastOptions{})
+				d.toastError(d.tr.ErrorTitlesSimulator(), failed, "userErrors.simulator")
 				d.window.Invalidate()
 			})
 		}
@@ -1411,7 +1411,7 @@ func (d *desktop) simulatorMedia(state *simulatorTabView, method string, input c
 					complete(result, err)
 				}
 				if err != nil {
-					d.toasts.Show(u.ToastError, d.tr.SimulatorOperationFailed(err.Error()), u.ToastOptions{})
+					d.toastError(d.tr.ErrorTitlesSimulator(), err, "userErrors.simulator")
 				}
 				d.window.Invalidate()
 				d.resumeApplicationClose()
@@ -1430,7 +1430,7 @@ func (d *desktop) simulatorMedia(state *simulatorTabView, method string, input c
 				complete(result, err)
 			}
 			if err != nil {
-				d.toasts.Show(u.ToastError, d.tr.SimulatorOperationFailed(err.Error()), u.ToastOptions{})
+				d.toastError(d.tr.ErrorTitlesSimulator(), err, "userErrors.simulator")
 			}
 			d.window.Invalidate()
 		})
@@ -1517,7 +1517,7 @@ func (d *desktop) closeSimulatorTab(tab *c.SimulatorTab) {
 		settled: func(err error) {
 			if err != nil {
 				state.closed = false
-				d.reportWorktreeError(err, "worktree.errors.generic")
+				d.toastError(d.tr.ErrorTitlesCloseTab(), err, "errors.generic")
 				return
 			}
 			d.releaseSimulatorView(tab.ID, state)

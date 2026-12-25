@@ -174,7 +174,7 @@ func (d *desktop) enterChatFolder(thread, folder string) {
 			d.loadSidebarChatSnapshot()
 			d.invalidateSidebarProjectHistory(c.StandaloneProjectID)
 			if err != nil {
-				d.reportWorktreeError(err, "userErrors.chat")
+				d.toastError(d.tr.ErrorTitlesOpenChat(), err, "userErrors.chat")
 			}
 			d.window.Invalidate()
 		})

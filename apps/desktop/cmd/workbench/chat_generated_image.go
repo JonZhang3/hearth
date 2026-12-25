@@ -313,7 +313,7 @@ func (d *desktop) copyChatImage(load func() ([]byte, error)) {
 			err = mygo.Clipboard.Write(transfer.New(transfer.NewItem(transfer.Bytes(transfer.PNG, data))))
 		}
 		if err != nil {
-			d.toasts.Show(u.ToastError, d.tr.UserError(err, "userErrors.attachment"), u.ToastOptions{})
+			d.toastError(d.tr.ErrorTitlesCopy(), err, "userErrors.attachment")
 		}
 	})
 }

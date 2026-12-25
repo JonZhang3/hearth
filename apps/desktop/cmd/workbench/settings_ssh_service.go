@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 
+	"github.com/JonZhang3/hearth/apps/desktop/internal/i18n"
 	u "github.com/JonZhang3/hearth/apps/desktop/internal/ui"
 	c "github.com/JonZhang3/hearth/internal/contracts"
 	"github.com/egoist/mygo"
@@ -14,7 +15,7 @@ import (
 type sshServiceDialog struct {
 	id, label string
 	status    *c.SSHServiceStatus
-	message   string
+	message   i18n.UserMessage
 	// asking is the change that waits for the person to agree to what it ends.
 	asking  string
 	confirm u.DialogState
@@ -38,7 +39,7 @@ func (d *desktop) openSSHService(id, label string) {
 		return
 	}
 	s.service = &sshServiceDialog{id: id, label: label}
-	s.mode, s.id, s.label, s.message = "service", id, label, ""
+	s.mode, s.id, s.label, s.message = "service", id, label, i18n.UserMessage{}
 	s.dialog = u.DialogState{}
 	d.sshServiceRequest(s.service, "", false)
 }
@@ -51,7 +52,7 @@ func (d *desktop) sshServiceRequest(v *sshServiceDialog, change string, endsWork
 	if s.busy {
 		return
 	}
-	s.busy, v.message = true, ""
+	s.busy, v.message = true, i18n.UserMessage{}
 	ends := change == "stop" || change == "uninstall"
 	release := d.authorizeSSH([]string{v.id})
 	go func() {
@@ -83,7 +84,7 @@ func (d *desktop) sshServiceRequest(v *sshServiceDialog, change string, endsWork
 			case errors.As(err, &failure) && failure.Code == "SSH_SERVICE_BUSY":
 				v.ask(change)
 			case err != nil:
-				v.message = d.tr.UserError(err, "userErrors.ssh")
+				v.message = d.tr.ExplainError(err, "userErrors.ssh")
 			case ends && shown:
 				s.mode = ""
 			}
@@ -128,8 +129,8 @@ func (d *desktop) sshServiceBody(ctx *n.Context, v *sshServiceDialog) {
 		if !v.newer() {
 			n.Text(ctx, state).FontWeight(500).Role(n.RoleStatus)
 		}
-		if status.Error != nil && v.message == "" {
-			t.FieldError(ctx, tr.UserError(&c.RuntimeError{Code: status.Error.Code, Message: status.Error.Message}, "userErrors.ssh"))
+		if status.Error != nil && v.message.Text == "" {
+			d.errorNotice(ctx, &c.RuntimeError{Code: status.Error.Code, Message: status.Error.Message}, "userErrors.ssh")
 		}
 		if blockers := d.sshServiceBlockers(status); len(blockers) > 0 {
 			n.Column(ctx).FillWidth().Gap(4).Children(func() {
@@ -147,8 +148,8 @@ func (d *desktop) sshServiceBody(ctx *n.Context, v *sshServiceDialog) {
 			})
 		}
 	})
-	if v.message != "" {
-		t.FieldError(ctx, v.message)
+	if v.message.Text != "" {
+		d.failureNotice(ctx, "", v.message)
 	}
 	t.DialogFooter(ctx).Children(func() {
 		change := func(name string) {

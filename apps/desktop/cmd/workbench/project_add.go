@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/JonZhang3/hearth/apps/desktop/internal/app"
+	"github.com/JonZhang3/hearth/apps/desktop/internal/i18n"
 	"github.com/JonZhang3/hearth/apps/desktop/internal/icons"
 	u "github.com/JonZhang3/hearth/apps/desktop/internal/ui"
 	c "github.com/JonZhang3/hearth/internal/contracts"
@@ -25,6 +26,9 @@ type projectAddState struct {
 	operationID, phase                              string
 	percent                                         int
 	remote                                          projectAddSSH
+	// invalidFirst and invalidParent say what is wrong with the address or name,
+	// and with the location. They show under their input until the next submit.
+	invalidFirst, invalidParent string
 }
 
 func (d *desktop) projectAddBlocked() bool {
@@ -40,7 +44,7 @@ func (d *desktop) openProject() {
 	d.projectCommands = u.CommandState{}
 	d.palette = true
 	d.query = ""
-	d.failure = ""
+	d.failure = i18n.UserMessage{}
 	d.loadProjectAddHosts(s)
 }
 
@@ -49,7 +53,7 @@ func (d *desktop) projectParent(s *projectAddState) {
 		return
 	}
 	s.picking = true
-	d.failure = ""
+	d.failure = i18n.UserMessage{}
 	kind := s.step
 	go func() {
 		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: d.window, Directory: true})
@@ -59,7 +63,7 @@ func (d *desktop) projectParent(s *projectAddState) {
 			}
 			s.picking = false
 			if err != nil {
-				d.failure = d.tr.UserError(err, "userErrors.project")
+				d.failure = d.tr.ExplainError(err, "userErrors.project")
 			} else if len(paths) > 0 {
 				if kind == "clone" {
 					s.cloneParent = paths[0]
@@ -113,21 +117,23 @@ func (d *desktop) submitProject(s *projectAddState) {
 	if cloning {
 		first, parent = strings.TrimSpace(s.cloneURL), strings.TrimSpace(s.cloneParent)
 	}
+	s.invalidFirst, s.invalidParent = "", ""
 	if cloning {
 		if _, err := c.ProjectCloneDirectory(first); err != nil {
-			d.failure = d.tr.ProjectAddErrorGitUrl()
-			return
+			s.invalidFirst = d.tr.ProjectAddErrorGitUrl()
 		}
 	} else if !c.ValidProjectName(first) {
-		d.failure = d.tr.ProjectAddErrorProjectName()
-		return
+		s.invalidFirst = d.tr.ProjectAddErrorProjectName()
 	}
 	if !c.ValidProjectParent(parent) {
-		d.failure = d.tr.ProjectAddErrorParentPath()
+		s.invalidParent = d.tr.ProjectAddErrorParentPath()
+	}
+	if s.invalidFirst != "" || s.invalidParent != "" {
+		d.failure = i18n.UserMessage{}
 		return
 	}
 	d.projectAdding = true
-	d.failure = ""
+	d.failure = i18n.UserMessage{}
 	current := d.beginProjectNavigation()
 	operationID := uuid.NewString()
 	s.operationID = operationID
@@ -172,11 +178,10 @@ func (d *desktop) submitProject(s *projectAddState) {
 			d.projectAdding = false
 			s.operationID = ""
 			if err != nil {
-				message := d.tr.UserError(err, "userErrors.project")
 				if cloning {
-					d.failure = message
+					d.failure = d.tr.ExplainError(err, "userErrors.project")
 				} else {
-					d.toasts.Show(u.ToastError, d.tr.ProjectAddProjectCreationFailed(), u.ToastOptions{Description: message})
+					d.toastError(d.tr.ProjectAddProjectCreationFailed(), err, "userErrors.project")
 					d.palette = false
 				}
 			} else {
@@ -235,17 +240,23 @@ func (d *desktop) projectPalette(ctx *n.Context) {
 		}
 		host()
 		// A list of its own for each host takes focus from the host picker.
-		chosen := t.Command(ctx.Key("sources-"+s.remote.host), &d.projectCommands, &d.query, items, u.CommandOptions{Label: tr.ProjectAddSources(), NoInput: true, Disabled: d.projectAddBlocked() || d.confirmation, Loop: true, MinHeight: 208, FadeEdges: true, AfterList: func() { d.projectSourceFooter(ctx, s) }})
+		chosen := t.Command(ctx.Key("sources-"+s.remote.host), &d.projectCommands, &d.query, items, u.CommandOptions{Label: tr.ProjectAddSources(), NoInput: true, Disabled: d.projectAddBlocked() || d.confirmation, Loop: true, MinHeight: 208, FadeEdges: true, AfterList: func() {
+			// Between the sources and the footer, so it neither moves the choice
+			// that failed nor hangs below the dialog's last row.
+			if d.failure.Text != "" {
+				n.Box(ctx).FillWidth().Padding(4, 8, 12, 8).Children(func() {
+					d.failureNotice(ctx, tr.ErrorTitlesAddFolder(), d.failure)
+				})
+			}
+			d.projectSourceFooter(ctx, s)
+		}})
 		if chosen != "" && !d.projectAdding && !d.confirmation {
 			if chosen == "open" && !remote {
 				d.choose()
 			} else {
 				s.step = chosen
-				d.failure = ""
+				d.failure = i18n.UserMessage{}
 			}
-		}
-		if d.failure != "" {
-			t.FieldError(ctx, d.failure).Padding(8, 16)
 		}
 	})
 	d.sshProfileDialog(ctx.Key("project-host-profile"), &s.remote.profile, func(saved c.SSHTarget) {
@@ -314,7 +325,10 @@ func (d *desktop) projectForm(ctx *n.Context, s *projectAddState, panel n.Elemen
 		if first != nil {
 			t.Field(ctx, u.FieldLayoutOptions{}).Children(func() {
 				caption := t.FieldLabel(ctx, label, u.LabelOptions{})
-				input := t.Input(ctx.Key("project-first-"+s.step), first, u.FieldOptions{Label: label, Placeholder: placeholder, Disabled: busy}).LabelledBy(caption).AutoFocus()
+				input := t.Input(ctx.Key("project-first-"+s.step), first, u.FieldOptions{Label: label, Placeholder: placeholder, Disabled: busy, Invalid: s.invalidFirst != ""}).LabelledBy(caption).AutoFocus()
+				if s.invalidFirst != "" {
+					input.DescribedBy(t.FieldError(ctx, s.invalidFirst))
+				}
 				editing = input.Focused()
 				submitted = input.Submitted()
 			})
@@ -330,7 +344,7 @@ func (d *desktop) projectForm(ctx *n.Context, s *projectAddState, panel n.Elemen
 				if confirming { // A field of its own, so that cancelling returns focus to the path.
 					key += "-confirming"
 				}
-				input := t.Input(ctx.Key(key), location, u.FieldOptions{Label: name, Placeholder: "/path/to/projects", Disabled: busy || confirming}).MaxLength(4096).LabelledBy(caption).Grow(1).Width(0)
+				input := t.Input(ctx.Key(key), location, u.FieldOptions{Label: name, Placeholder: "/path/to/projects", Disabled: busy || confirming, Invalid: s.invalidParent != ""}).MaxLength(4096).LabelledBy(caption).Grow(1).Width(0)
 				if first == nil {
 					input.AutoFocus()
 				}
@@ -338,14 +352,16 @@ func (d *desktop) projectForm(ctx *n.Context, s *projectAddState, panel n.Elemen
 				submitted = submitted || input.Submitted()
 				if t.Button(ctx, u.ButtonOptions{Label: browse, Variant: u.ButtonOutline, Disabled: busy || confirming, InlineStart: true, Children: func() { n.Icon(ctx, icons.Get("FolderOpenIcon", false)).Size(16, 16); n.Text(ctx, tr.CommonBrowse()) }}).Clicked() {
 					if remote {
-						d.failure = ""
+						d.failure = i18n.UserMessage{}
 						d.browseSSHDirectory(&r.folders, r.host, *location)
 					} else {
 						d.projectParent(s)
 					}
 				}
 			})
-			if first != nil {
+			if s.invalidParent != "" {
+				t.FieldError(ctx, s.invalidParent)
+			} else if first != nil {
 				t.FieldDescription(ctx, tr.ProjectAddParentDescription())
 			}
 		})
@@ -360,8 +376,15 @@ func (d *desktop) projectForm(ctx *n.Context, s *projectAddState, panel n.Elemen
 			}
 			d.projectDestination(ctx, *location, separator, name)
 		}
-		if d.failure != "" {
-			t.FieldError(ctx, d.failure)
+		if d.failure.Text != "" {
+			title := tr.ProjectAddProjectCreationFailed()
+			switch s.step {
+			case "open":
+				title = tr.ErrorTitlesAddFolder()
+			case "clone":
+				title = tr.ErrorTitlesCloneProject()
+			}
+			d.failureNotice(ctx, title, d.failure)
 		}
 		if confirming {
 			n.Text(ctx, tr.ProjectAddRemoteFolderConfirmation()).Wrap()
@@ -377,7 +400,7 @@ func (d *desktop) projectForm(ctx *n.Context, s *projectAddState, panel n.Elemen
 			}
 		case confirming:
 			if t.Button(ctx, u.ButtonOptions{Label: tr.CommonCancel(), Variant: u.ButtonOutline, Disabled: busy}).Clicked() {
-				r.confirmation, d.failure = "", ""
+				r.confirmation, d.failure = "", i18n.UserMessage{}
 			}
 			if t.Button(ctx.Key("open-as-folder"), u.ButtonOptions{Label: tr.ProjectAddOpenAsFolder(), Disabled: busy}).AutoFocus().Clicked() {
 				d.submitSSHProject(s, "folder")
@@ -398,8 +421,9 @@ func (d *desktop) projectForm(ctx *n.Context, s *projectAddState, panel n.Elemen
 			s.step = "source"
 			d.query = ""
 			r.confirmation = ""
+			s.invalidFirst, s.invalidParent = "", ""
 		}
-		d.failure = ""
+		d.failure = i18n.UserMessage{}
 	case submitted && remote:
 		d.submitSSHProject(s, "detect")
 	case submitted:

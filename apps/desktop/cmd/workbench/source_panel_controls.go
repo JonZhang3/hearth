@@ -5,10 +5,11 @@ import (
 	"strings"
 	"time"
 
+	"github.com/JonZhang3/hearth/apps/desktop/internal/i18n"
 	"github.com/JonZhang3/hearth/apps/desktop/internal/icons"
 	u "github.com/JonZhang3/hearth/apps/desktop/internal/ui"
 	c "github.com/JonZhang3/hearth/internal/contracts"
-	"github.com/egoist/mygo/i18n"
+	native "github.com/egoist/mygo/i18n"
 	n "github.com/egoist/mygo/ui"
 )
 
@@ -178,7 +179,7 @@ func (d *desktop) selectSourceComparison(s *sourceWorktree, target string) {
 		return
 	}
 	s.refs.comparisonTarget, s.refs.comparison = target, nil
-	s.refs.comparisonFailure = ""
+	s.refs.comparisonFailure = i18n.UserMessage{}
 	d.sourcePrefs(s, func(p *c.ViewSourceControlState) { p.TargetBranch = &target })
 	d.loadSourceComparison(s, target)
 }
@@ -201,7 +202,7 @@ func (d *desktop) sourceChangeMenu(ctx *n.Context, s *sourceWorktree) {
 	case "list":
 		d.sourcePrefs(s, func(p *c.ViewSourceControlState) { p.ViewMode = "list" })
 	case "refresh":
-		s.failure = ""
+		s.failure = i18n.UserMessage{}
 		d.sourceChanged(s.id, true)
 	case "stage":
 		d.sourceAction(s, "git.change", c.SourceControlRequest{Action: "stage-all"})
@@ -221,7 +222,7 @@ func sourceHasArea(s *sourceWorktree, area string) bool {
 
 func (d *desktop) sourceComposer(ctx *n.Context, s *sourceWorktree) {
 	t, tr := d.theme, d.tr
-	busy := s.busy || d.resourceRestartActive() || s.statusFailure != ""
+	busy := s.busy || d.resourceRestartActive() || s.statusFailure.Text != ""
 	staged := sourceHasArea(s, "staged")
 	upstream := s.status.Upstream != nil
 	canWrite := !busy && s.status.Operation == "none"
@@ -339,12 +340,12 @@ func (d *desktop) sourceComposer(ctx *n.Context, s *sourceWorktree) {
 	})
 }
 
-func (d *desktop) presentSourceRemoteSummary(s *sourceWorktree, result *c.SourceControlRemoteSummary, fromCommit, refreshFailed bool) {
+func (d *desktop) presentSourceRemoteSummary(result *c.SourceControlRemoteSummary, remoteFailures []string, fromCommit, refreshFailed bool) {
 	tr := d.tr
 	var title string
 	kind := u.ToastSuccess
 	var details []string
-	number := func(n int) string { return i18n.FormatNumber(tr.Locale, n, i18n.NumberOptions{}) }
+	number := func(n int) string { return native.FormatNumber(tr.Locale, n, native.NumberOptions{}) }
 	switch result.Action {
 	case "fetch", "fetch-all":
 		switch {
@@ -372,7 +373,7 @@ func (d *desktop) presentSourceRemoteSummary(s *sourceWorktree, result *c.Source
 		case result.FailedPhase == "push":
 			kind, title = u.ToastError, tr.SourceControlNotificationsPullDonePushFailed()
 			if fromCommit {
-				title = tr.SourceControlCommitSucceededPushFailed(title)
+				title = tr.ErrorTitlesCommitPush()
 			}
 		case !result.Changed:
 			kind, title = u.ToastInfo, tr.SourceControlNotificationsSyncUnchanged()
@@ -392,9 +393,7 @@ func (d *desktop) presentSourceRemoteSummary(s *sourceWorktree, result *c.Source
 			kind, title = u.ToastInfo, tr.SourceControlNotificationsPullUnchanged()
 		}
 	}
-	if s.failure != "" {
-		details = append(details, s.failure)
-	}
+	details = append(details, remoteFailures...)
 	if refreshFailed {
 		if kind == u.ToastSuccess || kind == u.ToastInfo {
 			kind = u.ToastWarning
@@ -420,7 +419,7 @@ func (d *desktop) applySourceRemoteChange(change *c.SourceControlRemoteChange) {
 				s.refs.comparisonRequestTarget = ""
 				s.refs.comparison = nil
 				s.refs.comparisonTarget = ""
-				s.refs.comparisonFailure = ""
+				s.refs.comparisonFailure = i18n.UserMessage{}
 				if target != nil {
 					s.refs.comparisonTarget = *target
 					d.loadSourceComparison(s, *target)
@@ -488,5 +487,5 @@ func (d *desktop) openSourcePublish(s *sourceWorktree) {
 // formatCount groups digits for the UI locale, so large diff stats such as
 // +209,764 stay scannable and match the other source-control counts.
 func (d *desktop) formatCount(value int) string {
-	return i18n.FormatNumber(d.tr.Locale, value, i18n.NumberOptions{})
+	return native.FormatNumber(d.tr.Locale, value, native.NumberOptions{})
 }

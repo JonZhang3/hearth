@@ -4,7 +4,6 @@ import (
 	"context"
 	"time"
 
-	u "github.com/JonZhang3/hearth/apps/desktop/internal/ui"
 	c "github.com/JonZhang3/hearth/internal/contracts"
 	"github.com/egoist/mygo"
 )
@@ -80,7 +79,7 @@ func (d *desktop) writeFileDraft(v *fileView) {
 			}
 			if err != nil {
 				v.draftFailure = d.tr.UserError(err, "userErrors.files")
-				d.toasts.Show(u.ToastError, v.draftFailure, u.ToastOptions{})
+				d.toastError(d.tr.ErrorTitlesSaveFileDraft(), err, "userErrors.files")
 				if d.quitRequest != nil || d.explorer.closing {
 					d.explorer.closing = false
 					d.cancelApplicationClose(err)

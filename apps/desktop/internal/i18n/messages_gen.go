@@ -232,9 +232,6 @@ func (t Translator) AppMenuReportIssue() string {
 func (t Translator) AppMenuSettings() string {
 	return catalog.Format(t.Locale, "appMenu.settings", map[string]any{})
 }
-func (t Translator) AppUpdatesActionFailed() string {
-	return catalog.Format(t.Locale, "appUpdates.actionFailed", map[string]any{})
-}
 func (t Translator) AppUpdatesAvailable() string {
 	return catalog.Format(t.Locale, "appUpdates.available", map[string]any{})
 }
@@ -258,6 +255,18 @@ func (t Translator) AppUpdatesDownloadUpdate() string {
 }
 func (t Translator) AppUpdatesDownloading() string {
 	return catalog.Format(t.Locale, "appUpdates.downloading", map[string]any{})
+}
+func (t Translator) AppUpdatesErrorsCheck() string {
+	return catalog.Format(t.Locale, "appUpdates.errors.check", map[string]any{})
+}
+func (t Translator) AppUpdatesErrorsDownload() string {
+	return catalog.Format(t.Locale, "appUpdates.errors.download", map[string]any{})
+}
+func (t Translator) AppUpdatesErrorsPrepare() string {
+	return catalog.Format(t.Locale, "appUpdates.errors.prepare", map[string]any{})
+}
+func (t Translator) AppUpdatesErrorsRestart() string {
+	return catalog.Format(t.Locale, "appUpdates.errors.restart", map[string]any{})
 }
 func (t Translator) AppUpdatesFailed() string {
 	return catalog.Format(t.Locale, "appUpdates.failed", map[string]any{})
@@ -2584,11 +2593,242 @@ func (t Translator) EditorSplitView() string {
 func (t Translator) EditorWholeWord() string {
 	return catalog.Format(t.Locale, "editor.wholeWord", map[string]any{})
 }
+func (t Translator) ErrorTitlesAddAttachment() string {
+	return catalog.Format(t.Locale, "errorTitles.addAttachment", map[string]any{})
+}
+func (t Translator) ErrorTitlesAddContext() string {
+	return catalog.Format(t.Locale, "errorTitles.addContext", map[string]any{})
+}
+func (t Translator) ErrorTitlesAddFolder() string {
+	return catalog.Format(t.Locale, "errorTitles.addFolder", map[string]any{})
+}
+func (t Translator) ErrorTitlesAgentAction() string {
+	return catalog.Format(t.Locale, "errorTitles.agentAction", map[string]any{})
+}
+func (t Translator) ErrorTitlesChatSettings() string {
+	return catalog.Format(t.Locale, "errorTitles.chatSettings", map[string]any{})
+}
+func (t Translator) ErrorTitlesCheckSkills() string {
+	return catalog.Format(t.Locale, "errorTitles.checkSkills", map[string]any{})
+}
+func (t Translator) ErrorTitlesCloneProject() string {
+	return catalog.Format(t.Locale, "errorTitles.cloneProject", map[string]any{})
+}
+func (t Translator) ErrorTitlesCloseChat() string {
+	return catalog.Format(t.Locale, "errorTitles.closeChat", map[string]any{})
+}
+func (t Translator) ErrorTitlesCloseFile() string {
+	return catalog.Format(t.Locale, "errorTitles.closeFile", map[string]any{})
+}
+func (t Translator) ErrorTitlesCloseTab() string {
+	return catalog.Format(t.Locale, "errorTitles.closeTab", map[string]any{})
+}
+func (t Translator) ErrorTitlesCloseTerminal() string {
+	return catalog.Format(t.Locale, "errorTitles.closeTerminal", map[string]any{})
+}
+func (t Translator) ErrorTitlesCommit() string {
+	return catalog.Format(t.Locale, "errorTitles.commit", map[string]any{})
+}
+func (t Translator) ErrorTitlesCommitPush() string {
+	return catalog.Format(t.Locale, "errorTitles.commitPush", map[string]any{})
+}
+func (t Translator) ErrorTitlesCompactChat() string {
+	return catalog.Format(t.Locale, "errorTitles.compactChat", map[string]any{})
+}
+func (t Translator) ErrorTitlesConnectHost(name string) string {
+	return catalog.Format(t.Locale, "errorTitles.connectHost", map[string]any{"name": name})
+}
+func (t Translator) ErrorTitlesCopy() string {
+	return catalog.Format(t.Locale, "errorTitles.copy", map[string]any{})
+}
+func (t Translator) ErrorTitlesCreateChat() string {
+	return catalog.Format(t.Locale, "errorTitles.createChat", map[string]any{})
+}
+func (t Translator) ErrorTitlesCreateEntry() string {
+	return catalog.Format(t.Locale, "errorTitles.createEntry", map[string]any{})
+}
+func (t Translator) ErrorTitlesDeleteChats() string {
+	return catalog.Format(t.Locale, "errorTitles.deleteChats", map[string]any{})
+}
+func (t Translator) ErrorTitlesDeleteEntry() string {
+	return catalog.Format(t.Locale, "errorTitles.deleteEntry", map[string]any{})
+}
+func (t Translator) ErrorTitlesDisconnectHost(name string) string {
+	return catalog.Format(t.Locale, "errorTitles.disconnectHost", map[string]any{"name": name})
+}
+func (t Translator) ErrorTitlesEditMessage() string {
+	return catalog.Format(t.Locale, "errorTitles.editMessage", map[string]any{})
+}
+func (t Translator) ErrorTitlesExportPatch() string {
+	return catalog.Format(t.Locale, "errorTitles.exportPatch", map[string]any{})
+}
+func (t Translator) ErrorTitlesForkChat() string {
+	return catalog.Format(t.Locale, "errorTitles.forkChat", map[string]any{})
+}
+func (t Translator) ErrorTitlesGit() string {
+	return catalog.Format(t.Locale, "errorTitles.git", map[string]any{})
+}
+func (t Translator) ErrorTitlesInspectWorktree() string {
+	return catalog.Format(t.Locale, "errorTitles.inspectWorktree", map[string]any{})
+}
+func (t Translator) ErrorTitlesInstallAgent(name string) string {
+	return catalog.Format(t.Locale, "errorTitles.installAgent", map[string]any{"name": name})
+}
+func (t Translator) ErrorTitlesInterruptTerminal() string {
+	return catalog.Format(t.Locale, "errorTitles.interruptTerminal", map[string]any{})
+}
+func (t Translator) ErrorTitlesListTerminals() string {
+	return catalog.Format(t.Locale, "errorTitles.listTerminals", map[string]any{})
+}
+func (t Translator) ErrorTitlesLoadAgent() string {
+	return catalog.Format(t.Locale, "errorTitles.loadAgent", map[string]any{})
+}
+func (t Translator) ErrorTitlesMoveChat() string {
+	return catalog.Format(t.Locale, "errorTitles.moveChat", map[string]any{})
+}
+func (t Translator) ErrorTitlesOpenAttachment() string {
+	return catalog.Format(t.Locale, "errorTitles.openAttachment", map[string]any{})
+}
+func (t Translator) ErrorTitlesOpenChat() string {
+	return catalog.Format(t.Locale, "errorTitles.openChat", map[string]any{})
+}
+func (t Translator) ErrorTitlesOpenFile() string {
+	return catalog.Format(t.Locale, "errorTitles.openFile", map[string]any{})
+}
+func (t Translator) ErrorTitlesOpenLink() string {
+	return catalog.Format(t.Locale, "errorTitles.openLink", map[string]any{})
+}
+func (t Translator) ErrorTitlesOpenProject() string {
+	return catalog.Format(t.Locale, "errorTitles.openProject", map[string]any{})
+}
+func (t Translator) ErrorTitlesOpenTerminal() string {
+	return catalog.Format(t.Locale, "errorTitles.openTerminal", map[string]any{})
+}
+func (t Translator) ErrorTitlesOpenWith() string {
+	return catalog.Format(t.Locale, "errorTitles.openWith", map[string]any{})
+}
+func (t Translator) ErrorTitlesPasteEntry() string {
+	return catalog.Format(t.Locale, "errorTitles.pasteEntry", map[string]any{})
+}
+func (t Translator) ErrorTitlesPasteImage() string {
+	return catalog.Format(t.Locale, "errorTitles.pasteImage", map[string]any{})
+}
+func (t Translator) ErrorTitlesPush() string {
+	return catalog.Format(t.Locale, "errorTitles.push", map[string]any{})
+}
+func (t Translator) ErrorTitlesQueue() string {
+	return catalog.Format(t.Locale, "errorTitles.queue", map[string]any{})
+}
+func (t Translator) ErrorTitlesQuit() string {
+	return catalog.Format(t.Locale, "errorTitles.quit", map[string]any{})
+}
+func (t Translator) ErrorTitlesReadFolder() string {
+	return catalog.Format(t.Locale, "errorTitles.readFolder", map[string]any{})
+}
+func (t Translator) ErrorTitlesReadPlugin() string {
+	return catalog.Format(t.Locale, "errorTitles.readPlugin", map[string]any{})
+}
+func (t Translator) ErrorTitlesRefreshProjects() string {
+	return catalog.Format(t.Locale, "errorTitles.refreshProjects", map[string]any{})
+}
+func (t Translator) ErrorTitlesRemoveSkill() string {
+	return catalog.Format(t.Locale, "errorTitles.removeSkill", map[string]any{})
+}
+func (t Translator) ErrorTitlesRemoveWorktree() string {
+	return catalog.Format(t.Locale, "errorTitles.removeWorktree", map[string]any{})
+}
+func (t Translator) ErrorTitlesRenameEntry() string {
+	return catalog.Format(t.Locale, "errorTitles.renameEntry", map[string]any{})
+}
+func (t Translator) ErrorTitlesReorderSidebar() string {
+	return catalog.Format(t.Locale, "errorTitles.reorderSidebar", map[string]any{})
+}
+func (t Translator) ErrorTitlesRestoreChat() string {
+	return catalog.Format(t.Locale, "errorTitles.restoreChat", map[string]any{})
+}
+func (t Translator) ErrorTitlesRestoreMessage() string {
+	return catalog.Format(t.Locale, "errorTitles.restoreMessage", map[string]any{})
+}
+func (t Translator) ErrorTitlesRewindChat() string {
+	return catalog.Format(t.Locale, "errorTitles.rewindChat", map[string]any{})
+}
+func (t Translator) ErrorTitlesRunCell() string {
+	return catalog.Format(t.Locale, "errorTitles.runCell", map[string]any{})
+}
+func (t Translator) ErrorTitlesRunCommand() string {
+	return catalog.Format(t.Locale, "errorTitles.runCommand", map[string]any{})
+}
+func (t Translator) ErrorTitlesSaveDraft() string {
+	return catalog.Format(t.Locale, "errorTitles.saveDraft", map[string]any{})
+}
+func (t Translator) ErrorTitlesSaveFile() string {
+	return catalog.Format(t.Locale, "errorTitles.saveFile", map[string]any{})
+}
+func (t Translator) ErrorTitlesSaveFileDraft() string {
+	return catalog.Format(t.Locale, "errorTitles.saveFileDraft", map[string]any{})
+}
+func (t Translator) ErrorTitlesSaveImage() string {
+	return catalog.Format(t.Locale, "errorTitles.saveImage", map[string]any{})
+}
+func (t Translator) ErrorTitlesSaveView() string {
+	return catalog.Format(t.Locale, "errorTitles.saveView", map[string]any{})
+}
+func (t Translator) ErrorTitlesSendAnnotation() string {
+	return catalog.Format(t.Locale, "errorTitles.sendAnnotation", map[string]any{})
+}
+func (t Translator) ErrorTitlesSendAnswer() string {
+	return catalog.Format(t.Locale, "errorTitles.sendAnswer", map[string]any{})
+}
+func (t Translator) ErrorTitlesSideChat() string {
+	return catalog.Format(t.Locale, "errorTitles.sideChat", map[string]any{})
+}
+func (t Translator) ErrorTitlesSimulator() string {
+	return catalog.Format(t.Locale, "errorTitles.simulator", map[string]any{})
+}
+func (t Translator) ErrorTitlesSshHosts() string {
+	return catalog.Format(t.Locale, "errorTitles.sshHosts", map[string]any{})
+}
+func (t Translator) ErrorTitlesStopCommand() string {
+	return catalog.Format(t.Locale, "errorTitles.stopCommand", map[string]any{})
+}
+func (t Translator) ErrorTitlesStopReply() string {
+	return catalog.Format(t.Locale, "errorTitles.stopReply", map[string]any{})
+}
+func (t Translator) ErrorTitlesStopService() string {
+	return catalog.Format(t.Locale, "errorTitles.stopService", map[string]any{})
+}
+func (t Translator) ErrorTitlesSwitchAccount() string {
+	return catalog.Format(t.Locale, "errorTitles.switchAccount", map[string]any{})
+}
+func (t Translator) ErrorTitlesTogglePlugin() string {
+	return catalog.Format(t.Locale, "errorTitles.togglePlugin", map[string]any{})
+}
+func (t Translator) ErrorTitlesToggleSkill() string {
+	return catalog.Format(t.Locale, "errorTitles.toggleSkill", map[string]any{})
+}
+func (t Translator) ErrorTitlesUpdateAgent(name string) string {
+	return catalog.Format(t.Locale, "errorTitles.updateAgent", map[string]any{"name": name})
+}
+func (t Translator) ErrorTitlesUpdateAgents() string {
+	return catalog.Format(t.Locale, "errorTitles.updateAgents", map[string]any{})
+}
+func (t Translator) ErrorTitlesUpdateChat() string {
+	return catalog.Format(t.Locale, "errorTitles.updateChat", map[string]any{})
+}
+func (t Translator) ErrorTitlesWatchFolder() string {
+	return catalog.Format(t.Locale, "errorTitles.watchFolder", map[string]any{})
+}
 func (t Translator) ErrorsGeneric() string {
 	return catalog.Format(t.Locale, "errors.generic", map[string]any{})
 }
 func (t Translator) FileErrorsDiskFull() string {
 	return catalog.Format(t.Locale, "fileErrors.diskFull", map[string]any{})
+}
+func (t Translator) FileErrorsInUse() string {
+	return catalog.Format(t.Locale, "fileErrors.inUse", map[string]any{})
+}
+func (t Translator) FileErrorsInvalidName() string {
+	return catalog.Format(t.Locale, "fileErrors.invalidName", map[string]any{})
 }
 func (t Translator) FileErrorsMissing() string {
 	return catalog.Format(t.Locale, "fileErrors.missing", map[string]any{})
@@ -5722,9 +5962,6 @@ func (t Translator) SettingsProvidersHomePath() string {
 func (t Translator) SettingsProvidersInstall() string {
 	return catalog.Format(t.Locale, "settings.providers.install", map[string]any{})
 }
-func (t Translator) SettingsProvidersInstallFailed(name string, error string) string {
-	return catalog.Format(t.Locale, "settings.providers.installFailed", map[string]any{"name": name, "error": error})
-}
 func (t Translator) SettingsProvidersInstallSucceeded(name string) string {
 	return catalog.Format(t.Locale, "settings.providers.installSucceeded", map[string]any{"name": name})
 }
@@ -5907,9 +6144,6 @@ func (t Translator) SettingsProvidersUpdateChecks() string {
 }
 func (t Translator) SettingsProvidersUpdateChecksDescription() string {
 	return catalog.Format(t.Locale, "settings.providers.updateChecksDescription", map[string]any{})
-}
-func (t Translator) SettingsProvidersUpdateFailed(name string, error string) string {
-	return catalog.Format(t.Locale, "settings.providers.updateFailed", map[string]any{"name": name, "error": error})
 }
 func (t Translator) SettingsProvidersUpdateSucceeded(name string, version string) string {
 	return catalog.Format(t.Locale, "settings.providers.updateSucceeded", map[string]any{"name": name, "version": version})
@@ -6763,9 +6997,6 @@ func (t Translator) SimulatorOpenSimulator() string {
 func (t Translator) SimulatorOpenXcode() string {
 	return catalog.Format(t.Locale, "simulator.openXcode", map[string]any{})
 }
-func (t Translator) SimulatorOperationFailed(error string) string {
-	return catalog.Format(t.Locale, "simulator.operationFailed", map[string]any{"error": error})
-}
 func (t Translator) SimulatorPaste() string {
 	return catalog.Format(t.Locale, "simulator.paste", map[string]any{})
 }
@@ -7047,9 +7278,6 @@ func (t Translator) SourceControlCommitPush() string {
 }
 func (t Translator) SourceControlCommitStagedChanges() string {
 	return catalog.Format(t.Locale, "sourceControl.commitStagedChanges", map[string]any{})
-}
-func (t Translator) SourceControlCommitSucceededPushFailed(error string) string {
-	return catalog.Format(t.Locale, "sourceControl.commitSucceededPushFailed", map[string]any{"error": error})
 }
 func (t Translator) SourceControlCommitSync() string {
 	return catalog.Format(t.Locale, "sourceControl.commitSync", map[string]any{})
@@ -8006,6 +8234,24 @@ func (t Translator) SshUploadFolder() string {
 func (t Translator) SshUsername() string {
 	return catalog.Format(t.Locale, "ssh.username", map[string]any{})
 }
+func (t Translator) StartupErrorsCorrupt() string {
+	return catalog.Format(t.Locale, "startupErrors.corrupt", map[string]any{})
+}
+func (t Translator) StartupErrorsDataTitle() string {
+	return catalog.Format(t.Locale, "startupErrors.dataTitle", map[string]any{})
+}
+func (t Translator) StartupErrorsService() string {
+	return catalog.Format(t.Locale, "startupErrors.service", map[string]any{})
+}
+func (t Translator) StartupErrorsServiceTitle() string {
+	return catalog.Format(t.Locale, "startupErrors.serviceTitle", map[string]any{})
+}
+func (t Translator) StartupErrorsUnavailable() string {
+	return catalog.Format(t.Locale, "startupErrors.unavailable", map[string]any{})
+}
+func (t Translator) StartupErrorsVersion() string {
+	return catalog.Format(t.Locale, "startupErrors.version", map[string]any{})
+}
 func (t Translator) TabSwitcherTitle() string {
 	return catalog.Format(t.Locale, "tabSwitcher.title", map[string]any{})
 }
@@ -8132,6 +8378,9 @@ func (t Translator) TerminalErrorsClearFailed() string {
 func (t Translator) TerminalErrorsClipboardFailed() string {
 	return catalog.Format(t.Locale, "terminalErrors.clipboardFailed", map[string]any{})
 }
+func (t Translator) TerminalErrorsClosed() string {
+	return catalog.Format(t.Locale, "terminalErrors.closed", map[string]any{})
+}
 func (t Translator) TerminalErrorsConnectFailed() string {
 	return catalog.Format(t.Locale, "terminalErrors.connectFailed", map[string]any{})
 }
@@ -8152,6 +8401,9 @@ func (t Translator) TerminalErrorsResizeFailed() string {
 }
 func (t Translator) TerminalErrorsSessionMissing() string {
 	return catalog.Format(t.Locale, "terminalErrors.sessionMissing", map[string]any{})
+}
+func (t Translator) TerminalErrorsShellMissing() string {
+	return catalog.Format(t.Locale, "terminalErrors.shellMissing", map[string]any{})
 }
 func (t Translator) TerminalErrorsSnapshotTooLarge() string {
 	return catalog.Format(t.Locale, "terminalErrors.snapshotTooLarge", map[string]any{})
@@ -8289,17 +8541,41 @@ func (t Translator) UserErrorsCancelled() string {
 func (t Translator) UserErrorsChat() string {
 	return catalog.Format(t.Locale, "userErrors.chat", map[string]any{})
 }
+func (t Translator) UserErrorsChatArchiveEmpty() string {
+	return catalog.Format(t.Locale, "userErrors.chatArchiveEmpty", map[string]any{})
+}
+func (t Translator) UserErrorsChatArchivePending() string {
+	return catalog.Format(t.Locale, "userErrors.chatArchivePending", map[string]any{})
+}
+func (t Translator) UserErrorsChatArchived() string {
+	return catalog.Format(t.Locale, "userErrors.chatArchived", map[string]any{})
+}
+func (t Translator) UserErrorsChatCommandUnsupported() string {
+	return catalog.Format(t.Locale, "userErrors.chatCommandUnsupported", map[string]any{})
+}
+func (t Translator) UserErrorsChatConfigurationLocked() string {
+	return catalog.Format(t.Locale, "userErrors.chatConfigurationLocked", map[string]any{})
+}
 func (t Translator) UserErrorsChatFolder() string {
 	return catalog.Format(t.Locale, "userErrors.chatFolder", map[string]any{})
 }
 func (t Translator) UserErrorsChatMcp() string {
 	return catalog.Format(t.Locale, "userErrors.chatMcp", map[string]any{})
 }
+func (t Translator) UserErrorsChatMissing() string {
+	return catalog.Format(t.Locale, "userErrors.chatMissing", map[string]any{})
+}
 func (t Translator) UserErrorsChatModelUnavailable() string {
 	return catalog.Format(t.Locale, "userErrors.chatModelUnavailable", map[string]any{})
 }
+func (t Translator) UserErrorsChatMoveNotEmpty() string {
+	return catalog.Format(t.Locale, "userErrors.chatMoveNotEmpty", map[string]any{})
+}
 func (t Translator) UserErrorsChatProviderLaunch() string {
 	return catalog.Format(t.Locale, "userErrors.chatProviderLaunch", map[string]any{})
+}
+func (t Translator) UserErrorsChatRunning() string {
+	return catalog.Format(t.Locale, "userErrors.chatRunning", map[string]any{})
 }
 func (t Translator) UserErrorsChatSend() string {
 	return catalog.Format(t.Locale, "userErrors.chatSend", map[string]any{})
@@ -8313,6 +8589,12 @@ func (t Translator) UserErrorsChatSessionMissing() string {
 func (t Translator) UserErrorsChatSessionOccupied() string {
 	return catalog.Format(t.Locale, "userErrors.chatSessionOccupied", map[string]any{})
 }
+func (t Translator) UserErrorsChatSideNotStarted() string {
+	return catalog.Format(t.Locale, "userErrors.chatSideNotStarted", map[string]any{})
+}
+func (t Translator) UserErrorsChatSideUnsupported() string {
+	return catalog.Format(t.Locale, "userErrors.chatSideUnsupported", map[string]any{})
+}
 func (t Translator) UserErrorsClone() string {
 	return catalog.Format(t.Locale, "userErrors.clone", map[string]any{})
 }
@@ -8322,11 +8604,20 @@ func (t Translator) UserErrorsCloneTimeout() string {
 func (t Translator) UserErrorsCommandMissing(command string) string {
 	return catalog.Format(t.Locale, "userErrors.commandMissing", map[string]any{"command": command})
 }
+func (t Translator) UserErrorsCommitMessage() string {
+	return catalog.Format(t.Locale, "userErrors.commitMessage", map[string]any{})
+}
 func (t Translator) UserErrorsCopy() string {
 	return catalog.Format(t.Locale, "userErrors.copy", map[string]any{})
 }
 func (t Translator) UserErrorsDiagram() string {
 	return catalog.Format(t.Locale, "userErrors.diagram", map[string]any{})
+}
+func (t Translator) UserErrorsDirectoryInvalid() string {
+	return catalog.Format(t.Locale, "userErrors.directoryInvalid", map[string]any{})
+}
+func (t Translator) UserErrorsDirectoryTooLarge() string {
+	return catalog.Format(t.Locale, "userErrors.directoryTooLarge", map[string]any{})
 }
 func (t Translator) UserErrorsFileSize() string {
 	return catalog.Format(t.Locale, "userErrors.fileSize", map[string]any{})
@@ -8388,11 +8679,38 @@ func (t Translator) UserErrorsPluginConflict() string {
 func (t Translator) UserErrorsPluginDisabled() string {
 	return catalog.Format(t.Locale, "userErrors.pluginDisabled", map[string]any{})
 }
+func (t Translator) UserErrorsPluginMissing() string {
+	return catalog.Format(t.Locale, "userErrors.pluginMissing", map[string]any{})
+}
 func (t Translator) UserErrorsPreview() string {
 	return catalog.Format(t.Locale, "userErrors.preview", map[string]any{})
 }
 func (t Translator) UserErrorsProject() string {
 	return catalog.Format(t.Locale, "userErrors.project", map[string]any{})
+}
+func (t Translator) UserErrorsProjectGitInit() string {
+	return catalog.Format(t.Locale, "userErrors.projectGitInit", map[string]any{})
+}
+func (t Translator) UserErrorsProjectHostBound() string {
+	return catalog.Format(t.Locale, "userErrors.projectHostBound", map[string]any{})
+}
+func (t Translator) UserErrorsProjectHostDuplicate() string {
+	return catalog.Format(t.Locale, "userErrors.projectHostDuplicate", map[string]any{})
+}
+func (t Translator) UserErrorsProjectHostInUse() string {
+	return catalog.Format(t.Locale, "userErrors.projectHostInUse", map[string]any{})
+}
+func (t Translator) UserErrorsProjectInUse() string {
+	return catalog.Format(t.Locale, "userErrors.projectInUse", map[string]any{})
+}
+func (t Translator) UserErrorsProjectMissing() string {
+	return catalog.Format(t.Locale, "userErrors.projectMissing", map[string]any{})
+}
+func (t Translator) UserErrorsProjectOverlap(path string) string {
+	return catalog.Format(t.Locale, "userErrors.projectOverlap", map[string]any{"path": path})
+}
+func (t Translator) UserErrorsProjectOverlapUnnamed() string {
+	return catalog.Format(t.Locale, "userErrors.projectOverlapUnnamed", map[string]any{})
 }
 func (t Translator) UserErrorsProjectRunningChanged() string {
 	return catalog.Format(t.Locale, "userErrors.projectRunningChanged", map[string]any{})
@@ -8406,8 +8724,17 @@ func (t Translator) UserErrorsProviderSecretUnavailable() string {
 func (t Translator) UserErrorsRateLimit() string {
 	return catalog.Format(t.Locale, "userErrors.rateLimit", map[string]any{})
 }
+func (t Translator) UserErrorsRemoteMethod() string {
+	return catalog.Format(t.Locale, "userErrors.remoteMethod", map[string]any{})
+}
 func (t Translator) UserErrorsRepositoryRequired() string {
 	return catalog.Format(t.Locale, "userErrors.repositoryRequired", map[string]any{})
+}
+func (t Translator) UserErrorsScriptMissing() string {
+	return catalog.Format(t.Locale, "userErrors.scriptMissing", map[string]any{})
+}
+func (t Translator) UserErrorsScriptRunning() string {
+	return catalog.Format(t.Locale, "userErrors.scriptRunning", map[string]any{})
 }
 func (t Translator) UserErrorsScripts() string {
 	return catalog.Format(t.Locale, "userErrors.scripts", map[string]any{})
@@ -8417,6 +8744,9 @@ func (t Translator) UserErrorsServiceStopTimeout() string {
 }
 func (t Translator) UserErrorsSettings() string {
 	return catalog.Format(t.Locale, "userErrors.settings", map[string]any{})
+}
+func (t Translator) UserErrorsShowDetails() string {
+	return catalog.Format(t.Locale, "userErrors.showDetails", map[string]any{})
 }
 func (t Translator) UserErrorsSimulator() string {
 	return catalog.Format(t.Locale, "userErrors.simulator", map[string]any{})
@@ -8439,14 +8769,35 @@ func (t Translator) UserErrorsSimulatorPreview() string {
 func (t Translator) UserErrorsSimulatorUnsupported() string {
 	return catalog.Format(t.Locale, "userErrors.simulatorUnsupported", map[string]any{})
 }
+func (t Translator) UserErrorsSkillLocked() string {
+	return catalog.Format(t.Locale, "userErrors.skillLocked", map[string]any{})
+}
+func (t Translator) UserErrorsSkillMissing() string {
+	return catalog.Format(t.Locale, "userErrors.skillMissing", map[string]any{})
+}
+func (t Translator) UserErrorsSkillUnreadable() string {
+	return catalog.Format(t.Locale, "userErrors.skillUnreadable", map[string]any{})
+}
 func (t Translator) UserErrorsSsh() string {
 	return catalog.Format(t.Locale, "userErrors.ssh", map[string]any{})
+}
+func (t Translator) UserErrorsSshClientMissing() string {
+	return catalog.Format(t.Locale, "userErrors.sshClientMissing", map[string]any{})
 }
 func (t Translator) UserErrorsSshConfigUnreadable() string {
 	return catalog.Format(t.Locale, "userErrors.sshConfigUnreadable", map[string]any{})
 }
+func (t Translator) UserErrorsSshForwardLimit() string {
+	return catalog.Format(t.Locale, "userErrors.sshForwardLimit", map[string]any{})
+}
+func (t Translator) UserErrorsSshHostKeyRevoked() string {
+	return catalog.Format(t.Locale, "userErrors.sshHostKeyRevoked", map[string]any{})
+}
 func (t Translator) UserErrorsSshHostUnresolved() string {
 	return catalog.Format(t.Locale, "userErrors.sshHostUnresolved", map[string]any{})
+}
+func (t Translator) UserErrorsSshInUse() string {
+	return catalog.Format(t.Locale, "userErrors.sshInUse", map[string]any{})
 }
 func (t Translator) UserErrorsSshKeyUnprotected() string {
 	return catalog.Format(t.Locale, "userErrors.sshKeyUnprotected", map[string]any{})
@@ -8457,6 +8808,9 @@ func (t Translator) UserErrorsSshKeyUnprotectedAccount(account string, file stri
 func (t Translator) UserErrorsSshKeyUnprotectedFile(file string) string {
 	return catalog.Format(t.Locale, "userErrors.sshKeyUnprotectedFile", map[string]any{"file": file})
 }
+func (t Translator) UserErrorsSshNotConnected() string {
+	return catalog.Format(t.Locale, "userErrors.sshNotConnected", map[string]any{})
+}
 func (t Translator) UserErrorsSshRefused() string {
 	return catalog.Format(t.Locale, "userErrors.sshRefused", map[string]any{})
 }
@@ -8465,6 +8819,42 @@ func (t Translator) UserErrorsSshUnreachable() string {
 }
 func (t Translator) UserErrorsStale() string {
 	return catalog.Format(t.Locale, "userErrors.stale", map[string]any{})
+}
+func (t Translator) UserErrorsStartupTimeout() string {
+	return catalog.Format(t.Locale, "userErrors.startupTimeout", map[string]any{})
+}
+func (t Translator) UserErrorsTimeout() string {
+	return catalog.Format(t.Locale, "userErrors.timeout", map[string]any{})
+}
+func (t Translator) UserErrorsUnexpected() string {
+	return catalog.Format(t.Locale, "userErrors.unexpected", map[string]any{})
+}
+func (t Translator) UserErrorsWorktreeBase() string {
+	return catalog.Format(t.Locale, "userErrors.worktreeBase", map[string]any{})
+}
+func (t Translator) UserErrorsWorktreeBranchExists(branch string) string {
+	return catalog.Format(t.Locale, "userErrors.worktreeBranchExists", map[string]any{"branch": branch})
+}
+func (t Translator) UserErrorsWorktreeBranchExistsUnnamed() string {
+	return catalog.Format(t.Locale, "userErrors.worktreeBranchExistsUnnamed", map[string]any{})
+}
+func (t Translator) UserErrorsWorktreeCreate() string {
+	return catalog.Format(t.Locale, "userErrors.worktreeCreate", map[string]any{})
+}
+func (t Translator) UserErrorsWorktreeFetch() string {
+	return catalog.Format(t.Locale, "userErrors.worktreeFetch", map[string]any{})
+}
+func (t Translator) UserErrorsWorktreeFolder() string {
+	return catalog.Format(t.Locale, "userErrors.worktreeFolder", map[string]any{})
+}
+func (t Translator) UserErrorsWorktreeInUse() string {
+	return catalog.Format(t.Locale, "userErrors.worktreeInUse", map[string]any{})
+}
+func (t Translator) UserErrorsWorktreeName() string {
+	return catalog.Format(t.Locale, "userErrors.worktreeName", map[string]any{})
+}
+func (t Translator) UserErrorsWorktreePathMissing(path string) string {
+	return catalog.Format(t.Locale, "userErrors.worktreePathMissing", map[string]any{"path": path})
 }
 func (t Translator) ViewBrowser() string {
 	return catalog.Format(t.Locale, "view.browser", map[string]any{})

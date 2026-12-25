@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strings"
 	"time"
@@ -295,13 +296,12 @@ func (d *desktop) providerHistoryRows(ctx *n.Context, state *nativeProviderHisto
 			d.providerHistoryListStatus(ctx, tr.ProviderHistoryEmpty(), false)
 		}
 		if state.err != nil || len(state.list.Failures) > 0 {
-			n.Column(ctx).FillWidth().Margin(8, 12, 0, 12).Padding(8, 12).Gap(4).Radius(u.RadiusMD).
-				Border(1, t.Tokens.Color("destructive").Alpha(.3)).Background(t.Tokens.Color("destructive").Alpha(.05)).Role(n.RoleStatus).Children(func() {
+			n.Column(ctx).FillWidth().Padding(8, 12, 0, 12).Gap(8).Children(func() {
 				if state.err != nil {
-					n.Text(ctx, tr.UserError(state.err, "userErrors.chat")).Wrap().TextColor(t.Tokens.Color("destructive"))
+					d.errorNotice(ctx, state.err, "errors.generic")
 				}
 				for _, failure := range state.list.Failures {
-					n.Text(ctx, failure.ProviderName+" · "+failure.Message).Wrap().TextColor(t.Tokens.Color("destructive"))
+					d.failureNotice(ctx.Key(failure.ProviderInstanceID), failure.ProviderName, tr.ExplainError(errors.New(failure.Message), "errors.generic"))
 				}
 			})
 		}
@@ -414,7 +414,7 @@ func (d *desktop) providerHistoryPreview(ctx *n.Context, state *nativeProviderHi
 		switch {
 		case state.previewErr != nil:
 			n.Column(ctx).FillWidth().MinHeight(80).Center().Gap(8).Children(func() {
-				t.FieldError(ctx, tr.UserError(state.previewErr, "userErrors.chat"))
+				d.errorNotice(ctx, state.previewErr, "userErrors.chat")
 				if t.Button(ctx, u.ButtonOptions{Label: tr.ProviderHistoryRetry(), Variant: u.ButtonOutline, Size: "xs"}).Clicked() {
 					d.loadProviderHistoryPreview(row)
 				}

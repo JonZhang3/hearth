@@ -336,7 +336,6 @@ func (d *desktop) mutateSidebar(target c.SidebarTarget, run func() (*c.SidebarSt
 		return
 	}
 	d.projectMenu.ordering = true
-	d.failure = ""
 	d.runCloseWork(func() {
 		state, err := run()
 		if err == nil {
@@ -345,7 +344,7 @@ func (d *desktop) mutateSidebar(target c.SidebarTarget, run func() (*c.SidebarSt
 		mygo.RunOnMain(func() {
 			d.projectMenu.ordering = false
 			if err != nil {
-				d.failure = err.Error()
+				d.toastError(d.tr.ErrorTitlesReorderSidebar(), err, "errors.generic")
 			} else {
 				d.sidebarState = state
 				if target.Kind == "project" {

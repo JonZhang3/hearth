@@ -14,7 +14,7 @@ func RunProbeCommandResult(ctx context.Context, name string, args []string, opti
 	var stdout, stderr bytes.Buffer
 	program, err := resolveProgram(name, options.Cwd, options.Env)
 	if err == nil {
-		err = runOwnedCommand(ctx, program, args, options.Cwd, options.Env, &stdout, &stderr, nil)
+		err = runOwnedCommand(ctx, program, args, options.Cwd, options.Env, nil, &stdout, &stderr, nil)
 	}
 	result := ProbeCommandResult{Stdout: decodeCommandUTF8(stdout.Bytes()), Stderr: decodeCommandUTF8(stderr.Bytes())}
 	var exit *exec.ExitError

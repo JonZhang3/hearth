@@ -142,7 +142,7 @@ func (d *desktop) activateTerminalLink(view *desktopTerminal, link, action strin
 			}
 			if err != nil || expected.Kind != "" && expected != target {
 				if expected.Kind != "" || view.hoverLink.checked == link && view.hoverLink.available {
-					d.chatLinkError(errors.New(d.tr.TerminalPathUnavailable()))
+					d.toastError(d.tr.ErrorTitlesOpenFile(), errors.New(d.tr.TerminalPathUnavailable()), "userErrors.files")
 				}
 				return
 			}
@@ -191,7 +191,7 @@ func (d *desktop) openTerminalLinkTarget(view *desktopTerminal, in c.TerminalReq
 			d.add(target.Path, "detect")
 		} else if action == "openSystem" {
 			if err := mygo.Shell.OpenPath(target.Path); err != nil {
-				d.chatLinkError(err)
+				d.toastError(d.tr.ErrorTitlesOpenFile(), err, "userErrors.files")
 			}
 		} else if target.WorktreeID == "" {
 			d.openTerminalExternalFile(view, in, target, generation)
@@ -277,7 +277,7 @@ func (d *desktop) openLinkedFile(worktree string, target c.TerminalLink, sidebar
 		}
 		if err != nil {
 			if visible() {
-				d.chatLinkError(err)
+				d.toastError(d.tr.ErrorTitlesOpenFile(), err, "userErrors.files")
 			}
 			return
 		}
@@ -285,7 +285,7 @@ func (d *desktop) openLinkedFile(worktree string, target c.TerminalLink, sidebar
 			return
 		}
 		d.revealOpenedTab(worktree, opened.ID)
-		if file := d.explorer.files[opened.ID]; file != nil && file.failure != "" {
+		if file := d.explorer.files[opened.ID]; file != nil && file.failure.Text != "" {
 			file.closePreviews()
 			delete(d.explorer.files, opened.ID)
 			d.window.Invalidate()
@@ -344,7 +344,7 @@ func (d *desktop) openExternalTerminalFileInSystem(tab *c.FileTab) {
 				err = mygo.Shell.OpenPath(path)
 			}
 			if err != nil {
-				d.chatLinkError(err)
+				d.toastError(d.tr.ErrorTitlesOpenFile(), err, "userErrors.files")
 			}
 		})
 	}()

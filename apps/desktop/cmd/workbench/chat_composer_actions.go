@@ -18,7 +18,7 @@ import (
 	u "github.com/JonZhang3/hearth/apps/desktop/internal/ui"
 	c "github.com/JonZhang3/hearth/internal/contracts"
 	"github.com/egoist/mygo"
-	"github.com/egoist/mygo/i18n"
+	native "github.com/egoist/mygo/i18n"
 	n "github.com/egoist/mygo/ui"
 	"github.com/google/uuid"
 )
@@ -85,7 +85,7 @@ func (d *desktop) chatContextMeter(ctx *n.Context, view *chatView, interactive b
 	}
 	entry, _ := selectedChatModel(d.chatCatalogEntries(view), chatConfigurationInput(view))
 	t, tr := d.theme, d.tr
-	label := tr.ChatComposerContext() + ": " + i18n.FormatNumber(tr.Locale, *usage.UsedTokens, i18n.NumberOptions{})
+	label := tr.ChatComposerContext() + ": " + native.FormatNumber(tr.Locale, *usage.UsedTokens, native.NumberOptions{})
 	fraction := float32(0)
 	if usage.MaxTokens != nil && *usage.MaxTokens > 0 {
 		fraction = max(0, min(1, float32(*usage.UsedTokens)/float32(*usage.MaxTokens)))
@@ -187,7 +187,7 @@ func (d *desktop) importAfterCheckout(view *chatView, paths []string, image []by
 		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: d.window, Title: title, Multiple: true})
 		mygo.RunOnMain(func() {
 			if err != nil {
-				d.showChatError(err)
+				d.showChatError(d.tr.ErrorTitlesAddAttachment(), err)
 			} else if len(paths) > 0 {
 				enter(paths)
 			}
@@ -206,7 +206,7 @@ func (d *desktop) finishComposerImport(view *chatView, thread c.ChatThread, comm
 	defer d.window.Invalidate()
 	if err != nil {
 		if !errors.Is(err, context.Canceled) {
-			d.showChatError(err)
+			d.showChatError(d.tr.ErrorTitlesAddAttachment(), err)
 		}
 		return false
 	}
@@ -357,7 +357,7 @@ func (d *desktop) compactComposerChat(view *chatView) {
 			if err == nil {
 				d.acceptChat(view, &snapshot)
 			} else {
-				d.showChatError(err)
+				d.showChatError(d.tr.ErrorTitlesCompactChat(), err)
 			}
 			d.window.Invalidate()
 		})
@@ -392,7 +392,7 @@ func (d *desktop) chatComposerMCPDialog(ctx *n.Context, view *chatView) {
 		case state.mcpLoading:
 			t.Spinner(ctx, tr.ChatComposerMcpStatusConnecting())
 		case state.mcpError != nil:
-			t.FieldError(ctx, tr.UserError(state.mcpError, "userErrors.chat"))
+			d.errorNotice(ctx, state.mcpError, "userErrors.chat")
 			if t.Button(ctx, u.ButtonOptions{Label: tr.ChatComposerRetrySearch(), Variant: u.ButtonSecondary}).Clicked() {
 				d.openComposerMCP(view)
 			}

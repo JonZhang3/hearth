@@ -88,7 +88,7 @@ func (d *desktop) chatApprovalCard(ctx *n.Context, panel n.Element, activity c.C
 	}
 	if validBrowserURL(approval.URL) && approval.URL != blankBrowserPage && t.Button(ctx, u.ButtonOptions{Label: approval.URL, Variant: u.ButtonLink, Disabled: disabled}).Clicked() {
 		if err := mygo.Shell.OpenExternal(approval.URL); err != nil {
-			d.showChatError(err)
+			d.showChatError(d.tr.ErrorTitlesOpenLink(), err)
 		}
 	}
 	if activity.Payload["provider"] == "opencode" && slices.ContainsFunc(approval.Options, func(choice chatApprovalOption) bool { return choice.ID == "acceptAlways" }) {

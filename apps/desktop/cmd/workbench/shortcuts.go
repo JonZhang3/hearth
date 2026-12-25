@@ -451,7 +451,8 @@ func (d *desktop) writeShortcutOverrides(next shortcuts.Overrides) bool {
 	})
 	d.syncShortcutPreferences()
 	go func() {
-		if err := d.preferences.Flush(); err == nil {
+		err := d.preferences.Flush()
+		if err == nil {
 			return
 		}
 		mygo.RunOnMain(func() {
@@ -459,7 +460,7 @@ func (d *desktop) writeShortcutOverrides(next shortcuts.Overrides) bool {
 				d.preferences.Update(func(prefs *app.Preferences) { prefs.Shortcuts[p] = previous })
 				d.syncShortcutPreferences()
 			}
-			d.toasts.Show(u.ToastError, d.tr.ShortcutsFailed(), u.ToastOptions{})
+			d.toastError(d.tr.ShortcutsFailed(), err, "userErrors.files")
 			if d.window != nil {
 				d.window.Invalidate()
 			}

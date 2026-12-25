@@ -161,7 +161,7 @@ func (d *desktop) saveAllFiles() {
 		}
 		mygo.RunOnMain(func() {
 			if err != nil {
-				d.toasts.Show(u.ToastError, d.tr.UserError(err, "userErrors.files"), u.ToastOptions{})
+				d.toastError(d.tr.ErrorTitlesSaveFile(), err, "userErrors.files")
 				d.finishFileSaveBatch()
 				return
 			}

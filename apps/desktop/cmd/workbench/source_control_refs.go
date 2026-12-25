@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/JonZhang3/hearth/apps/desktop/internal/i18n"
 	"github.com/JonZhang3/hearth/apps/desktop/internal/icons"
 	u "github.com/JonZhang3/hearth/apps/desktop/internal/ui"
 	c "github.com/JonZhang3/hearth/internal/contracts"
@@ -48,7 +49,7 @@ type sourceRefs struct {
 	remotesLoading, remotesReady         bool
 	comparison                           *c.SourceControlComparison
 	comparisonTarget                     string
-	comparisonFailure                    string
+	comparisonFailure                    i18n.UserMessage
 	comparisonRequestTarget              string
 	comparisonRequest                    uint64
 	comparisonPending                    bool
@@ -59,7 +60,7 @@ type sourceRefs struct {
 type sourceRefDialog struct {
 	clearPushURL, track                   bool
 	pending                               bool
-	failure                               string
+	failure                               i18n.UserMessage
 	choices, remoteChoices                []u.SelectOption
 	state                                 u.DialogState
 	open                                  bool
@@ -181,7 +182,7 @@ func (d *desktop) sourceSection(ctx *n.Context, s *sourceWorktree, id, label str
 					d.openSourceCreateBranch(s, "HEAD", "HEAD")
 				}
 			case "remotes":
-				if d.sourceIcon(ctx, d.tr.SourceControlAddRemote(), "Add01Icon", s.busy || s.statusFailure != "" || s.status.Operation != "none").Clicked() {
+				if d.sourceIcon(ctx, d.tr.SourceControlAddRemote(), "Add01Icon", s.busy || s.statusFailure.Text != "" || s.status.Operation != "none").Clicked() {
 					d.openSourceAddRemote(s)
 				}
 				if d.sourceIcon(ctx, d.tr.SourceControlFetchAll(), "Download04Icon", s.busy || len(r.remotes) == 0).Clicked() {
@@ -266,7 +267,7 @@ func (d *desktop) refreshSourceHistory(s *sourceWorktree, appendPage bool) {
 		}
 		r.historyLoading = false
 		if err != nil {
-			s.failure = d.tr.UserError(err, "sourceControl.notifications.refreshFailed")
+			s.failure = d.tr.ExplainError(err, "userErrors.git")
 			return
 		}
 		if appendPage {
@@ -393,7 +394,7 @@ func (d *desktop) sourceRefDialog(ctx *n.Context, s *sourceWorktree) {
 	settingUpstream := dialog.method == "git.branch" && dialog.request.Action == "set-upstream"
 	createBlocked := creatingBranch && s.branchCreationBlocked()
 	addingRemote := dialog.method == "git.remote" && dialog.request.Action == "add"
-	addBlocked := addingRemote && (s.status == nil || s.statusFailure != "" || s.status.Operation != "none")
+	addBlocked := addingRemote && (s.status == nil || s.statusFailure.Text != "" || s.status.Operation != "none")
 	t.DialogContent(ctx, &dialog.state, &dialog.open, u.DialogOptions{Title: title, Description: description, CloseLabel: tr.CommonClose(), AllowDismiss: func(u.DialogDismissReason) bool { return !dialog.pending }}, func(n.Element) {
 		t.DialogHeader(ctx).Children(func() {
 			t.DialogTitle(ctx, title)
@@ -483,8 +484,8 @@ func (d *desktop) sourceRefDialog(ctx *n.Context, s *sourceWorktree) {
 		if dialog.request.Action == "push-to" {
 			t.MotionCheckbox(ctx, &dialog.track, u.MotionCheckboxOptions{Label: tr.SourceControlSetUpstream(), Disabled: dialog.pending})
 		}
-		if dialog.failure != "" {
-			t.FieldError(ctx, dialog.failure)
+		if dialog.failure.Text != "" {
+			d.failureNotice(ctx, "", dialog.failure)
 		}
 		t.DialogFooter(ctx).Children(func() {
 			if t.Button(ctx, u.ButtonOptions{Label: tr.CommonCancel(), Variant: u.ButtonOutline, Disabled: dialog.pending}).Clicked() {
@@ -544,11 +545,9 @@ func (d *desktop) sourceRefDialog(ctx *n.Context, s *sourceWorktree) {
 					dialog.pending = false
 					if err == nil {
 						dialog.open = false
-					} else {
-						dialog.failure = s.failure
 					}
 				}) {
-					dialog.pending, dialog.failure = true, ""
+					dialog.pending, dialog.failure = true, i18n.UserMessage{}
 				}
 			}
 		})
@@ -561,7 +560,7 @@ func (d *desktop) loadSourceBranches(s *sourceWorktree) {
 		r.loaded["branches"] = true
 		sourceRead(d, s, "git.branches", c.SourceControlRequest{}, func(rows []c.SourceControlBranch, err error) {
 			if err != nil {
-				s.failure = d.tr.UserError(err, "sourceControl.notifications.refreshFailed")
+				s.failure = d.tr.ExplainError(err, "userErrors.git")
 			} else {
 				r.branches = rows
 			}
@@ -603,7 +602,7 @@ func (d *desktop) sourceBranchesPanel(ctx *n.Context, s *sourceWorktree) {
 			if menu.Open {
 				button.Background(t.Tokens.Color("state-hover"))
 			}
-			blocked := s.busy || s.statusFailure != "" || s.status.Operation != "none"
+			blocked := s.busy || s.statusFailure.Text != "" || s.status.Operation != "none"
 			switchLabel := tr.SourceControlSwitch()
 			if b.Kind == "remote" {
 				switchLabel = tr.SourceControlCheckoutTracking()
@@ -730,10 +729,10 @@ func (d *desktop) loadSourceComparison(s *sourceWorktree, target string) {
 		}
 		if err != nil {
 			r.comparison = nil
-			r.comparisonFailure = d.tr.UserError(err, "sourceControl.notifications.refreshFailed")
+			r.comparisonFailure = d.tr.ExplainError(err, "userErrors.git")
 			return
 		}
-		r.comparisonFailure = ""
+		r.comparisonFailure = i18n.UserMessage{}
 		if !value.Unchanged {
 			r.comparison = &value
 			if r.loaded["commits"] && d.data.Session != nil && d.data.Session.WorktreeID == s.id && d.data.Session.Sidebar.SourceControl.HistoryFollowComparison {
@@ -753,7 +752,7 @@ func (d *desktop) loadSourceRemotes(s *sourceWorktree) {
 		r.remotesLoading, r.remotesReady = false, true
 		if err != nil {
 			r.remotes = nil
-			s.failure = d.tr.UserError(err, "sourceControl.notifications.refreshFailed")
+			s.failure = d.tr.ExplainError(err, "userErrors.git")
 		} else {
 			r.remotes = rows
 		}
@@ -784,7 +783,7 @@ func (d *desktop) sourceRemotesPanel(ctx *n.Context, s *sourceWorktree) {
 		if branch != "" {
 			label += "/" + branch
 		}
-		blocked := s.busy || s.statusFailure != "" || s.status.Operation != "none"
+		blocked := s.busy || s.statusFailure.Text != "" || s.status.Operation != "none"
 		button := t.Button(ctx, u.ButtonOptions{Label: label, Variant: u.ButtonGhost, Size: "sm", Popup: n.PopupMenu, Children: func() {
 			if branch != "" {
 				n.Box(ctx).Width(12).Shrink(0)
@@ -879,7 +878,7 @@ func (d *desktop) openSourceTrackingCheckout(s *sourceWorktree, remote, branch s
 }
 
 func (s *sourceWorktree) branchCreationBlocked() bool {
-	return s.busy || s.statusFailure != "" || s.status == nil || s.status.Head == nil || s.status.Operation != "none"
+	return s.busy || s.statusFailure.Text != "" || s.status == nil || s.status.Head == nil || s.status.Operation != "none"
 }
 
 func (d *desktop) openSourceCreateBranch(s *sourceWorktree, baseName, startPoint string) {

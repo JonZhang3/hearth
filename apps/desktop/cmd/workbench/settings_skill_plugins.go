@@ -73,7 +73,7 @@ func (d *desktop) loadSkillPlugins(id string, enabled bool) {
 				delete(s.pending, id)
 				if err != nil {
 					// A failed toggle keeps the list; the original reports it as a toast.
-					d.toasts.Show(u.ToastError, d.tr.UserError(err, "userErrors.settings"), u.ToastOptions{})
+					d.toastError(d.tr.ErrorTitlesTogglePlugin(), err, "userErrors.settings")
 				}
 			} else {
 				s.loading, s.err = false, err
@@ -93,7 +93,7 @@ func (d *desktop) readSkillPlugin(id string) {
 		err := d.client.Request(context.Background(), "plugins.read", map[string]any{"pluginId": id}, &detail)
 		mygo.RunOnMain(func() {
 			if err != nil {
-				d.toasts.Show(u.ToastError, d.tr.UserError(err, "userErrors.settings"), u.ToastOptions{})
+				d.toastError(d.tr.ErrorTitlesReadPlugin(), err, "userErrors.settings")
 			} else {
 				s.detail, s.detailOpen, s.license = &detail, true, false
 			}
@@ -179,7 +179,7 @@ func (d *desktop) settingsSkillPluginsPage(ctx *n.Context, width float32) {
 		})
 		switch {
 		case s.err != nil:
-			n.Text(ctx, tr.UserError(s.err, "userErrors.settings")).Padding(24, 0).TextColor(t.Tokens.Color("destructive")).Role(n.RoleAlert)
+			d.errorNotice(ctx, s.err, "userErrors.settings")
 			if t.Button(ctx, u.ButtonOptions{Label: tr.CommonRefresh(), Variant: u.ButtonOutline}).Clicked() {
 				s.err = nil
 				d.loadSkillPlugins("", false)

@@ -269,7 +269,7 @@ func (d *desktop) chatPlanExportActions(ctx *n.Context, copied *chatPlanCopyFeed
 			}
 			if err != nil {
 				mygo.RunOnMain(func() {
-					d.toasts.Show(u.ToastError, label, u.ToastOptions{Description: d.tr.UserError(err, "userErrors.files")})
+					d.toastError(label, err, "userErrors.files")
 				})
 			}
 		})
@@ -461,7 +461,7 @@ func (d *desktop) submitChatPlan(view *chatView, requestID, action string) {
 		}
 		view.planBusy = false
 		if err != nil {
-			d.toasts.Show(u.ToastError, d.tr.PlanUiImplementationFailed(), u.ToastOptions{})
+			d.toastError(d.tr.PlanUiImplementationFailed(), err, "userErrors.chatSend")
 		}
 		if target != thread.ID && err != nil && source != nil && source.ActivePlan != nil && len(source.Thread.PlanExecution) == 0 {
 			d.focusFailedPlanSource(thread, target)

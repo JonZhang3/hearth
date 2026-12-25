@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/JonZhang3/hearth/apps/desktop/internal/assets"
+	"github.com/JonZhang3/hearth/apps/desktop/internal/i18n"
 	"github.com/JonZhang3/hearth/apps/desktop/internal/icons"
 	u "github.com/JonZhang3/hearth/apps/desktop/internal/ui"
 	c "github.com/JonZhang3/hearth/internal/contracts"
@@ -114,15 +115,15 @@ func (d *desktop) providerCard(id string) *providerSettingsCard {
 }
 
 func (d *desktop) providerSettingsProblems(ctx *n.Context) {
-	s, t, tr := &d.settings.providers, d.theme, d.tr
+	s, tr := &d.settings.providers, d.tr
 	d.settingsFileProblems(ctx, "providers")
 	for _, err := range []error{s.err, s.refreshError, d.sidebarProviders.err} {
 		if err != nil {
-			t.FieldError(ctx, tr.UserError(err, "userErrors.settings"))
+			d.errorNotice(ctx, err, "userErrors.settings")
 		}
 	}
 	if s.settings != nil && s.settings.ConfigError != "" {
-		t.FieldError(ctx, s.settings.ConfigError)
+		d.failureNotice(ctx, tr.SettingsConfigProblems(), i18n.UserMessage{Text: s.settings.ConfigError})
 	}
 	if s.settings == nil && s.err != nil {
 		if d.settingButton(ctx, u.ButtonOptions{Label: tr.CommonRefresh(), Variant: u.ButtonGhost, Disabled: s.loading}).Clicked() {
@@ -308,7 +309,7 @@ func (d *desktop) providerListRow(ctx *n.Context, entry c.ProviderSettingsEntry)
 		}
 	})
 	if card.err != nil && s.selected == "" {
-		t.FieldError(ctx, tr.UserError(card.err, "userErrors.settings"))
+		d.errorNotice(ctx, card.err, "userErrors.settings")
 	}
 }
 
@@ -439,13 +440,13 @@ func (d *desktop) providerDetailPage(ctx *n.Context, entry c.ProviderSettingsEnt
 		})
 		d.providerSettingsProblems(ctx)
 		if view := &d.settings.providers.accounts; view.err != nil {
-			t.FieldError(ctx, tr.UserError(view.err, "userErrors.settings"))
+			d.errorNotice(ctx, view.err, "userErrors.settings")
 			if d.settingButton(ctx.Key("accounts-retry"), u.ButtonOptions{Label: tr.CommonRefresh(), Variant: u.ButtonGhost, Disabled: view.loading}).AlignSelf(n.Start).Clicked() {
 				d.loadProviderAccounts()
 			}
 		}
 		if card.err != nil {
-			t.FieldError(ctx, tr.UserError(card.err, "userErrors.settings"))
+			d.errorNotice(ctx, card.err, "userErrors.settings")
 		}
 		tabs := []u.TabItem{}
 		if hasAccounts || manualUpdate {

@@ -774,7 +774,7 @@ func (d *desktop) saveChatAttachmentImage(item c.ChatAttachment, load func() ([]
 		}
 	}
 	if err != nil {
-		mygo.RunOnMain(func() { d.toasts.Show(u.ToastError, d.tr.UserError(err, "userErrors.attachment"), u.ToastOptions{}) })
+		mygo.RunOnMain(func() { d.toastError(d.tr.ErrorTitlesSaveImage(), err, "userErrors.attachment") })
 	}
 }
 
