@@ -183,9 +183,14 @@ func showStartupNotice(title, message, detail string) {
 }
 
 // runtimeStartupNotice explains why Hearth could not open its data or start its
-// Runtime. Title is empty for a failure that only the log can explain.
-func runtimeStartupNotice(tr i18n.Translator, failure *c.RuntimeError) (title, message string) {
-	switch failure.Code {
+// Runtime.
+func runtimeStartupNotice(tr i18n.Translator, err error) (title, message string) {
+	code := ""
+	var failure *c.RuntimeError
+	if errors.As(err, &failure) && failure != nil {
+		code = failure.Code
+	}
+	switch code {
 	case "STORAGE_VERSION":
 		return tr.StartupErrorsDataTitle(), tr.StartupErrorsVersion()
 	case "STORAGE_CORRUPT":
@@ -195,7 +200,7 @@ func runtimeStartupNotice(tr i18n.Translator, failure *c.RuntimeError) (title, m
 	case "RUNTIME_STARTUP_TIMEOUT":
 		return tr.StartupErrorsServiceTitle(), tr.UserErrorsStartupTimeout()
 	default:
-		return "", ""
+		return tr.StartupErrorsServiceTitle(), tr.StartupErrorsService()
 	}
 }
 
@@ -254,19 +259,14 @@ func main() {
 		return c.BrowserAgentResult{Error: "Browser is unavailable"}
 	}, "--data-root", *root, "--work-root", *workRoot, "--desktop-pid", fmt.Sprint(os.Getpid()))
 	if err != nil {
-		var failure *c.RuntimeError
-		if errors.As(err, &failure) && failure != nil {
-			// The workbench never opens, so its language is chosen here.
-			preferences := app.OpenPreferences(*root, func(err error) { log.Print(err) })
-			tr := i18n.Translator{Locale: app.ResolveLanguage(preferences.Current.Language, mygo.App.PreferredLanguages())}
-			if title, message := runtimeStartupNotice(tr, failure); title != "" {
-				log.Print(failure)
-				// The folder and the technical message help to find the cause.
-				showStartupNotice(title, message, *root+"\n\n"+failure.Message)
-				return
-			}
-		}
-		log.Fatal(err)
+		log.Print(err)
+		// The workbench never opens, so its language is chosen here.
+		preferences := app.OpenPreferences(*root, func(err error) { log.Print(err) })
+		tr := i18n.Translator{Locale: app.ResolveLanguage(preferences.Current.Language, mygo.App.PreferredLanguages())}
+		title, message := runtimeStartupNotice(tr, err)
+		// The folder and the technical message help to find the cause.
+		showStartupNotice(title, message, *root+"\n\n"+err.Error())
+		return
 	}
 	defer client.Close()
 	d := &desktop{dataRoot: *root, client: client, mcpVault: vault, owner: app.NewProjectActivation(client), theme: u.NewTheme(true, nil), tr: i18n.Translator{Locale: "zh-CN"}, tabs: map[string]*viewTabs{}, collapsed: map[string]bool{}}

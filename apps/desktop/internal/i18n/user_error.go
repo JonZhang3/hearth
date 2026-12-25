@@ -43,6 +43,8 @@ var simulatorRules = []userErrorRule{
 // fileRules read what the operating system says about a path.
 var fileRules = []userErrorRule{
 	{pattern: regexp.MustCompile(`(?i): (?:permission denied|access is denied)\.?$`), key: "fileErrors.permissionDenied"},
+	{pattern: regexp.MustCompile(`\bFILE_IN_USE\b|(?i)being used by another process|text file busy|device or resource busy`), key: "fileErrors.inUse"},
+	{pattern: regexp.MustCompile(`\bFILE_NAME_INVALID\b|(?i)the filename, directory name, or volume label syntax is incorrect`), key: "fileErrors.invalidName"},
 	{pattern: regexp.MustCompile(`(?i): (?:no such file or directory|the system cannot find the (?:file|path) specified)\.?$`), key: "fileErrors.missing"},
 }
 var gitRemoteRules = []userErrorRule{

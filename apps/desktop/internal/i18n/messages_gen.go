@@ -2824,6 +2824,12 @@ func (t Translator) ErrorsGeneric() string {
 func (t Translator) FileErrorsDiskFull() string {
 	return catalog.Format(t.Locale, "fileErrors.diskFull", map[string]any{})
 }
+func (t Translator) FileErrorsInUse() string {
+	return catalog.Format(t.Locale, "fileErrors.inUse", map[string]any{})
+}
+func (t Translator) FileErrorsInvalidName() string {
+	return catalog.Format(t.Locale, "fileErrors.invalidName", map[string]any{})
+}
 func (t Translator) FileErrorsMissing() string {
 	return catalog.Format(t.Locale, "fileErrors.missing", map[string]any{})
 }
@@ -8233,6 +8239,9 @@ func (t Translator) StartupErrorsCorrupt() string {
 }
 func (t Translator) StartupErrorsDataTitle() string {
 	return catalog.Format(t.Locale, "startupErrors.dataTitle", map[string]any{})
+}
+func (t Translator) StartupErrorsService() string {
+	return catalog.Format(t.Locale, "startupErrors.service", map[string]any{})
 }
 func (t Translator) StartupErrorsServiceTitle() string {
 	return catalog.Format(t.Locale, "startupErrors.serviceTitle", map[string]any{})

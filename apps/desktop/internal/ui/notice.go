@@ -30,7 +30,7 @@ func (t *Theme) Notice(ctx *n.Context, o NoticeOptions) n.Element {
 	}
 	tone := t.Tokens.Color(key)
 	root := n.Row(ctx).FillWidth().MinWidth(0).Padding(8, 10).Gap(8).AlignItems(n.Start).Radius(RadiusLG).
-		Background(tone.Alpha(.07)).FontSize(t.UIFontSize).FixedLineHeight(t.UIFontSize + 6).Role(n.RoleAlert)
+		Background(tone.Alpha(.06)).FontSize(t.UIFontSize).FixedLineHeight(t.UIFontSize + 6).Role(n.RoleAlert)
 	open := n.Local(root, "details", func() bool { return false })
 	root.Children(func() {
 		n.Box(ctx).Size(16, 16).Shrink(0).Translate(0, (t.UIFontSize+6-16)/2).Children(func() {
