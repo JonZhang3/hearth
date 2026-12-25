@@ -46,8 +46,11 @@ func terminalLaunchAdditions(kind string, openCode2 bool) []c.TerminalLaunchAddi
 			add("browser", "arg", "--extension …", false),
 			add("status", "arg", "--extension …", false))
 	case "antigravity":
-		// Its status hooks and the browser are not connected to Terminals yet.
-		return []c.TerminalLaunchAddition{add("skills", "arg", "--add-dir …", true)}
+		// The browser is not connected to its Terminals yet.
+		additions = append(additions,
+			add("skills", "arg", "--add-dir …", true),
+			add("status", "arg", "--add-dir …", false),
+			add("status", "env", "AGY_CLI_OSC7501=on", false))
 	default:
 		return nil
 	}

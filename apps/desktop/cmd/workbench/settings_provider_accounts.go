@@ -181,7 +181,7 @@ func (d *desktop) providerAccountAddButton(ctx *n.Context, state c.ProviderAccou
 func (d *desktop) providerAccountsGroup(ctx *n.Context, config c.ProviderSettingsConfig, state c.ProviderAccountState, row *providerAccountRow) {
 	tr, t := d.tr, d.theme
 	instance := state.ProviderInstanceID
-	quota := providerAccountUsageKind(state.Provider) && len(state.Accounts) > 0
+	quota := c.ProviderReportsUsage(state.Provider) && len(state.Accounts) > 0
 	group := n.Column(ctx).FillWidth().Padding(16).Gap(providerAccountGap)
 	group.Children(func() {
 		if state.Provider == "pi" {
@@ -1012,12 +1012,6 @@ func (d *desktop) providerAccountLabel(state c.ProviderAccountState, id *string)
 		return *name
 	}
 	return d.providerAccountNames(state.Accounts)[index].label
-}
-
-// providerAccountUsageKind reports a Provider whose accounts' usage Hearth
-// reads.
-func providerAccountUsageKind(kind string) bool {
-	return kind == "codex" || kind == "claude"
 }
 
 // providerQuotaWidth is the width of an account's quotas, the same on every

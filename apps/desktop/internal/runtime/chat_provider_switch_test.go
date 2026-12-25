@@ -167,6 +167,22 @@ def options(**chosen):
     known = {'model':['fixture-model'], 'thought_level':['effort-antigravity'], 'mode':['default', 'accept-edits', 'plan']}
     return [{'id':id, 'currentValue':chosen.get(id, values[0]), 'options':[{'value':value, 'name':value} for value in values]} for id, values in known.items()]
 def fail(id, code, message): out(jsonrpc='2.0', id=id, error={'code':code, 'message':message})
+if 'conversations' in sys.argv:
+    # It keeps the transcripts.
+    if os.path.exists(path(sys.argv[-1])): os.remove(path(sys.argv[-1]))
+    sys.exit(0)
+if '--agent' in sys.argv:
+    # Print mode saves a session too. This one also has a subagent.
+    session, subagent = str(uuid.uuid4()), str(uuid.uuid4())
+    brain = os.path.join(sessions, '..', 'brain')
+    os.makedirs(os.path.join(brain, session, '.system_generated', 'subagents'))
+    os.makedirs(os.path.join(brain, subagent))
+    open(os.path.join(brain, session, '.system_generated', 'subagents', subagent + '.json'), 'w').close()
+    open(path(session), 'w').close()
+    out(event='init', conversation_id=session)
+    text = take(session, json.loads(sys.stdin.readline())['message']['content'])
+    if exists('refuse'): sys.exit(1)
+    out(event='result', result={'status':'SUCCESS', 'response':text}); sys.exit(0)
 for line in sys.stdin:
     event = json.loads(line)
     if 'id' not in event: continue

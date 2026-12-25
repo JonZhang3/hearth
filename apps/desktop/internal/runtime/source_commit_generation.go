@@ -129,6 +129,10 @@ func (s *SourceCommitGeneration) generate(ctx context.Context, req c.Request, wo
 	if input.summary == "" {
 		return "", errors.New("No changes are available for commit-message generation")
 	}
+	budget := 200_000
+	if config.Kind == "antigravity" {
+		budget = 150_000 // Its messages are shorter, and hold the rest of the prompt too.
+	}
 	prompt := fmt.Sprintf(`Generate a single git commit message. Return only the message, without quotes, a preamble, or code fences.
 Write a concise subject describing the main change. Add a body only if useful; group unrelated changes by purpose.
 Describe changes supported by the diff. Do not invent motivations, results, issues, or performance claims.
@@ -144,7 +148,7 @@ Patch:
 %s
 
 Additional user instructions:
-%s`, input.source, input.branch, input.summary, sourcePromptPatch(input.patch.Patch), strings.TrimSpace(settings.CommitMessagePrompt))
+%s`, input.source, input.branch, input.summary, sourcePromptPatch(input.patch.Patch, budget), strings.TrimSpace(settings.CommitMessagePrompt))
 
 	// Generation has no write authority and does not need to open the repository.
 	cwd, err := os.MkdirTemp("", "hearth-commit-message-")
@@ -166,9 +170,15 @@ Additional user instructions:
 	}
 	entries := probeEnvironmentEntries(env)
 	var message string
-	if config.Kind == "codex" {
+	switch config.Kind {
+	case "codex":
 		message, err = generateSourceCommitCodex(ctx, config.BinaryPath, cwd, entries, selection, prompt)
-	} else {
+	case "antigravity":
+		message, err = generateAntigravityText(ctx, execution.Config, selection, s.Git.files.storage.path, env, home, prompt)
+		if err != nil {
+			err = sshPromptError("TEXT_GENERATION_FAILED", "The Provider could not generate a commit message.")
+		}
+	default:
 		message, err = generateSourceCommitCLI(ctx, *config, cwd, env, selection, prompt)
 	}
 	if err != nil {
@@ -334,6 +344,16 @@ func generateOpenCode2Text(ctx context.Context, config c.ProviderInstanceConfig,
 }
 
 func runProviderTextCommand(ctx context.Context, executable, cwd string, env map[string]string, args []string, prompt string) (string, error) {
+	output, err := runProviderTextOutput(ctx, executable, cwd, env, args, prompt)
+	if err != nil {
+		return "", err
+	}
+	return output, nil
+}
+
+// runProviderTextOutput also returns what a command that failed or was given up
+// had written.
+func runProviderTextOutput(ctx context.Context, executable, cwd string, env map[string]string, args []string, prompt string) (string, error) {
 	entries := probeEnvironmentEntries(env)
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -353,10 +373,7 @@ func runProviderTextCommand(ctx context.Context, executable, cwd string, env map
 		defer releaseOwnCommand(cmd)
 		return cmd.Wait()
 	})
-	if err != nil {
-		return "", err
-	}
-	return out.String(), nil
+	return out.String(), err
 }
 
 type sourceCommitInput struct {
@@ -409,8 +426,7 @@ func readSourceCommitInput(query func(string, c.SourceControlRequest, any) error
 	return sourceCommitInput{source: source, branch: branch, head: head, summary: summary.String(), patch: patch}, nil
 }
 
-func sourcePromptPatch(patch string) string {
-	const budget = 200000
+func sourcePromptPatch(patch string, budget int) string {
 	if len(patch) <= budget {
 		return patch
 	}

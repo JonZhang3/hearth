@@ -31,6 +31,32 @@ var sqliteMigrations = []sqliteMigration{
 	{version: 4, apply: migrateProviderAccountRotation},
 	{version: 5, apply: migrateChatReplacedItems},
 	{version: 6, apply: migrateChatPastSessions},
+	{version: 7, apply: migrateTerminalRecoveryKinds},
+}
+
+// migrateTerminalRecoveryKinds lets the Terminal session of every Provider kind
+// be stored, so it goes on after a restart.
+func migrateTerminalRecoveryKinds(ctx context.Context, s *SQLiteStorage) error {
+	const columns = "worktree_id, tab_id, pane_id, agent_kind, provider_session_id, session_file, cwd, config_json, status, captured_at, updated_at, metadata_json"
+	_, err := s.conn.ExecContext(ctx, `ALTER TABLE terminal_agent_recovery RENAME TO terminal_agent_recovery_old;
+CREATE TABLE terminal_agent_recovery (
+  worktree_id TEXT NOT NULL REFERENCES worktrees(id) ON DELETE CASCADE,
+  tab_id TEXT NOT NULL,
+  pane_id TEXT NOT NULL,
+  agent_kind TEXT NOT NULL,
+  provider_session_id TEXT NOT NULL,
+  session_file TEXT,
+  cwd TEXT NOT NULL,
+  config_json TEXT NOT NULL,
+  status TEXT NOT NULL CHECK (status IN ('live', 'quit', 'claimed', 'failed')),
+  captured_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  metadata_json TEXT,
+  PRIMARY KEY(worktree_id, tab_id, pane_id)
+);
+INSERT INTO terminal_agent_recovery(`+columns+`) SELECT `+columns+` FROM terminal_agent_recovery_old;
+DROP TABLE terminal_agent_recovery_old;`)
+	return err
 }
 
 // migrateChatPastSessions adds where a Chat that goes on with another Provider

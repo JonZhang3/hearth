@@ -407,8 +407,27 @@ func discardAntigravitySession(config c.ProviderInstanceConfig, cwd string, env 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	options := providers.ProbeCommandOptions{Cwd: cwd, Env: probeEnvironmentEntries(env), Kind: config.Kind}
-	if _, err := providers.RunProbeCommand(ctx, config.BinaryPath, []string{"conversations", "clean", "--yes", session}, options); err == nil {
-		// It leaves the session's folder for documents. Only an empty one goes.
-		_ = os.Remove(filepath.Join(antigravityDirectory(env, home), "brain", session))
+	if _, err := providers.RunProbeCommand(ctx, config.BinaryPath, []string{"conversations", "clean", "--yes", session}, options); err == nil && !antigravityMoved(config) {
+		removeAntigravityRecords(antigravityDirectory(env, home), session)
+	}
+}
+
+// removeAntigravityRecords deletes what `conversations clean` leaves of a session
+// and its subagents: a folder each, with the transcript and the tools' output. The
+// folder of a session that still exists stays.
+func removeAntigravityRecords(directory, session string) {
+	if _, err := os.Stat(filepath.Join(directory, "conversations", session+".db")); !errors.Is(err, os.ErrNotExist) {
+		return
+	}
+	folder := filepath.Join(directory, "brain", session)
+	// The names are read first, as they go with the folder.
+	subagents, _ := os.ReadDir(filepath.Join(folder, ".system_generated", "subagents"))
+	if err := os.RemoveAll(folder); err != nil {
+		return
+	}
+	for _, entry := range subagents {
+		if id := strings.TrimSuffix(entry.Name(), ".json"); id != session && uuid.Validate(id) == nil {
+			removeAntigravityRecords(directory, id)
+		}
 	}
 }
