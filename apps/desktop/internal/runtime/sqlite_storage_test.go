@@ -5533,10 +5533,20 @@ func TestExplorerFileOperationsPreserveWorktreeOwnershipAndExistingData(t *testi
 	if string(raw) != "external" {
 		t.Fatal("external content lost")
 	}
+	// A save whose reply was lost with the connection is repeated with the old
+	// baseline. The file already holds its text, so there is no conflict.
+	result, err = files.WriteConditional(ctx, id, "folder/original.txt", "external", baseline)
+	if err != nil || result.(map[string]any)["status"] != "saved" {
+		t.Fatal("repeating a save reported a conflict", result, err)
+	}
 	missing := &c.FileDiskBaseline{Kind: "missing"}
 	result, err = files.WriteConditional(ctx, id, "recovered.txt", "recovered draft", missing)
 	if err != nil || result.(map[string]any)["status"] != "saved" {
 		t.Fatal("missing draft could not be recovered", result, err)
+	}
+	result, err = files.WriteConditional(ctx, id, "recovered.txt", "recovered draft", missing)
+	if err != nil || result.(map[string]any)["status"] != "saved" {
+		t.Fatal("repeating the save of a new file reported a conflict", result, err)
 	}
 	result, err = files.WriteConditional(ctx, id, "recovered.txt", "overwrite", missing)
 	if err != nil || result.(map[string]any)["status"] != "conflict" {

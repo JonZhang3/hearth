@@ -14,7 +14,8 @@ type browserDialog struct {
 	b.Dialog
 	// input is the text entered into a prompt.
 	input string
-	// takeFocus moves the keyboard from the page to the dialog once.
+	// takeFocus moves the keyboard from the page or its toolbar to the dialog
+	// once.
 	takeFocus, focused bool
 }
 
@@ -29,8 +30,8 @@ func newBrowserDialog(raw string) *browserDialog {
 	return &dialog
 }
 
-// answerBrowserDialog lets the page continue and gives it back the keyboard it
-// had when the dialog opened.
+// answerBrowserDialog lets the page continue and gives it the keyboard that the
+// dialog took.
 func (page *browserPage) answerBrowserDialog(accept bool) {
 	dialog := page.dialog
 	page.dialog = nil

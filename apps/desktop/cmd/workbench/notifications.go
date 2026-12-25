@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"github.com/JonZhang3/hearth/internal/core"
 	"log"
 	"os"
@@ -14,10 +15,12 @@ import (
 
 	"github.com/JonZhang3/hearth/apps/desktop/internal/app"
 	"github.com/JonZhang3/hearth/apps/desktop/internal/assets"
+	"github.com/JonZhang3/hearth/apps/desktop/internal/markdown"
 	"github.com/JonZhang3/hearth/apps/desktop/internal/platform"
 	c "github.com/JonZhang3/hearth/internal/contracts"
 	"github.com/egoist/mygo"
 	"github.com/google/uuid"
+	"github.com/yuin/goldmark/v2/ast"
 )
 
 type notificationState struct {
@@ -288,16 +291,56 @@ func (d *desktop) dispatchChatNotification(observed app.ChatNotificationTransiti
 }
 
 var notificationControls = regexp.MustCompile(`\x1b\[[0-?]*[ -/]*[@-~]`)
-var notificationLinks = regexp.MustCompile(`!?\[([^\]]+)\]\([^\s)]+\)`)
-var notificationInlineCode = regexp.MustCompile("`([^`]+)`")
-var notificationBlocks = regexp.MustCompile(`(?m)^\s{0,3}(?:#{1,6}|>|[-+*])\s+`)
 
+// notificationMarkdown is the plain text of a message that an agent wrote in
+// Markdown, since the system shows a notification's text as it is. Its blocks
+// stand on lines of their own.
+func notificationMarkdown(source string) string {
+	source = notificationControls.ReplaceAllString(source, "")
+	doc, err := new(markdown.Parser).ParseDocument(source)
+	if err != nil {
+		return source
+	}
+	part := chatMarkdownPart{doc: doc}
+	var b strings.Builder
+	var visit func(ast.Node)
+	visit = func(node ast.Node) {
+		switch v := node.(type) {
+		case *ast.CodeBlock:
+			value, _ := doc.Code(v)
+			b.WriteString(value + "\n")
+			return
+		case *ast.ListItem:
+			// The numbers of a list can be referred to; bullets say nothing.
+			if list, ok := v.Parent().(*ast.List); ok && list.IsOrdered() {
+				number := list.Start
+				for item := v.PreviousSibling(); item != nil; item = item.PreviousSibling() {
+					number++
+				}
+				fmt.Fprintf(&b, "%d. ", number)
+			}
+		}
+		if first := node.FirstChild(); first == nil || !isMarkdownBlock(first) {
+			b.WriteString(markdownPlain(part, node) + "\n")
+			return
+		}
+		for child := range node.Children() {
+			visit(child)
+		}
+	}
+	visit(doc.Root)
+	return b.String()
+}
+
+// isMarkdownBlock tells a block, such as a paragraph, from the inline text in one.
+func isMarkdownBlock(node ast.Node) bool {
+	_, ok := node.(ast.BlockNode)
+	return ok
+}
+
+// notificationText is value on one line, at most limit characters long.
 func notificationText(value string, limit int) string {
 	value = notificationControls.ReplaceAllString(value, "")
-	value = strings.ReplaceAll(value, "```", "")
-	value = notificationInlineCode.ReplaceAllString(value, "$1")
-	value = notificationLinks.ReplaceAllString(value, "$1")
-	value = notificationBlocks.ReplaceAllString(value, "")
 	value = strings.Map(func(r rune) rune {
 		if r < 32 || r == 127 {
 			return ' '
@@ -348,7 +391,7 @@ func (d *desktop) chatNotificationCopy(event app.ChatNotificationTransition) (st
 // alone: what it would run may hold secrets, and notifications can show on a
 // locked or shared screen.
 func (d *desktop) agentNotificationBody(worktreeID, activity, said, fallback string) string {
-	text := notificationText(said, 180)
+	text := notificationText(notificationMarkdown(said), 180)
 	if activity == "waiting-permission" || text == "" {
 		text = fallback
 	}
@@ -887,7 +930,7 @@ func (d *desktop) agentNotificationHeading(worktreeID, name string, providerKind
 	if name = strings.TrimSpace(name); name == "" || name == c.DefaultChatTitle {
 		name = d.notificationContextName(worktreeID)
 	}
-	return notificationText(notificationText(name, 80)+" - "+provider+" "+action, 128), fallback
+	return notificationText(notificationText(notificationMarkdown(name), 80)+" - "+provider+" "+action, 128), fallback
 }
 
 func (d *desktop) resetNotificationTrackers() {

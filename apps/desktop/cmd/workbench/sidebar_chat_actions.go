@@ -225,7 +225,7 @@ func (d *desktop) runSidebarChatActionThen(item c.ChatSummary, action, title str
 				s.renameOpen = false
 			case "archive", "remove":
 				if d.archived.active {
-					d.loadArchivedChats()
+					d.loadArchivedChats(false)
 				}
 				delete(d.sidebarChats.active, item.Key())
 				delete(d.notifications.unread, item.ThreadID)

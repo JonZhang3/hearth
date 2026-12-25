@@ -4,6 +4,7 @@ package i18n
 import (
 	"embed"
 	"io/fs"
+	"runtime"
 	"strings"
 	"time"
 
@@ -18,12 +19,37 @@ import (
 var files embed.FS
 var catalog = loadCatalog()
 
+// systemCatalog reads the catalogs in the words of the system it runs on. They
+// are written in those of macOS.
+type systemCatalog struct {
+	fs.FS
+	goos string
+}
+
+// ReadFile returns a catalog with the system's own name for its Trash. A name is
+// replaced wherever it stands, so the catalogs use it for nothing else. The space
+// before the English one keeps the message keys that contain it.
+func (p systemCatalog) ReadFile(name string) ([]byte, error) {
+	raw, err := fs.ReadFile(p.FS, name)
+	if err != nil {
+		return nil, err
+	}
+	var words []string
+	switch p.goos {
+	case "windows":
+		words = []string{"废纸篓", "回收站", "垃圾桶", "資源回收筒", " Trash", " Recycle Bin"}
+	case "linux":
+		words = []string{"废纸篓", "回收站"}
+	}
+	return []byte(strings.NewReplacer(words...).Replace(string(raw))), nil
+}
+
 func loadCatalog() *native.Catalog {
 	root, err := fs.Sub(files, "catalogs")
 	if err != nil {
 		panic(err)
 	}
-	result, err := native.NewCatalog(root, "en")
+	result, err := native.NewCatalog(systemCatalog{root, runtime.GOOS}, "en")
 	if err != nil {
 		panic(err)
 	}

@@ -682,6 +682,11 @@ type ArchivedChat struct {
 	ProviderName string     `json:"providerName"`
 	ProviderKind *string    `json:"providerKind"`
 }
+type ArchivedChatListInput struct {
+	// ConnectedOnly reports an SSH host that is not connected as a failure
+	// instead of connecting it. The desktop Runtime consumes it.
+	ConnectedOnly bool `json:"connectedOnly,omitempty"`
+}
 type ArchivedChatListResult struct {
 	Items    []ArchivedChat            `json:"items"`
 	Failures []ArchivedChatHostFailure `json:"failures"`

@@ -81,11 +81,16 @@ func NewRemoteChatArchive(local *ChatService, relay, connected func(context.Cont
 	return &RemoteChatArchive{local: local, relay: relay, connected: connected, owners: map[string]archiveOwner{}}
 }
 
+// request asks the host, connecting it if need be.
 func (a *RemoteChatArchive) request(ctx context.Context, host, method string, input any) (any, error) {
 	client, err := a.relay(ctx, host)
 	if err != nil {
 		return nil, err
 	}
+	return requestArchive(ctx, client, method, input)
+}
+
+func requestArchive(ctx context.Context, client *RemoteRPCClient, method string, input any) (any, error) {
 	raw, err := json.Marshal(input)
 	if err != nil {
 		return nil, err
@@ -94,7 +99,9 @@ func (a *RemoteChatArchive) request(ctx context.Context, host, method string, in
 	return client.Request(ctx, method, raw, RemoteRPCOptions{Timeout: &timeout})
 }
 
-func (a *RemoteChatArchive) list(ctx context.Context) (c.ArchivedChatListResult, error) {
+// list merges the archived Chats of this computer and of every SSH host. A host
+// that cannot answer is a failure beside the others.
+func (a *RemoteChatArchive) list(ctx context.Context, input c.ArchivedChatListInput) (c.ArchivedChatListResult, error) {
 	result, err := a.local.Archived(ctx)
 	if err != nil {
 		return result, err
@@ -137,12 +144,21 @@ func (a *RemoteChatArchive) list(ctx context.Context) (c.ArchivedChatListResult,
 		value any
 		err   error
 	}
+	relay := a.relay
+	if input.ConnectedOnly {
+		relay = a.connected
+	}
 	pending := make([]chan hostResult, len(order))
 	for i, host := range order {
 		ch := make(chan hostResult, 1)
 		pending[i] = ch
 		go func() {
-			value, err := a.request(ctx, host, "chat.archived.list", struct{}{})
+			client, err := relay(ctx, host)
+			if err != nil {
+				ch <- hostResult{err: err}
+				return
+			}
+			value, err := requestArchive(ctx, client, "chat.archived.list", struct{}{})
 			ch <- hostResult{value, err}
 		}()
 	}
@@ -223,10 +239,11 @@ func (a *RemoteChatArchive) Handle(ctx context.Context, request c.Request) (any,
 	case "chat.attachments.readImage":
 		return a.handleHistoryImage(ctx, request)
 	case "chat.archived.list":
-		if err := c.ParseEmptySessionInput(request.Params); err != nil {
+		var input c.ArchivedChatListInput
+		if err := json.Unmarshal(request.Params, &input); err != nil {
 			return nil, true, err
 		}
-		result, err := a.list(ctx)
+		result, err := a.list(ctx, input)
 		return result, true, err
 	case "chat.manage":
 		input, err := c.ParseArchivedChatRestoreInput(request.Params)
