@@ -327,8 +327,9 @@ func TestSupervisedRuntimeWaitsForSlowStartup(t *testing.T) {
 		err    error
 	}
 	// Hold the child past the 2s request frame deadline but inside its
-	// readiness budget: only the readiness timeout may end the wait.
-	timing := supervisorTiming{readiness: 4 * time.Second, firstRetry: time.Second, maxRetry: 30 * time.Second}
+	// readiness budget: only the readiness timeout may end the wait. The rest of
+	// the budget is for creating the database, about 1s under the race detector.
+	timing := supervisorTiming{readiness: 10 * time.Second, firstRetry: time.Second, maxRetry: 30 * time.Second}
 	hold := 3 * time.Second
 	started := make(chan result)
 	testDone := make(chan struct{})
