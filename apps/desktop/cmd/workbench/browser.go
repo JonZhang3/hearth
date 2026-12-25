@@ -1176,6 +1176,9 @@ func (d *desktop) browserGuestShortcut(page *browserPage, command int, repeat bo
 		if page.page != nil {
 			page.page.RestoreHostFocus()
 		}
+		if s := &d.keymap.switcher; !s.open && (entry.id == shortcuts.TabRecentNext || entry.id == shortcuts.TabRecentPrevious) {
+			s.page = page
+		}
 		d.keymap.pendingGuest = append(d.keymap.pendingGuest, entry)
 		if d.window != nil {
 			d.window.Invalidate()
