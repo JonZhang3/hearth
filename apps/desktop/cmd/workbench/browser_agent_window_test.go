@@ -58,8 +58,9 @@ func verifyBrowserAgentWindow() error {
 		}
 	}
 	mux := http.NewServeMux()
+	// Scrollbars take layout width on Windows and Linux only.
 	mux.HandleFunc("/target", func(w http.ResponseWriter, _ *http.Request) {
-		fmt.Fprint(w, `<!doctype html><title>Target page</title><body style="background:#238a58">
+		fmt.Fprint(w, `<!doctype html><title>Target page</title><style>html{scrollbar-width:none}</style><body style="background:#238a58">
 <label>Query <input value="old" onkeydown="if(event.key==='Enter') document.querySelector('output').textContent=this.value"></label>
 <output></output><label>Remember <input type="checkbox" onclick="document.querySelector('#remember-count').textContent='Remember clicks: '+(Number(this.dataset.clicks||0)+1);this.dataset.clicks=Number(this.dataset.clicks||0)+1"></label><p id="remember-count"></p>
 <label>Choice <select aria-label="Choice" oninput="document.querySelector('#choice').textContent=this.value"><option value="a">First</option><option value="b">Second</option></select></label><p id="choice"></p>

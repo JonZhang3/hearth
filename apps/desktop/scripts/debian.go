@@ -9,10 +9,14 @@ import (
 	"strings"
 )
 
+// finishDebianPackage adds what MyGo cannot express: the fonts and the CEF
+// profile. A minimal desktop has no Chinese or Japanese font, and shows the
+// text of those languages blank; apt installs recommended packages by default.
+//
 // MyGo installs Debian resources under /opt/hearth. Register the CEF profile
 // on hosts enforcing AppArmor's user-namespace restriction. The profile is
 // scoped to the root-owned binary and follows package upgrades via the link.
-func registerDebianCEFProfile(root, out, version string) error {
+func finishDebianPackage(root, out, version string) error {
 	dir := filepath.Join(out, "linux-"+runtime.GOARCH)
 	name := "hearth_" + version + "_" + runtime.GOARCH + ".deb"
 	pkg := filepath.Join(dir, name)
@@ -26,6 +30,9 @@ func registerDebianCEFProfile(root, out, version string) error {
 		return err
 	}
 	control := filepath.Join(tree, "DEBIAN")
+	if err = recommendDebianFonts(filepath.Join(control, "control")); err != nil {
+		return err
+	}
 	scripts := map[string]string{
 		"postinst": `#!/bin/sh
 set -eu
@@ -81,4 +88,18 @@ fi
 		}
 	}
 	return fmt.Errorf("MyGo checksums missing %s", name)
+}
+
+// recommendDebianFonts adds the font package to the control file, before the
+// Description, whose continuation lines end it.
+func recommendDebianFonts(path string) error {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	fields, description, ok := strings.Cut(string(raw), "\nDescription:")
+	if !ok || strings.Contains(fields, "\nRecommends:") {
+		return errors.New("unexpected Debian control file")
+	}
+	return os.WriteFile(path, []byte(fields+"\nRecommends: fonts-noto-cjk\nDescription:"+description), 0644)
 }

@@ -162,7 +162,8 @@ var commands = []Command{
 	{ID: QuickOpen, Scope: App, Editable: true, defaults: primary(ui.KeyP)},
 	{ID: SettingsToggle, Scope: App, Editable: true, defaults: primary(ui.KeyComma)},
 	{ID: SettingsShortcuts, Scope: App, Editable: true, defaults: same(key(ui.KeySlash, ModShift))},
-	{ID: ThemeCycle, Scope: App, Editable: true, defaults: primary(ui.KeyT, ModAlt)},
+	// Linux desktops open a terminal with Control+Alt+T.
+	{ID: ThemeCycle, Scope: App, Editable: true, defaults: map[Platform]Binding{Darwin: key(ui.KeyT, ModMeta, ModAlt), Windows: key(ui.KeyT, ModCtrl, ModAlt), Linux: key(ui.KeyT, ModCtrl, ModAlt, ModShift)}},
 	{ID: ProjectOpen, Scope: Workbench, Editable: true, defaults: primary(ui.KeyO)},
 	{ID: ChatPrevious, Scope: Workbench, Editable: true, defaults: primary(ui.KeyBracketLeft)},
 	{ID: ChatNext, Scope: Workbench, Editable: true, defaults: primary(ui.KeyBracketRight)},

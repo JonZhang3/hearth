@@ -126,6 +126,11 @@ func (t *Theme) DialogPortal(c *native.Context, children func()) { native.Overla
 // not own focus or dismissal; the enclosing modal surface owns those policies.
 func (t *Theme) DialogOverlay(c *native.Context, opacity float32) native.Element {
 	return native.Box(c).Absolute().Left(0).Top(0).Right(0).Bottom(0).Opacity(opacity).AccessHidden(true).PassThrough().Draw(func(p *native.Painter, r native.Rect) {
+		// Blurring the window on the CPU takes seconds a frame.
+		if !p.Accelerated() {
+			p.Fill(r, native.RGBA(0, 0, 0, .1), 0)
+			return
+		}
 		dialogBackdrop.Draw(p, r, shader.Options{BackdropBlur: 4})
 	})
 }

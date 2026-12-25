@@ -272,7 +272,7 @@ func (d *desktop) projectSettingsWorktreeMenu(ctx *n.Context, s *projectSettings
 	}
 	actions := []u.ContextMenuAction{
 		{ID: "rename", Label: tr.NavigationRenameWorktree(), Icon: "PencilEdit01Icon", Disabled: unavailable},
-		{ID: "reveal", Label: tr.FileExplorerRevealFinder(), Icon: "FolderViewIcon", Disabled: hostID != "" || w.Availability != "available"},
+		{ID: "reveal", Label: revealFileLabel(tr), Icon: "FolderViewIcon", Disabled: hostID != "" || w.Availability != "available"},
 		{},
 		{ID: "remove", Label: removeLabel, Icon: removeIcon, Destructive: true, Disabled: unavailable || w.IsMainWorktree && hostID == ""},
 	}

@@ -31,7 +31,7 @@ func (d *desktop) captureTray(ctx *n.Context) {
 			return []u.ContextMenuAction{
 				{ID: "copyPath", Label: tr.CaptureTrayCopyPath(), Icon: "CopyLinkIcon", Disabled: saving},
 				{ID: "addToChat", Label: tr.CaptureTrayAddToChat(), Icon: "Attachment01Icon", Disabled: saving || d.captureChat() == nil},
-				{ID: "reveal", Label: tr.CaptureTrayReveal(), Icon: "FolderViewIcon", Disabled: saving},
+				{ID: "reveal", Label: revealFileLabel(tr), Icon: "FolderViewIcon", Disabled: saving},
 				{},
 				{ID: "close", Label: tr.CaptureTrayClose(), Icon: "CancelSquareIcon"},
 				{ID: "trash", Label: tr.CaptureTrayTrash(), Icon: "Delete02Icon", Destructive: true, Disabled: saving},

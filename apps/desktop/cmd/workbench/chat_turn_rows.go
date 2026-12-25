@@ -668,6 +668,8 @@ func chatTurnStageLabel(tr i18n.Translator, stage string) string {
 		return tr.ChatStageMigrating()
 	case c.ChatTurnStageLaunching:
 		return tr.ChatStageLaunching()
+	case c.ChatTurnStageLoading:
+		return tr.ChatStageLoading()
 	case c.ChatTurnStageOpening:
 		return tr.ChatStageOpening()
 	case c.ChatTurnStageResuming:

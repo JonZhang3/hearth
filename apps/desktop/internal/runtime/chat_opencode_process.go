@@ -319,6 +319,7 @@ func (s *ChatService) acquireOpenCodeWorktree(ctx context.Context, cfg c.Provide
 			}
 			return openCodeConnection{}, nil, err
 		}
+		reportChatTurnStage(ctx, "")
 		if hostDone != nil {
 			*hostDone = h.done
 		}
@@ -373,11 +374,15 @@ func (pool *openCodeHosts) projectLease(ctx context.Context, hostKey openCodeHos
 		}
 		refresh := project.stamp != stamp
 		waiting := project.refreshing
+		loading := waiting != nil // by another caller, such as the prewarm
 		if waiting == nil && refresh && project.users > 0 {
 			waiting = project.drained
 		}
 		if waiting != nil {
 			pool.mu.Unlock()
+			if loading {
+				reportChatTurnStage(ctx, c.ChatTurnStageLoading)
+			}
 			select {
 			case <-waiting:
 				continue
@@ -408,8 +413,10 @@ func (pool *openCodeHosts) projectLease(ctx context.Context, hostKey openCodeHos
 			}
 			var names map[string]bool
 			if err == nil {
-				conn.waitLoaded(ctx)
-				names, err = h.verifyProject(ctx, cfg, cwd, env, conn)
+				reportChatTurnStage(ctx, c.ChatTurnStageLoading)
+				if err = conn.loadProject(ctx); err == nil {
+					names, err = h.verifyProject(ctx, cfg, cwd, env, conn)
+				}
 			}
 			pool.mu.Lock()
 			if len(names) > 0 && !h.wasRevoked {

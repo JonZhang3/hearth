@@ -283,7 +283,7 @@ func (d *desktop) chatGeneratedImageButton(ctx *n.Context, preview *u.ImageLight
 			{ID: "download", Label: tr.ChatImagePreviewDownload(), Icon: "Download01Icon"},
 		}
 		if state.onDisk {
-			actions = append(actions, u.ContextMenuAction{ID: "reveal", Label: tr.FileExplorerRevealFinder(), Icon: "FolderViewIcon"})
+			actions = append(actions, u.ContextMenuAction{ID: "reveal", Label: revealFileLabel(tr), Icon: "FolderViewIcon"})
 		}
 		return actions
 	}) {

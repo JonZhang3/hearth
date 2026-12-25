@@ -445,6 +445,24 @@ func (t Translator) BrowserDesktop() string {
 func (t Translator) BrowserDeviceLaptop() string {
 	return catalog.Format(t.Locale, "browser.deviceLaptop", map[string]any{})
 }
+func (t Translator) BrowserDialogLeave() string {
+	return catalog.Format(t.Locale, "browser.dialogLeave", map[string]any{})
+}
+func (t Translator) BrowserDialogLeaveDescription() string {
+	return catalog.Format(t.Locale, "browser.dialogLeaveDescription", map[string]any{})
+}
+func (t Translator) BrowserDialogLeaveTitle() string {
+	return catalog.Format(t.Locale, "browser.dialogLeaveTitle", map[string]any{})
+}
+func (t Translator) BrowserDialogPageSays() string {
+	return catalog.Format(t.Locale, "browser.dialogPageSays", map[string]any{})
+}
+func (t Translator) BrowserDialogSiteSays(site string) string {
+	return catalog.Format(t.Locale, "browser.dialogSiteSays", map[string]any{"site": site})
+}
+func (t Translator) BrowserDialogStay() string {
+	return catalog.Format(t.Locale, "browser.dialogStay", map[string]any{})
+}
 func (t Translator) BrowserElementPickerFailed() string {
 	return catalog.Format(t.Locale, "browser.elementPickerFailed", map[string]any{})
 }
@@ -648,9 +666,6 @@ func (t Translator) CaptureTrayCopyPath() string {
 }
 func (t Translator) CaptureTrayLabel() string {
 	return catalog.Format(t.Locale, "captureTray.label", map[string]any{})
-}
-func (t Translator) CaptureTrayReveal() string {
-	return catalog.Format(t.Locale, "captureTray.reveal", map[string]any{})
 }
 func (t Translator) CaptureTrayTrash() string {
 	return catalog.Format(t.Locale, "captureTray.trash", map[string]any{})
@@ -1223,6 +1238,9 @@ func (t Translator) ChatSideViewMore() string {
 }
 func (t Translator) ChatStageLaunching() string {
 	return catalog.Format(t.Locale, "chat.stage.launching", map[string]any{})
+}
+func (t Translator) ChatStageLoading() string {
+	return catalog.Format(t.Locale, "chat.stage.loading", map[string]any{})
 }
 func (t Translator) ChatStageMigrating() string {
 	return catalog.Format(t.Locale, "chat.stage.migrating", map[string]any{})
@@ -2950,8 +2968,14 @@ func (t Translator) FileExplorerRename() string {
 func (t Translator) FileExplorerRenamed() string {
 	return catalog.Format(t.Locale, "fileExplorer.renamed", map[string]any{})
 }
+func (t Translator) FileExplorerRevealExplorer() string {
+	return catalog.Format(t.Locale, "fileExplorer.revealExplorer", map[string]any{})
+}
 func (t Translator) FileExplorerRevealFileExplorer() string {
 	return catalog.Format(t.Locale, "fileExplorer.revealFileExplorer", map[string]any{})
+}
+func (t Translator) FileExplorerRevealFileManager() string {
+	return catalog.Format(t.Locale, "fileExplorer.revealFileManager", map[string]any{})
 }
 func (t Translator) FileExplorerRevealFiltered(setting string) string {
 	return catalog.Format(t.Locale, "fileExplorer.revealFiltered", map[string]any{"setting": setting})
