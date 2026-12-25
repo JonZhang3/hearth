@@ -8,6 +8,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 )
 
 // linuxClockTicks is USER_HZ, the unit of a process's start time in
@@ -202,14 +203,32 @@ func processDirectories(_ context.Context, pids []int) map[int]string {
 	return dirs
 }
 
-// processStartMicros returns when pid started, in microseconds since boot,
-// or zero when it is not running. It tells a reused PID apart.
+// linuxBootMicros is when the system booted, in microseconds since the Unix
+// epoch, or zero if unknown. The kernel derives it from the clock and may
+// report another second later, so it is read once: process IDs that hold a
+// start time must keep it.
+var linuxBootMicros = sync.OnceValue(func() int64 {
+	raw, err := os.ReadFile("/proc/stat")
+	if err != nil {
+		return 0
+	}
+	for line := range strings.SplitSeq(string(raw), "\n") {
+		if text, ok := strings.CutPrefix(line, "btime "); ok {
+			seconds, _ := strconv.ParseInt(strings.TrimSpace(text), 10, 64)
+			return seconds * 1_000_000
+		}
+	}
+	return 0
+})
+
+// processStartMicros returns when pid started, in microseconds since the Unix
+// epoch, or zero when it is not running. It tells a reused PID apart.
 func processStartMicros(pid int) int64 {
 	_, _, start, ok := linuxProcessStat(pid)
 	if !ok {
 		return 0
 	}
-	return start * (1_000_000 / linuxClockTicks)
+	return linuxBootMicros() + start*(1_000_000/linuxClockTicks)
 }
 
 // listenerArguments is not needed here: the process table carries argv.

@@ -499,6 +499,8 @@ func skillUpdateOrigin(t *testing.T, service *ChatService, origin string) (git f
 	git("init", "-q")
 	git("config", "uploadpack.allowFilter", "true")
 	git("config", "uploadpack.allowAnySHA1InWant", "true")
+	// The repository stands in for GitHub. Git may be set to refuse file URLs.
+	write(filepath.Join(filepath.Dir(filepath.Dir(filepath.Dir(origin))), ".gitconfig"), "[protocol \"file\"]\n\tallow = always\n")
 	service.skills.updates.origin = "file://" + filepath.ToSlash(filepath.Dir(filepath.Dir(origin))) + "/"
 	return git, write, read
 }
