@@ -34,12 +34,6 @@ func (t Translator) AnnotationComment() string {
 func (t Translator) AnnotationContinueDrawing() string {
 	return catalog.Format(t.Locale, "annotation.continueDrawing", map[string]any{})
 }
-func (t Translator) AnnotationDiscardDescription(count int) string {
-	return catalog.Format(t.Locale, "annotation.discardDescription", map[string]any{"count": count})
-}
-func (t Translator) AnnotationDiscardTitle() string {
-	return catalog.Format(t.Locale, "annotation.discardTitle", map[string]any{})
-}
 func (t Translator) AnnotationDraft() string {
 	return catalog.Format(t.Locale, "annotation.draft", map[string]any{})
 }

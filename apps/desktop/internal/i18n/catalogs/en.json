@@ -64,8 +64,6 @@
   "annotation.hooksRequired": "Turn on Agent status hooks in Settings to send annotations to the Terminal.",
   "annotation.tooLong": "The annotations are too long to send together. Remove some and try again.",
   "annotation.pageDetails": "Include page details",
-  "annotation.discardTitle": "Discard unsent annotations?",
-  "annotation.discardDescription": "{count, plural, one {1 annotation has} other {# annotations have}} not been sent to the Terminal and will be lost.",
   "annotation.editOpen": "Save the annotation you are editing before sending.",
   "annotation.previous": "Move earlier",
   "annotation.next": "Move later",
