@@ -58,9 +58,9 @@ jobs:
       matrix:
         include:
           - { os: xcode-27, target: darwin-arm64 }
-          # Apple silicon can build this too, but the packaged browser does not
-          # start in time under Rosetta there. GitHub retires its Intel Macs in 2027.
-          - { os: macos-26-intel, target: darwin-amd64 }
+          # GitHub's Intel Macs take three times as long, so Apple silicon builds
+          # this one and check-intel runs its browser.
+          - { os: xcode-27, target: darwin-amd64, cross: amd64 }
           - { os: windows-2022, target: windows-amd64 }
           - { os: windows-11-arm, target: windows-arm64 }
           # The CEF helper needs the C++ library of the system it was built on,
@@ -108,12 +108,25 @@ jobs:
           go-version-file: go.mod
       - name: Check desktop build and runner architecture
         run: |
-          test "$(go env GOOS)-$(go env GOARCH)" = "${{ matrix.target }}"
+          test "$(go env GOOS)-${{ matrix.cross || '$(go env GOARCH)' }}" = "${{ matrix.target }}"
           go build ./...
-      - name: Build macOS Simulator helper
+      - name: Read the Xcode version
+        id: xcode
         if: runner.os == 'macOS'
+        run: echo "version=$(xcodebuild -version | xargs | tr ' ' -)" | tee -a "$GITHUB_OUTPUT"
+      # The helper takes minutes to build and rarely changes. Signed builds
+      # always make it from source.
+      - uses: actions/cache@v6
+        id: simulator
+        if: runner.os == 'macOS' && env.SIGNED != 'true'
+        with:
+          path: .native/simulator
+          key: simulator-${{ matrix.target }}-${{ steps.xcode.outputs.version }}-${{ hashFiles('apps/desktop/native/simulator/**') }}
+      - name: Build macOS Simulator helper
+        if: runner.os == 'macOS' && steps.simulator.outputs.cache-hit != 'true'
+        env:
+          HEARTH_SIMULATOR_ARCH: ${{ matrix.cross && 'x64' || 'arm64' }}
         run: |
-          xcodebuild -version
           command -v xcodegen >/dev/null || brew install xcodegen
           node apps/desktop/native/simulator/build.cjs --from-source
       - name: Rehearse delta and full archive installations
@@ -160,14 +173,14 @@ jobs:
           HEARTH_SIGN_IDENTITY: ${{ github.event_name == 'pull_request' && '-' || secrets.MAC_SIGN_IDENTITY }}
           HEARTH_NOTARY_PROFILE: hearth-release
           MYGO_WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
-        run: go run ./apps/desktop/scripts release
+        run: go run ./apps/desktop/scripts release ${{ matrix.cross }}
       - name: Verify macOS distribution
         if: runner.os == 'macOS'
         run: |
           app=".build/release/${{ matrix.target }}/Hearth.app"
           codesign --verify --deep --strict "$app"
           for binary in MacOS/Hearth MacOS/hearth-runtime MacOS/hearth-simulator Resources/Simulator/SimulatorFrameworkBridge-iOS "Resources/Simulator/Hearth Imports.app/HearthImports"; do
-            lipo "$app/Contents/$binary" -verify_arch "$(uname -m)"
+            lipo "$app/Contents/$binary" -verify_arch ${{ matrix.cross && 'x86_64' || 'arm64' }}
           done
           minimum=$(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' "$app/Contents/Info.plist")
           xcrun vtool -show-build "$app/Contents/MacOS/Hearth" | grep -E "minos $minimum\$"
@@ -177,7 +190,24 @@ jobs:
             spctl --assess --type execute --verbose "$app"
             xcrun stapler validate "$app"
           fi
+      - name: Build the browser check for an Intel Mac
+        if: matrix.cross
+        env:
+          GOARCH: amd64
+          CGO_ENABLED: '1'
+          # check-intel runs an older macOS than this machine.
+          CGO_CFLAGS: -g -O2 -mmacosx-version-min=13.0
+          CGO_LDFLAGS: -g -O2 -mmacosx-version-min=13.0
+        run: go build -tags hearth_cef_smoke -o "$RUNNER_TEMP/cef-smoke" ./apps/desktop/scripts/cef-smoke
+      - uses: actions/upload-artifact@v7
+        if: matrix.cross
+        with:
+          name: cef-smoke
+          path: ${{ runner.temp }}/cef-smoke
+          if-no-files-found: error
+          retention-days: 1
       - name: Exercise the packaged CEF browser
+        if: '!matrix.cross'
         env:
           HEARTH_RUN_WINDOW_TESTS: '1'
         run: |
@@ -185,19 +215,8 @@ jobs:
           probe="./apps/desktop/scripts/cef-smoke"
           case "$RUNNER_OS" in
             macOS)
-              app="$RUNNER_TEMP/cef-smoke/Hearth.app"
-              ditto "$stage/Hearth.app" "$app"
-              # Give the disposable probe its own application identity.
-              /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier dev.ifhearth.cef-smoke.$GITHUB_RUN_ID.$GITHUB_RUN_ATTEMPT" "$app/Contents/Info.plist"
-              main=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Contents/Info.plist")
-              go build -tags hearth_cef_smoke -o "$app/Contents/MacOS/$main" "$probe"
-              if [[ "$SIGNED" != true ]]; then
-                # The hardened runtime loads the CEF framework only when both
-                # carry the same team, which an ad-hoc signature does not have.
-                for helper in "$app/Contents/Frameworks/"*.app; do codesign --force --sign - "$helper"; done
-              fi
-              codesign --force --sign - "$app"
-              "$app/Contents/MacOS/$main"
+              go build -tags hearth_cef_smoke -o "$RUNNER_TEMP/cef-smoke" "$probe"
+              apps/desktop/scripts/cef-smoke/run-macos.sh "$stage/Hearth.app" "$RUNNER_TEMP/cef-smoke"
               ;;
             Windows)
               # Test what the installer leaves behind.
@@ -238,8 +257,29 @@ jobs:
         shell: pwsh
         run: Remove-Item -ErrorAction SilentlyContinue (Join-Path $env:RUNNER_TEMP hearth-release.pfx)
 
-  assemble:
+  # The packaged browser does not start in time under Rosetta, so its check needs
+  # an Intel Mac. GitHub retires these in 2027.
+  check-intel:
     needs: build
+    runs-on: macos-26-intel
+    timeout-minutes: 30
+    env:
+      SIGNED: ${{ github.event_name != 'pull_request' }}
+      HEARTH_RUN_WINDOW_TESTS: '1'
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          path: ${{ runner.temp }}/artifacts
+          pattern: '{darwin-amd64,cef-smoke}'
+      - name: Exercise the packaged CEF browser
+        run: |
+          cd "$RUNNER_TEMP/artifacts"
+          tar -xzf darwin-amd64/hearth-*-darwin-amd64.tar.gz
+          "$GITHUB_WORKSPACE/apps/desktop/scripts/cef-smoke/run-macos.sh" Hearth.app cef-smoke/cef-smoke
+
+  assemble:
+    needs: [build, check-intel]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -248,6 +288,7 @@ jobs:
       - uses: actions/download-artifact@v8
         with:
           path: artifacts
+          pattern: '{darwin,windows,linux}-*'
       - name: Assemble Hearth release
         run: |
           mkdir release
