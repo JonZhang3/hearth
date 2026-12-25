@@ -1,0 +1,57 @@
+name: Temporary Intel browser probe
+on:
+  pull_request:
+permissions:
+  contents: read
+concurrency:
+  group: probe-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-26-intel, xcode-27]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    env:
+      HEARTH_RUN_WINDOW_TESTS: '1'
+      HEARTH_HOST_ONLY_RELAY: '1'
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with: { go-version-file: go.mod }
+      - name: Build on Intel
+        if: matrix.os == 'macos-26-intel'
+        run: |
+          go run ./apps/desktop/scripts dev --build-only
+          ls .build/desktop
+          ditto ".build/desktop/Hearth Dev.app" "$RUNNER_TEMP/smoke.app"
+      - name: Build for Intel on Apple silicon
+        if: matrix.os == 'xcode-27'
+        env:
+          HEARTH_SIMULATOR_ARCH: x64
+          HEARTH_SIGN_IDENTITY: '-'
+        run: |
+          brew install xcodegen
+          node apps/desktop/native/simulator/build.cjs --from-source
+          go tool mygo keygen -o "$RUNNER_TEMP/keys"
+          export HEARTH_UPDATE_PUBLIC_KEY=$(cat "$RUNNER_TEMP/keys/mygo-update.pub") MYGO_UPDATER_PRIVATE_KEY=$(cat "$RUNNER_TEMP/keys/mygo-update.key")
+          go run ./apps/desktop/scripts release amd64
+          ditto .build/release/darwin-amd64/Hearth.app "$RUNNER_TEMP/smoke.app"
+      - name: Run the probe repeatedly
+        run: |
+          app="$RUNNER_TEMP/smoke.app"
+          main=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Contents/Info.plist")
+          /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier dev.ifhearth.cef-smoke.$GITHUB_RUN_ID" "$app/Contents/Info.plist"
+          CGO_ENABLED=1 GOARCH=amd64 go build -tags hearth_cef_smoke -o "$app/Contents/MacOS/$main" ./apps/desktop/scripts/cef-smoke
+          for helper in "$app/Contents/Frameworks/"*.app; do codesign --force --sign - "$helper"; done
+          codesign --force --sign - "$app"
+          failed=0
+          for i in 1 2 3 4 5 6; do
+            start=$SECONDS
+            if "$app/Contents/MacOS/$main" >"$RUNNER_TEMP/$i.log" 2>&1; then r=ok; else r=FAILED; failed=$((failed+1)); fi
+            echo "RUN $i $r $((SECONDS-start))s"
+            grep -v "ui/gl\|viz_main" "$RUNNER_TEMP/$i.log" | tail -25
+          done
+          exit $((failed>0))

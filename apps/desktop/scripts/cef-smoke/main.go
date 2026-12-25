@@ -476,6 +476,11 @@ func verifyAutomation(engine browser.Engine, page *browser.Page, events <-chan b
 		log.Fatal("CEF did not preserve the page after rejecting a stale operation")
 	}
 	mygo.RunOnMain(func() { page.Send(browser.AutomationEpoch, "", 3) })
+	// A click reaches only what has been drawn. Without a usable GPU, Chromium
+	// restarts its GPU process a few times before it draws the first frame.
+	if frame := call(890, 0, "Runtime.evaluate", map[string]any{"expression": "new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))", "awaitPromise": true}); frame.B == 0 {
+		log.Fatalf("CEF did not draw the page: %s", frame.Text)
+	}
 	if click := call(4, 3, "Hearth.click", map[string]any{"x": 80, "y": 70}); click.B == 0 {
 		log.Fatal("CEF did not dispatch a click")
 	}
