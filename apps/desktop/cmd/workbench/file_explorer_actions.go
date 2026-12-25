@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"github.com/JonZhang3/hearth/apps/desktop/internal/app"
+	"github.com/JonZhang3/hearth/apps/desktop/internal/i18n"
 	"github.com/JonZhang3/hearth/apps/desktop/internal/icons"
 	"github.com/JonZhang3/hearth/apps/desktop/internal/platform"
 	u "github.com/JonZhang3/hearth/apps/desktop/internal/ui"
@@ -11,6 +12,7 @@ import (
 	"github.com/egoist/mygo"
 	n "github.com/egoist/mygo/ui"
 	"path"
+	"runtime"
 	"slices"
 	"strings"
 )
@@ -68,7 +70,7 @@ func (d *desktop) explorerActions(v *explorerView, entry *c.DirectoryEntry) []u.
 	remove := tr.FileExplorerDelete()
 	if !remote {
 		remove = tr.FileExplorerMoveToTrash()
-		actions = append(actions, u.ContextMenuAction{ID: "reveal", Label: tr.FileExplorerRevealFinder(), Icon: "FolderViewIcon"})
+		actions = append(actions, u.ContextMenuAction{ID: "reveal", Label: revealFileLabel(tr), Icon: "FolderViewIcon"})
 	}
 	if mutable {
 		actions = append(actions, u.ContextMenuAction{}, u.ContextMenuAction{ID: "rename", Label: tr.FileExplorerRename(), Icon: "PencilEdit01Icon"}, u.ContextMenuAction{ID: "trash", Label: remove, Icon: "Delete02Icon", Destructive: true})
@@ -492,4 +494,16 @@ func explorerMenuIcons(actions []u.ContextMenuAction) []u.ContextMenuAction {
 		}
 	}
 	return actions
+}
+
+// revealFileLabel names the action that shows a file in this system's file
+// manager.
+func revealFileLabel(tr i18n.Translator) string {
+	switch runtime.GOOS {
+	case "darwin":
+		return tr.FileExplorerRevealFinder()
+	case "windows":
+		return tr.FileExplorerRevealExplorer()
+	}
+	return tr.FileExplorerRevealFileManager()
 }

@@ -18,6 +18,7 @@
 #include "language.h"
 #include "include/base/cef_bind.h"
 #include "include/base/cef_callback.h"
+#include "include/base/cef_compiler_specific.h"
 #include "include/cef_app.h"
 #include "include/cef_client.h"
 #include "include/cef_parser.h"
@@ -51,6 +52,7 @@ enum Command {
   kRestrictToHost = 16,
   kViewport = 17,
   kBackgroundSurface = 18,
+  kAnswerDialog = 19,
   kOpen = 20,
   kClose = 21,
   kReleasePrivate = 22,
@@ -83,6 +85,7 @@ enum Event {
   kFrameDetached,
   kAutomationReply = 18,
   kAutomationEvent = 19,
+  kDialog = 20,
   kPaint = 100,
   kClosed = 101,
   kPopupPosition = 102,
@@ -142,6 +145,7 @@ class Page final : public CefClient,
                    public CefPermissionHandler,
                    public CefLifeSpanHandler,
                    public CefFindHandler,
+                   public CefJSDialogHandler,
                    public CefDownloadHandler {
  public:
   explicit Page(int id) : id(id) {}
@@ -178,6 +182,38 @@ class Page final : public CefClient,
   CefRefPtr<CefLifeSpanHandler> GetLifeSpanHandler() override { return this; }
   CefRefPtr<CefFindHandler> GetFindHandler() override { return this; }
   CefRefPtr<CefDownloadHandler> GetDownloadHandler() override { return this; }
+  CefRefPtr<CefJSDialogHandler> GetJSDialogHandler() override { return this; }
+  // An off-screen page has no native window for Chromium's own dialogs, which
+  // then cancel themselves. Hearth draws them instead.
+  bool OnJSDialog(CefRefPtr<CefBrowser>, const CefString& origin, JSDialogType type,
+                  const CefString& message, const CefString& value,
+                  CefRefPtr<CefJSDialogCallback> callback, bool&) override {
+    ShowDialog(type == JSDIALOGTYPE_ALERT     ? "alert"
+               : type == JSDIALOGTYPE_CONFIRM ? "confirm"
+                                              : "prompt",
+               origin, message, value, callback);
+    return true;
+  }
+  bool OnBeforeUnloadDialog(CefRefPtr<CefBrowser>, const CefString&, bool,
+                            CefRefPtr<CefJSDialogCallback> callback) override {
+    ShowDialog("beforeunload", "", "", "", callback);
+    return true;
+  }
+  void OnResetDialogState(CefRefPtr<CefBrowser>) override { DialogClosed(); }
+  // The page answered or dropped its dialog without Hearth, such as when the
+  // Agent handled it or the page navigated.
+  void DialogClosed() {
+    if (std::exchange(dialog_, nullptr)) emit(id, kDialog);
+  }
+  // Answers the dialog the user saw, never one that has replaced it.
+  void AnswerDialog(const std::string& json) {
+    auto value = CefParseJSON(json, JSON_PARSER_RFC);
+    if (!value || value->GetType() != VTYPE_DICTIONARY) return;
+    auto answer = value->GetDictionary();
+    if (!dialog_ || answer->GetInt("id") != dialog_id_) return;
+    std::exchange(dialog_, nullptr)
+        ->Continue(answer->GetBool("accept"), answer->GetString("text"));
+  }
   bool OnBeforeDownload(CefRefPtr<CefBrowser>, CefRefPtr<CefDownloadItem> item,
                         const CefString& name, CefRefPtr<CefBeforeDownloadCallback> callback) override {
     return automation.BeginDownload(item, name, callback, [this](const std::string& event) { text(kAutomationEvent, event); });
@@ -227,6 +263,7 @@ class Page final : public CefClient,
   void OnBeforeClose(CefRefPtr<CefBrowser>) override {
     for (const auto& [frame, nonce] : frames_) text(kFrameDetached, frame);
     frames_.clear();
+    dialog_ = nullptr;
     automation.Close();
     browser = nullptr;
     pages.erase(id);
@@ -362,6 +399,25 @@ class Page final : public CefClient,
   }
 
  private:
+  void ShowDialog(const char* type, const CefString& origin,
+                  const CefString& message, const CefString& value,
+                  CefRefPtr<CefJSDialogCallback> callback) {
+    // The page controls this text.
+    constexpr size_t limit = 8192;
+    auto dialog = CefDictionaryValue::Create();
+    dialog->SetInt("id", ++dialog_id_);
+    dialog->SetString("type", type);
+    dialog->SetString("origin", origin);
+    dialog->SetString("message", hearth::AutomationObserver::Truncate(message.ToString(), limit));
+    dialog->SetString("value", hearth::AutomationObserver::Truncate(value.ToString(), limit));
+    auto out = CefValue::Create();
+    out->SetDictionary(dialog);
+    dialog_ = callback;
+    text(kDialog, CefWriteJSON(out, JSON_WRITER_DEFAULT));
+  }
+  // The dialog that blocks the page until it is answered.
+  CefRefPtr<CefJSDialogCallback> dialog_;
+  int dialog_id_ = 0;
   static void QueryRenderer(CefRefPtr<CefFrame> frame, const std::string& nonce) {
     auto request = CefProcessMessage::Create(kRendererUsageRequest);
     request->GetArgumentList()->SetString(0, nonce);
@@ -413,6 +469,9 @@ void dispatch(Dict d) {
     info.runtime_style = CEF_RUNTIME_STYLE_ALLOY;
     CefBrowserSettings settings;
     settings.windowless_frame_rate = 30;
+    // Pages expect a white canvas. Without one, those that set no background
+    // draw their text straight onto Hearth's own, which may be dark.
+    settings.background_color = CefColorSetARGB(255, 255, 255, 255);
     CefRefPtr<Page> p = new Page(id);
     p->automation.PrepareProfile(profile);
     pages[id] = p;
@@ -454,10 +513,18 @@ void dispatch(Dict d) {
     case kViewport:
       p->automation.Send(b, text, [id](int call, bool success, const std::string& result) {
         emit(id, kAutomationReply, call, success, 0, result.data(), result.size());
-      }, [id](const std::string& event) { emit(id, kAutomationEvent, 0, 0, 0, event.data(), event.size()); });
+      }, [id](const std::string& event) {
+        // The Agent answers dialogs through DevTools, past the callback.
+        if (event.starts_with(R"({"method":"Page.javascriptDialogClosed")"))
+          if (auto page = pages.find(id); page != pages.end()) page->second->DialogClosed();
+        emit(id, kAutomationEvent, 0, 0, 0, event.data(), event.size());
+      });
       break;
     case kAutomationEpoch:
       p->automation.SetEpoch(static_cast<int>(n));
+      break;
+    case kAnswerDialog:
+      p->AnswerDialog(text);
       break;
     case kRestrictToHost:
       p->automation.RestrictToHost();
@@ -687,7 +754,9 @@ class App final : public CefApp, public CefBrowserProcessHandler, public CefRend
   uint64_t next_renderer_ = 0;
   IMPLEMENT_REFCOUNTING(App);
 };
-int run(CefMainArgs args, void* sandbox) {
+// Linux child processes are forked inside CefExecuteProcess and get a new stack
+// canary, so the functions below it must not check the one they started with.
+NO_STACK_PROTECTOR int run(CefMainArgs args, void* sandbox) {
   CefRefPtr<App> app = new App;
   auto result = CefExecuteProcess(args, app, sandbox);
   if (result >= 0) return result;
@@ -745,7 +814,7 @@ extern "C" __declspec(dllexport) int RunWinMain(HINSTANCE instance, LPWSTR, int,
   return run(CefMainArgs(instance), sandbox);
 }
 #else
-int main(int argc, char** argv) {
+NO_STACK_PROTECTOR int main(int argc, char** argv) {
   return run(CefMainArgs(argc, argv), nullptr);
 }
 #endif

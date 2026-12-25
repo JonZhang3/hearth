@@ -19,10 +19,11 @@ func Fragment(dst vec4, pos vec2) vec4 {
 }()
 
 // PaintGlass draws a tinted surface over a blurred backdrop. It uses an
-// opaque fill when the desktop asks for less transparency.
+// opaque fill when the desktop asks for less transparency, and where the CPU
+// draws, which would take seconds to blur.
 func PaintGlass(p *n.Painter, bounds n.Rect, clip float32, radii [4]float32, blur float32, surface n.Color, opacity float32) {
 	p.Clip(bounds, clip, func() {
-		if p.Preferences().ReduceTransparency {
+		if p.Preferences().ReduceTransparency || !p.Accelerated() {
 			p.FillRadii(bounds, radii, surface)
 			return
 		}

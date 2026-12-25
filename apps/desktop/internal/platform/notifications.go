@@ -8,7 +8,8 @@ type NotificationPermission struct {
 
 // Presentation includes permission status and notice visibility.
 func (p NotificationPermission) Presentation(timing string) string {
-	if timing == "never" {
+	// A system that never tells leaves nothing to check again.
+	if timing == "never" || p.Authorization == "unavailable" {
 		return "hidden"
 	}
 	if p.Authorization == "" {

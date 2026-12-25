@@ -251,6 +251,7 @@ type browserPage struct {
 	tab                                         c.BrowserTab
 	profileScopeID, storageProfile              string
 	page                                        *b.Page
+	dialog                                      *browserDialog
 	generation                                  uint64
 	address, pendingAddress, blankAddress       string
 	query, searched                             string
@@ -592,6 +593,7 @@ func (d *desktop) closeBrowserGuest(page *browserPage) {
 	page.closeFind()
 	d.detachBrowserAgent(page)
 	page.remoteStarting = false
+	page.dialog = nil
 	d.browser.generation++
 	page.generation = d.browser.generation
 	page.rendererFrames = nil
@@ -858,6 +860,7 @@ func (d *desktop) processBrowserEvents() {
 			if event.Kind == b.Crash {
 				d.failBrowserPageReplies(page, "")
 				d.releaseBrowserAgent(page)
+				page.dialog = nil
 				page.device.resetGuest()
 			}
 			page.failed, page.loading = true, false
@@ -883,6 +886,8 @@ func (d *desktop) processBrowserEvents() {
 					page.selectFirstMatch = false
 				}
 			}
+		case b.DialogChanged:
+			page.dialog = newBrowserDialog(event.Text)
 		case b.Popup:
 			if d.browserActive(item.key) {
 				d.openBrowserPopup(page, event.Text, event.A != 0)
@@ -1330,7 +1335,12 @@ func (d *desktop) browserContent(ctx *n.Context, tab *c.BrowserTab) {
 					if drawing && !sharedSurface {
 						view.IgnoreInput(true).AccessHidden(true)
 					}
-					if focusPage {
+					if page.dialog != nil {
+						// The page waits on its dialog, which the keyboard follows only
+						// from the page. Elsewhere the user may be typing.
+						page.dialog.takeFocus = page.dialog.takeFocus || view.Focused()
+						view.IgnoreInput(true)
+					} else if focusPage {
 						view.Focus()
 						if drawing {
 							s.canvas.guest.page.Send(b.Focus, "", 0)
@@ -1354,6 +1364,9 @@ func (d *desktop) browserContent(ctx *n.Context, tab *c.BrowserTab) {
 			})
 			if page.find && active {
 				d.browserFindBar(ctx, page)
+			}
+			if active && page.page != nil && page.dialog != nil {
+				d.browserDialogView(ctx.Key("browser-dialog"), page)
 			}
 			if active && page.agentStatus != nil && page.agentStatus.shown {
 				d.browserAgentStatusBadge(ctx, page)
