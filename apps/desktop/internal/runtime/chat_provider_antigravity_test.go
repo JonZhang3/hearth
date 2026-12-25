@@ -543,14 +543,14 @@ func TestAntigravityTextLeavesNoSession(t *testing.T) {
 func TestAntigravityQuotaWindows(t *testing.T) {
 	t.Parallel()
 	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-	session, weekly := antigravityQuotaWindows([]byte(`{"groups":[
- {"name":"Gemini","buckets":[
-  {"name":"Weekly limit","window":"weekly","remaining_fraction":0.75,"reset_time":"2026-01-01T05:00:00Z"},
+	session, weekly := antigravityQuotaWindows([]byte(`{"status":"SUCCESS","response":"Gemini Models\t75%\n","command":{"name":"usage","data":{"groups":[
+ {"name":"Gemini Models","buckets":[
+  {"id":"gemini-weekly","name":"Weekly Limit Remaining","window":"weekly","remaining_fraction":0.75,"reset_time":"2026-01-01T05:00:00Z"},
   {"name":"Five hours","remaining_fraction":0.5,"reset_time":"2026-01-01T03:00:00Z"}]},
  {"name":"Other models","buckets":[
   {"name":"Limit","remaining_fraction":0.25,"reset_time":"2026-01-06T00:00:00Z"},
   {"name":"Off","disabled":true,"remaining_fraction":0,"reset_time":"2026-01-01T03:00:00Z"},
-  {"name":"Not metered"}]}]}`), now)
+  {"name":"Not metered"}]}]}}}`), now)
 	if session == nil || session.UsedPercent != 50 || session.WindowMinutes != 300 || session.ResetsAt == nil || !session.ResetsAt.Equal(now.Add(3*time.Hour)) {
 		t.Fatalf("the session window is %+v", session)
 	}

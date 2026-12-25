@@ -296,19 +296,23 @@ func (s *ProviderUsage) readAntigravityUsage(ctx context.Context, execution *Pro
 // not metered has no remaining fraction.
 func antigravityQuotaWindows(answer []byte, now time.Time) (session, weekly *c.ProviderUsageWindow) {
 	var report struct {
-		Groups []struct {
-			Buckets []struct {
-				Name, Window      string
-				Disabled          bool
-				RemainingFraction *float64 `json:"remaining_fraction"`
-				ResetTime         string   `json:"reset_time"`
+		Command struct {
+			Data struct {
+				Groups []struct {
+					Buckets []struct {
+						Name, Window      string
+						Disabled          bool
+						RemainingFraction *float64 `json:"remaining_fraction"`
+						ResetTime         string   `json:"reset_time"`
+					}
+				}
 			}
 		}
 	}
 	if json.Unmarshal(answer, &report) != nil {
 		return nil, nil
 	}
-	for _, group := range report.Groups {
+	for _, group := range report.Command.Data.Groups {
 		for _, bucket := range group.Buckets {
 			if bucket.Disabled || bucket.RemainingFraction == nil {
 				continue
