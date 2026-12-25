@@ -214,9 +214,13 @@ func ParseStored(text string) (StoredBinding, bool) {
 			key = stored
 		}
 	}
+	if key == "=" {
+		// The key is stored by the character it types with Shift.
+		key = "+"
+	}
 	found := false
 	for _, info := range keyTable {
-		if strings.EqualFold(info.stored, key) && info.key != KeyDigit {
+		if strings.EqualFold(info.stored, key) {
 			stored.Key, found = info.stored, true
 		}
 	}

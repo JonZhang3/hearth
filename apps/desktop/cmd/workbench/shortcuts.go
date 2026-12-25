@@ -32,7 +32,9 @@ type shortcutState struct {
 	// terminalFocusSeen is observed while building the previous frame; window
 	// dispatch runs before the workbench builds the current one.
 	terminalFocusSeen bool
-	switcher          tabSwitcherState
+	// editorFocusSeen does the same for a code editor whose text can change.
+	editorFocusSeen bool
+	switcher        tabSwitcherState
 	// guest is the command table last sent to the browser engine, and
 	// pendingGuest the window commands it routed, run in the next frame.
 	guest        []guestShortcut
@@ -46,6 +48,9 @@ type shortcutState struct {
 type windowCommand struct {
 	id             shortcuts.CommandID
 	avoidsTerminal bool
+	// editsText marks a key that changes the text in a code editor, such as
+	// Command-] for Indent. The focused editor keeps it.
+	editsText bool
 }
 
 type guestShortcut struct {
@@ -79,12 +84,22 @@ func (d *desktop) syncShortcutPreferences() {
 	for _, command := range shortcuts.Commands() {
 		d.keymap.chords[command.ID] = shortcuts.Keys(shortcuts.Effective(command.ID, p, d.keymap.overrides))
 		if (command.Scope == shortcuts.App || command.Scope == shortcuts.Workbench) && command.Editable && !d.menuOwnsKey(command.ID) {
-			d.keymap.window = append(d.keymap.window, windowCommand{command.ID, shortcuts.AvoidsTerminal(command.ID, p, d.keymap.overrides)})
+			d.keymap.window = append(d.keymap.window, windowCommand{command.ID, shortcuts.AvoidsTerminal(command.ID, p, d.keymap.overrides), editsEditorText(d.keymap.chords[command.ID])})
 		}
 	}
 	d.updateMenuShortcuts()
 	d.syncGuestShortcuts()
 	d.keymap.editor = d.editorShortcutBindings()
+}
+
+// editsEditorText reports whether a chord is one of the code editor's editing
+// keys. Its find and selection keys do not count: those yield to the window.
+func editsEditorText(chords []shortcuts.Chord) bool {
+	return slices.ContainsFunc(editor.DefaultBindings(), func(binding editor.Binding) bool {
+		// The editor declares its editing commands from Undo to TrimTrailingWhitespace.
+		return binding.ThenKey == 0 && binding.Command >= editor.Undo && binding.Command <= editor.TrimTrailingWhitespace &&
+			slices.ContainsFunc(chords, func(chord shortcuts.Chord) bool { return chord.Mods == binding.Mods && chord.Key == binding.Key })
+	})
 }
 
 // editorShortcutBindings rebinds the code editor's own find commands. A
@@ -214,7 +229,8 @@ func (d *desktop) matchesShortcut(id shortcuts.CommandID, mods n.Modifiers, key 
 // the workbench builds so a sidebar toggle lands in the same frame.
 func (d *desktop) dispatchWindowShortcuts(ctx *n.Context) {
 	terminalFocused := d.keymap.terminalFocusSeen
-	d.keymap.terminalFocusSeen = false
+	editorFocused := d.keymap.editorFocusSeen
+	d.keymap.terminalFocusSeen, d.keymap.editorFocusSeen = false, false
 	pending := d.keymap.pendingGuest
 	d.keymap.pendingGuest = nil
 	chosen := d.keymap.pendingMenu
@@ -229,7 +245,7 @@ func (d *desktop) dispatchWindowShortcuts(ctx *n.Context) {
 		d.runWindowShortcut(ctx, entry.id, entry.index)
 	}
 	for _, command := range d.keymap.window {
-		if terminalFocused && command.avoidsTerminal {
+		if terminalFocused && command.avoidsTerminal || editorFocused && command.editsText {
 			continue
 		}
 		if command.id == shortcuts.SettingsShortcuts && (ctx.FocusTakesText() || terminalFocused) {
@@ -574,6 +590,7 @@ func (d *desktop) shortcutRecordDialog(ctx *n.Context) {
 	var conflicts []shortcuts.CommandID
 	if s.recorded != nil {
 		normalized, valid = shortcuts.Normalize(s.editing, *s.recorded)
+		valid = valid && !shortcuts.Reserved(normalized, p)
 		invalid = !valid
 		if valid {
 			conflicts = shortcuts.Conflicts(s.editing, normalized, p, d.keymap.overrides)
@@ -648,7 +665,10 @@ func (d *desktop) closeActiveTab() {
 	}
 	session := d.presentedChatView()
 	if session == nil || !hasClosableTarget(session, d.rightSidebar.focusedTool) {
-		d.hideMainWindow()
+		// Elsewhere nothing could show the window again.
+		if closeButtonHidesWindow {
+			d.hideMainWindow()
+		}
 		return
 	}
 	if tool := activeSidebarTool(session, d.rightSidebar.focusedTool); tool != "" {

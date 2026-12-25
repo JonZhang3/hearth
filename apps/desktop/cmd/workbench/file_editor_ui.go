@@ -200,6 +200,9 @@ func (d *desktop) fileSource(ctx *n.Context, tab *c.FileTab, v *fileView) {
 	if tab.ExternalPath != nil {
 		return
 	}
+	if input.Focused() && !v.code.ReadOnly {
+		d.keymap.editorFocusSeen = true
+	}
 	if input.Focused() && !d.settings.open {
 		d.explorer.autoSave.rendered = v
 	}

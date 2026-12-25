@@ -38,6 +38,7 @@ type desktopTerminal struct {
 	linkTarget c.TerminalLink
 	hoverLink  terminalLinkHover
 	window     *mygo.Window
+	focused    bool // observed while building the previous frame
 	cancel     context.CancelFunc
 	font       string
 	fontSize   float32
@@ -488,9 +489,10 @@ func (d *desktop) renderTerminalView(ctx *n.Context, tab *c.TerminalTab, view *d
 		surface := terminal.ViewWithContextMenu(ctx.Key(tab.ID), view.term, func(trigger n.Element, commands terminal.ContextMenu) {
 			d.terminalMenu(ctx, trigger, tab, view, commands)
 		}).Grow(1).FillWidth().MinWidth(0).MinHeight(0).AutoFocus()
-		// Only the main window's dispatch yields to a focused terminal; a
-		// detached terminal window has no workbench shortcuts to yield.
-		if view.window == nil && surface.FocusWithin() {
+		// The main window's dispatch yields to a Terminal focused in it, not
+		// to one in a detached window.
+		view.focused = surface.FocusWithin()
+		if view.window == nil && view.focused {
 			d.keymap.terminalFocusSeen = true
 		}
 		if view.refocus {

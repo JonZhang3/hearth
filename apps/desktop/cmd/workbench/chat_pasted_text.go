@@ -375,6 +375,9 @@ func (d *desktop) pastedTextEditor(ctx *n.Context, tab *c.PastedTextTab) {
 		}
 		n.Text(ctx, threadTitle+"  ›  "+title).FillWidth().SingleLine().Padding(6, 12).TextColor(d.theme.Tokens.Color("muted-foreground"))
 		input := editor.View(ctx.Key("source"), state.code).Fill().MinHeight(0)
+		if input.Focused() && !state.code.ReadOnly {
+			d.keymap.editorFocusSeen = true
+		}
 		if state.code.Buffer.Version() != state.version && !state.code.ReadOnly {
 			state.version = state.code.Buffer.Version()
 			state.text = state.code.Buffer.String()
