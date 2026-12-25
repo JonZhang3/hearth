@@ -349,8 +349,8 @@ func (s *ChatService) readCodexToolImage(ctx context.Context, in c.ChatToolImage
 	COALESCE(NULLIF(json_extract(p.snapshot_json,'$.nativeSessionId'),''),
  CASE WHEN json_extract(p.snapshot_json,'$.resumeCursor.provider')='codex' THEN NULLIF(json_extract(p.snapshot_json,'$.resumeCursor.threadId'),'') END),
  json_extract(p.snapshot_json,'$.providerInstanceId'), coalesce(json_extract(p.snapshot_json,'$.providerAccountId'),'')
-	FROM chat_activities a JOIN chat_threads t USING(thread_id) JOIN provider_sessions p USING(thread_id)
-	WHERE a.activity_id=? AND t.thread_id=? AND t.chat_id IN (SELECT id FROM chats WHERE worktree_id=?) AND json_extract(p.snapshot_json,'$.provider')='codex'`, in.ActivityID, in.ThreadID, in.WorktreeID).Scan(&turn, &item, &origin.Session, &origin.Instance, &origin.Account)
+	FROM chat_activities a JOIN chat_threads t USING(thread_id) JOIN (`+chatSessionSpans+`) p USING(thread_id)
+	WHERE CAST(json_extract(a.snapshot_json,'$.ordinal') AS INTEGER)>=p.began AND CAST(json_extract(a.snapshot_json,'$.ordinal') AS INTEGER)<p.ended AND a.activity_id=? AND t.thread_id=? AND t.chat_id IN (SELECT id FROM chats WHERE worktree_id=?) AND json_extract(p.snapshot_json,'$.provider')='codex'`, in.ActivityID, in.ThreadID, in.WorktreeID).Scan(&turn, &item, &origin.Session, &origin.Instance, &origin.Account)
 	s.storage.mu.Unlock()
 	if err != nil {
 		return nil, err

@@ -43,7 +43,7 @@ func (s *SQLiteStorage) historyOwners(config c.ProviderInstanceConfig) (map[stri
 			SELECT native_session_id,thread_id,0 AS priority FROM provider_history_imports
 			WHERE provider_instance_id IN (`+marks+`)
 			UNION ALL
-			SELECT json_extract(snapshot_json,'$.resumeCursor.threadId'),thread_id,1 FROM provider_sessions
+			SELECT json_extract(snapshot_json,'$.resumeCursor.threadId'),thread_id,1 FROM (`+allChatSessions+`)
 			WHERE json_extract(snapshot_json,'$.providerInstanceId') IN (`+marks+`)
 			  AND json_extract(snapshot_json,'$.resumeCursor.provider')=?
 			  AND COALESCE(json_extract(snapshot_json,'$.resumeCursor.threadId'),'')<>''
@@ -486,6 +486,14 @@ func (s *ChatService) synchronizeHistoryBeforeSend(id string) error {
 	if err != nil || binding == nil || binding.activated {
 		return err
 	}
+	snapshot, err := s.storage.ReadChatSnapshot(id, 1, nil)
+	if err != nil {
+		return err
+	}
+	if snapshot.Thread.ProviderInstanceID != nil && *snapshot.Thread.ProviderInstanceID != binding.instance {
+		// The Chat goes on with another Provider, from the messages it shows.
+		return nil
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), historyReadTimeout)
 	defer cancel()
 	access, err := s.inspectChatSessionAccess(ctx, id)
@@ -498,15 +506,11 @@ func (s *ChatService) synchronizeHistoryBeforeSend(id string) error {
 	case "account_missing":
 		return sshPromptError("PROVIDER_ACCOUNT_REMOVED", "The selected Provider account is unavailable.")
 	}
-	snapshot, err := s.storage.ReadChatSnapshot(id, 1, nil)
-	if err != nil {
-		return err
-	}
 	native, err := s.storage.readChatNativeSession(id)
 	if err != nil {
 		return err
 	}
-	if native == nil || snapshot.Thread.ProviderInstanceID == nil || *snapshot.Thread.ProviderInstanceID != binding.instance {
+	if native == nil || snapshot.Thread.ProviderInstanceID == nil {
 		return errors.New("Provider history binding is unavailable.")
 	}
 	if native.Provider == "pi" && access.Status != "available" {

@@ -137,7 +137,11 @@ func (s *SQLiteStorage) adoptSystemSignIn(instance, account string) error {
 			AND chats.worktree_id NOT IN (` + remote + `)`
 		for _, statement := range []string{
 			`UPDATE provider_sessions SET snapshot_json=json_set(snapshot_json,'$.providerAccountId',?1)
-				WHERE json_extract(snapshot_json,'$.providerAccountId') IS NULL AND thread_id IN (` + chats + `)`,
+				WHERE json_extract(snapshot_json,'$.providerAccountId') IS NULL AND json_extract(snapshot_json,'$.providerInstanceId')=?2 AND thread_id IN (` + chats + `)`,
+			// So did the sessions a Chat left for another Provider.
+			`UPDATE chat_past_sessions SET snapshot_json=json_set(snapshot_json,'$.providerAccountId',?1)
+				WHERE json_extract(snapshot_json,'$.providerAccountId') IS NULL AND json_extract(snapshot_json,'$.providerInstanceId')=?2
+				AND thread_id NOT IN (SELECT t.thread_id FROM chat_threads t JOIN chats ON chats.id=t.chat_id WHERE chats.worktree_id IN (` + remote + `))`,
 			// The Turn a Chat last ran signed in as the same account.
 			`UPDATE chat_threads SET snapshot_json=json_set(snapshot_json,'$.turnConfiguration.providerAccountId',?1)
 				WHERE json_type(snapshot_json,'$.turnConfiguration')='object' AND json_extract(snapshot_json,'$.turnConfiguration.providerAccountId') IS NULL AND thread_id IN (` + chats + `)`,

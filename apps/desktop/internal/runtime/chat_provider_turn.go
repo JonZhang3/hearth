@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"sync"
 
@@ -30,6 +31,14 @@ type chatProviderTurn struct {
 	piFiles                    piAgentFiles
 	command                    string
 	priorAssistant             string
+	// begins is set when the message starts its session, or is the first after
+	// the Chat came back to it. Rewinding to the message discards the session.
+	begins bool
+	// handoff is the conversation the session has yet to receive, from the
+	// position handoffFrom. handoffWaits keeps it for the next message.
+	handoff                    string
+	handoffFrom                int
+	handoffWaits               bool
 	claudeFork                 *chatEditBoundary
 	claudeRewind               string // Claude has yet to reply from this message.
 	service                    *ChatService
@@ -91,7 +100,7 @@ func (p *chatProviderTurn) bind(cursor, sessionID string) error {
 		return errors.New("Provider did not return a session identity")
 	}
 	now := chatNow()
-	session := &chatNativeSession{NativeSessionID: sessionID, ThreadID: p.thread.ID, Provider: p.config.Kind, ProviderInstanceID: p.config.InstanceID, ProviderAccountID: p.thread.ProviderAccountID, CWD: p.worktree, RuntimeMode: p.thread.RuntimeMode, ModelSelection: p.selection, Status: "ready", CreatedAt: now, UpdatedAt: now}
+	session := &chatNativeSession{NativeSessionID: sessionID, ThreadID: p.thread.ID, Provider: p.config.Kind, ProviderInstanceID: p.config.InstanceID, ProviderAccountID: p.thread.ProviderAccountID, CWD: p.worktree, RuntimeMode: p.thread.RuntimeMode, ModelSelection: p.selection, HandoffPending: p.handoff != "", HandoffFrom: p.handoffFrom, Status: "ready", CreatedAt: now, UpdatedAt: now}
 	session.ResumeCursor = &struct {
 		Provider string `json:"provider"`
 		ThreadID string `json:"threadId"`
@@ -103,6 +112,9 @@ func (p *chatProviderTurn) bind(cursor, sessionID string) error {
 		return err
 	}
 	p.boundSessionID = sessionID
+	if p.begins && sessionID != "" {
+		return p.recordEditBoundary(sessionID, "empty", "")
+	}
 	if p.config.Kind == "claude" && p.resume == cursor {
 		if p.priorAssistant == "" {
 			// Claude has yet to reply to anything. The message's own place in the
@@ -110,9 +122,6 @@ func (p *chatProviderTurn) bind(cursor, sessionID string) error {
 			return p.recordEditBoundary(sessionID, "before-message", p.execution.input.MessageID)
 		}
 		return p.recordEditBoundary(sessionID, "through-message", p.priorAssistant)
-	}
-	if p.resume == "" && sessionID != "" {
-		return p.recordEditBoundary(sessionID, "empty", "")
 	}
 	return nil
 }
@@ -123,13 +132,6 @@ func (p *chatProviderTurn) recordEditBoundary(cursor, kind, nativeID string) err
 		message, err := p.service.storage.chatMessageLocked(p.execution.input.MessageID)
 		if err != nil || message == nil || message.ThreadID != thread.ID || message.Source == "agent-notification" || len(message.EditBoundary) > 0 {
 			return err
-		}
-		if kind == "empty" {
-			var earlier bool
-			err := p.service.storage.conn.QueryRowContext(context.Background(), `SELECT EXISTS(SELECT 1 FROM chat_messages WHERE thread_id=? AND json_extract(snapshot_json,'$.role')='user' AND COALESCE(json_extract(snapshot_json,'$.source'),'user')<>'agent-notification' AND json_extract(snapshot_json,'$.ordinal')<?)`, thread.ID, message.Ordinal).Scan(&earlier)
-			if err != nil || earlier {
-				return err
-			}
 		}
 		message.EditBoundary, _ = json.Marshal(chatEditBoundary{Provider: p.config.Kind, SourceThreadID: thread.ID, SessionID: cursor, Kind: kind, NativeID: nativeID})
 		write.Messages = append(write.Messages, *message)
@@ -157,10 +159,13 @@ func (p *chatProviderTurn) started() error {
 			message.Status, message.TurnID, message.LogicalTurnID, message.UpdatedAt = "done", p.execution.logicalTurn, p.execution.logicalTurn, chatNow()
 			write.Messages = append(write.Messages, *message)
 		}
-		return nil
+		return p.service.storage.settleHandoffLocked(thread.ID, p.handoff != "" && !p.handoffWaits)
 	})
 	if err != nil {
 		return err
+	}
+	if !p.handoffWaits {
+		p.handoff, p.handoffFrom = "", 0
 	}
 	if err := p.emit("turn/started", nil, ""); err != nil {
 		return err
@@ -272,6 +277,25 @@ func (service *ChatService) runOtherChatProvider(ctx context.Context, execution 
 	if err != nil {
 		return err
 	}
+	missed, err := service.sessionHandoff(ctx, thread, native, execution.input.MessageID)
+	if err != nil {
+		return err
+	}
+	handoff, handoffFrom := missed.text(), 0
+	if handoff != "" && native != nil {
+		handoffFrom = native.HandoffFrom
+	}
+	// Pi gives everything after a command's name to the command, which may be
+	// an extension's own. The message after it brings the history instead.
+	waits := handoff != "" && config.Kind == "pi" && command != "" && !strings.HasPrefix(command, "skill:")
+	switch {
+	case handoff == "" || waits:
+	case command != "" && config.Kind != "claude":
+		// A command must stay at the start of the message.
+		input = append(input, codex.TurnInput{Type: "text", Text: handoff})
+	default:
+		input = slices.Insert(input, 0, codex.TurnInput{Type: "text", Text: handoff})
+	}
 	execution.timing.mark("prompt")
 	// Each OpenCode turn registers its own agent endpoint on the shared server.
 	var launch mcpLaunch
@@ -282,7 +306,7 @@ func (service *ChatService) runOtherChatProvider(ctx context.Context, execution 
 		defer launch.cleanup()
 		config.LaunchArgs = launch.arguments
 	}
-	p := &chatProviderTurn{home: home, sharedAgent: launch.openCodeAgent, sharedBrowser: launch.openCodeBrowser, command: command, service: service, execution: execution, thread: thread, config: config, selection: selection, worktree: worktree, nativeID: thread.ID, resume: resume, env: env, input: input, replies: map[string]chatProviderReply{}, requestIDs: map[string]string{}}
+	p := &chatProviderTurn{home: home, sharedAgent: launch.openCodeAgent, sharedBrowser: launch.openCodeBrowser, command: command, service: service, execution: execution, thread: thread, config: config, selection: selection, worktree: worktree, nativeID: thread.ID, resume: resume, begins: native == nil || native.HandoffPending, handoff: handoff, handoffFrom: handoffFrom, handoffWaits: waits, env: env, input: input, replies: map[string]chatProviderReply{}, requestIDs: map[string]string{}}
 	if native != nil {
 		p.priorAssistant = native.LastAssistantUUID
 		p.claudeFork, p.claudeRewind = native.ClaudeFork, native.ClaudeRewind

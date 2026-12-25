@@ -71,6 +71,10 @@ func (service *ChatService) replyForkBoundary(ctx context.Context, thread c.Chat
 		}
 		_ = json.Unmarshal(user.EditBoundary, &before)
 	}
+	cameBack, err := service.storage.sessionLeftBefore(ctx, thread.ID, native.ResumeCursor.ThreadID, reply.Ordinal)
+	if err != nil {
+		return result, nil, err
+	}
 	var refs struct{ Provider, SessionID, ItemID string }
 	_ = json.Unmarshal(reply.NativeRefs, &refs)
 	match := -1
@@ -92,7 +96,7 @@ func (service *ChatService) replyForkBoundary(ctx context.Context, thread c.Chat
 			_ = json.Unmarshal(prompt.EditBoundary, &owner)
 		}
 		sameItem := reply.ItemID != "" && reply.ItemID == row.ItemID || refs.Provider == native.Provider && refs.SessionID == id && refs.ItemID == row.ItemID
-		sameTurn := prompt != nil && before.Provider == native.Provider && before.SessionID == id && (before.Kind == "empty" && first || before.NativeID != "" && (before.Kind == "before-turn" && before.NativeID == row.TurnID || before.Kind == owner.Kind && before.NativeID == owner.NativeID))
+		sameTurn := prompt != nil && before.Provider == native.Provider && before.SessionID == id && (before.Kind == "empty" && first && !cameBack || before.NativeID != "" && (before.Kind == "before-turn" && before.NativeID == row.TurnID || before.Kind == owner.Kind && before.NativeID == owner.NativeID))
 		if !sameItem && !sameTurn {
 			continue
 		}

@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"reflect"
 	"slices"
@@ -616,7 +617,7 @@ func (d *desktop) chatActivity(ctx *n.Context, view *chatView, activity c.ChatAc
 		return
 	}
 	if activity.EventType == c.ChatModelChanged {
-		entries := d.chatCatalogEntries(view)
+		entries := d.chatHostCatalog(view)
 		provider, _ := activity.Payload["provider"].(string)
 		name := func(key string) string {
 			id, _ := activity.Payload[key].(string)
@@ -627,6 +628,10 @@ func (d *desktop) chatActivity(ctx *n.Context, view *chatView, activity c.ChatAc
 		}
 		label := tr.ChatModelChanged(name("previous"), name("current"))
 		d.chatDividerNotice(ctx, "PackageIcon", label, nil)
+		return
+	}
+	if activity.EventType == c.ChatProviderChanged {
+		d.chatDividerNotice(ctx, "PackageIcon", d.chatProviderNotice(view, &activity), nil)
 		return
 	}
 	if activity.EventType == c.ChatAccountChanged || activity.EventType == c.ChatAccountsExhausted {
@@ -906,6 +911,26 @@ func chatFailureResetTime(payload map[string]any, now time.Time) time.Time {
 
 func archivedChatFailure(detail string) bool {
 	return strings.Contains(strings.ToLower(detail), " is archived")
+}
+
+// chatProviderNotice says which Provider and model a Chat went on with. One
+// that was removed since is named by its ID.
+func (d *desktop) chatProviderNotice(view *chatView, activity *c.ChatActivity) string {
+	entries := d.chatHostCatalog(view)
+	name := func(providerKey, modelKey string) string {
+		provider, _ := activity.Payload[providerKey].(string)
+		model, _ := activity.Payload[modelKey].(string)
+		if entry, known := selectedChatModel(entries, c.ChatThreadConfigurationInput{ProviderInstanceID: provider, ModelID: model}); known != nil {
+			provider, model = entry.DisplayName, cmp.Or(known.Name, model)
+		} else if at := slices.IndexFunc(entries, func(e c.ChatConfigurationProvider) bool { return e.InstanceID == provider }); at >= 0 {
+			provider = entries[at].DisplayName
+		}
+		if model == "" {
+			return provider
+		}
+		return provider + " · " + model
+	}
+	return d.tr.ChatProviderChanged(name("previousProvider", "previous"), name("provider", "current"))
 }
 
 // chatAccountNotice says which account a Chat moved to, or that none could

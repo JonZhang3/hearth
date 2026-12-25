@@ -26,7 +26,7 @@ type ProviderChangedEvent struct {
 
 func ParseProviderChangedEvent(data []byte) (*ProviderChangedEvent, error) {
 	o := readSchemaObject(data)
-	value := &ProviderChangedEvent{EventID: o.text("eventId", 1, -1), Type: o.oneOf("type", "provider.changed"), CreatedAt: o.dateTime("createdAt"), Provider: o.optionalEnum("provider", "codex", "claude", "opencode", "pi"), ProviderInstanceID: o.text("providerInstanceId", 1, -1), ThreadID: o.optionalText("threadId", 1, -1), TurnID: o.optionalText("turnId", 1, -1), AgentID: o.optionalText("agentId", 1, -1), AgentRunID: o.optionalText("agentRunId", 1, -1), ParentAgentID: o.optionalText("parentAgentId", 1, -1), ItemID: o.optionalText("itemId", 0, -1), RequestID: o.optionalText("requestId", 0, -1)}
+	value := &ProviderChangedEvent{EventID: o.text("eventId", 1, -1), Type: o.oneOf("type", "provider.changed"), CreatedAt: o.dateTime("createdAt"), Provider: o.optionalEnum("provider", ProviderKinds...), ProviderInstanceID: o.text("providerInstanceId", 1, -1), ThreadID: o.optionalText("threadId", 1, -1), TurnID: o.optionalText("turnId", 1, -1), AgentID: o.optionalText("agentId", 1, -1), AgentRunID: o.optionalText("agentRunId", 1, -1), ParentAgentID: o.optionalText("parentAgentId", 1, -1), ItemID: o.optionalText("itemId", 0, -1), RequestID: o.optionalText("requestId", 0, -1)}
 	if raw, exists := o.fields["host"]; exists {
 		host, err := parseExecutionHost(raw)
 		o.accept("host", err)

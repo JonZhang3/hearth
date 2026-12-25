@@ -244,13 +244,28 @@ func (c *Client) ForkSide(ctx context.Context, options SideForkOptions) (ThreadR
 	if result.Thread.ID == "" || result.Thread.ID == options.ThreadID {
 		return ThreadResult{}, errors.New("Codex returned an invalid side fork")
 	}
-	items := []map[string]any{
-		{"type": "message", "role": "user", "content": []map[string]string{{"type": "input_text", "text": options.Boundary}}},
-	}
-	if err := c.Request(ctx, "thread/inject_items", map[string]any{"threadId": result.Thread.ID, "items": items}, nil); err != nil {
+	if err := c.AddHistory(ctx, result.Thread.ID, []HistoryMessage{{Role: "user", Text: options.Boundary}}); err != nil {
 		return ThreadResult{}, err
 	}
 	return result, nil
+}
+
+// HistoryMessage is a message of a conversation. Role is "user" or "assistant".
+type HistoryMessage struct{ Role, Text string }
+
+// AddHistory puts messages at the end of a loaded thread's history without
+// starting a turn. An *RPCError means that Codex took none of them; after any
+// other error it may have.
+func (c *Client) AddHistory(ctx context.Context, thread string, messages []HistoryMessage) error {
+	items := make([]map[string]any, len(messages))
+	for i, message := range messages {
+		kind := "input_text"
+		if message.Role == "assistant" {
+			kind = "output_text"
+		}
+		items[i] = map[string]any{"type": "message", "role": message.Role, "content": []map[string]string{{"type": kind, "text": message.Text}}}
+	}
+	return c.Request(ctx, "thread/inject_items", map[string]any{"threadId": thread, "items": items}, nil)
 }
 
 // StartTurn submits one already-authorized turn. Persistence, queue ownership,

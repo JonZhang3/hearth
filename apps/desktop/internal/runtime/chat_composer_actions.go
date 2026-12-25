@@ -620,7 +620,7 @@ func (service *ChatService) compactProviderSession(ctx context.Context, cfg c.Pr
 				if event["success"] == true {
 					return nil
 				}
-				return errors.New("Pi compaction failed")
+				return errors.New(cmp.Or(chatProviderString(event, "error"), "Pi compaction failed"))
 			}
 		}
 		if cfg.Kind == "claude" && event["session_id"] == cursor {

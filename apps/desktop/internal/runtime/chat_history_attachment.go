@@ -213,7 +213,7 @@ func (s *ChatService) historyFiles(ctx context.Context, in c.HistoryFileRequest,
 		return nil, errHistoryFileMissing
 	}
 	var account *string
-	native, err := s.storage.readChatNativeSession(in.ThreadID)
+	native, err := s.storage.chatSessionOf(in.ThreadID, binding.instance)
 	if err != nil {
 		return nil, err
 	}

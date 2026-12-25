@@ -374,7 +374,7 @@ func (s *SQLiteStorage) chatTitle(thread string) string {
 func (s *SQLiteStorage) threadOfNativeSession(ctx context.Context, native string) (string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	rows, err := s.conn.QueryContext(ctx, `SELECT thread_id FROM provider_sessions WHERE json_extract(snapshot_json,'$.resumeCursor.provider') IN ('codex','opencode') AND json_extract(snapshot_json,'$.resumeCursor.threadId')=?
+	rows, err := s.conn.QueryContext(ctx, `SELECT thread_id FROM (`+allChatSessions+`) WHERE json_extract(snapshot_json,'$.resumeCursor.provider') IN ('codex','opencode') AND json_extract(snapshot_json,'$.resumeCursor.threadId')=?
 	UNION SELECT parent_thread_id FROM chat_provider_agents WHERE agent_id=? AND json_extract(snapshot_json,'$.providerKind') IN ('codex','opencode')`, native, native)
 	if err != nil {
 		return "", err

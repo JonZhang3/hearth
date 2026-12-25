@@ -143,7 +143,7 @@ func (s *ChatService) checkChatSessionAccess(ctx context.Context, id string, ret
 	}
 	thread := snapshot.Thread
 	if thread.ProviderInstanceID == nil || *thread.ProviderInstanceID != native.ProviderInstanceID {
-		result.Status = "unknown"
+		// The next message leaves this session for another Provider's.
 		return result, nil
 	}
 	binding, err := s.storage.ResolveWorktreeBinding(thread.WorktreeID)
