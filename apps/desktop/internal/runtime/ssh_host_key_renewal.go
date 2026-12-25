@@ -39,7 +39,7 @@ func changedSSHHostKey(diagnostic string) error {
 		change.name = match[1]
 	}
 	if match := sshChangedFile.FindStringSubmatch(diagnostic); match != nil {
-		change.file = match[1]
+		change.file = sshLogBytes(match[1])
 	}
 	return change
 }

@@ -715,6 +715,30 @@ func TestUnprotectedKeyIsNotBlamedOnTheHost(t *testing.T) {
 	}
 }
 
+// Hearth offers to replace a changed key only in the trust it keeps itself, never
+// in the person's own files. OpenSSH escapes the path that tells them apart, and
+// prints no more than its first 100 bytes.
+func TestChangedHostKeyIsRenewableOnlyInOwnTrust(t *testing.T) {
+	t.Parallel()
+	long := "/" + strings.Repeat("a", 98) + "钥/known_hosts" // Shortened within the character.
+	for _, scenario := range []struct {
+		printed, trust string
+		own            bool
+	}{
+		{`/Users/dev/Hearth/ssh/known_hosts`, "/Users/dev/Hearth/ssh/known_hosts", true},
+		{`C:\\Users\\dev\\Hearth\\ssh\\known_hosts`, `C:\Users\dev\Hearth\ssh\known_hosts`, true},
+		{`C:\\Users\\\351\222\245\\known_hosts`, "C:\\Users\\钥\\known_hosts", true},
+		{"/" + strings.Repeat("a", 98) + `\351`, long, true},
+		{`C:\\Users\\dev\\.ssh\\known_hosts`, `C:\Users\dev\Hearth\ssh\known_hosts`, false},
+	} {
+		err := openSSHFailure("@    WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!     @\r\nAdd correct host key in " + scenario.printed + " to get rid of this message.\r\nHost key for example has changed and you have requested strict checking.\r\nHost key verification failed.\r\n")
+		var change *sshHostKeyChange
+		if !errors.As(err, &change) || change.renewable(scenario.trust) != scenario.own {
+			t.Errorf("%s: own trust = %v wanted, got %v", scenario.printed, scenario.own, err)
+		}
+	}
+}
+
 // A changed host key can mean that someone impersonates the host. Only a person
 // confirming the key it presents may replace the trusted one, and nothing else
 // Hearth trusts may change with it.

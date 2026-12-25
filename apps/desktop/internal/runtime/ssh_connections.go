@@ -383,7 +383,7 @@ func (m *SSHConnectionManager) connect(conn *sshManagedConnection) {
 				if change.renewable(m.trustPath) {
 					conn.changed = change
 				} else {
-					conn.state.Error.KnownHosts = change.file
+					conn.state.Error.KnownHosts = strings.ToValidUTF8(change.file, "\uFFFD")
 				}
 			}
 			m.publishLocked(conn)

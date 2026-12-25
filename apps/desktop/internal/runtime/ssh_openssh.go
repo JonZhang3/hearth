@@ -312,12 +312,18 @@ func unprotectedSSHKey(diagnostic string) error {
 	return &c.RuntimeError{Code: c.SSHKeyUnprotected, Message: "Others can access the private key, so OpenSSH did not use it.", Details: details}
 }
 
-// sshLogText undoes how OpenSSH escapes backslashes and non-ASCII bytes.
-func sshLogText(text string) string {
+// sshLogBytes undoes how OpenSSH escapes backslashes and non-ASCII bytes. A
+// text that OpenSSH shortened can end within a character.
+func sshLogBytes(text string) string {
 	if plain, err := strconv.Unquote(`"` + strings.ReplaceAll(text, `"`, `\"`) + `"`); err == nil {
-		text = plain
+		return plain
 	}
-	return strings.ToValidUTF8(text, "\uFFFD")
+	return text
+}
+
+// sshLogText is sshLogBytes for a person to read.
+func sshLogText(text string) string {
+	return strings.ToValidUTF8(sshLogBytes(text), "\uFFFD")
 }
 
 // launchMaster starts the master process and publishes it on the transport.
