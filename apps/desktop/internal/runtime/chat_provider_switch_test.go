@@ -28,7 +28,8 @@ import (
 // does not know, and writes every message it takes to the file "prompts" of its
 // directory, as a switchPrompt per line. It answers "<instance>:<last line of the
 // message>". While the file "refuse" exists it takes no message, and while
-// "hold" exists it does not finish an answer.
+// "hold" exists it does not finish an answer. What a Provider takes into its
+// history besides messages comes at the start of the next one it logs.
 type switchStandIn struct {
 	kind string
 	// name tells the stand-ins of one kind apart, for kinds with several protocols.
@@ -66,14 +67,16 @@ def hold():
 var switchStandIns = []switchStandIn{
 	{kind: "codex", name: "codex", model: "fixture/model", home: func(config *c.ProviderInstanceConfig, dir string) { config.HomePath = &dir }, script: `
 turns, day = 0, os.path.join(root, 'sessions', '2026', '01', '01')
+# A thread is saved once it has something in it.
+def save(session):
+    os.makedirs(day, exist_ok=True)
+    open(os.path.join(day, 'rollout-2026-01-01T00-00-00-' + session + '.jsonl'), 'a').write('{}\n')
 for line in sys.stdin:
     event = json.loads(line)
     if 'id' not in event or 'method' not in event: continue
     method, params, result = event['method'], event.get('params') or {}, {}
     if method == 'thread/start':
         session = str(uuid.uuid4())
-        os.makedirs(day, exist_ok=True)
-        open(os.path.join(day, 'rollout-2026-01-01T00-00-00-' + session + '.jsonl'), 'w').write('{}\n')
     if method == 'thread/resume':
         session = params['threadId']
         if not glob.glob(os.path.join(day, '*' + session + '.jsonl')):
@@ -85,9 +88,24 @@ for line in sys.stdin:
         turns += 1
         turn, session = 'turn-%s-%d' % (uuid.uuid4(), turns), params['threadId']
         result = {'turn':{'id':turn,'status':'inProgress'}}
+        save(session)
+    if method == 'thread/inject_items':
+        # An older Codex does not know the method.
+        if exists('no-history'):
+            out(id=event['id'], error={'code':-32601,'message':'unknown method'}); continue
+        save(params['threadId'])
+        with open(os.path.join(root, 'added-' + params['threadId']), 'a') as added:
+            for item in params['items']:
+                kind = {'user':'input_text', 'assistant':'output_text'}[item['role']]
+                added.write(json.dumps(item['role'].capitalize() + ': ' + ''.join(part['text'] for part in item['content'] if part['type'] == kind)) + '\n')
+        if exists('lose-answer'): sys.exit(1)
     out(id=event['id'], result=result)
     if method != 'turn/start': continue
-    reply = take(session, '\n\n'.join(part['text'] for part in params['input'] if part['type'] == 'text'))
+    texts, added = [], os.path.join(root, 'added-' + session)
+    if os.path.exists(added):
+        texts = [json.loads(line) for line in open(added)]
+        os.remove(added)
+    reply = take(session, '\n\n'.join(texts + [part['text'] for part in params['input'] if part['type'] == 'text']))
     hold()
     out(method='item/completed', params={'threadId':session,'turnId':turn,'item':{'id':'reply-' + turn,'type':'agentMessage','text':reply}})
     out(method='turn/completed', params={'threadId':session,'turn':{'id':turn,'status':'completed'}})
@@ -248,6 +266,9 @@ func (s *switchServer) known(path, prefix string) (session, rest string, message
 	session, rest, _ = strings.Cut(path, "/")
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if os.Remove(filepath.Join(s.dir, "forget")) == nil {
+		clear(s.sessions) // The person deleted them.
+	}
 	messages, ok = s.sessions[session]
 	return session, rest, slices.Clone(messages), ok
 }
@@ -526,15 +547,35 @@ func (f *switchFixture) mark(of switchStandIn, name string) func() {
 	return func() { _ = os.Remove(path) }
 }
 
-// carries checks that a prompt holds these parts of the Chat in this order and
-// ends with the message itself.
+// rewind takes a message and all after it out of the Chat, which then has the
+// answers left.
+func (f *switchFixture) rewind(message string, left int) {
+	f.t.Helper()
+	if _, err := f.service.RewindChat(f.t.Context(), c.ChatRewindInput{ThreadID: "chat", MessageID: message, OperationID: uuid.NewString()}); err != nil {
+		f.t.Fatal(err)
+	}
+	f.replies = f.replies[:left]
+}
+
+// lacks checks that a prompt has none of these parts of the Chat.
+func (f *switchFixture) lacks(prompt switchPrompt, parts ...string) {
+	f.t.Helper()
+	for _, part := range parts {
+		if strings.Contains(prompt.Text, part) {
+			f.t.Fatalf("%q does not belong in:\n%s", part, prompt.Text)
+		}
+	}
+}
+
+// carries checks that a prompt holds these parts of the Chat once each, in this
+// order, and ends with the message itself.
 func (f *switchFixture) carries(prompt switchPrompt, message string, earlier ...string) {
 	f.t.Helper()
 	rest := prompt.Text
 	for _, part := range append(earlier, message) {
 		at := strings.Index(rest, part)
-		if at < 0 {
-			f.t.Fatalf("%q is missing or out of order in:\n%s", part, prompt.Text)
+		if at < 0 || strings.Count(prompt.Text, part) != 1 {
+			f.t.Fatalf("%q is missing, repeated or out of order in:\n%s", part, prompt.Text)
 		}
 		rest = rest[at+len(part):]
 	}
@@ -577,8 +618,8 @@ func TestEveryProviderHasASwitchStandIn(t *testing.T) {
 // A Chat goes on with any other Provider without losing its conversation: the
 // new session receives every earlier message once, in order, before the new
 // one, and is resumed after that. The Chat still owns the session it left, so it
-// is not offered as someone else's. Going back begins another session, which
-// receives what was said meanwhile.
+// is not offered as someone else's. Going back resumes that session, which
+// receives only what was said meanwhile, however often the Chat changes.
 func TestChatContinuesWithAnotherProvider(t *testing.T) {
 	t.Parallel()
 	eachSwitch(t, func(t *testing.T, from, to switchStandIn) {
@@ -609,9 +650,20 @@ func TestChatContinuesWithAnotherProvider(t *testing.T) {
 
 		f.choose(from)
 		_, echo := f.ask(from, "echo")
-		f.carries(echo, "echo", "User: bravo", "User: charlie", to.name+":charlie", "User: delta")
-		if echo.Session == alpha.Session {
-			t.Fatal("a session that misses part of the Chat was resumed")
+		f.carries(echo, "echo", "User: charlie", to.name+":charlie", "User: delta", to.name+":delta")
+		f.lacks(echo, "alpha", "bravo")
+		if echo.Session != alpha.Session {
+			t.Fatal("the Chat did not go back to its session")
+		}
+		if _, foxtrot := f.ask(from, "foxtrot"); foxtrot.Session != alpha.Session || foxtrot.Text != "foxtrot" {
+			t.Fatalf("the session was not simply resumed: %+v", foxtrot)
+		}
+		f.choose(to)
+		_, golf := f.ask(to, "golf")
+		f.carries(golf, "golf", "User: echo", from.name+":echo", "User: foxtrot", from.name+":foxtrot")
+		f.lacks(golf, "bravo", "charlie", "delta")
+		if golf.Session != charlie.Session {
+			t.Fatal("the Chat did not go back to its other session")
 		}
 
 		var notes [][2]any
@@ -623,10 +675,10 @@ func TestChatContinuesWithAnotherProvider(t *testing.T) {
 				t.Errorf("unexpected note %s: %+v", activity.EventType, activity.Payload)
 			}
 		}
-		if want := [][2]any{{from.id(), to.id()}, {to.id(), from.id()}}; !slices.Equal(notes, want) {
+		if want := [][2]any{{from.id(), to.id()}, {to.id(), from.id()}, {from.id(), to.id()}}; !slices.Equal(notes, want) {
 			t.Fatalf("the Chat notes the changes %v, want %v", notes, want)
 		}
-		for instance, sessions := range map[string][]string{from.id(): {alpha.Session, echo.Session}, to.id(): {charlie.Session}} {
+		for instance, sessions := range map[string][]string{from.id(): {alpha.Session}, to.id(): {charlie.Session}} {
 			config, _ := f.storage.ProviderSettings().Instance(instance)
 			owners, err := f.storage.historyOwners(config)
 			if err != nil || len(owners) != len(sessions) {
@@ -661,8 +713,161 @@ func TestFailedFirstMessageStillHandsOverTheChat(t *testing.T) {
 			accept()
 			_, charlie := f.ask(to, "charlie")
 			f.carries(charlie, "charlie", "User: alpha", from.name+":alpha")
+
+			// The same holds for a session the Chat comes back to.
+			f.choose(from)
+			f.ask(from, "delta")
+			f.choose(to)
+			accept = f.mark(to, "refuse")
+			f.send("echo")
+			settledReplies(t, f.service, f.storage, f.replies...)
+			accept()
+			_, foxtrot := f.ask(to, "foxtrot")
+			f.carries(foxtrot, "foxtrot", "User: delta", from.name+":delta")
+			f.lacks(foxtrot, "alpha", "charlie")
+			if foxtrot.Session != charlie.Session {
+				t.Fatal("the Chat did not go back to its session")
+			}
 		})
 	}
+}
+
+// A session that its Provider no longer has can't be resumed. The Chat goes on
+// in a new one, which then receives everything.
+func TestReturnToALostSessionBeginsANewOne(t *testing.T) {
+	t.Parallel()
+	for _, from := range switchStandIns {
+		to := otherStandIn(from)
+		t.Run(from.name, func(t *testing.T) {
+			t.Parallel()
+			f := newSwitchFixture(t, from, to)
+			_, alpha := f.ask(from, "alpha")
+			f.choose(to)
+			f.ask(to, "bravo")
+			dir := filepath.Join(f.root, from.name)
+			for _, sessions := range []string{"sessions/2026/01/01/*.jsonl", ".claude/projects/worktree/*.jsonl", "*.jsonl"} {
+				files, _ := filepath.Glob(filepath.Join(dir, filepath.FromSlash(sessions)))
+				for _, file := range files {
+					if err := os.Remove(file); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			if from.serve != nil {
+				f.mark(from, "forget")
+			}
+			f.choose(from)
+			_, charlie := f.ask(from, "charlie")
+			f.carries(charlie, "charlie", "User: alpha", from.name+":alpha", "User: bravo", to.name+":bravo")
+			if charlie.Session == alpha.Session {
+				t.Fatal("the lost session took a message")
+			}
+			if _, delta := f.ask(from, "delta"); delta.Session != charlie.Session || delta.Text != "delta" {
+				t.Fatalf("the new session was not simply resumed: %+v", delta)
+			}
+		})
+	}
+}
+
+// A session is only resumed if all it knows is still in the Chat. Messages that
+// were taken back must not return with it.
+func TestReturnAfterARewind(t *testing.T) {
+	t.Parallel()
+	eachSwitch(t, func(t *testing.T, from, to switchStandIn) {
+		f := newSwitchFixture(t, from, to)
+		_, alpha := f.ask(from, "alpha")
+		f.choose(to)
+		bravo, _ := f.ask(to, "bravo")
+
+		// The first session has seen nothing of what is taken back here.
+		f.rewind(bravo, 1)
+		f.choose(from)
+		if _, charlie := f.ask(from, "charlie"); charlie.Session != alpha.Session || charlie.Text != "charlie" {
+			t.Fatalf("the first session was not simply resumed: %+v", charlie)
+		}
+
+		// It has seen what is taken back here, both times it was used.
+		f.choose(to)
+		delta, _ := f.ask(to, "delta")
+		f.choose(from)
+		echo, _ := f.ask(from, "echo")
+		f.rewind(echo, 3)
+		_, foxtrot := f.ask(from, "foxtrot")
+		f.carries(foxtrot, "foxtrot", "User: alpha", "User: charlie", "User: delta", to.name+":delta")
+		f.lacks(foxtrot, "bravo", "echo")
+		if foxtrot.Session == alpha.Session {
+			t.Fatal("a session that knows a message taken back was resumed")
+		}
+		f.rewind(delta, 2)
+		f.choose(from)
+		_, golf := f.ask(from, "golf")
+		f.carries(golf, "golf", "User: alpha", "User: charlie", from.name+":charlie")
+		f.lacks(golf, "bravo", "delta", "echo", "foxtrot")
+		if golf.Session == alpha.Session || golf.Session == foxtrot.Session {
+			t.Fatal("a session that knows a message taken back was resumed")
+		}
+	})
+}
+
+// Codex takes a handoff as messages of their own. One that does not know how
+// still receives it, and one that may have taken it is not told twice.
+func TestCodexTakesAHandoffAsHistory(t *testing.T) {
+	t.Parallel()
+	to := switchStandIns[slices.IndexFunc(switchStandIns, func(s switchStandIn) bool { return s.kind == "codex" })]
+	from := otherStandIn(to)
+	const labelled = "Assistant: "
+	t.Run("history", func(t *testing.T) {
+		t.Parallel()
+		f := newSwitchFixture(t, from, to)
+		f.ask(from, "alpha")
+		f.choose(to)
+		handed := f.mark(to, "refuse")
+		f.send("bravo")
+		settledReplies(t, f.service, f.storage, f.replies...)
+		files, _ := filepath.Glob(filepath.Join(f.root, to.name, "added-*"))
+		if len(files) != 1 {
+			t.Fatalf("Codex took %d handoffs into its history", len(files))
+		}
+		raw, err := os.ReadFile(files[0])
+		if err != nil {
+			t.Fatal(err)
+		}
+		// The opening, the two messages and the closing.
+		lines := strings.Split(strings.TrimSpace(string(raw)), "\n")
+		if len(lines) != 4 || lines[1] != `"User: alpha"` || lines[2] != strconv.Quote(labelled+from.name+":alpha") {
+			t.Fatalf("Codex took %q", lines)
+		}
+		handed()
+		_, charlie := f.ask(to, "charlie")
+		f.carries(charlie, "charlie", "User: alpha", labelled+from.name+":alpha")
+	})
+	t.Run("unknown method", func(t *testing.T) {
+		t.Parallel()
+		f := newSwitchFixture(t, from, to)
+		f.ask(from, "alpha")
+		f.choose(to)
+		f.mark(to, "no-history")
+		accept := f.mark(to, "refuse")
+		f.send("bravo")
+		settledReplies(t, f.service, f.storage, f.replies...)
+		accept()
+		_, charlie := f.ask(to, "charlie")
+		f.carries(charlie, "charlie", "User: alpha", labelled+from.name+":alpha")
+	})
+	t.Run("lost answer", func(t *testing.T) {
+		t.Parallel()
+		f := newSwitchFixture(t, from, to)
+		f.ask(from, "alpha")
+		f.choose(to)
+		answer := f.mark(to, "lose-answer")
+		f.send("bravo")
+		if failed := settledReplies(t, f.service, f.storage, f.replies...); failed.Thread.Status != "failed" {
+			t.Fatalf("a lost answer left the Chat %s", failed.Thread.Status)
+		}
+		answer()
+		_, charlie := f.ask(to, "charlie")
+		f.carries(charlie, "charlie", "User: alpha", labelled+from.name+":alpha")
+	})
 }
 
 // Going back to the message that began a session discards that session, so the
@@ -680,10 +885,7 @@ func TestRewindToTheFirstMessageAfterAProviderChange(t *testing.T) {
 		if _, err := f.service.RewindChat(t.Context(), c.ChatRewindInput{ThreadID: "chat", MessageID: bravo, OperationID: uuid.NewString()}); err == nil {
 			t.Fatal("the Chat went back within a session it left")
 		}
-		if _, err := f.service.RewindChat(t.Context(), c.ChatRewindInput{ThreadID: "chat", MessageID: charlie, OperationID: uuid.NewString()}); err != nil {
-			t.Fatal(err)
-		}
-		f.replies = f.replies[:2]
+		f.rewind(charlie, 2)
 		_, echo := f.ask(to, "echo")
 		f.carries(echo, "echo", "User: alpha", "User: bravo", from.name+":bravo")
 		if echo.Session == first.Session || strings.Contains(echo.Text, "charlie") {
@@ -760,10 +962,11 @@ func TestHandoffIsWholeSinceTheLastCompaction(t *testing.T) {
 	const omission = "characters omitted"
 	handoff := func(budget int, whole ...string) string {
 		t.Helper()
-		text, err := storage.earlierConversation(t.Context(), "chat", "", budget)
+		messages, err := storage.earlierConversation(t.Context(), "chat", "", 0, budget)
 		if err != nil {
 			t.Fatal(err)
 		}
+		text := chatHandoff{messages: messages}.text()
 		for _, name := range whole {
 			if !strings.Contains(text, message(name)) {
 				t.Fatalf("%q is not whole", name)
@@ -843,10 +1046,11 @@ func TestLongChatIsHandedOverWithAWayToTheRest(t *testing.T) {
 	}
 	seedConversation(t, storage, append(messages, "the last question", long)...)
 	seedCompaction(t, storage, "completed")
-	text, err := service.conversationHandoff(t.Context(), c.ChatThread{ID: "chat"}, "")
+	handoff, err := service.conversationHandoff(t.Context(), c.ChatThread{ID: "chat"}, "", 0)
 	if err != nil {
 		t.Fatal(err)
 	}
+	text := handoff.text()
 	if count := len([]rune(text)); count > earlierConversationLimit+earlierMessageLimit || count < earlierConversationLimit*9/10 {
 		t.Fatalf("the handoff has %d characters", count)
 	}
@@ -927,6 +1131,94 @@ func TestLongChatIsHandedOverWithAWayToTheRest(t *testing.T) {
 	read(map[string]any{}, &page)
 	if item := page.Turns[0].Items[1]; !item.Truncated || item.NextContentCursor != "" {
 		t.Fatalf("a growing message can be continued: %+v", item.NextContentCursor)
+	}
+}
+
+// A handoff tells which commands ran, with the end of their output, where they
+// ran in the conversation, and which files changed. However many there are, the
+// messages stay whole.
+func TestHandoffTellsCommandsAndChangedFiles(t *testing.T) {
+	t.Parallel()
+	storage := sqliteWorktreeFixture(t, "ws")
+	seedSQLiteThread(t, storage, "ws", "chat", nil)
+	service := &ChatService{storage: storage}
+	run := func(status string, activity c.ChatActivity) {
+		t.Helper()
+		if err := storage.mutateChat("chat", func(th *c.ChatThread, w *chatWrite) error {
+			activity.ID, activity.ThreadID, activity.Ordinal, activity.Kind, activity.Status = uuid.NewString(), th.ID, th.NextOrdinal, "tool", status
+			activity.CreatedAt, activity.UpdatedAt = chatNow(), chatNow()
+			th.NextOrdinal++
+			w.Activities = append(w.Activities, activity)
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Codex reports a command as its title, the others as a tool's target.
+	command := func(name, output string) c.ChatActivity {
+		return c.ChatActivity{Title: name, Detail: output, Tool: &c.ChatToolPresentation{Action: "run"}, Payload: map[string]any{"exitCode": 0}}
+	}
+	change := func(turn string, paths ...string) {
+		t.Helper()
+		var files []c.SourceControlDiff
+		for _, path := range paths {
+			files = append(files, c.SourceControlDiff{Path: path, State: "missing"})
+		}
+		evidence, err := prepareTurnEvidence(files)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := storage.mutateChat("chat", func(th *c.ChatThread, w *chatWrite) error {
+			(&chatExecution{logicalTurn: turn, activities: map[string]*c.ChatActivity{}}).writeTurnFiles(th, w, evidence, chatNow())
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	handoff := func(from int) string {
+		t.Helper()
+		handoff, err := service.conversationHandoff(t.Context(), c.ChatThread{ID: "chat"}, "", from)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return handoff.text()
+	}
+	seedConversation(t, storage, "question one", "answer one")
+	run("done", command("go build ./...", "built"))
+	change("turn-1", "old.go", "both.go")
+	seedConversation(t, storage, "question two")
+	var from int
+	if err := storage.mutateChat("chat", func(th *c.ChatThread, _ *chatWrite) error { from = th.NextOrdinal - 1; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	run("failed", c.ChatActivity{Title: "Bash", Detail: "output-start" + strings.Repeat("长", 3000) + "output-end", Tool: &c.ChatToolPresentation{Action: "run"}, Payload: map[string]any{"target": "go test ./...", "exitCode": 2}})
+	run("done", c.ChatActivity{Title: "Read", Detail: "file content", Tool: &c.ChatToolPresentation{Action: "read"}, Payload: map[string]any{"target": "secret.go"}})
+	run("running", command("sleep 100", ""))
+	seedConversation(t, storage, "and", "answer two")
+	change("turn-2", "both.go", "new.go")
+
+	f := &switchFixture{t: t}
+	all := switchPrompt{Text: handoff(0)}
+	f.carries(switchPrompt{Text: all.Text + "\nend"}, "\nend", "User: question one", "Assistant: answer one",
+		"[Command run by the agent, done]\ngo build ./...\n[Its output]\nbuilt", "User: question two",
+		"[Command run by the agent, exit code 2]\ngo test ./...\n[End of its output]\n", "output-end", "Assistant: answer two", "</earlier_conversation>", "old.go\nnew.go\nboth.go")
+	f.lacks(all, "output-start", "file content", "sleep 100")
+
+	// A session the Chat comes back to is told only what it missed.
+	missed := switchPrompt{Text: handoff(from)}
+	f.carries(switchPrompt{Text: missed.Text + "\nend"}, "\nend", "User: question two", "go test ./...", "Assistant: answer two", "new.go\nboth.go")
+	f.lacks(missed, "question one", "go build", "old.go")
+
+	// Only the newest commands fit, and all messages still do.
+	for i := range 100 {
+		run("done", command(fmt.Sprintf("command-%03d", i), strings.Repeat("x", 1500)))
+	}
+	many := handoff(0)
+	if !strings.Contains(many, "command-099") || strings.Contains(many, "command-050") || !strings.Contains(many, "question one") {
+		t.Fatal("the newest commands were not the ones handed over")
+	}
+	if extra := len(many) - len(all.Text); extra > earlierCommandsLimit {
+		t.Fatalf("the commands take %d bytes", extra)
 	}
 }
 
@@ -1064,7 +1356,8 @@ func (f *switchFixture) askLive(agent switchStandIn, content string) string {
 }
 
 // Real agents continue each other's work in one Chat: each knows every code word
-// given to the ones before it, and can look up what a tool returned to another.
+// given to the ones before it and what the last command printed, can look up what
+// another tool returned, and goes on in the session it had in the Chat.
 // It uses the signed-in agents of this computer and costs a few short messages
 // of each.
 func TestLiveProvidersContinueOneChat(t *testing.T) {
@@ -1099,12 +1392,41 @@ func TestLiveProvidersContinueOneChat(t *testing.T) {
 			t.Errorf("%s could not look up what the tool returned", agent.name)
 		}
 	}
+	// run has the agent run a command whose output is in no message, and recall
+	// asks the next one for it without a tool.
+	run := func(agent switchStandIn) string {
+		t.Helper()
+		secret := "out" + uuid.NewString()[:8]
+		if err := os.WriteFile(filepath.Join(root, "build.log"), []byte(secret+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		f.askLive(agent, "Run exactly this shell command: cat build.log. Never write its output in a reply. Reply only with: done")
+		if err := os.Remove(filepath.Join(root, "build.log")); err != nil {
+			t.Fatal(err)
+		}
+		return secret
+	}
+	recall := func(agent switchStandIn, secret string) {
+		t.Helper()
+		if answer := f.askLive(agent, "What did the last shell command run in this conversation print? Use no tools. Reply only with what it printed."); !strings.Contains(answer, secret) {
+			t.Errorf("%s was not told what the command printed", agent.name)
+		}
+	}
 	var words []string
+	sessions := map[string]string{}
 	visit := func(agent switchStandIn) {
 		t.Helper()
 		word := fmt.Sprintf("word%s", uuid.NewString()[:6])
 		words = append(words, word)
 		answer := f.askLive(agent, "The next code word is "+word+". Reply only with all code words (word and six characters) given in this conversation so far, in order, separated by commas. Use no tools.")
+		native, err := f.storage.readChatNativeSession("chat")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if before := sessions[agent.name]; before != "" && before != native.ResumeCursor.ThreadID {
+			t.Errorf("%s did not go back to its session", agent.name)
+		}
+		sessions[agent.name] = native.ResumeCursor.ThreadID
 		rest := answer
 		for _, word := range words {
 			at := strings.Index(rest, word)
@@ -1120,17 +1442,22 @@ func TestLiveProvidersContinueOneChat(t *testing.T) {
 		f.choose(from)
 		visit(from)
 		for _, to := range agents[i+1:] {
-			marker := ""
+			marker, printed := "", ""
 			if i == 0 {
-				marker = read(from)
+				marker, printed = read(from), run(from)
 			}
 			f.choose(to)
 			visit(to)
 			if i == 0 {
+				recall(to, printed)
 				lookUp(to, marker)
+				printed = run(to)
 			}
 			f.choose(from)
 			visit(from)
+			if i == 0 {
+				recall(from, printed)
+			}
 		}
 	}
 }

@@ -369,7 +369,7 @@
   "chat.placeholder": "Let''s change the world。 / for commands， @ for references",
   "chat.providerChanged": "Switched from {previous} to {current}.",
   "chat.providerSwitch.confirm": "Switch",
-  "chat.providerSwitch.description": "{provider} starts a new session with the text of this chat. In a very long chat, older messages may be left out. Tool results are left out too, but it can look all of this up. After your next message, earlier messages can't be edited or rewound to.",
+  "chat.providerSwitch.description": "{provider} gets the messages of this chat that it hasn't seen, with recent commands and changed files. If it has worked in this chat before, it continues its earlier session; otherwise it starts a new one. In a very long chat, older messages may be left out, and most tool results are, but it can look all of this up. After your next message, earlier messages can't be edited or rewound to.",
   "chat.providerSwitch.title": "Switch to {provider}?",
   "chat.searchBaseBranches": "Search base branches",
   "chat.searchBranches": "Search branches",

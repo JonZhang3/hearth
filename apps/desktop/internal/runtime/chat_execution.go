@@ -20,6 +20,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/JonZhang3/hearth/apps/desktop/internal/runtime/ownership"
 	"github.com/JonZhang3/hearth/apps/desktop/internal/runtime/providers/codex"
 	c "github.com/JonZhang3/hearth/internal/contracts"
 	"github.com/JonZhang3/hearth/internal/core"
@@ -140,13 +141,21 @@ type chatNativeSession struct {
 		Provider string `json:"provider"`
 		ThreadID string `json:"threadId"`
 	} `json:"resumeCursor,omitempty"`
-	// HandoffPending is set while the session has yet to receive the messages
-	// the Chat held before it began.
-	HandoffPending bool   `json:"handoffPending,omitempty"`
-	ActiveTurnID   string `json:"activeTurnId,omitempty"`
-	CreatedAt      string `json:"createdAt"`
-	UpdatedAt      string `json:"updatedAt"`
-	LastError      string `json:"lastError,omitempty"`
+	// HandoffPending is set until the session takes a message after the Chat
+	// changed to it. That message brings what the session has not seen of the
+	// Chat: everything from the position HandoffFrom, which is 0 for a session
+	// that began after the change. HandoffAdded is set once Codex has that in its
+	// history but no message yet.
+	HandoffPending bool `json:"handoffPending,omitempty"`
+	HandoffFrom    int  `json:"handoffFrom,omitempty"`
+	HandoffAdded   bool `json:"handoffAdded,omitempty"`
+	// Diverged marks a past session that holds messages the Chat has taken back,
+	// so the Chat can't go on with it.
+	Diverged     bool   `json:"diverged,omitempty"`
+	ActiveTurnID string `json:"activeTurnId,omitempty"`
+	CreatedAt    string `json:"createdAt"`
+	UpdatedAt    string `json:"updatedAt"`
+	LastError    string `json:"lastError,omitempty"`
 }
 
 // StartTurn registers the command durably before slow Provider startup. A retry
@@ -612,6 +621,38 @@ func (service *ChatService) resolveChatLaunch(thread c.ChatThread) (*chatLaunchT
 	return target, nil
 }
 
+// claimChatSession makes a Turn the only writer of the session it resumes, or
+// tells why it can't resume it. The lease is nil for a session without a cursor.
+func (service *ChatService) claimChatSession(ctx context.Context, native chatNativeSession, config c.ProviderInstanceConfig, env map[string]string, home string) (lease *ownership.Lock, err error) {
+	if lease, err = acquireChatWriter(native, config); err != nil {
+		return nil, err
+	}
+	defer func() {
+		if err != nil && lease != nil {
+			_ = lease.Close()
+			lease = nil
+		}
+	}()
+	access := service.providerSessionAccess(ctx, native, config, env, home)
+	if access == "occupied" {
+		return lease, sshPromptError("PROVIDER_SESSION_OCCUPIED", "The Provider session has another writer.")
+	}
+	// Another client of the Provider archived or deleted this session. Resuming
+	// it would fail inside the Provider; fail the turn with a typed error so the
+	// Chat view re-inspects and shows the restore notice instead.
+	access = service.confirmSessionAccess(native.ThreadID, access)
+	if access == "archived" {
+		return lease, sshPromptError("PROVIDER_SESSION_ARCHIVED", "Another app archived this conversation. Restore it before sending.")
+	}
+	if access == "missing" || native.HandoffPending && service.pendingSessionGone(ctx, native, config, env, home) {
+		return lease, sshPromptError("PROVIDER_SESSION_MISSING", "Another app deleted this conversation.")
+	}
+	if config.Kind == "pi" && native.ResumeCursor != nil && access != "available" {
+		return lease, piSessionOwnershipError()
+	}
+	return lease, nil
+}
+
 // codexAbandonGrace bounds stopping a Codex turn whose Chat no longer runs it,
 // including the wait for Codex to acknowledge one it was just sent.
 const codexAbandonGrace = 20 * time.Second
@@ -676,34 +717,19 @@ func (service *ChatService) runTurn(ctx context.Context, execution *chatExecutio
 	execution.timing.mark("prepare")
 
 	if native != nil {
-		lease, err := acquireChatWriter(*native, *config)
+		lease, err := service.claimChatSession(ctx, *native, *config, env, home)
+		if err != nil && native.HandoffPending && ctx.Err() == nil {
+			// The session holds nothing the Chat doesn't, which goes on in a new
+			// one. Codex, for one, saves a thread only once it has something in it.
+			log.Printf("Chat %s can't use its %s session: %v", thread.ID, config.Kind, err)
+			native, err = nil, service.storage.dropChatSession(thread.ID)
+		}
 		if err != nil {
 			finish(err)
 			return
 		}
 		if lease != nil {
 			defer func() { _ = lease.Close() }()
-		}
-		access := service.providerSessionAccess(ctx, *native, *config, env, home)
-		if access == "occupied" {
-			finish(sshPromptError("PROVIDER_SESSION_OCCUPIED", "The Provider session has another writer."))
-			return
-		}
-		// Another client of the Provider archived or deleted this session. Resuming
-		// it would fail inside the Provider; fail the turn with a typed error so the
-		// Chat view re-inspects and shows the restore notice instead.
-		access = service.confirmSessionAccess(thread.ID, access)
-		if access == "archived" {
-			finish(sshPromptError("PROVIDER_SESSION_ARCHIVED", "Another app archived this conversation. Restore it before sending."))
-			return
-		}
-		if access == "missing" {
-			finish(sshPromptError("PROVIDER_SESSION_MISSING", "Another app deleted this conversation."))
-			return
-		}
-		if config.Kind == "pi" && native.ResumeCursor != nil && access != "available" {
-			finish(piSessionOwnershipError())
-			return
 		}
 	}
 	execution.turnRoot = worktree.Path
@@ -753,7 +779,7 @@ func (service *ChatService) runTurn(ctx context.Context, execution *chatExecutio
 	if native == nil {
 		native = &chatNativeSession{ThreadID: thread.ID, ProviderInstanceID: config.InstanceID, Provider: "codex", ProviderAccountID: thread.ProviderAccountID, CWD: worktree.Path, RuntimeMode: thread.RuntimeMode, CreatedAt: chatNow()}
 	}
-	native.HandoffPending = handoff != ""
+	native.HandoffPending = !handoff.empty() || native.HandoffAdded
 	native.NativeSessionID = opened.Thread.ID
 	native.Status = "ready"
 	native.ModelSelection = selection
@@ -916,13 +942,20 @@ func (service *ChatService) runTurn(ctx context.Context, execution *chatExecutio
 		giveUp(err)
 		return
 	}
-	if handoff != "" {
-		turnInput = slices.Insert(turnInput, 0, codex.TurnInput{Type: "text", Text: handoff})
-	}
 	execution.timing.mark("prompt")
 	if err := service.commitChatDispatch(execution); err != nil {
 		giveUp(err)
 		return
+	}
+	if !handoff.empty() {
+		added, err := service.addCodexHandoff(ctx, client, native, handoff)
+		if err != nil {
+			giveUp(err)
+			return
+		}
+		if !added {
+			turnInput = slices.Insert(turnInput, 0, codex.TurnInput{Type: "text", Text: handoff.text()})
+		}
 	}
 	result, err := session.Start(ctx, codex.TurnOptions{ThreadID: opened.Thread.ID, RuntimeMode: thread.RuntimeMode, Selection: selection, InteractionMode: thread.InteractionMode, StandardTier: host.standardTier(opened.Thread.ID), Input: turnInput})
 	if err != nil {

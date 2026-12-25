@@ -31,12 +31,13 @@ type chatProviderTurn struct {
 	piFiles                    piAgentFiles
 	command                    string
 	priorAssistant             string
-	// begins is set when the message starts its session, which rewinding to it
-	// then discards.
+	// begins is set when the message starts its session, or is the first after
+	// the Chat came back to it. Rewinding to the message discards the session.
 	begins bool
-	// handoff is the earlier conversation the session has yet to receive.
-	// handoffWaits keeps it for the next message.
+	// handoff is the conversation the session has yet to receive, from the
+	// position handoffFrom. handoffWaits keeps it for the next message.
 	handoff                    string
+	handoffFrom                int
 	handoffWaits               bool
 	claudeFork                 *chatEditBoundary
 	claudeRewind               string // Claude has yet to reply from this message.
@@ -99,7 +100,7 @@ func (p *chatProviderTurn) bind(cursor, sessionID string) error {
 		return errors.New("Provider did not return a session identity")
 	}
 	now := chatNow()
-	session := &chatNativeSession{NativeSessionID: sessionID, ThreadID: p.thread.ID, Provider: p.config.Kind, ProviderInstanceID: p.config.InstanceID, ProviderAccountID: p.thread.ProviderAccountID, CWD: p.worktree, RuntimeMode: p.thread.RuntimeMode, ModelSelection: p.selection, HandoffPending: p.handoff != "", Status: "ready", CreatedAt: now, UpdatedAt: now}
+	session := &chatNativeSession{NativeSessionID: sessionID, ThreadID: p.thread.ID, Provider: p.config.Kind, ProviderInstanceID: p.config.InstanceID, ProviderAccountID: p.thread.ProviderAccountID, CWD: p.worktree, RuntimeMode: p.thread.RuntimeMode, ModelSelection: p.selection, HandoffPending: p.handoff != "", HandoffFrom: p.handoffFrom, Status: "ready", CreatedAt: now, UpdatedAt: now}
 	session.ResumeCursor = &struct {
 		Provider string `json:"provider"`
 		ThreadID string `json:"threadId"`
@@ -164,7 +165,7 @@ func (p *chatProviderTurn) started() error {
 		return err
 	}
 	if !p.handoffWaits {
-		p.handoff = ""
+		p.handoff, p.handoffFrom = "", 0
 	}
 	if err := p.emit("turn/started", nil, ""); err != nil {
 		return err
@@ -276,9 +277,13 @@ func (service *ChatService) runOtherChatProvider(ctx context.Context, execution 
 	if err != nil {
 		return err
 	}
-	handoff, err := service.sessionHandoff(ctx, thread, native, execution.input.MessageID)
+	missed, err := service.sessionHandoff(ctx, thread, native, execution.input.MessageID)
 	if err != nil {
 		return err
+	}
+	handoff, handoffFrom := missed.text(), 0
+	if handoff != "" && native != nil {
+		handoffFrom = native.HandoffFrom
 	}
 	// Pi gives everything after a command's name to the command, which may be
 	// an extension's own. The message after it brings the history instead.
@@ -301,7 +306,7 @@ func (service *ChatService) runOtherChatProvider(ctx context.Context, execution 
 		defer launch.cleanup()
 		config.LaunchArgs = launch.arguments
 	}
-	p := &chatProviderTurn{home: home, sharedAgent: launch.openCodeAgent, sharedBrowser: launch.openCodeBrowser, command: command, service: service, execution: execution, thread: thread, config: config, selection: selection, worktree: worktree, nativeID: thread.ID, resume: resume, begins: native == nil || native.HandoffPending, handoff: handoff, handoffWaits: waits, env: env, input: input, replies: map[string]chatProviderReply{}, requestIDs: map[string]string{}}
+	p := &chatProviderTurn{home: home, sharedAgent: launch.openCodeAgent, sharedBrowser: launch.openCodeBrowser, command: command, service: service, execution: execution, thread: thread, config: config, selection: selection, worktree: worktree, nativeID: thread.ID, resume: resume, begins: native == nil || native.HandoffPending, handoff: handoff, handoffFrom: handoffFrom, handoffWaits: waits, env: env, input: input, replies: map[string]chatProviderReply{}, requestIDs: map[string]string{}}
 	if native != nil {
 		p.priorAssistant = native.LastAssistantUUID
 		p.claudeFork, p.claudeRewind = native.ClaudeFork, native.ClaudeRewind

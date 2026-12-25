@@ -61,14 +61,15 @@ func (p *chatProviderTurn) runClaude(parent context.Context) error {
 		if errors.Is(err, errClaudeSessionMissing) && p.claudeFork == nil && p.resume != "" && !p.thread.IsSideChat() {
 			// The Chat's own record outlives Claude's. Continue from it in a new
 			// session, or every later message would fail the same way.
-			if p.handoff == "" {
-				history, readErr := p.service.conversationHandoff(ctx, p.thread, p.execution.input.MessageID)
+			if p.handoff == "" || p.handoffFrom > 0 {
+				p.input = slices.DeleteFunc(p.input, func(part codex.TurnInput) bool { return p.handoff != "" && part.Text == p.handoff })
+				history, readErr := p.service.conversationHandoff(ctx, p.thread, p.execution.input.MessageID, 0)
 				if readErr != nil {
 					return readErr
 				}
-				p.handoff, p.begins = history, true
-				if history != "" {
-					p.input = slices.Insert(p.input, 0, codex.TurnInput{Type: "text", Text: history})
+				p.handoff, p.handoffFrom, p.begins = history.text(), 0, true
+				if p.handoff != "" {
+					p.input = slices.Insert(p.input, 0, codex.TurnInput{Type: "text", Text: p.handoff})
 				}
 			}
 			log.Printf("Claude session of Chat %s is gone; continuing from the Chat's own history", p.thread.ID)
