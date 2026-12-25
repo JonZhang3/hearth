@@ -765,7 +765,7 @@ func (d *desktop) render(ctx *n.Context) {
 	t.InputObserver = d.power.observeActivity
 	t.TransientOverlayProvider(ctx, func() {
 		d.syncShortcutPreferences()
-		d.observeTabVisit()
+		d.observeChatVisit()
 		d.dispatchWindowShortcuts(ctx)
 		toggleSidebar := d.quickOpen.toggleSidebar
 		d.quickOpen.toggleSidebar = false
@@ -775,7 +775,7 @@ func (d *desktop) render(ctx *n.Context) {
 		if runtime.GOOS == "linux" {
 			menuButton = d.applicationMenuButton
 		}
-		n.Box(ctx).Key("retained-workbench").Fill().Hidden(d.settings.open).ObserveInput(func(ev n.InputEvent) { d.tabSwitcherReleased(ev) }).Children(func() {
+		n.Box(ctx).Key("retained-workbench").Fill().Hidden(d.settings.open).ObserveInput(func(ev n.InputEvent) { d.chatSwitcherReleased(ev) }).Children(func() {
 			t.Workbench(ctx, &d.shell, u.WorkbenchOptions{Layout: d.layout, Translate: tr, ToolsVisible: d.rightSidebarVisible(), ToolsWidth: d.rightSidebarWidth(), Mac: runtime.GOOS == "darwin", TitleBar: windowTitleBarHeight, MenuButton: menuButton, FullScreen: d.window != nil && d.window.IsFullScreen(), ToggleRequested: toggleSidebar}, u.WorkbenchSlots{
 				Sidebar: func() { d.sidebar(ctx) }, Main: func(widths app.ShellWidths) { d.main(ctx, widths) }, Status: func() { d.workbenchStatus(ctx) },
 			})
@@ -821,7 +821,7 @@ func (d *desktop) render(ctx *n.Context) {
 			d.settings.returnFocus = false
 		}
 		d.quickOpenDialog(ctx)
-		d.tabSwitcherOverlay(ctx)
+		d.chatSwitcherOverlay(ctx)
 		d.renderToasts(ctx, d.window, &d.toaster, true)
 	})
 	d.syncApplicationMenu()

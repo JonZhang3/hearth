@@ -34,7 +34,7 @@ type shortcutState struct {
 	terminalFocusSeen bool
 	// editorFocusSeen does the same for a code editor whose text can change.
 	editorFocusSeen bool
-	switcher        tabSwitcherState
+	switcher        chatSwitcherState
 	// guest is the command table last sent to the browser engine, and
 	// pendingGuest the window commands it routed, run in the next frame.
 	guest        []guestShortcut
@@ -348,7 +348,7 @@ func (d *desktop) runWindowShortcut(ctx *n.Context, id shortcuts.CommandID, inde
 		if id == shortcuts.TabRecentPrevious {
 			direction = -1
 		}
-		d.beginTabSwitch(ctx, direction)
+		d.beginChatSwitch(ctx, direction)
 	case shortcuts.ToggleRightSidebar, shortcuts.ToggleRightSidebarAlt:
 		if session != nil {
 			d.setViewSidebarVisibility(session.WorktreeID, !session.Sidebar.Visible)
