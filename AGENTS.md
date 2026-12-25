@@ -19,7 +19,7 @@ Hearth desktop coding workspace built with Go and MyGo.
 | Build                 | `go build ./...` |
 | Lint                  | `golangci-lint run ./...` |
 | Build the dev bundle  | `go run ./apps/desktop/scripts dev --build-only` |
-| Upload a draft release | `go run ./apps/desktop/scripts publish` |
+| Draft a release | Push the tag `v<VERSION>` for a commit on `main` |
 
 ## Structure
 
@@ -71,8 +71,8 @@ Hearth desktop coding workspace built with Go and MyGo.
 
 ## Releases
 
-- Release from a Mac with the `publish` command. Publish a version or make a draft public only when the user asks. [Release guide](docs/desktop-updates.md)
-- Keep signing keys on the Mac. Do not export Keychain identities, upload keys to GitHub, or enable the release workflow without the user's explicit approval.
+- Release from GitHub Actions: a version tag builds and signs macOS, Windows and Linux and assembles a draft. Push a version tag or make a draft public only when the user asks. [Release guide](docs/desktop-updates.md)
+- Keep signing keys in the GitHub environment `release` and on the release Mac. Do not export, copy or replace them, or loosen the branches and tags that environment allows, without the user's explicit approval. Never expose them to a pull request build.
 
 ## UI Design Principles
 
