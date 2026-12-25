@@ -3807,7 +3807,7 @@ func TestProviderConfigFileKeepsUserConfigurationAndCacheIdentity(t *testing.T) 
 		t.Fatal(err)
 	}
 	configs, err := storage.ListProviders()
-	if err != nil || len(configs) != 4 {
+	if err != nil || len(configs) != len(c.ProviderKinds) {
 		t.Fatal("default instances missing without Provider tables", configs, err)
 	}
 	config, err := c.ParseProviderInstanceConfig([]byte(`{"instanceId":"codex-work","kind":"codex","displayName":"Work","enabled":false,"binaryPath":"custom-provider","homePath":"~/.codex-work","terminalLaunchArgs":[],"environmentVariables":[{"name":"TOKEN","value":"my-token"}]}`))
