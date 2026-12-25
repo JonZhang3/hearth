@@ -57,9 +57,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # Apple silicon builds both Mac architectures.
-          - { os: xcode-27, target: darwin-arm64, arch: arm64 }
-          - { os: xcode-27, target: darwin-amd64, arch: amd64 }
+          - { os: xcode-27, target: darwin-arm64 }
+          # Apple silicon can build this too, but the packaged browser does not
+          # start in time under Rosetta there. GitHub retires its Intel Macs in 2027.
+          - { os: macos-26-intel, target: darwin-amd64 }
           - { os: windows-2022, target: windows-amd64 }
           - { os: windows-11-arm, target: windows-arm64 }
           # The CEF helper needs the C++ library of the system it was built on,
@@ -105,12 +106,12 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
-      - name: Check desktop build
-        run: go build ./...
+      - name: Check desktop build and runner architecture
+        run: |
+          test "$(go env GOOS)-$(go env GOARCH)" = "${{ matrix.target }}"
+          go build ./...
       - name: Build macOS Simulator helper
         if: runner.os == 'macOS'
-        env:
-          HEARTH_SIMULATOR_ARCH: ${{ matrix.arch == 'amd64' && 'x64' || 'arm64' }}
         run: |
           xcodebuild -version
           command -v xcodegen >/dev/null || brew install xcodegen
@@ -159,15 +160,14 @@ jobs:
           HEARTH_SIGN_IDENTITY: ${{ github.event_name == 'pull_request' && '-' || secrets.MAC_SIGN_IDENTITY }}
           HEARTH_NOTARY_PROFILE: hearth-release
           MYGO_WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
-        run: go run ./apps/desktop/scripts release ${{ matrix.arch }}
+        run: go run ./apps/desktop/scripts release
       - name: Verify macOS distribution
         if: runner.os == 'macOS'
         run: |
           app=".build/release/${{ matrix.target }}/Hearth.app"
-          arch=${{ matrix.arch == 'amd64' && 'x86_64' || 'arm64' }}
           codesign --verify --deep --strict "$app"
           for binary in MacOS/Hearth MacOS/hearth-runtime MacOS/hearth-simulator Resources/Simulator/SimulatorFrameworkBridge-iOS "Resources/Simulator/Hearth Imports.app/HearthImports"; do
-            lipo "$app/Contents/$binary" -verify_arch "$arch"
+            lipo "$app/Contents/$binary" -verify_arch "$(uname -m)"
           done
           renderer="$app/Contents/Frameworks/hearth Helper (Renderer).app"
           codesign -d --entitlements - --xml "$renderer" | python3 -c 'import plistlib, sys; sys.exit(plistlib.loads(sys.stdin.buffer.read()).get("com.apple.security.cs.allow-jit") is not True)'
@@ -188,8 +188,7 @@ jobs:
               # Give the disposable probe its own application identity.
               /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier dev.ifhearth.cef-smoke.$GITHUB_RUN_ID.$GITHUB_RUN_ATTEMPT" "$app/Contents/Info.plist"
               main=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Contents/Info.plist")
-              # Go turns cgo off when it builds for another architecture.
-              CGO_ENABLED=1 GOARCH=${{ matrix.arch }} go build -tags hearth_cef_smoke -o "$app/Contents/MacOS/$main" "$probe"
+              go build -tags hearth_cef_smoke -o "$app/Contents/MacOS/$main" "$probe"
               if [[ "$SIGNED" != true ]]; then
                 # The hardened runtime loads the CEF framework only when both
                 # carry the same team, which an ad-hoc signature does not have.
