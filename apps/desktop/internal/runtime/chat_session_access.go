@@ -264,7 +264,7 @@ func (service *ChatService) providerSessionAccess(parent context.Context, sessio
 		if rollout == "" {
 			return status
 		}
-		return inspectNativeCodexRollout(ctx, rollout)
+		return inspectSessionFile(ctx, rollout, "codex")
 	case "claude", "pi":
 		return fileSessionAccess(ctx, config.Kind, id, session.CWD, 0)
 	case "opencode":
@@ -279,10 +279,7 @@ func (service *ChatService) providerSessionAccess(parent context.Context, sessio
 		status, _ := conn.writerAccess(ctx, id, "")
 		return status
 	case "antigravity":
-		// It keeps nothing that tells who else uses a session.
-		if antigravitySessionGone(config, env, home, id) {
-			return "missing"
-		}
+		return antigravitySessionAccess(ctx, config, env, home, id)
 	}
 	return "unknown"
 }
@@ -541,11 +538,11 @@ func locateCodexRollout(ctx context.Context, home, id string) (string, string) {
 	return "", "missing"
 }
 
-// inspectNativeCodexRollout tells whether a Codex process that is not Hearth's
-// has the rollout at path open.
-func inspectNativeCodexRollout(ctx context.Context, path string) string {
+// inspectSessionFile tells whether a process that is not Hearth's has the session
+// file at path open. Only processes with program in their names count.
+func inspectSessionFile(ctx context.Context, path, program string) string {
 	if goruntime.GOOS == "windows" {
-		return inspectOpenCodexRollout(path)
+		return inspectOpenSessionFile(path, program)
 	}
 	command := "/usr/sbin/lsof"
 	if goruntime.GOOS == "linux" {
@@ -560,7 +557,7 @@ func inspectNativeCodexRollout(ctx context.Context, path string) string {
 	args := []string{"-n", "-Fpc", "--", path}
 	var candidates []int
 	var ok bool
-	ours := ownProvidersDuring(func() { candidates, ok = codexProcessCandidates() })
+	ours := ownProvidersDuring(func() { candidates, ok = processCandidates(program) })
 	if ok {
 		var others []string
 		for _, pid := range candidates {
@@ -568,7 +565,7 @@ func inspectNativeCodexRollout(ctx context.Context, path string) string {
 				others = append(others, strconv.Itoa(pid))
 			}
 		}
-		// Only another Codex process can hold the rollout as a writer.
+		// Only another process of the Provider can hold the file as a writer.
 		if len(others) == 0 {
 			return "available"
 		}
@@ -591,7 +588,7 @@ func inspectNativeCodexRollout(ctx context.Context, path string) string {
 			own = ours[id] || ownProviderPID(id)
 			continue
 		}
-		if !own && strings.HasPrefix(line, "c") && strings.Contains(strings.ToLower(line[1:]), "codex") {
+		if !own && strings.HasPrefix(line, "c") && strings.Contains(strings.ToLower(line[1:]), program) {
 			return "occupied"
 		}
 	}

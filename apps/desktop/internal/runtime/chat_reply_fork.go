@@ -134,6 +134,11 @@ func (service *ChatService) replyForkBoundary(ctx context.Context, thread c.Chat
 		}
 	case "opencode":
 		result.Kind, result.NativeID = "before-message", nextUser
+	case "antigravity":
+		// The item names the session, then the step.
+		_, step, _ := strings.Cut(selected.ItemID, "/")
+		step, _, _ = strings.Cut(step, "/")
+		result.Kind, result.NativeID = "through-message", step
 	default:
 		return result, nil, invalid
 	}

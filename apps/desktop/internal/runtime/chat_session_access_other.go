@@ -2,8 +2,8 @@
 
 package runtime
 
-// codexProcessCandidates is unavailable here; the rollout check scans with lsof.
-func codexProcessCandidates() ([]int, bool) { return nil, false }
+// processCandidates is unavailable here; the session file check scans with lsof.
+func processCandidates(string) ([]int, bool) { return nil, false }
 
-// inspectOpenCodexRollout is unavailable here; the rollout check uses lsof.
-func inspectOpenCodexRollout(string) string { return "unknown" }
+// inspectOpenSessionFile is unavailable here; the session file check uses lsof.
+func inspectOpenSessionFile(string, string) string { return "unknown" }

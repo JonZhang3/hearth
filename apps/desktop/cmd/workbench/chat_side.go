@@ -20,7 +20,7 @@ import (
 )
 
 // sideChatProviders lists the Provider kinds whose side chats Runtime forks.
-var sideChatProviders = map[string]bool{"claude": true, "codex": true, "opencode": true, "pi": true}
+var sideChatProviders = map[string]bool{"claude": true, "codex": true, "opencode": true, "pi": true, "antigravity": true}
 
 // canOpenSideChat reports whether the Chat can start a side chat: a started,
 // top-level Chat whose Provider supports side chats, on whichever computer

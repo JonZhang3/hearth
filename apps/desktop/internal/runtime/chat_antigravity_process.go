@@ -59,8 +59,12 @@ type acpOption struct {
 type antigravityProcess struct {
 	*lineProcess
 	session string      // Empty until it has one open.
+	side    bool        // It serves a side chat, which has other tools.
 	options []acpOption // The settings of the open session.
 	lastID  int
+	// updates receives what Antigravity reports while it answers a call, which
+	// is otherwise dropped.
+	updates func(sessionID string, update map[string]any)
 }
 
 // antigravityDirectory is where Antigravity keeps its settings and sessions.
@@ -68,17 +72,51 @@ func antigravityDirectory(env map[string]string, home string) string {
 	return filepath.Join(providerHome("antigravity", env, home), ".gemini", "antigravity-cli")
 }
 
-// antigravitySessionGone tells whether Antigravity no longer has a session. It
-// keeps each in a database named after it.
-func antigravitySessionGone(config c.ProviderInstanceConfig, env map[string]string, home, session string) bool {
-	// An argument such as --gemini-dir can move them elsewhere.
+// antigravityConversations is the folder where Antigravity keeps each session in a
+// SQLite database named after it. It is empty if an argument such as --gemini-dir
+// can move them elsewhere.
+func antigravityConversations(config c.ProviderInstanceConfig, env map[string]string, home string) string {
 	if slices.ContainsFunc(config.LaunchArgs, func(arg string) bool { return strings.Contains(arg, "dir") }) {
-		return false
+		return ""
 	}
-	entries, err := os.ReadDir(filepath.Join(antigravityDirectory(env, home), "conversations"))
-	return err == nil && !slices.ContainsFunc(entries, func(entry os.DirEntry) bool {
-		return strings.HasPrefix(entry.Name(), session+".")
-	})
+	return filepath.Join(antigravityDirectory(env, home), "conversations")
+}
+
+// antigravitySessionAccess tells whether another program, such as Antigravity in a
+// terminal, has a session open. Antigravity lets several write the same one, and
+// each goes on from what it read when it opened it.
+func antigravitySessionAccess(ctx context.Context, config c.ProviderInstanceConfig, env map[string]string, home, session string) string {
+	folder := antigravityConversations(config, env, home)
+	if folder == "" || strings.ContainsAny(session, `/\`) {
+		return "unknown"
+	}
+	entries, err := os.ReadDir(folder)
+	if err != nil {
+		return "unknown"
+	}
+	if !slices.ContainsFunc(entries, func(entry os.DirEntry) bool { return strings.HasPrefix(entry.Name(), session+".") }) {
+		return "missing"
+	}
+	file := filepath.Join(folder, session+".db")
+	if _, err := os.Stat(file); err != nil {
+		return "unknown"
+	}
+	return inspectSessionFile(ctx, file, "agy")
+}
+
+// antigravitySessionLog is the file that every change to an open session goes to,
+// so an idle process can tell that another program continued the session. It is
+// empty if there is none.
+func antigravitySessionLog(config c.ProviderInstanceConfig, env map[string]string, home, session string) string {
+	folder := antigravityConversations(config, env, home)
+	if folder == "" || session == "" {
+		return ""
+	}
+	file := filepath.Join(folder, session+".db-wal")
+	if _, ok := statSessionFile(file); !ok {
+		return ""
+	}
+	return file
 }
 
 // antigravityLaunchFingerprint covers what an Antigravity process reads at launch.
@@ -96,7 +134,7 @@ func (service *ChatService) startAntigravityProcess(ctx context.Context, thread 
 	if err != nil {
 		return nil, err
 	}
-	p := &antigravityProcess{lineProcess: base}
+	p := &antigravityProcess{lineProcess: base, side: thread.IsSideChat()}
 	if err = p.initialize(ctx); err == nil && session != "" {
 		err = p.open(ctx, cwd, session)
 	}
@@ -137,17 +175,36 @@ func (p *antigravityProcess) open(ctx context.Context, cwd, session string) erro
 	return nil
 }
 
-// fork copies a session up to the end of the turn that a step belongs to, and
-// returns the ID of the copy. The steps keep their numbers in it.
+// load opens a session and returns the conversation in it.
+func (p *antigravityProcess) load(ctx context.Context, cwd, session string) ([]map[string]any, error) {
+	var history []map[string]any
+	p.updates = func(id string, update map[string]any) {
+		if id == session {
+			history = append(history, update)
+		}
+	}
+	defer func() { p.updates = nil }()
+	var opened struct {
+		ConfigOptions []acpOption `json:"configOptions"`
+	}
+	err := p.call(ctx, "session/load", map[string]any{"sessionId": session, "cwd": cwd, "mcpServers": p.servers()}, &opened)
+	p.options = opened.ConfigOptions
+	return history, err
+}
+
+// fork copies a session up to the end of the message that a step answers, or all
+// of it without a step, and returns the ID of the copy. The steps keep their
+// numbers in it.
 func (p *antigravityProcess) fork(ctx context.Context, cwd, session, step string) (string, error) {
 	var forked struct {
 		SessionID string `json:"sessionId"`
 	}
-	err := p.call(ctx, "session/fork", map[string]any{
-		"sessionId": session, "cwd": cwd, "mcpServers": p.servers(),
+	params := map[string]any{"sessionId": session, "cwd": cwd, "mcpServers": p.servers()}
+	if step != "" {
 		// Without this exact key Antigravity copies the whole session.
-		"_meta": map[string]any{"jetbrains": map[string]any{"air": map[string]any{"fork": map[string]string{"messageId": step}}}},
-	}, &forked)
+		params["_meta"] = map[string]any{"jetbrains": map[string]any{"air": map[string]any{"fork": map[string]string{"messageId": step}}}}
+	}
+	err := p.call(ctx, "session/fork", params, &forked)
 	if err == nil && (forked.SessionID == "" || forked.SessionID == session) {
 		err = errors.New("Antigravity did not return the copied session")
 	}
@@ -241,6 +298,15 @@ func (p *antigravityProcess) call(ctx context.Context, method string, params, re
 				if err := p.refuse(message.ID); err != nil {
 					return err
 				}
+			case message.Method == "session/update" && p.updates != nil:
+				var report struct {
+					SessionID string         `json:"sessionId"`
+					Update    map[string]any `json:"update"`
+				}
+				if err := json.Unmarshal(message.Params, &report); err != nil {
+					return err
+				}
+				p.updates(report.SessionID, report.Update)
 			case message.Method != "" || string(message.ID) != id:
 			case message.Error != nil && message.Error.Code == acpSignInNeeded:
 				return chatFailure{error: message.Error, reason: c.ChatFailureSignIn}
@@ -276,19 +342,25 @@ func (service *ChatService) prewarmAntigravity(thread c.ChatThread, target *chat
 		if err != nil {
 			return nil, "", err
 		}
-		return process, "", nil
+		return process, antigravitySessionLog(target.config, target.env, target.home, session), nil
 	})
+}
+
+// forkAntigravity copies a session, up to the message that a step answers if given
+// one, with a process of its own. Another may go on writing the session.
+func (service *ChatService) forkAntigravity(ctx context.Context, thread c.ChatThread, config c.ProviderInstanceConfig, cwd string, env map[string]string, session, step string) (string, error) {
+	process, err := service.startAntigravityProcess(ctx, thread, config, cwd, env, "")
+	if err != nil {
+		return "", err
+	}
+	defer process.close()
+	return process.fork(ctx, cwd, session, step)
 }
 
 // rewindAntigravity continues the Chat in a copy of its session that ends
 // with the reply before the message.
 func (service *ChatService) rewindAntigravity(ctx context.Context, thread c.ChatThread, native chatNativeSession, config c.ProviderInstanceConfig, env map[string]string, home string, boundary chatEditBoundary) (chatRewound, error) {
-	process, err := service.startAntigravityProcess(ctx, thread, config, native.CWD, env, "")
-	if err != nil {
-		return chatRewound{}, err
-	}
-	defer process.close()
-	copied, err := process.fork(ctx, native.CWD, boundary.SessionID, boundary.NativeID)
+	copied, err := service.forkAntigravity(ctx, thread, config, native.CWD, env, boundary.SessionID, boundary.NativeID)
 	if err != nil {
 		return chatRewound{}, err
 	}
