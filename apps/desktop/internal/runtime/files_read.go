@@ -118,6 +118,14 @@ func readFileContent(file *os.File, p string, recoverText bool) (*c.FileReadResu
 	return &result, nil
 }
 
+// savedContent reports whether the file already holds the text to save. An
+// earlier save whose reply was lost with the connection leaves it so, and there
+// is nothing to overwrite or to ask about.
+func savedContent(current *c.FileReadResult, content string) bool {
+	sum := sha256.Sum256([]byte(content))
+	return current.Size == int64(len(content)) && current.ETag == hex.EncodeToString(sum[:])
+}
+
 // WriteConditional never replaces external edits after a draft's baseline changed.
 func (f *FileService) WriteConditional(ctx context.Context, id, p, content string, baseline *c.FileDiskBaseline) (any, error) {
 	return f.queue.Run(id+":"+p, func() (any, error) {
@@ -152,6 +160,9 @@ func (f *FileService) WriteConditional(ctx context.Context, id, p, content strin
 				if err != nil {
 					return nil, err
 				}
+				if savedContent(current, content) {
+					return map[string]any{"status": "saved", "result": current}, nil
+				}
 				return map[string]any{"status": "conflict", "baseline": c.FileDiskBaseline{Kind: "existing", ETag: current.ETag, Mtime: &current.Mtime, Size: &current.Size}}, nil
 			}
 		} else {
@@ -161,6 +172,9 @@ func (f *FileService) WriteConditional(ctx context.Context, id, p, content strin
 			current, err := f.Read(id, p)
 			if err != nil {
 				return nil, err
+			}
+			if baseline.ETag != current.ETag && savedContent(current, content) {
+				return map[string]any{"status": "saved", "result": current}, nil
 			}
 			if baseline.ETag != current.ETag {
 				return map[string]any{"status": "conflict", "baseline": c.FileDiskBaseline{Kind: "existing", ETag: current.ETag, Mtime: &current.Mtime, Size: &current.Size}}, nil
