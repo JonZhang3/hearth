@@ -106,6 +106,36 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
+      # Before the long steps, so that a wrong certificate fails early.
+      - name: Configure macOS signing
+        if: runner.os == 'macOS' && env.SIGNED == 'true'
+        env:
+          CERTIFICATE: ${{ secrets.MAC_CERTIFICATE_BASE64 }}
+          CERTIFICATE_PASSWORD: ${{ secrets.MAC_CERTIFICATE_PASSWORD }}
+          MAC_SIGN_IDENTITY: ${{ secrets.MAC_SIGN_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          KEYCHAIN="$RUNNER_TEMP/hearth-signing.keychain-db"
+          CERT_FILE="$RUNNER_TEMP/hearth-signing.p12"
+          KEYCHAIN_PASSWORD="$(openssl rand -hex 24)"
+          echo "$CERTIFICATE" | base64 --decode > "$CERT_FILE"
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security import "$CERT_FILE" -P "$CERTIFICATE_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN"
+          security set-key-partition-list -S apple-tool:,apple: -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security list-keychains -d user -s "$KEYCHAIN" login.keychain-db
+          xcrun notarytool store-credentials hearth-release --apple-id "$APPLE_ID" --password "$APPLE_APP_PASSWORD" --team-id "$APPLE_TEAM_ID" --keychain "$KEYCHAIN"
+          echo "HEARTH_MAC_KEYCHAIN=$KEYCHAIN" >> "$GITHUB_ENV"
+          rm "$CERT_FILE"
+          if ! security find-identity -v -p codesigning "$KEYCHAIN" | grep -F "$MAC_SIGN_IDENTITY" >/dev/null; then
+            echo "::error::MAC_CERTIFICATE_BASE64 does not hold the valid certificate and private key that MAC_SIGN_IDENTITY names"
+            # The kind of each certificate, without the name after the colon.
+            security find-certificate -a "$KEYCHAIN" | sed -nE 's/.*"labl"<blob>="([^:"]*).*/Certificate found: \1/p'
+            exit 1
+          fi
       - name: Check desktop build and runner architecture
         run: |
           test "$(go env GOOS)-${{ matrix.cross || '$(go env GOARCH)' }}" = "${{ matrix.target }}"
@@ -134,28 +164,6 @@ jobs:
         env:
           HEARTH_RUN_WINDOW_TESTS: '1'
         run: python3 apps/desktop/scripts/verify-update-deltas.py
-      - name: Configure macOS signing
-        if: runner.os == 'macOS' && env.SIGNED == 'true'
-        env:
-          CERTIFICATE: ${{ secrets.MAC_CERTIFICATE_BASE64 }}
-          CERTIFICATE_PASSWORD: ${{ secrets.MAC_CERTIFICATE_PASSWORD }}
-          APPLE_ID: ${{ secrets.APPLE_ID }}
-          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-        run: |
-          KEYCHAIN="$RUNNER_TEMP/hearth-signing.keychain-db"
-          CERT_FILE="$RUNNER_TEMP/hearth-signing.p12"
-          KEYCHAIN_PASSWORD="$(openssl rand -hex 24)"
-          echo "$CERTIFICATE" | base64 --decode > "$CERT_FILE"
-          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
-          security set-keychain-settings -lut 21600 "$KEYCHAIN"
-          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
-          security import "$CERT_FILE" -P "$CERTIFICATE_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN"
-          security set-key-partition-list -S apple-tool:,apple: -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
-          security list-keychains -d user -s "$KEYCHAIN" login.keychain-db
-          xcrun notarytool store-credentials hearth-release --apple-id "$APPLE_ID" --password "$APPLE_APP_PASSWORD" --team-id "$APPLE_TEAM_ID" --keychain "$KEYCHAIN"
-          echo "HEARTH_MAC_KEYCHAIN=$KEYCHAIN" >> "$GITHUB_ENV"
-          rm "$CERT_FILE"
       - name: Prepare Windows signing certificate
         if: runner.os == 'Windows' && env.SIGNED == 'true'
         shell: pwsh
