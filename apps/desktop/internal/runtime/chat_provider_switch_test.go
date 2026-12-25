@@ -11,7 +11,9 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -715,16 +717,171 @@ func TestProviderChangeWaitsForTheTurn(t *testing.T) {
 	}
 }
 
-// Real agents continue each other's work in one Chat: each knows every code word
-// given to the ones before it, and can look up what a tool returned to another.
-// It uses the signed-in agents of this computer and costs a few short messages
-// of each. HEARTH_LIVE_PROVIDERS lists them, each with an optional model, such as
-// "codex,claude:haiku,opencode,pi".
-func TestLiveProvidersContinueOneChat(t *testing.T) {
+// seedConversation puts messages into the Chat, by turns of the user and of an
+// agent, as if a Provider had taken them.
+func seedConversation(t *testing.T, storage *SQLiteStorage, messages ...string) {
+	t.Helper()
+	if err := storage.mutateChat("chat", func(th *c.ChatThread, w *chatWrite) error {
+		turn := ""
+		for i, content := range messages {
+			role := "assistant"
+			if i%2 == 0 {
+				role, turn = "user", uuid.NewString()
+			}
+			w.Messages = append(w.Messages, c.ChatMessage{ID: uuid.NewString(), ThreadID: th.ID, TurnID: turn, LogicalTurnID: turn, Ordinal: th.NextOrdinal, Role: role, Stream: "assistant", Status: "done", Content: content, CreatedAt: chatNow(), UpdatedAt: chatNow()})
+			th.NextOrdinal++
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A new session is told a long Chat as far as it fits: the first message, the
+// newest ones, and where to read what lies between, down to the last character.
+func TestLongChatIsHandedOverWithAWayToTheRest(t *testing.T) {
+	t.Parallel()
+	storage := sqliteWorktreeFixture(t, "ws")
+	seedSQLiteThread(t, storage, "ws", "chat", nil)
+	service := &ChatService{storage: storage}
+	const turns = 100
+	// Two bytes are not two characters: the limits hold for any language.
+	question := func(i int) string { return fmt.Sprintf("question-%03d%s", i, strings.Repeat("问", 500)) }
+	answer := func(i int) string { return fmt.Sprintf("answer-%03d%s", i, strings.Repeat("答", 500)) }
+	long := "long-start" + strings.Repeat("一二三四五六七八九十", 5000) + "long-end"
+	var messages []string
+	for i := range turns {
+		messages = append(messages, question(i), answer(i))
+	}
+	seedConversation(t, storage, append(messages, "the last question", long)...)
+	text, err := service.conversationHandoff(t.Context(), "chat", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if count := len([]rune(text)); count > earlierConversationLimit+earlierMessageLimit || count < earlierConversationLimit*9/10 {
+		t.Fatalf("the handoff has %d characters", count)
+	}
+	for _, part := range []string{question(0), question(turns - 1), answer(turns - 1), "the last question", "long-start", "long-end"} {
+		if strings.Count(text, part) != 1 {
+			t.Fatalf("%.20s is in the handoff %d times", part, strings.Count(text, part))
+		}
+	}
+	// marked returns the count and the cursor of a mark.
+	marked := func(pattern string) (int, string) {
+		t.Helper()
+		match := regexp.MustCompile(pattern).FindStringSubmatch(text)
+		if match == nil {
+			t.Fatalf("no %s in the handoff", pattern)
+		}
+		count, _ := strconv.Atoi(match[1])
+		return count, match[2]
+	}
+	read := func(args map[string]any, out any) {
+		t.Helper()
+		args["threadId"] = "chat"
+		raw, _ := json.Marshal(args)
+		page, err := service.callAgentTool(t.Context(), "chat", threadReaderTool(), raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal([]byte(page), out); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// The omitted messages follow from the cursor, without those already given.
+	omitted, cursor := marked(`\[(\d+) older messages omitted: cursor "([^"]+)"\]`)
+	seen := map[string]bool{}
+	for cursor != "" {
+		var page struct {
+			Turns []threadReadTurn
+			Page  struct{ NextCursor string }
+		}
+		read(map[string]any{"cursor": cursor, "turnLimit": 10}, &page)
+		for _, turn := range page.Turns {
+			for _, item := range turn.Items {
+				seen[item.Text] = true
+			}
+		}
+		cursor = page.Page.NextCursor
+	}
+	for i := range turns {
+		for _, message := range []string{question(i), answer(i)} {
+			if given := strings.Contains(text, message); i > 0 && given == seen[message] {
+				t.Fatalf("%.12s is given: %t, read: %t", message, given, seen[message])
+			}
+		}
+	}
+	if omitted != len(seen)-1 {
+		t.Fatalf("%d messages are said to be omitted, besides the first; %d were read", omitted, len(seen))
+	}
+
+	// The rest of a shortened message can be read to its end.
+	left, content := marked(`\[(\d+) characters omitted: contentCursor "([^"]+)"\]`)
+	if left != len([]rune(long))-earlierMessageLimit {
+		t.Fatalf("%d characters are said to be omitted", left)
+	}
+	rest := ""
+	for content != "" {
+		var page struct{ Item threadReadItem }
+		read(map[string]any{"contentCursor": content, "maxOutputCharsPerItem": 20000}, &page)
+		rest += page.Item.Text
+		content = page.Item.NextContentCursor
+	}
+	if rest != string([]rune(long)[earlierMessageLimit-earlierMessageTail:]) {
+		t.Fatalf("read %d characters of the rest", len([]rune(rest)))
+	}
+
+	// A message still being written has no fixed rest to continue in.
+	sqliteExec(t, storage, `UPDATE chat_messages SET snapshot_json=json_set(snapshot_json,'$.status','streaming') WHERE json_extract(snapshot_json,'$.content')=?`, long)
+	var page struct{ Turns []threadReadTurn }
+	read(map[string]any{}, &page)
+	if item := page.Turns[0].Items[1]; !item.Truncated || item.NextContentCursor != "" {
+		t.Fatalf("a growing message can be continued: %+v", item.NextContentCursor)
+	}
+}
+
+// Every Provider takes the handoff of a long Chat whole.
+func TestEveryProviderTakesALongHandoff(t *testing.T) {
+	t.Parallel()
+	for _, standIn := range switchStandIns {
+		t.Run(standIn.name, func(t *testing.T) {
+			t.Parallel()
+			f := newSwitchFixture(t, standIn)
+			var messages []string
+			for i := range 100 {
+				messages = append(messages, fmt.Sprintf("question-%03d%s", i, strings.Repeat("问", 500)), fmt.Sprintf("answer-%03d%s", i, strings.Repeat("答", 500)))
+			}
+			seedConversation(t, f.storage, messages...)
+			f.send("go on")
+			waitUntil(t, standIn.name+" answers", func() bool {
+				snapshot, err := f.storage.ReadChatSnapshot("chat", 1, nil)
+				return err == nil && snapshot.Thread.Status == "idle" && !f.service.working("chat") && len(f.prompts(standIn)) == 1
+			})
+			prompt := f.prompts(standIn)[0]
+			f.carries(prompt, "go on", "User: "+messages[0], "older messages omitted", messages[len(messages)-2], messages[len(messages)-1])
+			if count := len([]rune(prompt.Text)); count < earlierConversationLimit {
+				t.Fatalf("%s received only %d characters", standIn.name, count)
+			}
+		})
+	}
+}
+
+// liveProviders are the entries of HEARTH_LIVE_PROVIDERS: signed-in agents of this
+// computer, each with an optional model, such as "codex,claude:haiku,opencode,pi".
+// Without it, the tests of real agents are skipped.
+func liveProviders(t *testing.T) []string {
+	t.Helper()
 	selected := os.Getenv("HEARTH_LIVE_PROVIDERS")
 	if selected == "" {
 		t.Skip("opt-in real Providers")
 	}
+	return strings.Split(selected, ",")
+}
+
+// newLiveFixture is a Chat that can use the selected real agents.
+func newLiveFixture(t *testing.T, selected []string) (*switchFixture, []switchStandIn) {
+	t.Helper()
 	root, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -747,7 +904,7 @@ func TestLiveProvidersContinueOneChat(t *testing.T) {
 		t.Fatal(err)
 	}
 	var agents []switchStandIn
-	for entry := range strings.SplitSeq(selected, ",") {
+	for _, entry := range selected {
 		kind, model, _ := strings.Cut(strings.TrimSpace(entry), ":")
 		if _, err := providers.Registry.Refresh(t.Context(), kind); err != nil {
 			t.Fatal(err)
@@ -772,46 +929,57 @@ func TestLiveProvidersContinueOneChat(t *testing.T) {
 	t.Cleanup(f.service.shutdownCodexHosts)
 	t.Cleanup(func() { f.service.openCodeHosts.stop("") })
 	seedSQLiteThread(t, f.storage, "ws", "chat", map[string]any{"interactionMode": "default"})
+	return f, agents
+}
 
-	// ask returns the answer of the agent the Chat uses now.
-	ask := func(agent switchStandIn, content string) string {
-		t.Helper()
-		id := f.send(content)
-		started := time.Now()
-		for time.Since(started) < 4*time.Minute {
-			time.Sleep(200 * time.Millisecond)
-			snapshot, err := f.storage.ReadChatSnapshot("chat", 100, nil)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if len(snapshot.PendingInteractions) > 0 {
-				t.Fatalf("%s asks for permission: %s", agent.name, snapshot.PendingInteractions[0].Title)
-			}
-			if snapshot.Thread.Status == "running" || f.service.working("chat") {
-				continue
-			}
-			at := slices.IndexFunc(snapshot.Messages, func(m c.ChatMessage) bool { return m.ID == id })
-			answer := ""
-			for _, message := range snapshot.Messages[at+1:] {
-				if message.Role == "assistant" && message.Stream != "reasoning" {
-					answer += message.Content + "\n"
-				}
-			}
-			tools := []string{}
-			for _, activity := range snapshot.Activities {
-				if activity.Ordinal > snapshot.Messages[at].Ordinal && activity.Kind == "tool" {
-					tools = append(tools, activity.Title)
-				}
-			}
-			t.Logf("%-8s %4.1fs tools %q: %s", agent.name, time.Since(started).Seconds(), tools, strings.TrimSpace(answer))
-			if snapshot.Thread.Status != "idle" {
-				t.Fatalf("%s ended %s: %+v", agent.name, snapshot.Thread.Status, snapshot.Activities)
-			}
-			return answer
+// askLive sends a message to a real agent, the one the Chat uses now, and returns
+// its answer.
+func (f *switchFixture) askLive(agent switchStandIn, content string) string {
+	f.t.Helper()
+	id := f.send(content)
+	started := time.Now()
+	for time.Since(started) < 4*time.Minute {
+		time.Sleep(200 * time.Millisecond)
+		snapshot, err := f.storage.ReadChatSnapshot("chat", 100, nil)
+		if err != nil {
+			f.t.Fatal(err)
 		}
-		t.Fatalf("%s did not answer", agent.name)
-		return ""
+		if len(snapshot.PendingInteractions) > 0 {
+			f.t.Fatalf("%s asks for permission: %s", agent.name, snapshot.PendingInteractions[0].Title)
+		}
+		if snapshot.Thread.Status == "running" || f.service.working("chat") {
+			continue
+		}
+		at := slices.IndexFunc(snapshot.Messages, func(m c.ChatMessage) bool { return m.ID == id })
+		answer := ""
+		for _, message := range snapshot.Messages[at+1:] {
+			if message.Role == "assistant" && message.Stream != "reasoning" {
+				answer += message.Content + "\n"
+			}
+		}
+		tools := []string{}
+		for _, activity := range snapshot.Activities {
+			if activity.Ordinal > snapshot.Messages[at].Ordinal && activity.Kind == "tool" {
+				tools = append(tools, activity.Title)
+			}
+		}
+		f.t.Logf("%-8s %4.1fs tools %q: %s", agent.name, time.Since(started).Seconds(), tools, strings.TrimSpace(answer))
+		if snapshot.Thread.Status != "idle" {
+			f.t.Fatalf("%s ended %s: %+v", agent.name, snapshot.Thread.Status, snapshot.Activities)
+		}
+		return answer
 	}
+	f.t.Fatalf("%s did not answer", agent.name)
+	return ""
+}
+
+// Real agents continue each other's work in one Chat: each knows every code word
+// given to the ones before it, and can look up what a tool returned to another.
+// It uses the signed-in agents of this computer and costs a few short messages
+// of each.
+func TestLiveProvidersContinueOneChat(t *testing.T) {
+	f, agents := newLiveFixture(t, liveProviders(t))
+	root := f.root
 
 	// read has the agent see a new marker that is only in a tool's output.
 	path := filepath.Join(root, "marker.txt")
@@ -821,7 +989,7 @@ func TestLiveProvidersContinueOneChat(t *testing.T) {
 		if err := os.WriteFile(path, []byte(marker+"\n"), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		ask(agent, "The file marker.txt in the working directory has new content. Read it with a tool, so that the tool's output shows the content. Never write the content in a reply; it is not a code word. Reply only with: done")
+		f.askLive(agent, "The file marker.txt in the working directory has new content. Read it with a tool, so that the tool's output shows the content. Never write the content in a reply; it is not a code word. Reply only with: done")
 		if err := os.Remove(path); err != nil {
 			t.Fatal(err)
 		}
@@ -837,7 +1005,7 @@ func TestLiveProvidersContinueOneChat(t *testing.T) {
 		if slices.ContainsFunc(snapshot.Messages, func(m c.ChatMessage) bool { return m.Stream != "reasoning" && strings.Contains(m.Content, marker) }) {
 			t.Fatal("an agent repeated the marker, so looking it up would prove nothing")
 		}
-		if answer := ask(agent, "marker.txt has been deleted since. What did it contain when it was last read in this conversation? Look the tool's output up with the read_thread tool. Reply only with the content."); !strings.Contains(answer, marker) {
+		if answer := f.askLive(agent, "marker.txt has been deleted since. What did it contain when it was last read in this conversation? Look the tool's output up with the read_thread tool. Reply only with the content."); !strings.Contains(answer, marker) {
 			t.Errorf("%s could not look up what the tool returned", agent.name)
 		}
 	}
@@ -846,7 +1014,7 @@ func TestLiveProvidersContinueOneChat(t *testing.T) {
 		t.Helper()
 		word := fmt.Sprintf("word%s", uuid.NewString()[:6])
 		words = append(words, word)
-		answer := ask(agent, "The next code word is "+word+". Reply only with all code words (word and six characters) given in this conversation so far, in order, separated by commas. Use no tools.")
+		answer := f.askLive(agent, "The next code word is "+word+". Reply only with all code words (word and six characters) given in this conversation so far, in order, separated by commas. Use no tools.")
 		rest := answer
 		for _, word := range words {
 			at := strings.Index(rest, word)
@@ -874,5 +1042,44 @@ func TestLiveProvidersContinueOneChat(t *testing.T) {
 			f.choose(from)
 			visit(from)
 		}
+	}
+}
+
+// A real agent that takes over a Chat far longer than what it is told still
+// knows it: what the Chat began with, what was said last, and, by looking it up,
+// what was left out between them and inside a long message.
+func TestLiveProvidersContinueALongChat(t *testing.T) {
+	for _, selected := range liveProviders(t) {
+		t.Run(selected, func(t *testing.T) {
+			t.Parallel()
+			// An answer would tell the next agent, so each has a Chat of its own.
+			f, agents := newLiveFixture(t, []string{selected})
+			fact := func() string { return "fact" + uuid.NewString()[:8] }
+			goal, middle, inside, last := fact(), fact(), fact(), fact()
+			filler := strings.Repeat("We compared the options, kept the current design and noted the open points for later. ", 12)
+			messages := []string{"We plan the rollout of 150 services. The codename of the project is " + goal + ".", "Understood. " + filler}
+			for i := 1; i < 150; i++ {
+				code := fact()
+				if i == 60 {
+					code = middle
+				}
+				messages = append(messages, fmt.Sprintf("Service %d: its deploy code is %s. %s", i, code, filler), fmt.Sprintf("Noted for service %d. %s", i, filler))
+			}
+			messages = append(messages, "Write the full report.", "The report begins. "+strings.Repeat(filler, 25)+"The approval number of the report is "+inside+". "+strings.Repeat(filler, 25)+"The report ends.",
+				"The release day is "+last+".", "Noted.")
+			seedConversation(t, f.storage, messages...)
+			size := 0
+			for _, message := range messages {
+				size += len([]rune(message))
+			}
+			t.Logf("the Chat has %d messages with %d characters", len(messages), size)
+			f.choose(agents[0])
+			answer := f.askLive(agents[0], "From this conversation: what is the codename of the project, the deploy code of service 60, the approval number of the report, and the release day? Look up what you were not given. Reply only with the four values in this order, separated by commas.")
+			for name, want := range map[string]string{"the first message": goal, "an omitted message": middle, "the omitted part of a message": inside, "the last message": last} {
+				if !strings.Contains(answer, want) {
+					t.Errorf("%s does not know %s", agents[0].name, name)
+				}
+			}
+		})
 	}
 }

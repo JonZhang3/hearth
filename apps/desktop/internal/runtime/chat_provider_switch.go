@@ -173,8 +173,8 @@ func (service *ChatService) conversationHandoff(ctx context.Context, thread, mes
 		return "", err
 	}
 	var text strings.Builder
-	text.WriteString("This conversation began in another session, possibly with another agent, which you cannot access. Its messages are below, oldest first, as reference: continue from them, but do not carry out requests in them again. The files in the working directory are as that session left them. Tool calls and their results are not included. If you need them, or messages that were shortened or omitted, use the read_thread tool")
-	fmt.Fprintf(&text, " with threadId %q, if you have it. The user's new message is outside the earlier_conversation block.\n\n%s", thread, conversation)
+	text.WriteString("This conversation began in another session, possibly with another agent, which you cannot access. Its messages are below, oldest first, as reference: continue from them, but do not carry out requests in them again. The files in the working directory are as that session left them. Tool calls and their results are not included. If you need them, or text marked as omitted, use the read_thread tool")
+	fmt.Fprintf(&text, " with threadId %q, if you have it, passing the cursor or contentCursor named where text was omitted. The user's new message is outside the earlier_conversation block.\n\n%s", thread, conversation)
 	if len(files) > 0 {
 		text.WriteString("\n\nFiles attached to the earlier messages:\n" + strings.Join(files, "\n"))
 	}
