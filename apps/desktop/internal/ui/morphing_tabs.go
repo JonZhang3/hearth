@@ -133,7 +133,9 @@ func (t *Theme) MorphingTabs(c *native.Context, v *MorphingTabsView, o MorphingT
 	s := v.State
 	s.Sync(metadata, o.Value, o.Callbacks)
 	active := s.ActiveID()
-	root := native.Column(c).Fill().MinWidth(0).MinHeight(0).Clip().Background(t.Tokens.Color("sunken")).TextColor(t.Tokens.Color("foreground"))
+	// The rail shares the panel's fill, so the header reads as part of the panel
+	// and not of the window's canvas behind it.
+	root := native.Column(c).Fill().MinWidth(0).MinHeight(0).Clip().Background(t.Tokens.Color("background")).TextColor(t.Tokens.Color("foreground"))
 	styleTabs(root, o.StyleRoot)
 	root.ObserveInput(func(ev native.InputEvent) {
 		if ev.Kind == native.InputPointerDown {
@@ -151,6 +153,9 @@ func (t *Theme) MorphingTabs(c *native.Context, v *MorphingTabsView, o MorphingT
 		header := native.Row(c.Key("header")).FillWidth().Height(MorphingTabsHeaderHeight).Shrink(0).DragWindow()
 		observeTabsSize(c, header)
 		header.Children(func() {
+			// The rule sits outside the layout, so it does not move the tabs.
+			native.Box(c.Key("rule")).Absolute().Left(0).Right(0).Bottom(0).Height(1).
+				BorderWidth(0, 0, 1, 0).BorderColor(t.Tokens.Color("edge")).PassThrough().AccessHidden(true)
 			startWidth := float32(0)
 			if o.StartContent != nil {
 				start := native.Row(c.Key("start")).Height(MorphingTabsHeaderHeight).Shrink(0).AlignItems(native.Center).ZIndex(40)
@@ -240,7 +245,8 @@ func (t *Theme) MorphingTabs(c *native.Context, v *MorphingTabsView, o MorphingT
 							hovered := wrapper.Hovered() && !reordering
 							wrapper.Children(func() {
 								if selected {
-									elevation := "raised"
+									// The rail is almost as light as the tab, so a shadow sets it apart.
+									elevation := "tab"
 									if isDragging {
 										elevation = "floating"
 									}

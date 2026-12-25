@@ -263,9 +263,7 @@ func (d *desktop) rightSidebarToggle(ctx *n.Context, session *c.ChatView, tip u.
 			toggle.Focus()
 		}
 	}
-	if toggle.Hovered() || toggle.FocusVisible() {
-		toggle.Background(t.Tokens.Color("background"))
-	} else {
+	if !toggle.Hovered() && !toggle.FocusVisible() {
 		toggle.TextColor(t.Tokens.Color("muted-foreground"))
 	}
 	if t.TooltipWithOptions(control, toggle, label, tip).Clicked() {

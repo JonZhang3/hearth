@@ -411,23 +411,17 @@ func (d *desktop) renderRightSidebar(ctx *n.Context, widths app.ShellWidths, f r
 		if v == nil {
 			return
 		}
-		// Preserve the inset while drawing the divider below the shared rail.
-		const dividerWidth = 1
+		// The divider runs the full height, because the rail and the panels on
+		// both sides share one fill.
 		tools := n.Box(ctx).MinWidth(0).FillHeight().Shrink(0).
-			BorderWidth(0, 0, 0, dividerWidth).BorderColor(n.Transparent).
-			Background(d.theme.Tokens.Color("sunken"))
+			BorderWidth(0, 0, 0, 1).BorderColor(d.theme.Tokens.Color("edge")).
+			Background(d.theme.Tokens.Color("background"))
 		if f.fill {
 			tools.FillWidth()
 		} else {
 			tools.Width(d.rightSidebar.panelWidth)
 		}
 		tools.Children(func() { d.rightSidebarTools(ctx, v, max(0, d.windowStartInset()-f.start)) })
-		// A border, like the tool headers' rules, so both lines render alike.
-		// Opaque, because the sunken fill below it is not the color of the panels
-		// on either side and would tint a translucent edge.
-		edge := d.theme.Tokens.Color("edge").Over(d.theme.Tokens.Color("panel"))
-		n.Box(ctx).Absolute().Left(0).Top(u.MorphingTabsHeaderHeight).Bottom(0).Width(dividerWidth).
-			BorderWidth(0, 0, 0, dividerWidth).BorderColor(edge).PassThrough().AccessHidden(true)
 	})
 }
 
@@ -527,9 +521,7 @@ func (d *desktop) rightSidebarOpenMenu(ctx *n.Context, session *c.ChatView) n.El
 		Label: label, Variant: u.ButtonGhost, Size: "icon-sm", Popup: n.PopupMenu, Expanded: menu.Open,
 		Children: func() { n.Icon(control, icons.Get("Add01Icon", false)).Size(16, 16).AccessHidden(true) },
 	}).Radius(u.RadiusLG)
-	if button.Hovered() || button.FocusVisible() || menu.Open {
-		button.Background(t.Tokens.Color("background"))
-	} else {
+	if !button.Hovered() && !button.FocusVisible() && !menu.Open {
 		button.TextColor(t.Tokens.Color("muted-foreground"))
 	}
 	// The menu opens under the button, which sits at the start of the rail.
@@ -563,9 +555,7 @@ func (d *desktop) rightSidebarExpandToggle(ctx *n.Context, tip u.TooltipOptions)
 		Label: label, Variant: u.ButtonGhost, Size: "icon-sm", Disabled: disabled,
 		Children: func() { n.Icon(control, icons.Get(icon, false)).Size(16, 16).AccessHidden(true) },
 	}).Radius(u.RadiusLG)
-	if !disabled && (button.Hovered() || button.FocusVisible()) {
-		button.Background(t.Tokens.Color("background"))
-	} else {
+	if disabled || !button.Hovered() && !button.FocusVisible() {
 		button.TextColor(t.Tokens.Color("muted-foreground"))
 	}
 	if t.TooltipWithOptions(control, button, label, tip).Clicked() && !disabled {
