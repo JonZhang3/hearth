@@ -1411,7 +1411,12 @@ func newLiveFixture(t *testing.T, selected []string, prepare func(*c.ProviderIns
 // its answer.
 func (f *switchFixture) askLive(agent switchStandIn, content string) string {
 	f.t.Helper()
-	id := f.send(content)
+	return f.awaitLive(agent, f.send(content))
+}
+
+// awaitLive waits for a real agent's answer to a message, and returns it.
+func (f *switchFixture) awaitLive(agent switchStandIn, id string) string {
+	f.t.Helper()
 	started := time.Now()
 	for time.Since(started) < 4*time.Minute {
 		time.Sleep(200 * time.Millisecond)
