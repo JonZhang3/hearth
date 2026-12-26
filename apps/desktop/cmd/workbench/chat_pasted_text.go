@@ -201,11 +201,12 @@ const sentPasteKey = "pastedRanges"
 // message being edited can drop it.
 func (d *desktop) sentPasteCard(ctx *n.Context, view *chatView, paste composerPaste, editable bool) {
 	t := d.theme
+	fill := t.Tokens.Color("sunken")
 	card := n.Row(ctx).Height(40).MaxWidth(288).Shrink(0).PaddingX(12).Gap(8).AlignItems(n.Center).
-		Radius(u.RadiusLG).Border(1, t.Tokens.Color("edge")).Background(t.Tokens.Color("sunken")).
+		Radius(u.RadiusLG).Border(1, t.Tokens.Color("edge")).Background(fill).
 		Role(n.RoleButton).Focusable().Label(d.tr.ChatComposerPastedText() + " " + paste.preview).Cursor(t.ActionCursor(false))
 	if card.Hovered() {
-		card.Background(t.Tokens.Color("state-hover"))
+		card.Background(t.Tokens.Color("state-hover").Over(fill))
 	}
 	card.Children(func() {
 		n.Icon(ctx, icons.Get("File01Icon", false)).Size(16, 16).Shrink(0).TextColor(t.Tokens.Color("icon"))

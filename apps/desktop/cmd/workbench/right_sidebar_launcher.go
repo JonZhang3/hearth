@@ -57,6 +57,10 @@ func (d *desktop) sidebarLauncher(ctx *n.Context, session *c.ChatView) {
 	// Separate filled rows centered in the panel, no wider than a menu needs.
 	area := n.Box(ctx.Key("sidebar-launcher-area")).Fill().MinWidth(0).Padding(16).Center()
 	servers := d.webServersFor(session.WorktreeID)
+	// The hover tint goes over the rows' fill. Alone it would show the panel
+	// through, which can end up the color of the resting row.
+	fill := t.Tokens.Color("well")
+	hoverFill := t.Tokens.Color("state-hover").Over(fill)
 	area.Children(func() {
 		n.Column(ctx.Key("sidebar-launcher-cards")).FillWidth().MaxWidth(320).MinWidth(0).Gap(12).Children(func() {
 			list := n.Column(ctx.Key("sidebar-launcher")).FillWidth().MinWidth(0).Gap(6).Label(d.tr.ViewOpenInSidebar())
@@ -65,12 +69,12 @@ func (d *desktop) sidebarLauncher(ctx *n.Context, session *c.ChatView) {
 					key := ctx.Key(item.ID)
 					row := t.ButtonBase(key, item.Disabled).Label(item.Label).FillWidth().MinWidth(0).Height(40).PaddingX(12).Gap(10).
 						Radius(u.RadiusLG).Row().AlignItems(n.Center).Justify(n.Start).DimDisabled(false).
-						Background(t.Tokens.Color("well")).
+						Background(fill).
 						FocusRing(true).FocusRingColor(t.Tokens.Color("ring"))
 					if item.Disabled {
 						row.Opacity(.4)
 					} else if row.Hovered() || row.Pressed() {
-						row.Background(t.Tokens.Color("state-hover"))
+						row.Background(hoverFill)
 					}
 					row.Children(func() {
 						n.Icon(key, icons.Get(item.Icon, false)).Size(16, 16).Shrink(0).TextColor(t.Tokens.Color("icon")).AccessHidden(true)

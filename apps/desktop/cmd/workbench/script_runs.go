@@ -395,11 +395,12 @@ func (d *desktop) portChips(ctx *n.Context, ports []c.ListeningPort, limit int, 
 
 func (d *desktop) portChip(ctx *n.Context, text, label string, active bool) n.Element {
 	t := d.theme
+	fill := t.Tokens.Color("well")
 	chip := t.ButtonBase(ctx, false).Label(label).Shrink(0).Height(22).PaddingX(portChipPadding).Radius(u.RadiusMD).
-		Background(t.Tokens.Color("well")).TextColor(t.Tokens.Color("muted-foreground")).FontSize(t.CaptionFontSize()).
+		Background(fill).TextColor(t.Tokens.Color("muted-foreground")).FontSize(t.CaptionFontSize()).
 		FocusRing(true).FocusRingColor(t.Tokens.Color("ring"))
 	if active || chip.Hovered() || chip.Pressed() {
-		chip.Background(t.Tokens.Color("state-hover")).TextColor(t.Tokens.Color("foreground"))
+		chip.Background(t.Tokens.Color("state-hover").Over(fill)).TextColor(t.Tokens.Color("foreground"))
 	}
 	return chip.Children(func() { n.Text(ctx, text).SingleLine().FontFeatures("tnum") })
 }
