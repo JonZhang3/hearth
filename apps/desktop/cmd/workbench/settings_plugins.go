@@ -246,15 +246,15 @@ func (d *desktop) pluginMarks(ctx *n.Context, plugin c.ServicePlugin, size float
 // needs them.
 func (d *desktop) pluginStatus(ctx *n.Context, plugin c.ServicePlugin) {
 	t, tr := d.theme, d.tr
-	icon, label, iconColor, color := "Tick02Icon", tr.SettingsPluginsAdded(), "success", "muted-foreground"
+	icon, label, color := "Tick02Icon", tr.SettingsPluginsAdded(), "success"
 	switch {
 	case plugin.State == c.ServicePluginSignInRequired:
-		icon, label, iconColor, color = "Alert02Icon", tr.SettingsPluginsSignInRequired(), "warning-foreground", "warning-foreground"
+		icon, label, color = "Alert02Icon", tr.SettingsPluginsSignInRequired(), "warning-foreground"
 	case !plugin.Added():
 		return
 	}
 	n.Row(ctx.Key("status")).Shrink(0).Gap(4).AlignItems(n.Center).TextColor(t.Tokens.Color(color)).Children(func() {
-		n.Icon(ctx, icons.Get(icon, false)).Size(16, 16).TextColor(t.Tokens.Color(iconColor)).AccessHidden(true)
+		n.Icon(ctx, icons.Get(icon, false)).Size(16, 16).AccessHidden(true)
 		n.Text(ctx, label).SingleLine()
 	})
 }
