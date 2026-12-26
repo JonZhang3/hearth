@@ -255,7 +255,8 @@ func main() {
 	}
 	// The Runtime creates its database, so this has to be asked before it starts.
 	_, err := os.Stat(filepath.Join(*root, "hearth.sqlite3"))
-	firstLaunch := errors.Is(err, fs.ErrNotExist) && os.Getenv("HEARTH_RUN_WINDOW_TESTS") != "1"
+	windowTests := os.Getenv("HEARTH_RUN_WINDOW_TESTS") == "1"
+	firstLaunch := errors.Is(err, fs.ErrNotExist) && !windowTests
 	var readyBrowserHost atomic.Pointer[desktop]
 	defer readyBrowserHost.Store(nil)
 	vault := platform.NewMcpVault(*root, mygo.Shell.OpenExternal)
@@ -285,8 +286,16 @@ func main() {
 	// A write that kept a hand edit shows the file's value at once.
 	d.preferences.OnExternalEdit(func() { go mygo.RunOnMain(d.reloadPreferences) })
 	defer d.preferences.Close()
-	if firstLaunch {
-		d.preferences.Update(func(p *app.Preferences) { p.Onboarding = true })
+	// After an update from a version without the opening, it plays once too, but
+	// without the pages: everything they ask is already set up. Someone still on
+	// the pages has seen it. The Runtime does not wait this time, as the system
+	// asked its questions long ago, and the workbench is ready sooner.
+	showOpening := firstLaunch || !windowTests && !d.preferences.Current.OpeningSeen && !d.preferences.Current.Onboarding
+	if showOpening || d.preferences.Current.Onboarding {
+		d.preferences.Update(func(p *app.Preferences) {
+			p.OpeningSeen = true
+			p.Onboarding = p.Onboarding || firstLaunch
+		})
 	}
 	for id := range d.preferences.Current.SidebarCollapsedProjects {
 		d.collapsed[id] = true
@@ -369,7 +378,7 @@ func main() {
 			MinWidth:  840,
 			MinHeight: 620,
 			// The opening shows the window itself.
-			Hidden: firstLaunch,
+			Hidden: showOpening,
 			// An inset title bar adds an empty AppKit toolbar to the full-screen reveal.
 			TitleBarStyle:        mygo.TitleBarHidden,
 			TitleBarHeight:       int(windowTitleBarHeight),
@@ -397,11 +406,11 @@ func main() {
 				d.saveAllFiles()
 			}
 		})
-		if firstLaunch && !d.playOpening() {
+		if showOpening && !d.playOpening() {
 			d.window.Show()
 			d.reportOpeningEnd()
 		}
-		if !d.onboardingShown() {
+		if !d.onboardingShown() && d.opening == nil {
 			d.requestInitialNotificationPermission()
 		}
 		d.refreshProjects()

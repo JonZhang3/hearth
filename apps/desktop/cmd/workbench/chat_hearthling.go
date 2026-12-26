@@ -32,7 +32,8 @@ func (d *desktop) chatHearthling(ctx *n.Context, view *chatView, laneWidth, gutt
 	cue, typed := view.hearthlingCue, view.composerTyped
 	view.hearthlingCue, view.composerTyped = assets.HearthlingNone, false
 	const height, width, minLaneWidth = float32(56), float32(56) * 192 / 208, 560
-	if !d.preferences.Current.ShowHearthling || laneWidth < minLaneWidth {
+	// During the opening Hearthling is there, and it arrives here afterwards.
+	if !d.preferences.Current.ShowHearthling || laneWidth < minLaneWidth || d.opening != nil {
 		return
 	}
 	activity, _ := pendingChatInteraction(view)
