@@ -33,10 +33,13 @@ type mcpLaunch struct {
 	codex           []string
 	// codexConfig holds the same overrides as codex, keyed for a thread's
 	// config in a shared app-server.
-	codexConfig   map[string]any
-	cleanup       func()
-	expected      map[string]mcpLaunchEndpoint
-	nativeNames   *mcpNativeNames
+	codexConfig map[string]any
+	cleanup     func()
+	expected    map[string]mcpLaunchEndpoint
+	nativeNames *mcpNativeNames
+	// agentServer names Hearth's own chat tools for Claude, whose approval
+	// requests carry only that name.
+	agentServer   string
 	browserPolicy string
 	browserSource browserToolSource
 	skills        string // The disabledRevision it applies.

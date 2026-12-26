@@ -112,7 +112,8 @@ const referenceProjection = `SELECT 'message:' || message_id AS id, CAST(json_ex
 	 concat_ws(char(10), nullif(json_extract(snapshot_json,'$.content'),''),
      (SELECT group_concat('Image: ' || coalesce(json_extract(value,'$.name'),'image'),char(10)) FROM json_each(snapshot_json,'$.document.images')),
      (SELECT group_concat('File: ' || coalesce(json_extract(value,'$.name'),'file'),char(10)) FROM json_each(snapshot_json,'$.document.files')),
-     (SELECT group_concat('Context: ' || json_extract(value,'$.label'),char(10)) FROM json_each(snapshot_json,'$.document.contexts')),
+     (SELECT group_concat('Context: ' || json_extract(value,'$.label') ||
+        CASE WHEN json_extract(value,'$.kind')='` + c.ChatContextChat + `' THEN ' (Hearth chat, threadId: ' || json_extract(value,'$.threadId') || ')' ELSE '' END,char(10)) FROM json_each(snapshot_json,'$.document.contexts')),
      CASE WHEN coalesce(json_array_length(snapshot_json,'$.document.images'),0)=0 THEN
         (SELECT group_concat('Image: ' || value,char(10)) FROM json_each(snapshot_json,'$.codexImageNames')) END) AS body FROM messages
 	 WHERE message_id NOT IN (

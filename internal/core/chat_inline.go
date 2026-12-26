@@ -12,10 +12,11 @@ import (
 )
 
 // ChatDraftWorktreeBound reports whether changing Worktree would leave the
-// draft pointing at context owned by a different Worktree.
+// draft pointing at context owned by a different Worktree. Other Chats belong
+// to no Worktree in particular, so referencing them binds nothing.
 func ChatDraftWorktreeBound(raw json.RawMessage) bool {
 	var draft struct {
-		Contexts      []json.RawMessage          `json:"contexts"`
+		Contexts      []c.ChatFileContext        `json:"contexts"`
 		References    *chatReferenceRanges       `json:"inlineReferences"`
 		SourcePlan    json.RawMessage            `json:"sourcePlan"`
 		NativeCommand json.RawMessage            `json:"nativeCommand"`
@@ -30,8 +31,17 @@ func ChatDraftWorktreeBound(raw json.RawMessage) bool {
 	present := func(value json.RawMessage) bool {
 		return len(value) != 0 && !bytes.Equal(bytes.TrimSpace(value), []byte("null"))
 	}
-	return len(draft.Contexts) != 0 || draft.References != nil && len(draft.References.Ranges) != 0 ||
-		present(draft.SourcePlan) || present(draft.NativeCommand) || len(draft.Interactions) != 0
+	chats := map[string]bool{}
+	for _, reference := range draft.Contexts {
+		if reference.Kind != c.ChatContextChat {
+			return true
+		}
+		chats[reference.ID] = true
+	}
+	if draft.References != nil && slices.ContainsFunc(draft.References.Ranges, func(span ChatInline) bool { return !chats[span.ContextID] }) {
+		return true
+	}
+	return present(draft.SourcePlan) || present(draft.NativeCommand) || len(draft.Interactions) != 0
 }
 
 // ChatInline identifies semantic text without persisting editor state.

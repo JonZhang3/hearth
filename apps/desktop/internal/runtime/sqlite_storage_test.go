@@ -12,6 +12,7 @@ import (
 	"image"
 	"image/png"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -5161,9 +5162,16 @@ func TestEmptyChatMoveKeepsItsViewAndThreadOwner(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	write(json.RawMessage(`{"files":[{"id":"file","name":"notes.txt","mimeType":"text/plain","sizeBytes":1}]}`))
-	if result, err := chats.MoveEmptyTab(toHost); result != nil || !errors.As(err, &blocked) || blocked.Code != "CHAT_MOVE_ATTACHMENTS_BOUND" {
-		t.Fatalf("move left the draft's attachments behind: result=%+v error=%v", result, err)
+	// Nor can it read this machine's Chats.
+	referencesChat, err := json.Marshal(map[string]any{"version": 1, "contexts": []c.ChatFileContext{c.NewChatReference("chat", target.Snapshot.Thread.ID, "Other")}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, document := range []json.RawMessage{json.RawMessage(`{"files":[{"id":"file","name":"notes.txt","mimeType":"text/plain","sizeBytes":1}]}`), referencesChat} {
+		write(document)
+		if result, err := chats.MoveEmptyTab(toHost); result != nil || !errors.As(err, &blocked) || blocked.Code != "CHAT_MOVE_ATTACHMENTS_BOUND" {
+			t.Fatalf("move left what the draft refers to behind: result=%+v error=%v", result, err)
+		}
 	}
 	write(plain)
 	// The model and account belong to this machine, and its permission to run
@@ -5190,6 +5198,19 @@ func TestEmptyChatMoveKeepsItsViewAndThreadOwner(t *testing.T) {
 		t.Fatalf("the host's configuration followed the draft back: result=%+v error=%v", returned, err)
 	}
 	configure()
+	// On this machine the referenced Chat can be read from any Worktree, so the
+	// reference moves along with the rest of the draft.
+	fields := map[string]json.RawMessage{}
+	for _, document := range []json.RawMessage{plain, referencesChat} {
+		if err := json.Unmarshal(document, &fields); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mixed, err := json.Marshal(fields)
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(mixed)
 	// A dirty file another view of the target shows must survive the move.
 	file := &c.FileTab{
 		ViewTabBase: c.ViewTabBase{ID: "target-file", Kind: "file", Title: "notes.txt", Status: "ready", CreatedAt: chatNow()},
@@ -6915,5 +6936,124 @@ func TestChatDirectSubmissionOwnsDispatchBeforeQueueCommit(t *testing.T) {
 				t.Fatal("replaying the command admitted the direct input twice")
 			}
 		})
+	}
+}
+
+// Referencing a Chat in a message lets that Chat's agent read it, wherever it
+// belongs, for as long as the message exists. A Provider that takes over learns
+// which Chat was meant. Nobody but the user can grant this: not an agent's
+// notification, and neither a side Chat nor a child agent gains anything by it.
+func TestReferencedChatIsReadableOnlyWhileTheUserReferencesIt(t *testing.T) {
+	t.Parallel()
+	storage := sqliteWorktreeFixture(t, "here", "elsewhere")
+	service := &ChatService{storage: storage, live: map[string]*chatExecution{}}
+	seedSQLiteThread(t, storage, "here", "asking", nil)
+	seedSQLiteThread(t, storage, "here", "side", map[string]any{"createdBy": c.ChatCreatedBySide, "parentThreadId": "asking"})
+	seedSQLiteThread(t, storage, "here", "child", map[string]any{"createdBy": "agent", "parentThreadId": "asking"})
+	seedSQLiteThread(t, storage, "elsewhere", "target", map[string]any{"title": "Login fix"})
+	seedSQLiteThread(t, storage, "elsewhere", "target-child", map[string]any{"createdBy": "agent", "parentThreadId": "target"})
+	sqliteExec(t, storage, `INSERT INTO chat_messages VALUES('answer','target','{"role":"assistant","ordinal":1,"content":"the cookie had expired"}','now','now')`)
+	reads := func(caller, target string) bool {
+		t.Helper()
+		page, err := service.readThreadTool(t.Context(), caller, json.RawMessage(`{"threadId":"`+target+`"}`))
+		return err == nil && (target != "target" || strings.Contains(page, "the cookie had expired"))
+	}
+	document := func(target string) json.RawMessage {
+		t.Helper()
+		raw, err := json.Marshal(map[string]any{"version": 1, "contexts": []c.ChatFileContext{c.NewChatReference("ref", target, "Login fix")}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return raw
+	}
+	reference := func(message, caller, source, target string) {
+		t.Helper()
+		snapshot, err := json.Marshal(c.ChatMessage{ID: message, ThreadID: caller, Role: "user", Source: source, Ordinal: 1, Content: "As in @Login fix", Document: document(target)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		sqliteExec(t, storage, `INSERT INTO chat_messages VALUES(?,?,?,'now','now')`, message, caller, string(snapshot))
+	}
+	reference("notice", "asking", "agent-notification", "target")
+	reference("child-of-target", "asking", "user", "target-child")
+	if reads("asking", "target") || reads("asking", "target-child") {
+		t.Fatal("a Chat of another Worktree was readable without the user's reference")
+	}
+	reference("question", "asking", "user", "target")
+	reference("side-question", "side", "user", "target")
+	reference("child-task", "child", "user", "target")
+	if !reads("asking", "target") {
+		t.Fatal("the referenced Chat was not readable")
+	}
+	prompt, err := chatProviderPrompt(c.ChatSendInput{Content: "As in @Login fix", Document: document("target")})
+	if err != nil || !strings.Contains(prompt, `"Login fix", threadId: "target"`) || !strings.Contains(prompt, "read_thread") {
+		t.Fatalf("the agent is not told how to read the referenced Chat: %q %v", prompt, err)
+	}
+	if reads("target", "asking") || reads("side", "target") || reads("child", "target") {
+		t.Fatal("a reference opened a Chat to more than the one it was made in")
+	}
+	handoff, err := storage.earlierConversation(t.Context(), "asking", "", 0, 10_000)
+	if err != nil || !slices.ContainsFunc(handoff, func(message codex.HistoryMessage) bool {
+		return strings.Contains(message.Text, "Login fix") && strings.Contains(message.Text, "threadId: target)")
+	}) {
+		t.Fatalf("the next Provider cannot tell which Chat was referenced: %+v %v", handoff, err)
+	}
+	// Rewinding or editing a message removes it.
+	sqliteExec(t, storage, `DELETE FROM chat_messages WHERE message_id='question'`)
+	if reads("asking", "target") {
+		t.Fatal("the Chat stayed readable after its reference was taken back")
+	}
+}
+
+// The Composer offers the started Chats of this computer: those of the asking
+// Chat's Project first, then by recent use. What cannot be opened from there is
+// neither offered nor shown as a working reference.
+func TestChatReferencesOfferOnlyChatsThatCanBeOpened(t *testing.T) {
+	t.Parallel()
+	storage := sqliteWorktreeFixture(t, "here", "elsewhere")
+	service := &ChatService{storage: storage}
+	sqliteExec(t, storage, `INSERT INTO projects(id,name,root_path,vcs,created_at,updated_at) VALUES ('other','Other','/other','git','2026-01-01T00:00:00Z','2026-01-01T00:00:00Z')`)
+	sqliteExec(t, storage, `UPDATE worktrees SET project_id='other' WHERE id='elsewhere'`)
+	sqliteExec(t, storage, `INSERT INTO project_host_bindings(id,project_id,host_key,root_path,snapshot_json) VALUES ('remote','project','ssh:host','/remote','{}')`)
+	sqliteExec(t, storage, `INSERT INTO worktrees(id,project_id,binding_id,path,is_main_worktree,availability) VALUES ('remote','project','remote','/remote',0,'available')`)
+	seed := func(worktree, id, title, sortAt string, fields map[string]any) {
+		t.Helper()
+		seeded := map[string]any{"title": title, "messageCount": 1}
+		maps.Copy(seeded, fields)
+		seedSQLiteThread(t, storage, worktree, id, seeded)
+		sqliteExec(t, storage, `UPDATE chats SET sort_at=? WHERE active_thread_id=?`, sortAt, id)
+	}
+	seed("here", "asking", "Login page", "2026-01-09", nil)
+	seed("here", "older", "登录 LOGIN 报错", "2026-01-01", nil)
+	seed("here", "newer", "Login tests", "2026-01-02", nil)
+	seed("here", "other", "Release notes", "2026-01-03", nil)
+	seed("elsewhere", "foreign", "Login API", "2026-01-08", nil)
+	seed("remote", "remote-chat", "Login on SSH", "2026-01-07", nil)
+	seed("here", "draft", "Login draft", "2026-01-07", map[string]any{"messageCount": 0})
+	seed("here", "archived", "Login archive", "2026-01-07", map[string]any{"archivedAt": "2026-01-07T00:00:00Z"})
+	seed("here", "side", "Login side", "2026-01-07", map[string]any{"createdBy": c.ChatCreatedBySide, "parentThreadId": "asking"})
+	seed("here", "child", "Login child", "2026-01-07", map[string]any{"createdBy": "agent", "parentThreadId": "asking"})
+	find := func(query string) (ids []string) {
+		t.Helper()
+		params, _ := json.Marshal(c.ChatReferenceSearchInput{ThreadID: "asking", WorktreeID: "here", Query: query})
+		found, err := service.Handle(t.Context(), c.Request{Method: c.ChatReferenceSearchMethod, Params: params})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, match := range found.([]c.ChatReferenceMatch) {
+			ids = append(ids, match.ThreadID)
+		}
+		return ids
+	}
+	if got := find("login"); !slices.Equal(got, []string{"newer", "older", "foreign"}) {
+		t.Fatalf("offered Chats: %v", got)
+	}
+	if got := find(""); !slices.Equal(got, []string{"other", "newer", "older", "foreign"}) {
+		t.Fatalf("offered Chats before typing: %v", got)
+	}
+	for id, open := range map[string]bool{"foreign": true, "remote-chat": false, "archived": false, "deleted": false} {
+		if match, err := storage.readChatReference(t.Context(), id); err != nil || (match != nil) != open {
+			t.Fatalf("reference to %s: %+v %v", id, match, err)
+		}
 	}
 }
