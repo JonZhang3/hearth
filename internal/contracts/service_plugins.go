@@ -11,6 +11,9 @@ const (
 	// ServicePluginLimited is only for an account: agents can use it, but a call
 	// needed a permission that the user did not grant when signing in.
 	ServicePluginLimited = "limited"
+	// ServicePluginNoRepositories is only for an account: it is signed in, but
+	// the user has not chosen a repository yet, so agents only reach public ones.
+	ServicePluginNoRepositories = "no_repositories"
 )
 
 // What the agents may do with a connected service.
@@ -58,12 +61,13 @@ const (
 // ServicePlugin is an online service that every local agent can use once the
 // user connects it: the official Skills for it, and its tools.
 type ServicePlugin struct {
-	ID         string `json:"id"`
-	Name       string `json:"name"`
-	Category   string `json:"category"`
-	Developer  string `json:"developer"`
-	License    string `json:"license"`
-	Repository string `json:"repository"`
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	Category  string `json:"category"`
+	Developer string `json:"developer"`
+	License   string `json:"license,omitempty"`
+	// Repository holds the Skills. It is empty for a service without any.
+	Repository string `json:"repository,omitempty"`
 	// Endpoint is the address of the service's MCP server.
 	Endpoint string `json:"endpoint"`
 	State    string `json:"state"`
@@ -74,6 +78,10 @@ type ServicePlugin struct {
 	Accounts []ServicePluginAccount `json:"accounts,omitempty"`
 	// AddingAccount tells that the user is signing in to one more account.
 	AddingAccount bool `json:"addingAccount,omitempty"`
+	// Code is what the user has to type to finish signing in.
+	Code *ServicePluginCode `json:"code,omitempty"`
+	// InstallURL is where the user chooses the repositories agents can reach.
+	InstallURL string `json:"installUrl,omitempty"`
 	// ReadOnlyOption tells that the service itself can refuse every change.
 	ReadOnlyOption bool `json:"readOnlyOption,omitempty"`
 	// Revokes tells that signing out also withdraws the authorization at the
@@ -97,8 +105,15 @@ func (p ServicePlugin) Added() bool {
 	return p.State == ServicePluginConnected || p.State == ServicePluginSignInRequired || p.State == ServicePluginDisconnected
 }
 
+// ServicePluginCode is a short code, and the service's page that asks for it.
+type ServicePluginCode struct {
+	Code string `json:"code"`
+	URL  string `json:"url"`
+}
+
 // ServicePluginAccount is an account of the service. Its state is one of
-// ServicePluginConnected, ServicePluginLimited, ServicePluginSignInRequired if
+// ServicePluginConnected, ServicePluginLimited, ServicePluginNoRepositories,
+// ServicePluginSignInRequired if
 // the sign-in expired or was withdrawn, ServicePluginDisconnected and
 // ServicePluginSigningIn.
 type ServicePluginAccount struct {

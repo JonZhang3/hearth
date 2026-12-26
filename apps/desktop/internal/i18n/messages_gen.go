@@ -5611,6 +5611,12 @@ func (t Translator) SettingsPluginsCategoriesCloud() string {
 func (t Translator) SettingsPluginsCategoriesCode() string {
 	return catalog.Format(t.Locale, "settings.plugins.categories.code", map[string]any{})
 }
+func (t Translator) SettingsPluginsCodeOpen(name string) string {
+	return catalog.Format(t.Locale, "settings.plugins.code.open", map[string]any{"name": name})
+}
+func (t Translator) SettingsPluginsCodeTitle(name string) string {
+	return catalog.Format(t.Locale, "settings.plugins.code.title", map[string]any{"name": name})
+}
 func (t Translator) SettingsPluginsConnect() string {
 	return catalog.Format(t.Locale, "settings.plugins.connect", map[string]any{})
 }
@@ -5740,6 +5746,15 @@ func (t Translator) SettingsPluginsRemoveRevoke(name string) string {
 func (t Translator) SettingsPluginsRemoveTitle(name string) string {
 	return catalog.Format(t.Locale, "settings.plugins.removeTitle", map[string]any{"name": name})
 }
+func (t Translator) SettingsPluginsRemoveToolsDescription() string {
+	return catalog.Format(t.Locale, "settings.plugins.removeToolsDescription", map[string]any{})
+}
+func (t Translator) SettingsPluginsRepositoriesChoose() string {
+	return catalog.Format(t.Locale, "settings.plugins.repositories.choose", map[string]any{})
+}
+func (t Translator) SettingsPluginsRepositoriesNone() string {
+	return catalog.Format(t.Locale, "settings.plugins.repositories.none", map[string]any{})
+}
 func (t Translator) SettingsPluginsRepository() string {
 	return catalog.Format(t.Locale, "settings.plugins.repository", map[string]any{})
 }
@@ -5844,6 +5859,21 @@ func (t Translator) SettingsPluginsServicesCloudflareSkillsWrangler() string {
 }
 func (t Translator) SettingsPluginsServicesCloudflareTagline() string {
 	return catalog.Format(t.Locale, "settings.plugins.services.cloudflare.tagline", map[string]any{})
+}
+func (t Translator) SettingsPluginsServicesGithubAbout() string {
+	return catalog.Format(t.Locale, "settings.plugins.services.github.about", map[string]any{})
+}
+func (t Translator) SettingsPluginsServicesGithubExamplesChecks() string {
+	return catalog.Format(t.Locale, "settings.plugins.services.github.examples.checks", map[string]any{})
+}
+func (t Translator) SettingsPluginsServicesGithubExamplesIssues() string {
+	return catalog.Format(t.Locale, "settings.plugins.services.github.examples.issues", map[string]any{})
+}
+func (t Translator) SettingsPluginsServicesGithubExamplesReview() string {
+	return catalog.Format(t.Locale, "settings.plugins.services.github.examples.review", map[string]any{})
+}
+func (t Translator) SettingsPluginsServicesGithubTagline() string {
+	return catalog.Format(t.Locale, "settings.plugins.services.github.tagline", map[string]any{})
 }
 func (t Translator) SettingsPluginsServicesSupabaseAbout() string {
 	return catalog.Format(t.Locale, "settings.plugins.services.supabase.about", map[string]any{})

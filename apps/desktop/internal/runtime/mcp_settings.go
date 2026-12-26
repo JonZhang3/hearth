@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -538,7 +539,7 @@ func (s *McpSettings) launchRevisions(instanceID string) []string {
 			entry := hearthMcpEntry(record)
 			entry.Providers = map[string]bool{instanceID: enabled}
 			raw, _ := json.Marshal(entry)
-			result = append(result, id+"@"+hearthMcpDigest(raw)+"@"+record.AuthGeneration+record.ReadOnly.Encode()+record.Alias)
+			result = append(result, id+"@"+hearthMcpDigest(raw)+"@"+record.AuthGeneration+strconv.FormatBool(record.ReadOnly)+record.Alias)
 		}
 	}
 	return result

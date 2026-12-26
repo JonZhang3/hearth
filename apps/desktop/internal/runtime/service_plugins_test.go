@@ -647,13 +647,15 @@ func TestServicePluginAsksForMissingPermission(t *testing.T) {
 			browser, scope := f.browser, ""
 			f.browser = func(address string) error {
 				target, _ := url.Parse(address)
-				scope = target.Query().Get("scope")
+				scopes := strings.Fields(target.Query().Get("scope")) // In any order.
+				slices.Sort(scopes)
+				scope = strings.Join(scopes, " ")
 				return browser(address)
 			}
 			f.mu.Lock()
 			f.limited = ""
 			f.mu.Unlock()
-			if view := f.connect(); scope != "demo:read demo:list" || view.Accounts[0].State != c.ServicePluginConnected {
+			if view := f.connect(); scope != "demo:list demo:read" || view.Accounts[0].State != c.ServicePluginConnected {
 				t.Fatalf("granting asked for %q: %+v", scope, view.Accounts)
 			}
 			if _, answer := f.post(launch, `{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"list","arguments":{}}}`); !strings.Contains(answer, "ran list") {
@@ -689,6 +691,116 @@ func TestServicePluginAccountFromToolAndRevocation(t *testing.T) {
 	f.call("remove", c.ServicePluginRequest{})
 	if view := f.wait("told about the failure", func(view c.ServicePlugin) bool { return view.Failure != "" }); view.Added() || view.Failure != c.ServicePluginRevokeFailed {
 		t.Fatalf("removed offline: %+v", view)
+	}
+}
+
+// A service without client registration, such as GitHub, signs in with a code.
+// Hearth holds no secret for it, the user chooses the repositories apart from
+// the sign-in, and the read-only limit is a header.
+func TestServicePluginSignInWithCode(t *testing.T) {
+	t.Parallel()
+	f := newServicePluginFixture(t)
+	var mu sync.Mutex
+	approval, installed := "authorization_pending", 0 // What the user did in the browser.
+	var renewed, revoked []string
+	remote := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		if r.URL.Path == "/credentials/revoke" {
+			body, _ := io.ReadAll(r.Body)
+			revoked = append(revoked, r.Header.Get("Authorization")+string(body))
+			w.WriteHeader(http.StatusAccepted)
+			return
+		}
+		if r.URL.Path == "/code" || r.URL.Path == "/token" {
+			_ = r.ParseForm()
+			if r.Form.Get("client_id") != "public-id" || r.Form.Has("client_secret") || r.Header.Get("Authorization") != "" {
+				t.Errorf("%s was sent %v", r.URL.Path, r.Form)
+			}
+			// GitHub answers an error with the status 200 as well.
+			answer := "error=" + approval
+			switch {
+			case r.URL.Path == "/code":
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = fmt.Fprintf(w, `{"device_code":"device","user_code":"WDJB-MJHT","verification_uri":"http://%s/device","expires_in":900,"interval":1}`, r.Host)
+				return
+			case r.Form.Get("grant_type") == "refresh_token":
+				renewed = append(renewed, r.Form.Get("refresh_token"))
+				answer = "access_token=second&refresh_token=second-refresh&token_type=bearer&expires_in=28800"
+			case approval == "":
+				answer = "access_token=first&refresh_token=first-refresh&token_type=bearer&expires_in=1"
+			}
+			w.Header().Set("Content-Type", "application/x-www-form-urlencoded; charset=utf-8")
+			_, _ = io.WriteString(w, answer)
+			return
+		}
+		if token := r.Header.Get("Authorization"); token != "Bearer first" && token != "Bearer second" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		switch r.URL.Path {
+		case "/user":
+			_, _ = io.WriteString(w, `{"id":583231,"login":"octocat","name":null}`)
+		case "/installations":
+			_, _ = fmt.Fprintf(w, `{"total_count":%d,"installations":[]}`, installed)
+		case "/mcp":
+			if r.Header.Get("X-Toolsets") != "all" {
+				t.Errorf("a request without the service's header: %v", r.Header)
+			}
+			mcp.NewStreamableHTTPHandler(func(r *http.Request) *mcp.Server { return f.server(r.Header.Get("X-Readonly") == "true") },
+				&mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true}).ServeHTTP(w, r)
+		}
+	}))
+	t.Cleanup(remote.Close)
+	f.plugins.services[0] = plugins.Service{ID: "demo", Name: "Demo", Category: plugins.CategoryCode, Endpoint: remote.URL + "/mcp",
+		Headers: map[string]string{"X-Toolsets": "all"}, ReadOnlyHeaders: map[string]string{"X-Readonly": "true"},
+		Code:       &plugins.CodeSignIn{ClientID: "public-id", CodeURL: remote.URL + "/code", TokenURL: remote.URL + "/token", InstallURL: "https://example.com/install", InstallationsURL: remote.URL + "/installations"},
+		AccountURL: remote.URL + "/user", RevokeURL: remote.URL + "/credentials/revoke", RevokeList: true}
+	browser := func(approved string, count int) {
+		mu.Lock()
+		defer mu.Unlock()
+		approval, installed = approved, count
+	}
+	showsCode := func(view c.ServicePlugin) bool { return view.Code != nil }
+
+	f.call("connect", c.ServicePluginRequest{})
+	if view := f.wait("showing a code", showsCode); view.Code.Code != "WDJB-MJHT" || view.Code.URL != remote.URL+"/device" || view.State != c.ServicePluginSigningIn {
+		t.Fatalf("signing in: %+v", view)
+	}
+	browser("access_denied", 0)
+	if view := f.wait("told about the refusal", func(view c.ServicePlugin) bool { return view.Failure != "" }); view.Failure != c.ServicePluginSignInFailed || view.Added() || view.Code != nil {
+		t.Fatalf("refused: %+v", view)
+	}
+
+	browser("", 0)
+	f.call("connect", c.ServicePluginRequest{})
+	view := f.wait("without repositories", func(view c.ServicePlugin) bool {
+		return len(view.Accounts) == 1 && view.Accounts[0].State == c.ServicePluginNoRepositories
+	})
+	if view.State != c.ServicePluginConnected || view.Accounts[0].Name != "octocat" || view.Accounts[0].Access != c.ServiceAccessRead || view.Version != nil || view.Damaged || len(view.Skills) > 0 || view.Code != nil {
+		t.Fatalf("connected: %+v", view)
+	}
+	browser("", 1)
+	f.call("checkUpdates", c.ServicePluginRequest{})
+	if view := f.view(); view.Accounts[0].State != c.ServicePluginConnected {
+		t.Fatalf("with repositories: %+v", view.Accounts)
+	}
+
+	launch := f.launchClaude()
+	list := `{"jsonrpc":"2.0","id":7,"method":"tools/list"}`
+	if _, listed := f.post(launch, list); strings.Contains(listed, `"change"`) || !strings.Contains(listed, `"query"`) {
+		t.Fatalf("a read-only agent is offered %s", listed)
+	}
+	f.call("setAccess", c.ServicePluginRequest{Access: c.ServiceAccessWrite})
+	if _, listed := f.post(launch, list); !strings.Contains(listed, `"change"`) {
+		t.Fatalf("an agent that may change things is offered %s", listed)
+	}
+	f.call("remove", c.ServicePluginRequest{})
+	f.plugins.workers.Wait()
+	mu.Lock()
+	defer mu.Unlock()
+	if !slices.Equal(renewed, []string{"first-refresh"}) || !slices.Equal(revoked, []string{`{"credentials":["second","second-refresh"]}`}) {
+		t.Fatalf("renewed %q, withdrew %q", renewed, revoked)
 	}
 }
 

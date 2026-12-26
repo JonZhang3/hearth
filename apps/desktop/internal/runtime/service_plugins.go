@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"log"
+	"maps"
 	"net/http"
 	"net/url"
 	"os"
@@ -52,6 +53,9 @@ type ServicePlugins struct {
 	failures map[string]string
 	checks   map[string]servicePluginCheck
 	damaged  map[string]bool
+	// uninstalled are the accounts for which the user has not chosen any
+	// repository yet.
+	uninstalled map[string]bool
 	// found are the user's own servers for the services, by where the last scan
 	// found them and then by service.
 	found map[string]map[string][]c.ServiceDuplicate
@@ -66,7 +70,9 @@ type ServicePlugins struct {
 type servicePluginJob struct {
 	state   string
 	account string // The one to sign in to again, or empty for a new one.
-	cancel  context.CancelFunc
+	// code is what the user has to type on the service's page.
+	code   *c.ServicePluginCode
+	cancel context.CancelFunc
 }
 
 // servicePluginCheck is what is known about the newest version.
@@ -87,7 +93,7 @@ func servicePluginError(code, message string) error {
 // agents through skills and mcp.
 func NewServicePlugins(ctx context.Context, services []plugins.Service, storage *SQLiteStorage, skills *SkillCatalog, mcp *McpSettings, root string, changed, asked func()) (*ServicePlugins, error) {
 	p := &ServicePlugins{services: services, storage: storage, skills: skills, mcp: mcp, root: root, changed: changed, asked: asked,
-		added: map[string]servicePluginRecord{}, jobs: map[string]*servicePluginJob{}, failures: map[string]string{}, checks: map[string]servicePluginCheck{}, damaged: map[string]bool{}, found: map[string]map[string][]c.ServiceDuplicate{}}
+		added: map[string]servicePluginRecord{}, jobs: map[string]*servicePluginJob{}, failures: map[string]string{}, checks: map[string]servicePluginCheck{}, damaged: map[string]bool{}, uninstalled: map[string]bool{}, found: map[string]map[string][]c.ServiceDuplicate{}}
 	records, err := storage.ListServicePlugins(ctx)
 	if err != nil {
 		return nil, err
@@ -138,9 +144,7 @@ func connectionServers(service plugins.Service, record servicePluginRecord) []mc
 	for i, connection := range record.connections {
 		server := mcpManagedRecord{ID: connection.id, Name: service.Name, Plugin: service.ID, Alias: "hearth_" + service.ID, Service: service, Own: record.own, Tools: record.tools,
 			Config: c.McpConfig{Type: "http", URL: service.Endpoint}}
-		if connection.access != c.ServiceAccessWrite {
-			server.ReadOnly = service.ReadOnlyQuery
-		}
+		server.ReadOnly = service.ReadOnlyOption() && connection.access != c.ServiceAccessWrite
 		if len(record.connections) > 1 {
 			number := strconv.Itoa(i + 1)
 			server.Account = mcpFirst(connection.accountName, number)
@@ -298,7 +302,7 @@ func (p *ServicePlugins) connect(service plugins.Service, account string) error 
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	job := &servicePluginJob{state: c.ServicePluginDownloading, account: account, cancel: cancel}
-	if added {
+	if added || service.Repository == "" {
 		job.state = c.ServicePluginSigningIn
 	}
 	p.jobs[service.ID] = job
@@ -325,11 +329,14 @@ func (p *ServicePlugins) connect(service plugins.Service, account string) error 
 func (p *ServicePlugins) runConnect(ctx context.Context, job *servicePluginJob, service plugins.Service, record servicePluginRecord, added bool) string {
 	now := time.Now().UTC().Format(time.RFC3339)
 	if !added {
-		version, err := p.skills.downloadPlugin(ctx, service, "", p.folder(service.ID))
-		if err != nil {
-			return skillUpdateReason(err)
+		record = servicePluginRecord{id: service.ID, addedAt: now}
+		if service.Repository != "" {
+			version, err := p.skills.downloadPlugin(ctx, service, "", p.folder(service.ID))
+			if err != nil {
+				return skillUpdateReason(err)
+			}
+			record.version = version
 		}
-		record = servicePluginRecord{id: service.ID, version: version, addedAt: now}
 		p.mu.Lock()
 		job.state = c.ServicePluginSigningIn
 		p.mu.Unlock()
@@ -338,7 +345,7 @@ func (p *ServicePlugins) runConnect(ctx context.Context, job *servicePluginJob, 
 	connection, known := record.connection(job.account)
 	if !known {
 		connection = serviceConnection{id: uuid.NewString(), service: service.ID, host: service.Host(), access: c.ServiceAccessWrite, addedAt: now}
-		if len(service.ReadOnlyQuery) > 0 {
+		if service.ReadOnlyOption() {
 			connection.access = c.ServiceAccessRead
 		}
 	}
@@ -351,7 +358,13 @@ func (p *ServicePlugins) runConnect(ctx context.Context, job *servicePluginJob, 
 			server.OAuthChallenge = present.OAuthChallenge
 		}
 	}
-	session, err := p.mcp.signIn(signInCtx, server)
+	var session *mcpOAuthSession
+	var err error
+	if service.Code != nil {
+		session, err = p.signInWithCode(signInCtx, job, service)
+	} else {
+		session, err = p.mcp.signIn(signInCtx, server)
+	}
 	if err != nil {
 		log.Printf("Connect %s: %v", service.Name, err)
 		return c.ServicePluginSignInFailed
@@ -472,7 +485,7 @@ func (p *ServicePlugins) revoke(service plugins.Service, session *mcpOAuthSessio
 	p.workers.Go(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
-		if err := revokeSignIn(ctx, service.RevokeURL, session); err != nil {
+		if err := revokeSignIn(ctx, service, session); err != nil {
 			log.Printf("Withdraw the %s authorization: %v", service.Name, err)
 			p.mu.Lock()
 			p.failures[service.ID] = c.ServicePluginRevokeFailed
@@ -484,8 +497,8 @@ func (p *ServicePlugins) revoke(service plugins.Service, session *mcpOAuthSessio
 
 // revokeSignIn withdraws the refresh token, and with it every access token it
 // was used for.
-func revokeSignIn(ctx context.Context, address string, session *mcpOAuthSession) error {
-	target, err := url.Parse(address)
+func revokeSignIn(ctx context.Context, service plugins.Service, session *mcpOAuthSession) error {
+	target, err := url.Parse(service.RevokeURL)
 	if err != nil {
 		return err
 	}
@@ -498,11 +511,16 @@ func revokeSignIn(ctx context.Context, address string, session *mcpOAuthSession)
 	if session.Client.ClientSecret != "" && !inHeader {
 		form.Set("client_secret", session.Client.ClientSecret)
 	}
-	request, err := http.NewRequestWithContext(ctx, http.MethodPost, address, strings.NewReader(form.Encode()))
+	body, contentType := form.Encode(), "application/x-www-form-urlencoded"
+	if service.RevokeList {
+		tokens := slices.DeleteFunc([]string{session.Token.AccessToken, session.Token.RefreshToken}, func(token string) bool { return token == "" })
+		body, contentType = mcpJSON(map[string]any{"credentials": tokens}), "application/json"
+	}
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, service.RevokeURL, strings.NewReader(body))
 	if err != nil {
 		return err
 	}
-	request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	request.Header.Set("Content-Type", contentType)
 	if inHeader {
 		request.SetBasicAuth(url.QueryEscape(session.Client.ClientID), url.QueryEscape(session.Client.ClientSecret))
 	}
@@ -513,7 +531,7 @@ func revokeSignIn(ctx context.Context, address string, session *mcpOAuthSession)
 		return err
 	}
 	_ = response.Body.Close()
-	if response.StatusCode != http.StatusOK {
+	if response.StatusCode != http.StatusOK && response.StatusCode != http.StatusAccepted {
 		return errors.New(response.Status)
 	}
 	return nil
@@ -640,7 +658,7 @@ func (p *ServicePlugins) CheckUpdates(ctx context.Context) {
 		if check.failed {
 			lifetime = skillUpdateRetry
 		}
-		if !added || time.Since(check.at) < lifetime {
+		if !added || service.Repository == "" || time.Since(check.at) < lifetime {
 			continue
 		}
 		wg.Go(func() {
@@ -684,6 +702,9 @@ func (p *ServicePlugins) versionFolder(id string, version servicePluginVersion) 
 // prepare writes the directory the agents read, which leaves out the Skills
 // turned off.
 func (p *ServicePlugins) prepare(service plugins.Service, record servicePluginRecord) error {
+	if service.Repository == "" {
+		return nil
+	}
 	source := p.versionFolder(service.ID, record.version)
 	return writePluginFolder(p.folder(service.ID), service, record.version.without(record.disabled), func(file servicePluginFile) ([]byte, error) {
 		return os.ReadFile(filepath.Join(source, filepath.FromSlash(file.Path)))
@@ -793,8 +814,18 @@ func readServiceAccount(ctx context.Context, service plugins.Service, token *oau
 	if response.StatusCode != http.StatusOK {
 		return "", "", errors.New(response.Status)
 	}
+	body, err := io.ReadAll(io.LimitReader(response.Body, 1<<20))
+	if err != nil {
+		return "", "", err
+	}
+	if user := (struct {
+		ID    int64
+		Login string
+	}{}); json.Unmarshal(body, &user) == nil {
+		return strconv.FormatInt(user.ID, 10), user.Login, nil
+	}
 	var organizations []struct{ ID, Name string }
-	if err := json.NewDecoder(io.LimitReader(response.Body, 1<<20)).Decode(&organizations); err != nil {
+	if err := json.Unmarshal(body, &organizations); err != nil {
 		return "", "", err
 	}
 	var ids, names []string
@@ -807,7 +838,7 @@ func readServiceAccount(ctx context.Context, service plugins.Service, token *oau
 // readServiceUser asks the service's MCP server who signed in. The answer is an
 // object with an ID and, if the service knows them, an email address and a name.
 func readServiceUser(ctx context.Context, service plugins.Service, token *oauth2.Token) (id, name string, err error) {
-	session, stop, err := openServiceSession(ctx, service.Endpoint, token.AccessToken, &atomic.Bool{})
+	session, stop, err := openServiceSession(ctx, service, false, token.AccessToken, &atomic.Bool{})
 	if err != nil {
 		return "", "", err
 	}
@@ -846,12 +877,17 @@ func (p *ServicePlugins) view(ctx context.Context, service plugins.Service) c.Se
 	record, added := p.added[service.ID]
 	check := p.checks[service.ID]
 	view := c.ServicePlugin{ID: service.ID, Name: service.Name, Category: service.Category, Developer: service.Developer, License: service.License,
-		Repository: service.Repository, Endpoint: service.Endpoint, State: c.ServicePluginAvailable, Failure: p.failures[service.ID], ReadOnlyOption: len(service.ReadOnlyQuery) > 0, Revokes: service.RevokeURL != "", Own: p.ownServers(service.ID, record.own), Skills: []c.ServicePluginSkill{}}
+		Repository: service.Repository, Endpoint: service.Endpoint, State: c.ServicePluginAvailable, Failure: p.failures[service.ID], ReadOnlyOption: service.ReadOnlyOption(), Revokes: service.RevokeURL != "", Own: p.ownServers(service.ID, record.own), Skills: []c.ServicePluginSkill{}}
 	var job servicePluginJob
 	if running := p.jobs[service.ID]; running != nil {
 		job = *running
 	}
+	uninstalled := maps.Clone(p.uninstalled)
 	p.mu.Unlock()
+	view.Code = job.code
+	if service.Code != nil {
+		view.InstallURL = service.Code.InstallURL
+	}
 	if !added {
 		view.State = mcpFirst(job.state, view.State)
 		for _, name := range service.Skills {
@@ -860,8 +896,10 @@ func (p *ServicePlugins) view(ctx context.Context, service plugins.Service) c.Se
 	} else {
 		view.AddingAccount = job.state != "" && job.account == ""
 		view.Tools = record.tools.views()
-		version := record.version.ServicePluginVersion
-		view.Version = &version
+		if service.Repository != "" {
+			version := record.version.ServicePluginVersion
+			view.Version = &version
+		}
 		if record.previous != nil {
 			previous := record.previous.ServicePluginVersion
 			view.Previous = &previous
@@ -886,6 +924,8 @@ func (p *ServicePlugins) view(ctx context.Context, service plugins.Service) c.Se
 				account.State = c.ServicePluginSigningIn
 			} else if account.State == c.ServicePluginConnected && server.needsPermission() {
 				account.State = c.ServicePluginLimited
+			} else if account.State == c.ServicePluginConnected && uninstalled[connection.id] {
+				account.State = c.ServicePluginNoRepositories
 			}
 			view.Accounts = append(view.Accounts, account)
 		}
@@ -914,6 +954,9 @@ func (p *ServicePlugins) skillViews(ctx context.Context, service plugins.Service
 
 // verify checks the files the agents read.
 func (p *ServicePlugins) verify(service plugins.Service, record servicePluginRecord) error {
+	if service.Repository == "" {
+		return nil
+	}
 	version := record.version.without(record.disabled)
 	err := verifyPluginFolder(p.versionFolder(service.ID, version), service, version)
 	p.mu.Lock()
@@ -945,7 +988,7 @@ func (p *ServicePlugins) launchSkills(ctx context.Context) []servicePluginSkills
 		record, added := p.added[service.ID]
 		known := p.damaged[service.ID]
 		p.mu.Unlock()
-		if !added {
+		if !added || service.Repository == "" {
 			continue
 		}
 		if err := p.verify(service, record); err != nil {
@@ -974,7 +1017,7 @@ func (p *ServicePlugins) revision() string {
 	defer p.mu.Unlock()
 	var parts []string
 	for id, record := range p.added {
-		if !p.damaged[id] {
+		if !p.damaged[id] && len(record.version.Files) > 0 {
 			parts = append(parts, path.Join(id, record.version.without(record.disabled).folder()))
 		}
 		for _, entry := range record.own {

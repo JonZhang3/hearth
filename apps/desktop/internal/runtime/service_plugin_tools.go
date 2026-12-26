@@ -185,7 +185,8 @@ func (f roundTripper) RoundTrip(request *http.Request) (*http.Response, error) {
 
 // openServiceSession connects Hearth itself to a plugin's MCP server. refused is
 // set if the server does not accept token.
-func openServiceSession(ctx context.Context, endpoint, token string, refused *atomic.Bool) (*mcp.ClientSession, func(), error) {
+func openServiceSession(ctx context.Context, service plugins.Service, readOnly bool, token string, refused *atomic.Bool) (*mcp.ClientSession, func(), error) {
+	endpoint, headers := service.Request(readOnly)
 	address, err := url.Parse(endpoint)
 	if err != nil {
 		return nil, nil, err
@@ -193,6 +194,9 @@ func openServiceSession(ctx context.Context, endpoint, token string, refused *at
 	base := mcpOAuthHTTPClient(mcpIsLoopback(address.Hostname()))
 	client := &http.Client{CheckRedirect: base.CheckRedirect, Transport: roundTripper(func(request *http.Request) (*http.Response, error) {
 		request = request.Clone(request.Context())
+		for name, value := range headers {
+			request.Header.Set(name, value)
+		}
 		request.Header.Set("Authorization", "Bearer "+token)
 		response, err := base.Transport.RoundTrip(request)
 		if err == nil && response.StatusCode == http.StatusUnauthorized {
@@ -227,7 +231,7 @@ func (s *McpSettings) readConnectionTools(ctx context.Context, server mcpManaged
 			s.expireConnection(server.ID, token)
 		}
 	}()
-	session, stop, err := openServiceSession(ctx, withMcpQuery(server.Config.URL, server.ReadOnly), token, &refused)
+	session, stop, err := openServiceSession(ctx, server.Service, server.ReadOnly, token, &refused)
 	if err != nil {
 		return nil, err
 	}
@@ -270,6 +274,7 @@ func (p *ServicePlugins) refreshTools(ctx context.Context, service plugins.Servi
 		log.Printf("Read the tools of %s: %v", service.Name, mcpSafeError(err))
 		return
 	}
+	p.checkRepositories(ctx, service, id)
 	_, err = p.writes.Run(service.ID, func() (any, error) {
 		p.mu.Lock()
 		record := p.added[service.ID]
@@ -290,7 +295,7 @@ func (p *ServicePlugins) refreshTools(ctx context.Context, service plugins.Servi
 // setAccess lets the service change things with an account or keeps it from that.
 // The service then offers other tools, and marks them differently.
 func (p *ServicePlugins) setAccess(ctx context.Context, service plugins.Service, record servicePluginRecord, id, access string) error {
-	if len(service.ReadOnlyQuery) == 0 || access != c.ServiceAccessRead && access != c.ServiceAccessWrite {
+	if !service.ReadOnlyOption() || access != c.ServiceAccessRead && access != c.ServiceAccessWrite {
 		return servicePluginError("INVALID_REQUEST", "Unknown access.")
 	}
 	connection, ok := record.connection(id)

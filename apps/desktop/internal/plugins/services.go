@@ -1,6 +1,7 @@
 package plugins
 
 import (
+	"maps"
 	"net/url"
 	"slices"
 	"strings"
@@ -30,23 +31,66 @@ type Service struct {
 	// Endpoint is the address of the MCP server. It stays the same, as the
 	// sign-in belongs to it: limits are added when a request is forwarded.
 	Endpoint string
-	// ReadOnlyQuery makes the service refuse every change.
-	ReadOnlyQuery url.Values
+	// Headers are sent with every request.
+	Headers map[string]string
+	// ReadOnlyQuery or ReadOnlyHeaders make the service refuse every change.
+	ReadOnlyQuery   url.Values
+	ReadOnlyHeaders map[string]string
 	// ReadOnlyTools only read, although the service does not say so.
 	ReadOnlyTools []string
-	// AccountURL lists the organizations the user signed in to.
+	// Code signs in to a service that does not register its clients by itself.
+	Code *CodeSignIn
+	// AccountURL describes the user who signed in, or lists the organizations
+	// they signed in to.
 	AccountURL string
 	// AccountTool tells who signed in, for a service whose sign-in is only good
 	// for its MCP server.
 	AccountTool string
 	// RevokeURL withdraws a sign-in (RFC 7009). Without one the user does that in
-	// the service's own settings.
-	RevokeURL string
+	// the service's own settings. RevokeList tells that it takes a list of tokens
+	// as JSON instead, from anyone who has them.
+	RevokeURL  string
+	RevokeList bool
 	// Programs are the names of the service's local MCP servers.
 	Programs []string
 	// CodexApps are the IDs of the service's apps in ChatGPT. Codex loads an app
 	// the user connected there, whether or not a Codex plugin brings it.
 	CodexApps []string
+}
+
+// CodeSignIn is a sign-in for which the user types a code on the service's page
+// (RFC 8628). It needs no secret, which Hearth could not keep.
+type CodeSignIn struct {
+	ClientID string // Of the app that Hearth registered with the service.
+	CodeURL  string
+	TokenURL string
+	// InstallURL is where the user chooses the repositories Hearth's app can
+	// reach, and InstallationsURL counts the accounts they did that for.
+	InstallURL       string
+	InstallationsURL string
+}
+
+// ReadOnlyOption reports whether the service itself can refuse every change.
+func (s Service) ReadOnlyOption() bool { return len(s.ReadOnlyQuery) > 0 || len(s.ReadOnlyHeaders) > 0 }
+
+// Request returns the address and the headers of a request to the MCP server.
+func (s Service) Request(readOnly bool) (string, map[string]string) {
+	if !readOnly {
+		return s.Endpoint, s.Headers
+	}
+	headers := maps.Clone(s.ReadOnlyHeaders)
+	if headers == nil {
+		headers = map[string]string{}
+	}
+	maps.Copy(headers, s.Headers)
+	address, err := url.Parse(s.Endpoint)
+	if err != nil || len(s.ReadOnlyQuery) == 0 {
+		return s.Endpoint, headers
+	}
+	query := address.Query()
+	maps.Copy(query, s.ReadOnlyQuery)
+	address.RawQuery = query.Encode()
+	return address.String(), headers
 }
 
 // Host is the service's address in a connection.
@@ -97,7 +141,35 @@ var services = []Service{{
 	ReadOnlyTools: []string{"docs", "search", "whoami"},
 	AccountTool:   "whoami",
 	RevokeURL:     "https://mcp.cloudflare.com/token",
+}, {
+	// GitHub publishes no Skills for it.
+	ID: "github", Name: "GitHub", Category: CategoryCode, Developer: "GitHub",
+	Endpoint: "https://api.githubcopilot.com/mcp/",
+	// The usual tools, and those for the runs and logs of Actions.
+	Headers:         map[string]string{"X-MCP-Toolsets": "default,actions"},
+	ReadOnlyHeaders: map[string]string{"X-MCP-Readonly": "true"},
+	Code: &CodeSignIn{
+		ClientID: githubClientID,
+		CodeURL:  "https://github.com/login/device/code", TokenURL: "https://github.com/login/oauth/access_token",
+		InstallURL: "https://github.com/apps/" + githubApp + "/installations/new", InstallationsURL: "https://api.github.com/user/installations?per_page=1",
+	},
+	AccountURL: "https://api.github.com/user",
+	RevokeURL:  "https://api.github.com/credentials/revoke",
+	RevokeList: true,
+	Programs:   []string{"github-mcp-server", "@modelcontextprotocol/server-github"},
+	CodexApps:  []string{"connector_76869538009648d5b282a4bb21c3d157"},
 }}
 
+// The GitHub App that Hearth signs in with: its public client ID, and its name
+// in addresses.
+const (
+	githubClientID = ""
+	githubApp      = "hearth-desktop"
+)
+
 // Services returns the plugins Hearth offers.
-func Services() []Service { return slices.Clone(services) }
+func Services() []Service {
+	return slices.DeleteFunc(slices.Clone(services), func(service Service) bool {
+		return service.Code != nil && service.Code.ClientID == "" // Its app is not registered yet.
+	})
+}

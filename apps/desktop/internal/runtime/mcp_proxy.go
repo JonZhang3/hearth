@@ -308,7 +308,8 @@ func (p *mcpProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if len(body) > 0 {
 		requestBody = &mcpRequestBody{reader: *bytes.NewReader(body), release: releaseBuffer}
 	}
-	upstream, err := http.NewRequestWithContext(ctx, r.Method, p.owner.upstreamAddress(binding.record), requestBody)
+	address, serviceHeaders := p.owner.upstreamRequest(binding.record)
+	upstream, err := http.NewRequestWithContext(ctx, r.Method, address, requestBody)
 	if err != nil {
 		w.WriteHeader(http.StatusBadGateway)
 		return
@@ -323,6 +324,9 @@ func (p *mcpProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if err = mcpUpstreamHeaders(upstream, binding); err != nil {
 		http.Error(w, err.Error(), http.StatusBadGateway)
 		return
+	}
+	for name, value := range serviceHeaders {
+		upstream.Header.Set(name, value)
 	}
 	var oauthToken string
 	_, explicitAuthorization := upstream.Header["Authorization"]
@@ -575,25 +579,14 @@ func copyMcpEvents(w io.Writer, controller *http.ResponseController, source io.R
 	}
 }
 
-// upstreamAddress is where a request goes, with the limits in force now. A
-// change of access reaches the agents that are already running.
-func (s *McpSettings) upstreamAddress(record mcpManagedRecord) string {
+// upstreamRequest is where a request goes and the headers a plugin's service
+// needs, with the limits in force now. A change of access reaches the agents
+// that are already running.
+func (s *McpSettings) upstreamRequest(record mcpManagedRecord) (string, map[string]string) {
 	if record.Plugin == "" {
-		return record.Config.URL
+		return record.Config.URL, nil
 	}
-	record = s.currentRecord(record)
-	return withMcpQuery(record.Config.URL, record.ReadOnly)
-}
-
-func withMcpQuery(address string, query url.Values) string {
-	parsed, err := url.Parse(address)
-	if err != nil || len(query) == 0 {
-		return address
-	}
-	values := parsed.Query()
-	maps.Copy(values, query)
-	parsed.RawQuery = values.Encode()
-	return parsed.String()
+	return record.Service.Request(s.currentRecord(record).ReadOnly)
 }
 
 func (s *McpSettings) requireMcpAuthorization(binding *mcpProxyBinding, oauthToken string, explicitAuthorization bool, challenge *mcpOAuthChallenge, connectable bool) {

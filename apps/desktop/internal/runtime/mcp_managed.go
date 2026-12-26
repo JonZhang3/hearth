@@ -9,7 +9,6 @@ import (
 	"log"
 	"maps"
 	"net/http"
-	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -39,9 +38,8 @@ type mcpManagedRecord struct {
 	// Alias is the name agents see a plugin's server under. Account is whose
 	// server it is, if the plugin has several.
 	Alias, Account string
-	// ReadOnly is added to the address of each request to keep the service
-	// from changing anything. It is empty when the user allows changes.
-	ReadOnly url.Values
+	// ReadOnly tells that the service has to refuse every change.
+	ReadOnly bool
 	// Service is that of the plugin, and Own are the agents' own servers for it
 	// that the user kept.
 	Service plugins.Service

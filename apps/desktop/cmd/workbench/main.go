@@ -427,6 +427,9 @@ func main() {
 			if d.settings.open && d.settings.section == "notifications" {
 				d.refreshNotificationPermission(false)
 			}
+			if d.settings.open && d.settings.section == "plugins" {
+				d.recheckPlugins()
+			}
 			d.rereadSharedLogin()
 			if d.onboardingShown() && d.onboarding.step == onboardingAgents {
 				// An Agent may have been installed or signed in to meanwhile.

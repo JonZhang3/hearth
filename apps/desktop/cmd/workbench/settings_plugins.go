@@ -55,6 +55,11 @@ func (d *desktop) pluginCopy(id string) pluginCopy {
 			examples: []string{tr.SettingsPluginsServicesSupabaseExamplesTables(), tr.SettingsPluginsServicesSupabaseExamplesLogs(), tr.SettingsPluginsServicesSupabaseExamplesSecurity()},
 			skills:   map[string]string{"supabase": tr.SettingsPluginsServicesSupabaseSkillsSupabase(), "supabase-postgres-best-practices": tr.SettingsPluginsServicesSupabaseSkillsPostgres()},
 		}
+	case "github":
+		return pluginCopy{
+			tagline: tr.SettingsPluginsServicesGithubTagline(), about: tr.SettingsPluginsServicesGithubAbout(),
+			examples: []string{tr.SettingsPluginsServicesGithubExamplesReview(), tr.SettingsPluginsServicesGithubExamplesChecks(), tr.SettingsPluginsServicesGithubExamplesIssues()},
+		}
 	case "cloudflare":
 		return pluginCopy{
 			tagline: tr.SettingsPluginsServicesCloudflareTagline(), about: tr.SettingsPluginsServicesCloudflareAbout(),
@@ -103,6 +108,17 @@ func (d *desktop) enterPlugins() {
 		_ = d.client.Request(context.Background(), "plugins.checkUpdates", map[string]any{}, nil)
 	}()
 	d.scanPlugins()
+}
+
+// recheckPlugins follows what the user did on a service's page meanwhile, such
+// as choosing repositories.
+func (d *desktop) recheckPlugins() {
+	waiting := slices.ContainsFunc(d.settings.plugins.entries, func(plugin c.ServicePlugin) bool {
+		return slices.ContainsFunc(plugin.Accounts, func(account c.ServicePluginAccount) bool { return account.State == c.ServicePluginNoRepositories })
+	})
+	if waiting {
+		go func() { _ = d.client.Request(context.Background(), "plugins.checkUpdates", map[string]any{}, nil) }()
+	}
 }
 
 // scanPlugins looks for the servers the agents have of their own. What each
@@ -234,7 +250,7 @@ func (d *desktop) pluginCategoryLabel(category string) string {
 
 func (d *desktop) pluginIcon(ctx *n.Context, id string, size float32) {
 	t := d.theme
-	mark, color := assets.ServiceIcon(id)
+	mark, color := assets.ServiceIcon(id, t.Tokens.Color("foreground"))
 	n.Box(ctx).Size(size, size).Shrink(0).Radius(size * .25).Center().Background(color.Alpha(.12)).AccessHidden(true).Children(func() {
 		if mark == nil {
 			n.Icon(ctx, icons.Get("PuzzleIcon", false)).Size(size/2, size/2).TextColor(t.Tokens.Color("icon"))

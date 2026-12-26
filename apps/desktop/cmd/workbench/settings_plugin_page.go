@@ -70,6 +70,9 @@ func (d *desktop) pluginPage(ctx *n.Context, plugin c.ServicePlugin, width float
 				s.selected = ""
 			}
 			d.pluginHeader(ctx, plugin)
+			if plugin.Code != nil && !plugin.Added() { // Otherwise it stands with the accounts.
+				n.Column(ctx.Key("code")).FillWidth().Padding(pluginBlockPadding).Radius(u.RadiusXL).Background(t.Tokens.Color("sunken")).Children(func() { d.pluginCode(ctx, plugin) })
+			}
 			d.pluginProblem(ctx, plugin)
 		})
 		d.pluginBlock(ctx, "about", tr.SettingsPluginsAbout(), 0, func() {
@@ -92,6 +95,9 @@ func (d *desktop) pluginPage(ctx *n.Context, plugin c.ServicePlugin, width float
 		skills := 0
 		if len(plugin.Skills) > pluginSkillsShown {
 			skills = len(plugin.Skills)
+		}
+		if plugin.Repository == "" {
+			return
 		}
 		d.pluginBlock(ctx, "skills", tr.SettingsSectionsSkills(), skills, func() { d.pluginSkills(ctx, plugin, copy.skills) })
 		n.Row(ctx.Key("source")).FillWidth().Gap(12).Wrap().AlignItems(n.Center).FontSize(t.CaptionFontSize()).TextColor(t.Tokens.Color("muted-foreground")).Children(func() {
@@ -278,6 +284,23 @@ func (d *desktop) pluginLabelRow(ctx *n.Context, label string, content func()) {
 	})
 }
 
+// pluginCode shows the code the user has to type on the service's page, and
+// takes them there with the code in the clipboard.
+func (d *desktop) pluginCode(ctx *n.Context, plugin c.ServicePlugin) {
+	t, tr := d.theme, d.tr
+	n.Row(ctx).FillWidth().MinWidth(0).GapX(16).GapY(12).Wrap().AlignItems(n.Center).Children(func() {
+		n.Column(ctx).Grow(1).Basis(0).MinWidth(180).Gap(4).Children(func() {
+			n.Text(ctx, tr.SettingsPluginsCodeTitle(plugin.Name)).FillWidth().Wrap().TextColor(t.Tokens.Color("muted-foreground"))
+			size := t.UIFontSize * 1.6
+			n.Text(ctx, plugin.Code.Code).SingleLine().Selectable().FontSize(size).FixedLineHeight(size * 1.25).FontWeight(600).FontFeatures("tnum").LetterSpacing(.06 * size)
+		})
+		if d.pluginButton(ctx, tr.SettingsPluginsCodeOpen(plugin.Name), "Copy01Icon", u.ButtonDefault, false) {
+			mygo.Clipboard.WriteText(plugin.Code.Code)
+			_ = mygo.Shell.OpenExternal(plugin.Code.URL)
+		}
+	})
+}
+
 // pluginSigningIn reports whether the user is signing in to the added plugin.
 // The browser serves one sign-in at a time.
 func pluginSigningIn(plugin c.ServicePlugin) bool {
@@ -314,6 +337,10 @@ func (d *desktop) pluginServer(ctx *n.Context, plugin c.ServicePlugin) {
 			d.changePlugin("connect", c.ServicePluginRequest{ID: plugin.ID}, nil)
 		}
 	})
+	if plugin.Code != nil {
+		t.Separator(ctx.Key("line-code"), false, true)
+		d.pluginCode(ctx, plugin)
+	}
 	d.pluginFailure(ctx, plugin)
 }
 
@@ -344,19 +371,32 @@ func (d *desktop) pluginAccount(ctx *n.Context, plugin c.ServicePlugin, i int) {
 			case c.ServicePluginLimited:
 				d.pluginState(ctx, "Alert02Icon", tr.SettingsPluginsPermissionMissing(), "warning-foreground")
 				label = tr.SettingsPluginsGrant()
+			case c.ServicePluginNoRepositories:
+				d.pluginState(ctx, "Alert02Icon", tr.SettingsPluginsRepositoriesNone(), "warning-foreground")
+				label, icon, action = tr.SettingsPluginsRepositoriesChoose(), "ArrowUpRight01Icon", "install"
 			case c.ServicePluginSignInRequired:
 				d.pluginState(ctx, "Alert02Icon", tr.SettingsPluginsAccountsExpired(), "warning-foreground")
 			default:
 				n.Text(ctx, tr.SettingsPluginsAccountsDisconnected()).SingleLine().TextColor(t.Tokens.Color("muted-foreground"))
 			}
-			if d.pluginAccountButton(ctx, label, icon, busy) {
+			run := func(action string) {
+				if action == "install" {
+					_ = mygo.Shell.OpenExternal(plugin.InstallURL)
+					return
+				}
 				change(action)
+			}
+			if d.pluginAccountButton(ctx, label, icon, busy) {
+				run(action)
 			}
 			var actions []u.ContextMenuAction
 			switch account.State {
 			case c.ServicePluginConnected:
+				if plugin.InstallURL != "" {
+					actions = append(actions, u.ContextMenuAction{ID: "install", Label: tr.SettingsPluginsRepositoriesChoose(), Icon: "ArrowUpRight01Icon"})
+				}
 				actions = append(actions, u.ContextMenuAction{ID: "connect", Label: tr.SettingsPluginsReconnect(), Icon: "RefreshIcon"})
-			case c.ServicePluginLimited:
+			case c.ServicePluginLimited, c.ServicePluginNoRepositories:
 				actions = append(actions, u.ContextMenuAction{ID: "disconnect", Label: tr.SettingsPluginsDisconnect(), Icon: "LinkOffIcon"})
 			}
 			if len(plugin.Accounts) > 1 { // The last one goes with the plugin.
@@ -378,8 +418,8 @@ func (d *desktop) pluginAccount(ctx *n.Context, plugin c.ServicePlugin, i int) {
 				action = d.pluginMoreMenu(ctx, menu, "icon-sm", actions, busy)
 			})
 			switch action {
-			case "connect", "disconnect":
-				change(action)
+			case "connect", "disconnect", "install":
+				run(action)
 			case "removeAccount":
 				s.dialog.show("removeAccount", plugin)
 				s.dialog.account, s.dialog.name = account.ID, name
@@ -859,7 +899,11 @@ func (d *desktop) pluginDialogs(ctx *n.Context) {
 		}
 	case "remove":
 		title, action, variant = tr.SettingsPluginsRemoveTitle(plugin.Name), tr.SettingsPluginsRemove(), u.ButtonDestructive
-		texts = append([]string{tr.SettingsPluginsRemoveDescription()}, revoke...)
+		text := tr.SettingsPluginsRemoveDescription()
+		if plugin.Repository == "" {
+			text = tr.SettingsPluginsRemoveToolsDescription()
+		}
+		texts = append([]string{text}, revoke...)
 		confirm = func() {
 			d.changePlugin("remove", c.ServicePluginRequest{ID: plugin.ID}, nil)
 		}

@@ -221,7 +221,7 @@ func (d *desktop) settingsPage(ctx *n.Context) {
 	// Search entries for settings pages without a dedicated row.
 	rows = append(rows,
 		settingRow{id: "mcp-overview", section: "mcp", label: "MCP", description: d.tr.SettingsMcpDescription(), keywords: []string{"mcp", "model context protocol", "stdio", "http", "Codex", "Claude", "OpenCode", "Pi"}, searchOnly: true},
-		settingRow{id: "plugins-overview", section: "plugins", label: tr.SettingsSectionsPlugins(), description: tr.SettingsPluginsDescription(), keywords: []string{"plugin", "supabase", "cloudflare"}, searchOnly: true},
+		settingRow{id: "plugins-overview", section: "plugins", label: tr.SettingsSectionsPlugins(), description: tr.SettingsPluginsDescription(), keywords: []string{"plugin", "supabase", "cloudflare", "github"}, searchOnly: true},
 		settingRow{id: "ssh-targets", section: "ssh", label: tr.SshTargets(), description: tr.SshDescription(), keywords: []string{"ssh", "remote", "host", "worktree", "远程", "主机"}, searchOnly: true},
 	)
 	rows = append(rows, settingRow{id: "archived-chats", section: "archived-chats", label: tr.SettingsArchiveTitle(), keywords: []string{"archive", tr.SettingsArchiveRestore()}, searchOnly: true})
