@@ -450,6 +450,8 @@ details a {
   --unfold: 220ms cubic-bezier(0.22, 1, 0.36, 1);
   position: relative;
   width: fit-content;
+  /* The least width that holds a row of installers. */
+  min-width: 222px;
   white-space: nowrap;
 }
 #download .download-picker {
@@ -472,6 +474,10 @@ details a {
   height: 100%;
   padding: 0 1.1em;
   border-radius: inherit;
+}
+.download-bar > :first-child {
+  flex: 1;
+  justify-content: center;
 }
 .download-bar a {
   padding-right: 0.9em;
@@ -510,6 +516,8 @@ details a {
 }
 .installers {
   display: grid;
+  grid-template-columns: 1fr auto auto;
+  align-items: center;
   padding: 5px;
   font-size: 14px;
   color: white;
@@ -543,12 +551,19 @@ details a {
   border-radius: 13px 13px 0 0;
   transform-origin: right bottom;
 }
-.installers a {
-  gap: 10px;
-  padding: 0 12px;
-  border-radius: 9px;
-  min-height: 44px;
+.installers > * {
   transition: opacity 125ms ease-out 90ms, transform var(--unfold) 65ms;
+}
+.installers span {
+  padding-left: 12px;
+  text-align: left;
+  color: #ffffffa6;
+}
+.installers a {
+  justify-content: center;
+  padding: 0 11px;
+  border-radius: 9px;
+  min-height: 40px;
 }
 .installers a:hover,
 .installers a:focus-visible {
@@ -562,12 +577,12 @@ details a {
   transform: scale(0.2, 0);
   transition: transform 160ms cubic-bezier(0.55, 0, 0.8, 0.45);
 }
-.installers[inert] a {
+.installers[inert] > * {
   transform: translate(10px, -12px);
   opacity: 0;
   transition: opacity 80ms, transform 140ms;
 }
-.installers.above[inert] a {
+.installers.above[inert] > * {
   transform: translate(10px, 12px);
 }
 
@@ -687,9 +702,10 @@ details a {
     margin-top: -10px;
   }
   .actions {
-    gap: 20px;
+    flex-wrap: wrap;
+    gap: 4px 20px;
     justify-content: center;
-    margin-top: 25px;
+    margin: 25px -4% 0;
   }
   .btn {
     font-size: 14px;
@@ -747,7 +763,7 @@ details a {
     font-size: 13px;
   }
   .actions {
-    gap: 10px;
+    gap: 4px 10px;
   }
   .download-bar > * {
     padding-inline: 10px;

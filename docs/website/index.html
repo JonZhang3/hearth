@@ -561,7 +561,7 @@
             <p>在一个地方管理多个智能体，<br />让不同的任务同时推进。</p>
             <div class="actions">
               <a class="btn dark" href="#download"
-                ><svg><use href="#apple" /></svg>Download for Mac</a
+                ><svg><use href="#ws-Download01" /></svg>Download</a
               ><a class="btn secondary" href="https://github.com/JonZhang3/hearth" target="_blank" rel="noopener"
                 >View on Github <svg aria-hidden="true"><use href="#external" /></svg
               ></a>
@@ -1502,7 +1502,10 @@
           </details>
           <details>
             <summary>支持哪些操作系统？</summary>
-            <p>目前提供 macOS 版，支持 Apple 芯片和 Intel 芯片的 Mac。</p>
+            <p>
+              支持 macOS、Windows 和 Linux，都提供 x64 和 ARM64 版本。Windows
+              安装包暂未签名，安装时如果出现警告，请依次选择“更多信息”和“仍要运行”。
+            </p>
           </details>
         </div>
       </section>
@@ -1510,26 +1513,70 @@
         <canvas aria-hidden="true"></canvas>
         <div class="wrap">
           <img src="../../apps/desktop/internal/assets/logo-animated.svg" alt="" />
-          <h2>在 Mac 上开始使用 Hearth</h2>
+          <h2>开始使用 Hearth</h2>
           <div class="download-picker">
             <div class="download-bar btn dark" hidden>
               <button type="button" aria-expanded="false">
-                <svg aria-hidden="true"><use href="#apple" /></svg><span>Download for Mac</span>
+                <svg aria-hidden="true"><use href="#ws-Download01" /></svg><span>Download</span>
                 <svg class="download-chevron" aria-hidden="true"><use href="#ws-ArrowDown01" /></svg>
               </button>
             </div>
-            <div class="installers" id="mac-installers">
+            <div class="installers" id="installers">
+              <span>macOS</span>
               <a
-                data-arch="arm64"
-                href="https://github.com/JonZhang3/hearth/releases/download/v0.8.0/hearth-0.8.0-arm64.dmg"
+                data-target="mac-arm64"
+                href="https://github.com/JonZhang3/hearth/releases/download/v0.9.0/hearth-0.9.0-arm64.dmg"
+                aria-label="下载 macOS Apple 芯片版"
                 download
-                ><svg aria-hidden="true"><use href="#ws-Download01" /></svg>下载 Apple 芯片版</a
+                >Apple</a
               >
               <a
-                data-arch="amd64"
-                href="https://github.com/JonZhang3/hearth/releases/download/v0.8.0/hearth-0.8.0-amd64.dmg"
+                data-target="mac-amd64"
+                href="https://github.com/JonZhang3/hearth/releases/download/v0.9.0/hearth-0.9.0-amd64.dmg"
+                aria-label="下载 macOS Intel 芯片版"
                 download
-                ><svg aria-hidden="true"><use href="#ws-Download01" /></svg>下载 Intel 芯片版</a
+                >Intel</a
+              >
+              <span>Windows</span>
+              <a
+                data-target="windows-amd64"
+                href="https://github.com/JonZhang3/hearth/releases/download/v0.9.0/hearth-setup-0.9.0-amd64.exe"
+                aria-label="下载 Windows x64 版"
+                download
+                >x64</a
+              >
+              <a
+                data-target="windows-arm64"
+                href="https://github.com/JonZhang3/hearth/releases/download/v0.9.0/hearth-setup-0.9.0-arm64.exe"
+                aria-label="下载 Windows ARM64 版"
+                download
+                >ARM64</a
+              >
+              <span>Linux deb</span>
+              <a
+                href="https://github.com/JonZhang3/hearth/releases/download/v0.9.0/hearth_0.9.0_amd64.deb"
+                aria-label="下载 Linux x64 版 deb 安装包"
+                download
+                >x64</a
+              >
+              <a
+                href="https://github.com/JonZhang3/hearth/releases/download/v0.9.0/hearth_0.9.0_arm64.deb"
+                aria-label="下载 Linux ARM64 版 deb 安装包"
+                download
+                >ARM64</a
+              >
+              <span>Linux rpm</span>
+              <a
+                href="https://github.com/JonZhang3/hearth/releases/download/v0.9.0/hearth-0.9.0-1.x86_64.rpm"
+                aria-label="下载 Linux x64 版 rpm 安装包"
+                download
+                >x64</a
+              >
+              <a
+                href="https://github.com/JonZhang3/hearth/releases/download/v0.9.0/hearth-0.9.0-1.aarch64.rpm"
+                aria-label="下载 Linux ARM64 版 rpm 安装包"
+                download
+                >ARM64</a
               >
             </div>
           </div>

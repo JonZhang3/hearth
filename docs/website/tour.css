@@ -1166,7 +1166,8 @@
   padding-block: var(--space);
 }
 #download {
-  padding-block: clamp(112px, 11vw, 180px);
+  /* Leave room for the installers below the button at the end of the page. */
+  padding-block: clamp(112px, 11vw, 180px) 192px;
 }
 @media (max-width: 1140px) {
   .walk,
@@ -1314,8 +1315,7 @@
     padding-bottom: 40px;
   }
   #download {
-    /* Leave room for both installers below the button at the end of the page. */
-    padding-block: 95px 128px;
+    padding-block: 95px 192px;
   }
 }
 @media (max-width: 479px) {
