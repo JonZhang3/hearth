@@ -6873,7 +6873,8 @@ func TestReadThreadReferenceScopeAndHistory(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &result); err != nil || len(result.Items) != 2 || result.Items[0].Text != "second question" || !strings.Contains(result.Items[1].Text, "Which environment?") || !strings.Contains(result.Items[1].Text, "staging") || result.NextItemCursor == "" {
 		t.Fatalf("missing turn boundary: %s", out)
 	}
-	if out := read(map[string]any{"threadId": "target", "itemCursor": result.NextItemCursor}); !strings.Contains(out, "second answer") || strings.Contains(out, "staging") || strings.Contains(out, "first answer") {
+	// Agents name the turn again when they read on in it.
+	if out := read(map[string]any{"threadId": "target", "turn": 2, "itemCursor": result.NextItemCursor}); !strings.Contains(out, "second answer") || strings.Contains(out, "staging") || strings.Contains(out, "first answer") {
 		t.Fatalf("wrong turn items: %s", out)
 	}
 	if out := read(map[string]any{"threadId": "target", "turn": 1}); !strings.Contains(out, "first answer") || strings.Contains(out, "second") {
