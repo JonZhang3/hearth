@@ -5632,6 +5632,9 @@ func (t Translator) SettingsPluginsDownloading() string {
 func (t Translator) SettingsPluginsFailuresOtherAccount() string {
 	return catalog.Format(t.Locale, "settings.plugins.failures.otherAccount", map[string]any{})
 }
+func (t Translator) SettingsPluginsFailuresRevoke(name string) string {
+	return catalog.Format(t.Locale, "settings.plugins.failures.revoke", map[string]any{"name": name})
+}
 func (t Translator) SettingsPluginsFailuresSameAccount(name string) string {
 	return catalog.Format(t.Locale, "settings.plugins.failures.sameAccount", map[string]any{"name": name})
 }
@@ -5643,6 +5646,9 @@ func (t Translator) SettingsPluginsFailuresStorage() string {
 }
 func (t Translator) SettingsPluginsFilter() string {
 	return catalog.Format(t.Locale, "settings.plugins.filter", map[string]any{})
+}
+func (t Translator) SettingsPluginsGrant() string {
+	return catalog.Format(t.Locale, "settings.plugins.grant", map[string]any{})
 }
 func (t Translator) SettingsPluginsNoResults() string {
 	return catalog.Format(t.Locale, "settings.plugins.noResults", map[string]any{})
@@ -5704,6 +5710,12 @@ func (t Translator) SettingsPluginsOwnUsePlugin() string {
 func (t Translator) SettingsPluginsOwnUsePluginDescription(account string, access string) string {
 	return catalog.Format(t.Locale, "settings.plugins.own.usePluginDescription", map[string]any{"account": account, "access": access})
 }
+func (t Translator) SettingsPluginsPermissionMissing() string {
+	return catalog.Format(t.Locale, "settings.plugins.permissionMissing", map[string]any{})
+}
+func (t Translator) SettingsPluginsPermissionNeeded(name string) string {
+	return catalog.Format(t.Locale, "settings.plugins.permissionNeeded", map[string]any{"name": name})
+}
 func (t Translator) SettingsPluginsProvided(developer string) string {
 	return catalog.Format(t.Locale, "settings.plugins.provided", map[string]any{"developer": developer})
 }
@@ -5742,6 +5754,96 @@ func (t Translator) SettingsPluginsSearch() string {
 }
 func (t Translator) SettingsPluginsServer() string {
 	return catalog.Format(t.Locale, "settings.plugins.server", map[string]any{})
+}
+func (t Translator) SettingsPluginsServicesCloudflareAbout() string {
+	return catalog.Format(t.Locale, "settings.plugins.services.cloudflare.about", map[string]any{})
+}
+func (t Translator) SettingsPluginsServicesCloudflareExamplesDeploy() string {
+	return catalog.Format(t.Locale, "settings.plugins.services.cloudflare.examples.deploy", map[string]any{})
+}
+func (t Translator) SettingsPluginsServicesCloudflareExamplesDns() string {
+	return catalog.Format(t.Locale, "settings.plugins.services.cloudflare.examples.dns", map[string]any{})
+}
+func (t Translator) SettingsPluginsServicesCloudflareExamplesErrors() string {
+	return catalog.Format(t.Locale, "settings.plugins.services.cloudflare.examples.errors", map[string]any{})
+}
+func (t Translator) SettingsPluginsServicesCloudflareSkillsAgentsSdk() string {
+	return catalog.Format(t.Locale, "settings.plugins.services.cloudflare.skills.agentsSdk", map[string]any{})
+}
+func (t Translator) SettingsPluginsServicesCloudflareSkillsArtifacts() string {
+	return catalog.Format(t.Locale, "settings.plugins.services.cloudflare.skills.artifacts", map[string]any{})
+}
+func (t Translator) SettingsPluginsServicesCloudflareSkillsBasin() string {
+	return catalog.Format(t.Locale, "settings.plugins.services.cloudflare.skills.basin", map[string]any{})
+}
+func (t Translator) SettingsPluginsServicesCloudflareSkillsCfCli() string {
+	return catalog.Format(t.Locale, "settings.plugins.services.cloudflare.skills.cfCli", map[string]any{})
+}
+func (t Translator) SettingsPluginsServicesCloudflareSkillsCloudflare() string {
+	return catalog.Format(t.Locale, "settings.plugins.services.cloudflare.skills.cloudflare", map[string]any{})
+}
+func (t Translator) SettingsPluginsServicesCloudflareSkillsCloudflareAppBootstrap() string {
+	return catalog.Format(t.Locale, "settings.plugins.services.cloudflare.skills.cloudflareAppBootstrap", map[string]any{})
+}
+func (t Translator) SettingsPluginsServicesCloudflareSkillsCloudflareEmailService() string {
+	return catalog.Format(t.Locale, "settings.plugins.services.cloudflare.skills.cloudflareEmailService", map[string]any{})
+}
+func (t Translator) SettingsPluginsServicesCloudflareSkillsCloudflareOne() string {
+	return catalog.Format(t.Locale, "settings.plugins.services.cloudflare.skills.cloudflareOne", map[string]any{})
+}
+func (t Translator) SettingsPluginsServicesCloudflareSkillsCloudflareOneMigrations() string {
+	return catalog.Format(t.Locale, "settings.plugins.services.cloudflare.skills.cloudflareOneMigrations", map[string]any{})
+}
+func (t Translator) SettingsPluginsServicesCloudflareSkillsDurableObjects() string {
+	return catalog.Format(t.Locale, "settings.plugins.services.cloudflare.skills.durableObjects", map[string]any{})
+}
+func (t Translator) SettingsPluginsServicesCloudflareSkillsFlagship() string {
+	return catalog.Format(t.Locale, "settings.plugins.services.cloudflare.skills.flagship", map[string]any{})
+}
+func (t Translator) SettingsPluginsServicesCloudflareSkillsFrameworksOnCloudflare() string {
+	return catalog.Format(t.Locale, "settings.plugins.services.cloudflare.skills.frameworksOnCloudflare", map[string]any{})
+}
+func (t Translator) SettingsPluginsServicesCloudflareSkillsGatewayWorkers() string {
+	return catalog.Format(t.Locale, "settings.plugins.services.cloudflare.skills.gatewayWorkers", map[string]any{})
+}
+func (t Translator) SettingsPluginsServicesCloudflareSkillsK2() string {
+	return catalog.Format(t.Locale, "settings.plugins.services.cloudflare.skills.k2", map[string]any{})
+}
+func (t Translator) SettingsPluginsServicesCloudflareSkillsNextjsOnCloudflare() string {
+	return catalog.Format(t.Locale, "settings.plugins.services.cloudflare.skills.nextjsOnCloudflare", map[string]any{})
+}
+func (t Translator) SettingsPluginsServicesCloudflareSkillsProgrammableFlowProtection() string {
+	return catalog.Format(t.Locale, "settings.plugins.services.cloudflare.skills.programmableFlowProtection", map[string]any{})
+}
+func (t Translator) SettingsPluginsServicesCloudflareSkillsSandboxMigrateToNext() string {
+	return catalog.Format(t.Locale, "settings.plugins.services.cloudflare.skills.sandboxMigrateToNext", map[string]any{})
+}
+func (t Translator) SettingsPluginsServicesCloudflareSkillsSandboxNext() string {
+	return catalog.Format(t.Locale, "settings.plugins.services.cloudflare.skills.sandboxNext", map[string]any{})
+}
+func (t Translator) SettingsPluginsServicesCloudflareSkillsSandboxStable() string {
+	return catalog.Format(t.Locale, "settings.plugins.services.cloudflare.skills.sandboxStable", map[string]any{})
+}
+func (t Translator) SettingsPluginsServicesCloudflareSkillsTurnstileSpin() string {
+	return catalog.Format(t.Locale, "settings.plugins.services.cloudflare.skills.turnstileSpin", map[string]any{})
+}
+func (t Translator) SettingsPluginsServicesCloudflareSkillsWebPerf() string {
+	return catalog.Format(t.Locale, "settings.plugins.services.cloudflare.skills.webPerf", map[string]any{})
+}
+func (t Translator) SettingsPluginsServicesCloudflareSkillsWorkersBestPractices() string {
+	return catalog.Format(t.Locale, "settings.plugins.services.cloudflare.skills.workersBestPractices", map[string]any{})
+}
+func (t Translator) SettingsPluginsServicesCloudflareSkillsWorkersDevelopment() string {
+	return catalog.Format(t.Locale, "settings.plugins.services.cloudflare.skills.workersDevelopment", map[string]any{})
+}
+func (t Translator) SettingsPluginsServicesCloudflareSkillsWorkersProfiling() string {
+	return catalog.Format(t.Locale, "settings.plugins.services.cloudflare.skills.workersProfiling", map[string]any{})
+}
+func (t Translator) SettingsPluginsServicesCloudflareSkillsWrangler() string {
+	return catalog.Format(t.Locale, "settings.plugins.services.cloudflare.skills.wrangler", map[string]any{})
+}
+func (t Translator) SettingsPluginsServicesCloudflareTagline() string {
+	return catalog.Format(t.Locale, "settings.plugins.services.cloudflare.tagline", map[string]any{})
 }
 func (t Translator) SettingsPluginsServicesSupabaseAbout() string {
 	return catalog.Format(t.Locale, "settings.plugins.services.supabase.about", map[string]any{})

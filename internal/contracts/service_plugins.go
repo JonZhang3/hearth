@@ -8,6 +8,9 @@ const (
 	ServicePluginConnected      = "connected"
 	ServicePluginSignInRequired = "sign_in_required"
 	ServicePluginDisconnected   = "disconnected"
+	// ServicePluginLimited is only for an account: agents can use it, but a call
+	// needed a permission that the user did not grant when signing in.
+	ServicePluginLimited = "limited"
 )
 
 // What the agents may do with a connected service.
@@ -24,6 +27,9 @@ const (
 	// one, or to another account than the one to connect again.
 	ServicePluginSameAccount  = "sameAccount"
 	ServicePluginOtherAccount = "otherAccount"
+	// The user signed out, but the service did not confirm that it withdrew the
+	// authorization.
+	ServicePluginRevokeFailed = "revoke"
 )
 
 // Where a connection the user already has for the same service comes from.
@@ -69,10 +75,13 @@ type ServicePlugin struct {
 	// AddingAccount tells that the user is signing in to one more account.
 	AddingAccount bool `json:"addingAccount,omitempty"`
 	// ReadOnlyOption tells that the service itself can refuse every change.
-	ReadOnlyOption bool                  `json:"readOnlyOption,omitempty"`
-	Version        *ServicePluginVersion `json:"version,omitempty"`
-	Previous       *ServicePluginVersion `json:"previous,omitempty"`
-	Update         *ServicePluginUpdate  `json:"update,omitempty"`
+	ReadOnlyOption bool `json:"readOnlyOption,omitempty"`
+	// Revokes tells that signing out also withdraws the authorization at the
+	// service. Otherwise the user does that in the service's settings.
+	Revokes  bool                  `json:"revokes,omitempty"`
+	Version  *ServicePluginVersion `json:"version,omitempty"`
+	Previous *ServicePluginVersion `json:"previous,omitempty"`
+	Update   *ServicePluginUpdate  `json:"update,omitempty"`
 	// Damaged tells that the Skills on disk are not the ones downloaded, so no
 	// agent gets them until they are downloaded again.
 	Damaged bool                 `json:"damaged,omitempty"`
@@ -89,8 +98,9 @@ func (p ServicePlugin) Added() bool {
 }
 
 // ServicePluginAccount is an account of the service. Its state is one of
-// ServicePluginConnected, ServicePluginSignInRequired if the sign-in expired or
-// was withdrawn, ServicePluginDisconnected and ServicePluginSigningIn.
+// ServicePluginConnected, ServicePluginLimited, ServicePluginSignInRequired if
+// the sign-in expired or was withdrawn, ServicePluginDisconnected and
+// ServicePluginSigningIn.
 type ServicePluginAccount struct {
 	ID     string `json:"id"`
 	Name   string `json:"name,omitempty"` // Empty if the service did not tell.

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"log"
 	"maps"
+	"net/http"
 	"net/url"
 	"slices"
 	"strconv"
@@ -47,6 +48,12 @@ type mcpManagedRecord struct {
 	Own     []c.ServiceDuplicate
 	// Tools are those of the plugin, with what the user allows.
 	Tools servicePluginTools
+}
+
+// needsPermission reports whether a call needed more than the user granted when
+// signing in to a plugin's service. The sign-in itself is good.
+func (record mcpManagedRecord) needsPermission() bool {
+	return record.Plugin != "" && record.OAuth != nil && record.OAuthChallenge != nil && record.OAuthChallenge.status == http.StatusForbidden
 }
 
 // provider reports whether a Provider has the server, and has it turned on.

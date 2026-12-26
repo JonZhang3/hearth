@@ -187,8 +187,10 @@ func TestManagedMcpCancellationDiscardsLateBrowserCallback(t *testing.T) {
 
 // The settings flow must discover preregistration before accepting a client,
 // and credentials must survive a restart without entering editable TOML.
+//
+// It does not run in parallel: another test could take the callback port while it
+// is free.
 func TestManagedMcpPreregisteredClient(t *testing.T) {
-	t.Parallel()
 	occupied, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)

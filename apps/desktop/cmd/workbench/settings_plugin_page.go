@@ -175,7 +175,7 @@ func (d *desktop) pluginActions(ctx *n.Context, plugin c.ServicePlugin) {
 	}
 	if !plugin.Added() {
 		label, icon := tr.SettingsPluginsConnect(), "Link01Icon"
-		if plugin.Failure != "" {
+		if plugin.Failure != "" && plugin.Failure != c.ServicePluginRevokeFailed {
 			label, icon = tr.SettingsPluginsRetry(), "RefreshIcon"
 		}
 		if d.pluginButton(ctx, label, icon, u.ButtonDefault, busy) {
@@ -261,6 +261,8 @@ func (d *desktop) pluginFailure(ctx *n.Context, plugin c.ServicePlugin) {
 		t.Notice(ctx.Key("failure"), u.NoticeOptions{Text: tr.SettingsPluginsFailuresSameAccount(plugin.Name), Neutral: true})
 	case c.ServicePluginOtherAccount:
 		t.Notice(ctx.Key("failure"), u.NoticeOptions{Text: tr.SettingsPluginsFailuresOtherAccount()})
+	case c.ServicePluginRevokeFailed:
+		t.Notice(ctx.Key("failure"), u.NoticeOptions{Text: tr.SettingsPluginsFailuresRevoke(plugin.Name)})
 	case c.ServicePluginStorageFailed:
 		t.Notice(ctx.Key("failure"), u.NoticeOptions{Text: tr.SettingsPluginsFailuresStorage()})
 	default:
@@ -339,6 +341,9 @@ func (d *desktop) pluginAccount(ctx *n.Context, plugin c.ServicePlugin, i int) {
 			case c.ServicePluginConnected:
 				d.pluginState(ctx, "Tick02Icon", tr.SettingsPluginsAccountsConnected(), "success")
 				label, icon, action = tr.SettingsPluginsDisconnect(), "LinkOffIcon", "disconnect"
+			case c.ServicePluginLimited:
+				d.pluginState(ctx, "Alert02Icon", tr.SettingsPluginsPermissionMissing(), "warning-foreground")
+				label = tr.SettingsPluginsGrant()
 			case c.ServicePluginSignInRequired:
 				d.pluginState(ctx, "Alert02Icon", tr.SettingsPluginsAccountsExpired(), "warning-foreground")
 			default:
@@ -348,8 +353,11 @@ func (d *desktop) pluginAccount(ctx *n.Context, plugin c.ServicePlugin, i int) {
 				change(action)
 			}
 			var actions []u.ContextMenuAction
-			if account.State == c.ServicePluginConnected {
+			switch account.State {
+			case c.ServicePluginConnected:
 				actions = append(actions, u.ContextMenuAction{ID: "connect", Label: tr.SettingsPluginsReconnect(), Icon: "RefreshIcon"})
+			case c.ServicePluginLimited:
+				actions = append(actions, u.ContextMenuAction{ID: "disconnect", Label: tr.SettingsPluginsDisconnect(), Icon: "LinkOffIcon"})
 			}
 			if len(plugin.Accounts) > 1 { // The last one goes with the plugin.
 				actions = append(actions, u.ContextMenuAction{ID: "removeAccount", Label: tr.SettingsPluginsAccountsRemove(), Icon: "Delete02Icon", Destructive: true})
@@ -370,8 +378,8 @@ func (d *desktop) pluginAccount(ctx *n.Context, plugin c.ServicePlugin, i int) {
 				action = d.pluginMoreMenu(ctx, menu, "icon-sm", actions, busy)
 			})
 			switch action {
-			case "connect":
-				change("connect")
+			case "connect", "disconnect":
+				change(action)
 			case "removeAccount":
 				s.dialog.show("removeAccount", plugin)
 				s.dialog.account, s.dialog.name = account.ID, name
@@ -825,6 +833,10 @@ func (d *desktop) pluginDialogs(ctx *n.Context) {
 	var texts, list []string
 	variant := u.ButtonDefault
 	var confirm func()
+	var revoke []string // What is left to the user after signing out.
+	if !plugin.Revokes {
+		revoke = []string{tr.SettingsPluginsRemoveRevoke(plugin.Name)}
+	}
 	switch p.kind {
 	case "update":
 		title, action, texts = tr.SettingsPluginsUpdatePermissionsTitle(), tr.SettingsPluginsUpdate(), []string{tr.SettingsPluginsUpdatePermissionsDescription()}
@@ -841,13 +853,13 @@ func (d *desktop) pluginDialogs(ctx *n.Context) {
 		confirm = func() { d.setPluginAccess(plugin.ID, p.account, c.ServiceAccessWrite) }
 	case "removeAccount":
 		title, action, variant = tr.SettingsPluginsRemoveTitle(p.name), tr.SettingsPluginsRemove(), u.ButtonDestructive
-		texts = []string{tr.SettingsPluginsAccountsRemoveDescription(), tr.SettingsPluginsRemoveRevoke(plugin.Name)}
+		texts = append([]string{tr.SettingsPluginsAccountsRemoveDescription()}, revoke...)
 		confirm = func() {
 			d.changePlugin("removeAccount", c.ServicePluginRequest{ID: plugin.ID, Account: p.account}, nil)
 		}
 	case "remove":
 		title, action, variant = tr.SettingsPluginsRemoveTitle(plugin.Name), tr.SettingsPluginsRemove(), u.ButtonDestructive
-		texts = []string{tr.SettingsPluginsRemoveDescription(), tr.SettingsPluginsRemoveRevoke(plugin.Name)}
+		texts = append([]string{tr.SettingsPluginsRemoveDescription()}, revoke...)
 		confirm = func() {
 			d.changePlugin("remove", c.ServicePluginRequest{ID: plugin.ID}, nil)
 		}

@@ -36,6 +36,12 @@ type Service struct {
 	ReadOnlyTools []string
 	// AccountURL lists the organizations the user signed in to.
 	AccountURL string
+	// AccountTool tells who signed in, for a service whose sign-in is only good
+	// for its MCP server.
+	AccountTool string
+	// RevokeURL withdraws a sign-in (RFC 7009). Without one the user does that in
+	// the service's own settings.
+	RevokeURL string
 	// Programs are the names of the service's local MCP servers.
 	Programs []string
 	// CodexApps are the IDs of the service's apps in ChatGPT. Codex loads an app
@@ -62,7 +68,8 @@ func (s Service) Serves(address string, command []string) bool {
 		return strings.EqualFold(parsed.Hostname(), s.Host())
 	}
 	return slices.ContainsFunc(command, func(word string) bool {
-		return slices.ContainsFunc(s.Programs, func(program string) bool {
+		// A local bridge to the service's own server names its address.
+		return strings.Contains(word, "//"+s.Host()+"/") || slices.ContainsFunc(s.Programs, func(program string) bool {
 			return strings.Contains(word, program)
 		})
 	})
@@ -77,6 +84,19 @@ var services = []Service{{
 	AccountURL:    "https://api.supabase.com/v1/organizations",
 	Programs:      []string{"@supabase/mcp-server-supabase", "mcp-server-supabase"},
 	CodexApps:     []string{"asdk_app_69d3e5ee6a708191baa733f7b8931995"},
+}, {
+	ID: "cloudflare", Name: "Cloudflare", Category: CategoryCloud, Developer: "Cloudflare", License: "Apache-2.0",
+	Repository: "cloudflare/skills",
+	Skills: []string{"agents-sdk", "artifacts", "basin", "cf-cli", "cloudflare", "cloudflare-app-bootstrap", "cloudflare-email-service",
+		"cloudflare-one", "cloudflare-one-migrations", "durable-objects", "flagship", "frameworks-on-cloudflare", "gateway-workers", "k2",
+		"nextjs-on-cloudflare", "programmable-flow-protection", "sandbox-migrate-to-next", "sandbox-next", "sandbox-stable", "turnstile-spin",
+		"web-perf", "workers-best-practices", "workers-development", "workers-profiling", "wrangler"},
+	// What it may do depends on what the user grants while signing in, and the
+	// service asks for more when a call needs it.
+	Endpoint:      "https://mcp.cloudflare.com/mcp",
+	ReadOnlyTools: []string{"docs", "search", "whoami"},
+	AccountTool:   "whoami",
+	RevokeURL:     "https://mcp.cloudflare.com/token",
 }}
 
 // Services returns the plugins Hearth offers.

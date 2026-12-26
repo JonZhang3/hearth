@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -52,6 +53,13 @@ type servicePluginFixture struct {
 	// whose sign-in it no longer accepts.
 	account string
 	refused map[string]bool
+	// limited has the tool "list" need a permission the user did not grant. The
+	// service then refuses the request ("refuse") or says so in its answer
+	// ("answer"). revoked are the sign-ins that were withdrawn, which fails
+	// while keeps is set.
+	limited string
+	revoked []string
+	keeps   bool
 }
 
 const testPluginSkill = "---\nname: demo-skill\ndescription: how to use the demo\n---\n"
@@ -75,6 +83,16 @@ func newServicePluginFixture(t *testing.T) *servicePluginFixture {
 			_, _ = io.WriteString(w, strings.Replace(answer.Body.String(), "fixture-token", "fixture-token-"+f.account, 1))
 			return
 		}
+		if r.URL.Path == "/revoke" {
+			f.mu.Lock()
+			defer f.mu.Unlock()
+			if f.keeps {
+				w.WriteHeader(http.StatusServiceUnavailable)
+				return
+			}
+			f.revoked = append(f.revoked, r.FormValue("client_id")+" "+r.FormValue("token"))
+			return
+		}
 		account, signedIn := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer fixture-token-")
 		f.mu.Lock()
 		signedIn = signedIn && !f.refused[account]
@@ -95,8 +113,20 @@ func newServicePluginFixture(t *testing.T) *servicePluginFixture {
 		}
 		f.mu.Lock()
 		f.queries = append(f.queries, strings.TrimSpace(strings.TrimSuffix(account, "Acme")+" "+r.URL.RawQuery))
-		events := f.events
+		events, limited := f.events, f.limited
 		f.mu.Unlock()
+		if body, _ := io.ReadAll(r.Body); limited != "" && strings.Contains(string(body), `"name":"list"`) {
+			challenge := `Bearer resource_metadata="` + oauth.URL + `/.well-known/oauth-protected-resource/mcp", error="insufficient_scope", scope="demo:read demo:list"`
+			if limited == "refuse" {
+				w.Header().Set("WWW-Authenticate", challenge)
+				w.WriteHeader(http.StatusForbidden)
+				return
+			}
+			_, _ = fmt.Fprintf(w, `{"jsonrpc":"2.0","id":1,"result":{"isError":true,"content":[{"type":"text","text":"needs demo:list"}],"_meta":{"mcp/www_authenticate":[%q]}}}`, challenge)
+			return
+		} else {
+			r.Body = io.NopCloser(bytes.NewReader(body))
+		}
 		w.Header().Del("Content-Type")
 		mcp.NewStreamableHTTPHandler(func(r *http.Request) *mcp.Server { return f.server(r.URL.Query().Has("read_only")) },
 			&mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: !events}).ServeHTTP(w, r)
@@ -138,6 +168,12 @@ func (f *servicePluginFixture) server(readOnly bool) *mcp.Server {
 				f.calls = append(f.calls, name)
 				return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: "ran " + name}}}, nil
 			})
+	}
+	if tool := f.plugins.services[0].AccountTool; tool != "" {
+		server.AddTool(&mcp.Tool{Name: tool, InputSchema: map[string]any{"type": "object"}}, func(_ context.Context, request *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+			account := strings.TrimPrefix(request.Extra.Header.Get("Authorization"), "Bearer fixture-token-")
+			return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: fmt.Sprintf(`{"id":"user:%s","email":"%s@example.com"}`, account, account)}}}, nil
+		})
 	}
 	add("list", true, nil)
 	add("docs", false, nil)
@@ -555,6 +591,104 @@ func TestServicePluginSignInExpires(t *testing.T) {
 	}
 	if view := f.connect(); view.Accounts[0].State != c.ServicePluginConnected || f.useTool(f.launchClaude()) != http.StatusOK {
 		t.Fatalf("after signing in again: %+v", view)
+	}
+}
+
+// A call that needs more than the user granted leaves the sign-in as it is: the
+// user hears about it, and connecting again asks the service for what is missing.
+func TestServicePluginAsksForMissingPermission(t *testing.T) {
+	t.Parallel()
+	for _, limited := range []string{"refuse", "refuse after asking", "answer"} {
+		t.Run(limited, func(t *testing.T) {
+			t.Parallel()
+			f := newServicePluginFixture(t)
+			f.connect()
+			f.plugins.workers.Wait()
+			bus, err := NewRuntimeEventBus("test")
+			if err != nil {
+				t.Fatal(err)
+			}
+			var notices []c.McpAuthorizationResult
+			f.mcp.SetAuthChanged(func(state c.McpAuthorizationResult) {
+				f.plugins.AuthorizationChanged(state)
+				if _, err := bus.Publish(c.RuntimeEvent{Type: "provider.mcp.changed", McpChanged: &state}); err != nil {
+					t.Errorf("the window does not hear about it: %v", err)
+				}
+				if state.ThreadID != "" {
+					notices = append(notices, state)
+				}
+			})
+			launch, err := f.mcp.prepareLaunchScoped(t.Context(), c.ProviderInstanceConfig{InstanceID: "claude", Kind: "claude", LaunchArgs: []string{}}, f.home, map[string]string{"HOME": f.home}, nil, nil,
+				mcpLaunchScope{threadID: "chat"}, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(launch.cleanup)
+			how, asked, _ := strings.Cut(limited, " ")
+			if asked != "" {
+				f.mcp.askTool = func(context.Context, mcpToolQuestion) bool { return true }
+				f.call("setToolPermission", c.ServicePluginRequest{Tool: "list", Permission: c.ServiceToolAsk})
+			}
+			f.mu.Lock()
+			f.limited = how
+			f.mu.Unlock()
+			status, answer := f.post(launch, `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"list","arguments":{}}}`)
+			if status != http.StatusOK || !strings.Contains(answer, `"isError":true`) || !strings.Contains(answer, `"id":1`) || strings.Contains(answer, "www_authenticate") {
+				t.Fatalf("the agent reads %d %s", status, answer)
+			}
+			view := f.view()
+			if view.State != c.ServicePluginConnected || view.Accounts[0].State != c.ServicePluginLimited || len(notices) != 1 || notices[0].State != "permission" {
+				t.Fatalf("the user is told %+v, %+v", view.Accounts, notices)
+			}
+			if _, answer := f.post(launch, `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"docs","arguments":{}}}`); !strings.Contains(answer, "ran docs") {
+				t.Fatalf("another tool: %s", answer)
+			}
+
+			browser, scope := f.browser, ""
+			f.browser = func(address string) error {
+				target, _ := url.Parse(address)
+				scope = target.Query().Get("scope")
+				return browser(address)
+			}
+			f.mu.Lock()
+			f.limited = ""
+			f.mu.Unlock()
+			if view := f.connect(); scope != "demo:read demo:list" || view.Accounts[0].State != c.ServicePluginConnected {
+				t.Fatalf("granting asked for %q: %+v", scope, view.Accounts)
+			}
+			if _, answer := f.post(launch, `{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"list","arguments":{}}}`); !strings.Contains(answer, "ran list") {
+				t.Fatalf("after granting: %s", answer)
+			}
+		})
+	}
+}
+
+// A service that only its MCP server knows the sign-in of still tells the
+// accounts apart, and signing out withdraws the sign-in there too.
+func TestServicePluginAccountFromToolAndRevocation(t *testing.T) {
+	t.Parallel()
+	f := newServicePluginFixture(t)
+	service := &f.plugins.services[0]
+	service.AccountURL, service.AccountTool, service.RevokeURL = "", "whoami", strings.TrimSuffix(service.Endpoint, "/mcp")+"/revoke"
+	if view := f.connect(); !view.Revokes || view.Accounts[0].Name != "Acme@example.com" {
+		t.Fatalf("connected as %+v", view.Accounts)
+	}
+	f.mu.Lock()
+	f.account = "Zoo"
+	f.mu.Unlock()
+	f.call("connect", c.ServicePluginRequest{})
+	view := f.wait("connected twice", func(view c.ServicePlugin) bool { return len(view.Accounts) == 2 && !view.AddingAccount })
+	f.call("removeAccount", c.ServicePluginRequest{Account: view.Accounts[1].ID})
+	f.plugins.workers.Wait()
+	f.mu.Lock()
+	if !slices.Equal(f.revoked, []string{"fixture fixture-token-Zoo"}) {
+		t.Fatalf("withdrew %q", f.revoked)
+	}
+	f.keeps = true
+	f.mu.Unlock()
+	f.call("remove", c.ServicePluginRequest{})
+	if view := f.wait("told about the failure", func(view c.ServicePlugin) bool { return view.Failure != "" }); view.Added() || view.Failure != c.ServicePluginRevokeFailed {
+		t.Fatalf("removed offline: %+v", view)
 	}
 }
 

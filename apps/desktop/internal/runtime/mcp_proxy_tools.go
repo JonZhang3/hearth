@@ -28,7 +28,9 @@ const mcpWaitBeat = 10 * time.Second
 const (
 	mcpToolOffText      = "The user turned off this tool in Hearth, so it was not run. Do not try to reach the same result in another way unless the user asks for it."
 	mcpToolDeclinedText = "The user declined this tool call, so it was not run. Do not try to reach the same result in another way unless the user asks for it."
-	mcpToolWaitingText  = "Waiting for your approval in Hearth"
+	// The service names the permission only to Hearth, which asks the user for it.
+	mcpToolPermissionText = "The user's sign-in to this service does not allow this call, so it was not run. Hearth is asking the user to grant the missing permission. Tell the user, and try again once they granted it."
+	mcpToolWaitingText    = "Waiting for your approval in Hearth"
 )
 
 // mcpPluginMessage is what the proxy reads in a message to a plugin's service.
@@ -220,14 +222,46 @@ func (w *mcpWaitingWriter) beat(token json.RawMessage, count int) {
 
 // refuse answers in place of the service. The model reads why.
 func (w *mcpWaitingWriter) refuse(text string) {
-	result := map[string]any{"jsonrpc": "2.0", "id": w.id, "result": map[string]any{"isError": true, "content": []map[string]string{{"type": "text", "text": text}}}}
 	if w.to.Header().Get("Content-Type") != "" { // The stream is open.
-		w.event(result)
+		w.event(mcpToolError(w.id, text))
 		return
 	}
-	w.to.Header().Set("Content-Type", "application/json")
-	w.to.Header().Set("Cache-Control", "no-store")
-	_ = json.NewEncoder(w.to).Encode(result)
+	answerMcpTool(w.to, w.id, text)
+}
+
+// mcpToolError is a tool's answer that the model reads as a failure.
+func mcpToolError(id json.RawMessage, text string) map[string]any {
+	return map[string]any{"jsonrpc": "2.0", "id": id, "result": map[string]any{"isError": true, "content": []map[string]string{{"type": "text", "text": text}}}}
+}
+
+// answerMcpTool answers a call in place of the service.
+func answerMcpTool(w http.ResponseWriter, id json.RawMessage, text string) {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(http.StatusOK)
+	_ = json.NewEncoder(w).Encode(mcpToolError(id, text))
+}
+
+// mcpToolChallenge is where a service puts an OAuth challenge if it answers the
+// call instead of refusing the request, which it does for some agents.
+const mcpToolChallenge = "mcp/www_authenticate"
+
+// takeMcpToolChallenge returns the answer to a call without the challenge in it.
+// The agent could not follow it, as it only knows Hearth's proxy.
+func takeMcpToolChallenge(data []byte) ([]byte, *mcpOAuthChallenge) {
+	if !bytes.Contains(data, []byte(mcpToolChallenge)) {
+		return data, nil
+	}
+	var message, result, meta map[string]json.RawMessage
+	var headers []string
+	if json.Unmarshal(data, &message) != nil || json.Unmarshal(message["result"], &result) != nil || json.Unmarshal(result["_meta"], &meta) != nil || json.Unmarshal(meta[mcpToolChallenge], &headers) != nil {
+		return data, nil
+	}
+	delete(meta, mcpToolChallenge)
+	result["_meta"], _ = json.Marshal(meta)
+	message["result"], _ = json.Marshal(result)
+	data, _ = json.Marshal(message)
+	return data, mcpResponseOAuthChallenge(&http.Response{StatusCode: http.StatusForbidden, Header: http.Header{"Www-Authenticate": headers}})
 }
 
 // finish sends an answer that did not come as events.
@@ -279,8 +313,8 @@ func (record mcpManagedRecord) permittedTools(data []byte) []byte {
 	return data
 }
 
-// copyMcpToolList passes on an answer to tools/list with edit applied.
-func copyMcpToolList(w http.ResponseWriter, source io.Reader, events bool, edit func([]byte) []byte) error {
+// copyMcpAnswer passes on an answer with edit applied to each message.
+func copyMcpAnswer(w http.ResponseWriter, source io.Reader, events bool, edit func([]byte) []byte) error {
 	controller := http.NewResponseController(w)
 	write := func(data []byte) error {
 		_ = controller.SetWriteDeadline(time.Now().Add(45 * time.Second))

@@ -183,6 +183,32 @@ type roundTripper func(*http.Request) (*http.Response, error)
 
 func (f roundTripper) RoundTrip(request *http.Request) (*http.Response, error) { return f(request) }
 
+// openServiceSession connects Hearth itself to a plugin's MCP server. refused is
+// set if the server does not accept token.
+func openServiceSession(ctx context.Context, endpoint, token string, refused *atomic.Bool) (*mcp.ClientSession, func(), error) {
+	address, err := url.Parse(endpoint)
+	if err != nil {
+		return nil, nil, err
+	}
+	base := mcpOAuthHTTPClient(mcpIsLoopback(address.Hostname()))
+	client := &http.Client{CheckRedirect: base.CheckRedirect, Transport: roundTripper(func(request *http.Request) (*http.Response, error) {
+		request = request.Clone(request.Context())
+		request.Header.Set("Authorization", "Bearer "+token)
+		response, err := base.Transport.RoundTrip(request)
+		if err == nil && response.StatusCode == http.StatusUnauthorized {
+			refused.Store(true)
+		}
+		return response, err
+	})}
+	session, err := mcp.NewClient(&mcp.Implementation{Name: "hearth", Version: "1"}, nil).Connect(ctx,
+		&mcp.StreamableClientTransport{Endpoint: endpoint, HTTPClient: client, MaxRetries: -1, DisableStandaloneSSE: true}, nil)
+	if err != nil {
+		base.CloseIdleConnections()
+		return nil, nil, err
+	}
+	return session, func() { _ = session.Close(); base.CloseIdleConnections() }, nil
+}
+
 // readConnectionTools asks a plugin's service for its tools, under the limits
 // of server.
 func (s *McpSettings) readConnectionTools(ctx context.Context, server mcpManagedRecord) ([]servicePluginTool, error) {
@@ -195,33 +221,17 @@ func (s *McpSettings) readConnectionTools(ctx context.Context, server mcpManaged
 	if token == "" {
 		return nil, mcpError("MCP_AUTH_REQUIRED")
 	}
-	address, err := url.Parse(server.Config.URL)
-	if err != nil {
-		return nil, err
-	}
-	base := mcpOAuthHTTPClient(mcpIsLoopback(address.Hostname()))
-	defer base.CloseIdleConnections()
 	var refused atomic.Bool // The service no longer accepts the sign-in.
-	client := &http.Client{CheckRedirect: base.CheckRedirect, Transport: roundTripper(func(request *http.Request) (*http.Response, error) {
-		request = request.Clone(request.Context())
-		request.Header.Set("Authorization", "Bearer "+token)
-		response, err := base.Transport.RoundTrip(request)
-		if err == nil && response.StatusCode == http.StatusUnauthorized {
-			refused.Store(true)
-		}
-		return response, err
-	})}
 	defer func() {
 		if refused.Load() {
 			s.expireConnection(server.ID, token)
 		}
 	}()
-	session, err := mcp.NewClient(&mcp.Implementation{Name: "hearth", Version: "1"}, nil).Connect(ctx,
-		&mcp.StreamableClientTransport{Endpoint: withMcpQuery(server.Config.URL, server.ReadOnly), HTTPClient: client, MaxRetries: -1, DisableStandaloneSSE: true}, nil)
+	session, stop, err := openServiceSession(ctx, withMcpQuery(server.Config.URL, server.ReadOnly), token, &refused)
 	if err != nil {
 		return nil, err
 	}
-	defer func() { _ = session.Close() }()
+	defer stop()
 	var tools []servicePluginTool
 	for found, err := range session.Tools(ctx, nil) {
 		if err != nil {

@@ -37,7 +37,7 @@ func (d *desktop) applyChatMcpAuthorization(state c.McpAuthorizationResult) bool
 		}
 		return changed
 	}
-	if state.State != "required" || required[scope][state.ManagedID] == state {
+	if state.State != "required" && state.State != "permission" || required[scope][state.ManagedID] == state {
 		return false
 	}
 	if required == nil {
@@ -69,16 +69,20 @@ func (d *desktop) chatMcpAuthNotices(ctx *n.Context, thread c.ChatThread) {
 	n.Column(ctx).FillWidth().Gap(6).Margin(0, 0, 6, 0).Children(func() {
 		for _, id := range visible {
 			name, row := services[id].Name, ctx.Key(id)
+			text, action := tr.SettingsMcpAuthNeeded(name), tr.SettingsMcpAuthorize()
+			if services[id].State == "permission" {
+				text, action = tr.SettingsPluginsPermissionNeeded(name), tr.SettingsPluginsGrant()
+			}
 			t.Alert(row, u.AlertOptions{
 				Variant: u.AlertWarning,
 				Glass:   true,
 				Icon: func() {
 					n.Icon(row, icons.Get("McpServerIcon", false)).Size(16, 16).AccessHidden(true)
 				},
-				Content: func() { n.Text(row, tr.SettingsMcpAuthNeeded(name)).FillWidth().Wrap() },
+				Content: func() { n.Text(row, text).FillWidth().Wrap() },
 				Action: func() {
 					n.Row(row).Gap(4).AlignItems(n.Center).Children(func() {
-						if t.Button(row.Key("connect"), u.ButtonOptions{Label: tr.SettingsMcpAuthorize(), Variant: u.ButtonOutline, Size: "sm"}).Clicked() {
+						if t.Button(row.Key("connect"), u.ButtonOptions{Label: action, Variant: u.ButtonOutline, Size: "sm"}).Clicked() {
 							if plugin := services[id].PluginID; plugin != "" {
 								d.reconnectPlugin(row, plugin, id)
 							} else {

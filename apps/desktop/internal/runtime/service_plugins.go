@@ -15,11 +15,13 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/JonZhang3/hearth/apps/desktop/internal/plugins"
 	c "github.com/JonZhang3/hearth/internal/contracts"
 	"github.com/google/uuid"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"golang.org/x/oauth2"
 )
 
@@ -267,7 +269,9 @@ func (p *ServicePlugins) change(ctx context.Context, method string, service plug
 		if _, ok := record.connection(in.Account); !ok {
 			return errServiceAccountUnknown
 		}
-		return p.mcp.signOutConnection(ctx, in.Account)
+		session, err := p.mcp.signOutConnection(ctx, in.Account)
+		p.revoke(service, session)
+		return err
 	case "plugins.removeAccount":
 		return p.removeAccount(ctx, service, record, in.Account)
 	case "plugins.remove":
@@ -340,13 +344,20 @@ func (p *ServicePlugins) runConnect(ctx context.Context, job *servicePluginJob, 
 	}
 	signInCtx, cancel := context.WithTimeout(ctx, servicePluginSignInTimeout)
 	defer cancel()
-	session, err := p.mcp.signIn(signInCtx, connectionServer(service, record.withConnection(connection), connection.id))
+	server := connectionServer(service, record.withConnection(connection), connection.id)
+	if known {
+		if present, _ := p.mcp.connection(ctx, connection.id); present.needsPermission() {
+			// It names what the user granted before and what was missing.
+			server.OAuthChallenge = present.OAuthChallenge
+		}
+	}
+	session, err := p.mcp.signIn(signInCtx, server)
 	if err != nil {
 		log.Printf("Connect %s: %v", service.Name, err)
 		return c.ServicePluginSignInFailed
 	}
 	// The plugin works without knowing the account.
-	accountID, accountName, err := readServiceAccount(ctx, service.AccountURL, session.Token)
+	accountID, accountName, err := readServiceAccount(ctx, service, session.Token)
 	if err != nil {
 		log.Printf("Read the %s account: %v", service.Name, err)
 	}
@@ -446,15 +457,74 @@ func (p *ServicePlugins) removeAccount(ctx context.Context, service plugins.Serv
 	if len(record.connections) == 1 {
 		return servicePluginError("INVALID_REQUEST", "A plugin needs an account.")
 	}
-	p.mcp.removeConnection(ctx, id)
+	defer p.revoke(service, p.mcp.removeConnection(ctx, id))
 	return p.saveServers(ctx, service, record.withoutConnection(id))
+}
+
+// revoke asks the service to withdraw a sign-in that Hearth no longer has. It
+// does not hold up the user, who hears only if that failed.
+func (p *ServicePlugins) revoke(service plugins.Service, session *mcpOAuthSession) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if service.RevokeURL == "" || session == nil || session.Token == nil || p.closed {
+		return
+	}
+	p.workers.Go(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if err := revokeSignIn(ctx, service.RevokeURL, session); err != nil {
+			log.Printf("Withdraw the %s authorization: %v", service.Name, err)
+			p.mu.Lock()
+			p.failures[service.ID] = c.ServicePluginRevokeFailed
+			p.mu.Unlock()
+			p.changed()
+		}
+	})
+}
+
+// revokeSignIn withdraws the refresh token, and with it every access token it
+// was used for.
+func revokeSignIn(ctx context.Context, address string, session *mcpOAuthSession) error {
+	target, err := url.Parse(address)
+	if err != nil {
+		return err
+	}
+	form := url.Values{"token": {session.Token.RefreshToken}, "token_type_hint": {"refresh_token"}, "client_id": {session.Client.ClientID}}
+	if session.Token.RefreshToken == "" {
+		form.Set("token", session.Token.AccessToken)
+		form.Set("token_type_hint", "access_token")
+	}
+	inHeader := session.Client.ClientSecret != "" && session.Client.Endpoint.AuthStyle != oauth2.AuthStyleInParams
+	if session.Client.ClientSecret != "" && !inHeader {
+		form.Set("client_secret", session.Client.ClientSecret)
+	}
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, address, strings.NewReader(form.Encode()))
+	if err != nil {
+		return err
+	}
+	request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	if inHeader {
+		request.SetBasicAuth(url.QueryEscape(session.Client.ClientID), url.QueryEscape(session.Client.ClientSecret))
+	}
+	client := mcpOAuthHTTPClient(mcpIsLoopback(target.Hostname()))
+	defer client.CloseIdleConnections()
+	response, err := client.Do(request)
+	if err != nil {
+		return err
+	}
+	_ = response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		return errors.New(response.Status)
+	}
+	return nil
 }
 
 // remove signs out, takes the plugin from every agent and forgets it. Its files
 // go with the next start, as a running Chat may still read them.
 func (p *ServicePlugins) remove(ctx context.Context, service plugins.Service, record servicePluginRecord) error {
 	for _, connection := range record.connections {
-		p.mcp.removeConnection(ctx, connection.id)
+		// After the plugin is gone, as that clears what the user was told.
+		defer p.revoke(service, p.mcp.removeConnection(ctx, connection.id))
 	}
 	if err := p.storage.DeleteServicePlugin(ctx, record); err != nil {
 		return err
@@ -680,7 +750,7 @@ func (p *ServicePlugins) refreshAccount(ctx context.Context, service plugins.Ser
 		if !ok || server.OAuth == nil {
 			return nil, nil
 		}
-		account, name, err := readServiceAccount(ctx, service.AccountURL, server.OAuth.Token)
+		account, name, err := readServiceAccount(ctx, service, server.OAuth.Token)
 		if err != nil {
 			log.Printf("Read the %s account: %v", service.Name, err)
 			return nil, nil
@@ -693,21 +763,24 @@ func (p *ServicePlugins) refreshAccount(ctx context.Context, service plugins.Ser
 	})
 }
 
-// readServiceAccount lists the organizations the token is for. It tells nothing
-// without an address to ask.
-func readServiceAccount(ctx context.Context, address string, token *oauth2.Token) (id, name string, err error) {
-	if address == "" {
-		return "", "", nil
-	}
+// readServiceAccount tells whose sign-in it is: the organizations the token is
+// for, or the user. It tells nothing if the service has no way to ask.
+func readServiceAccount(ctx context.Context, service plugins.Service, token *oauth2.Token) (id, name string, err error) {
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
-	target, err := url.Parse(address)
+	if service.AccountTool != "" {
+		return readServiceUser(ctx, service, token)
+	}
+	if service.AccountURL == "" {
+		return "", "", nil
+	}
+	target, err := url.Parse(service.AccountURL)
 	if err != nil {
 		return "", "", err
 	}
 	client := mcpOAuthHTTPClient(mcpIsLoopback(target.Hostname()))
 	defer client.CloseIdleConnections()
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, service.AccountURL, nil)
 	if err != nil {
 		return "", "", err
 	}
@@ -731,6 +804,33 @@ func readServiceAccount(ctx context.Context, address string, token *oauth2.Token
 	return strings.Join(ids, ","), strings.Join(names, ", "), nil
 }
 
+// readServiceUser asks the service's MCP server who signed in. The answer is an
+// object with an ID and, if the service knows them, an email address and a name.
+func readServiceUser(ctx context.Context, service plugins.Service, token *oauth2.Token) (id, name string, err error) {
+	session, stop, err := openServiceSession(ctx, service.Endpoint, token.AccessToken, &atomic.Bool{})
+	if err != nil {
+		return "", "", err
+	}
+	defer stop()
+	result, err := session.CallTool(ctx, &mcp.CallToolParams{Name: service.AccountTool})
+	if err != nil {
+		return "", "", err
+	}
+	if result.IsError || len(result.Content) == 0 {
+		return "", "", errors.New("the service did not tell the account")
+	}
+	text, _ := result.Content[0].(*mcp.TextContent)
+	if text == nil {
+		return "", "", errors.New("the service did not tell the account")
+	}
+	var user struct{ ID, Email, Name string }
+	if err := json.Unmarshal([]byte(text.Text), &user); err != nil {
+		return "", "", err
+	}
+	// People can have the same name, or several accounts under one.
+	return user.ID, mcpFirst(user.Email, user.Name), nil
+}
+
 // List describes every plugin Hearth offers.
 func (p *ServicePlugins) List(ctx context.Context) []c.ServicePlugin {
 	list := []c.ServicePlugin{}
@@ -746,7 +846,7 @@ func (p *ServicePlugins) view(ctx context.Context, service plugins.Service) c.Se
 	record, added := p.added[service.ID]
 	check := p.checks[service.ID]
 	view := c.ServicePlugin{ID: service.ID, Name: service.Name, Category: service.Category, Developer: service.Developer, License: service.License,
-		Repository: service.Repository, Endpoint: service.Endpoint, State: c.ServicePluginAvailable, Failure: p.failures[service.ID], ReadOnlyOption: len(service.ReadOnlyQuery) > 0, Own: p.ownServers(service.ID, record.own), Skills: []c.ServicePluginSkill{}}
+		Repository: service.Repository, Endpoint: service.Endpoint, State: c.ServicePluginAvailable, Failure: p.failures[service.ID], ReadOnlyOption: len(service.ReadOnlyQuery) > 0, Revokes: service.RevokeURL != "", Own: p.ownServers(service.ID, record.own), Skills: []c.ServicePluginSkill{}}
 	var job servicePluginJob
 	if running := p.jobs[service.ID]; running != nil {
 		job = *running
@@ -773,7 +873,8 @@ func (p *ServicePlugins) view(ctx context.Context, service plugins.Service) c.Se
 		view.State = c.ServicePluginDisconnected
 		for _, connection := range record.connections {
 			account := c.ServicePluginAccount{ID: connection.id, Name: connection.accountName, Access: connection.access, State: c.ServicePluginSignInRequired}
-			if server, state := p.mcp.connection(ctx, connection.id); state == "unauthorized" {
+			server, state := p.mcp.connection(ctx, connection.id)
+			if state == "unauthorized" {
 				account.State = c.ServicePluginDisconnected
 			} else if server.OAuth != nil && state == "authorized" {
 				account.State = c.ServicePluginConnected
@@ -783,6 +884,8 @@ func (p *ServicePlugins) view(ctx context.Context, service plugins.Service) c.Se
 			}
 			if job.account == connection.id {
 				account.State = c.ServicePluginSigningIn
+			} else if account.State == c.ServicePluginConnected && server.needsPermission() {
+				account.State = c.ServicePluginLimited
 			}
 			view.Accounts = append(view.Accounts, account)
 		}

@@ -50,33 +50,36 @@ func (s *McpSettings) saveConnection(ctx context.Context, record mcpManagedRecor
 }
 
 // signOutConnection forgets the sign-in and stops the server's tools in every
-// Chat at once.
-func (s *McpSettings) signOutConnection(ctx context.Context, id string) error {
+// Chat at once. It returns the sign-in, which the service still accepts.
+func (s *McpSettings) signOutConnection(ctx context.Context, id string) (*mcpOAuthSession, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	_ = s.readManaged(ctx)
 	record, ok := s.managed[id]
 	if !ok {
-		return nil
+		return nil, nil
 	}
+	session := record.OAuth
 	s.cancelMcpAuth(id)
 	record.OAuth, record.OAuthChallenge, record.Verified, record.AuthGeneration = nil, nil, false, uuid.NewString()
 	if err := s.saveManagedAuth(ctx, record); err != nil {
-		return err
+		return nil, err
 	}
 	if s.proxy != nil {
 		s.proxy.removeRecord(id)
 	}
 	delete(s.authStates, id)
 	s.emitMcpState(record)
-	return nil
+	return session, nil
 }
 
-// removeConnection signs out and deletes the server.
-func (s *McpSettings) removeConnection(ctx context.Context, id string) {
+// removeConnection signs out and deletes the server. It returns the sign-in,
+// which the service still accepts.
+func (s *McpSettings) removeConnection(ctx context.Context, id string) *mcpOAuthSession {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	_ = s.readManaged(ctx)
+	session := s.managed[id].OAuth
 	s.cancelMcpAuth(id)
 	delete(s.managed, id)
 	delete(s.authStates, id)
@@ -87,6 +90,7 @@ func (s *McpSettings) removeConnection(ctx context.Context, id string) {
 	if s.authChanged != nil {
 		s.authChanged(c.McpAuthorizationResult{ManagedID: id, State: "removed"})
 	}
+	return session
 }
 
 // configureConnections changes what the service and the user allow, also for

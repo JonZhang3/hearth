@@ -225,6 +225,7 @@ func (p *mcpProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	var body []byte
 	releaseBuffer := func() {}
 	var initialize, toolCall, toolList bool
+	var plugin mcpPluginMessage // Set for a plugin's service.
 	kind := "ordinary"
 	switch r.Method {
 	case http.MethodGet:
@@ -277,7 +278,7 @@ func (p *mcpProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		if binding.record.Plugin != "" {
-			plugin, err := parseMcpPluginMessage(body)
+			plugin, err = parseMcpPluginMessage(body)
 			if name := r.Header.Get("Mcp-Name"); err != nil || plugin.method == "tools/call" && name != "" && name != plugin.tool {
 				w.WriteHeader(http.StatusBadRequest)
 				return
@@ -363,6 +364,12 @@ func (p *mcpProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if (initialize || toolCall) && !explicitAuthorization {
 			challenge = mcpResponseOAuthChallenge(response)
 		}
+		if toolCall && binding.record.Plugin != "" && challenge != nil && challenge.status == http.StatusForbidden {
+			// Only this call needs more than the user granted.
+			p.owner.requireMcpPermission(binding, oauthToken, challenge)
+			answerMcpTool(w, plugin.id, mcpToolPermissionText)
+			return
+		}
 		connectable := !explicitAuthorization && (response.StatusCode == http.StatusUnauthorized || challenge != nil)
 		p.owner.requireMcpAuthorization(binding, oauthToken, explicitAuthorization, challenge, connectable)
 		http.Error(w, "MCP_AUTH_REQUIRED", http.StatusForbidden)
@@ -406,9 +413,19 @@ func (p *mcpProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	w.WriteHeader(response.StatusCode)
 	controller := http.NewResponseController(w)
-	if toolList && response.StatusCode == http.StatusOK {
+	if (toolList || toolCall && binding.record.Plugin != "") && response.StatusCode == http.StatusOK {
 		events := strings.HasPrefix(response.Header.Get("Content-Type"), "text/event-stream")
-		if copyMcpToolList(w, response.Body, events, p.owner.currentRecord(binding.record).permittedTools) != nil {
+		edit := p.owner.currentRecord(binding.record).permittedTools
+		if toolCall {
+			edit = func(data []byte) []byte {
+				data, challenge := takeMcpToolChallenge(data)
+				if challenge != nil {
+					p.owner.requireMcpPermission(binding, oauthToken, challenge)
+				}
+				return data
+			}
+		}
+		if copyMcpAnswer(w, response.Body, events, edit) != nil {
 			panic(http.ErrAbortHandler)
 		}
 		return
@@ -604,6 +621,34 @@ func (s *McpSettings) requireMcpAuthorization(binding *mcpProxyBinding, oauthTok
 	}
 	if connectable {
 		s.notifyChatMcpAuthorization(binding, current)
+	}
+}
+
+// requireMcpPermission notes that a call to a plugin's service needs more than
+// the user granted, and asks for it in the Chat. The sign-in is still good, so
+// everything it does allow goes on working.
+func (s *McpSettings) requireMcpPermission(binding *mcpProxyBinding, oauthToken string, challenge *mcpOAuthChallenge) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	current, ok := s.managed[binding.record.ID]
+	// The user can have granted it since the call was sent.
+	if !ok || current.OAuth == nil || current.OAuth.Token == nil || current.OAuth.Token.AccessToken != oauthToken {
+		return
+	}
+	current.OAuthChallenge = challenge
+	s.managed[current.ID] = current
+	if s.authChanged == nil {
+		return
+	}
+	// Once for the plugin's page, and once for the Chat if it is known.
+	state := c.McpAuthorizationResult{ManagedID: current.ID, Name: current.Name, State: "permission", PluginID: current.Plugin}
+	s.authChanged(state)
+	if binding.scope != (mcpLaunchScope{}) {
+		state.ThreadID = binding.scope.threadID
+		if binding.scope.sharedProvider {
+			state.ProviderInstanceID = binding.provider
+		}
+		s.authChanged(state)
 	}
 }
 

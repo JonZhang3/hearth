@@ -55,6 +55,38 @@ func (d *desktop) pluginCopy(id string) pluginCopy {
 			examples: []string{tr.SettingsPluginsServicesSupabaseExamplesTables(), tr.SettingsPluginsServicesSupabaseExamplesLogs(), tr.SettingsPluginsServicesSupabaseExamplesSecurity()},
 			skills:   map[string]string{"supabase": tr.SettingsPluginsServicesSupabaseSkillsSupabase(), "supabase-postgres-best-practices": tr.SettingsPluginsServicesSupabaseSkillsPostgres()},
 		}
+	case "cloudflare":
+		return pluginCopy{
+			tagline: tr.SettingsPluginsServicesCloudflareTagline(), about: tr.SettingsPluginsServicesCloudflareAbout(),
+			examples: []string{tr.SettingsPluginsServicesCloudflareExamplesDeploy(), tr.SettingsPluginsServicesCloudflareExamplesDns(), tr.SettingsPluginsServicesCloudflareExamplesErrors()},
+			skills: map[string]string{
+				"agents-sdk":                   tr.SettingsPluginsServicesCloudflareSkillsAgentsSdk(),
+				"artifacts":                    tr.SettingsPluginsServicesCloudflareSkillsArtifacts(),
+				"basin":                        tr.SettingsPluginsServicesCloudflareSkillsBasin(),
+				"cf-cli":                       tr.SettingsPluginsServicesCloudflareSkillsCfCli(),
+				"cloudflare":                   tr.SettingsPluginsServicesCloudflareSkillsCloudflare(),
+				"cloudflare-app-bootstrap":     tr.SettingsPluginsServicesCloudflareSkillsCloudflareAppBootstrap(),
+				"cloudflare-email-service":     tr.SettingsPluginsServicesCloudflareSkillsCloudflareEmailService(),
+				"cloudflare-one":               tr.SettingsPluginsServicesCloudflareSkillsCloudflareOne(),
+				"cloudflare-one-migrations":    tr.SettingsPluginsServicesCloudflareSkillsCloudflareOneMigrations(),
+				"durable-objects":              tr.SettingsPluginsServicesCloudflareSkillsDurableObjects(),
+				"flagship":                     tr.SettingsPluginsServicesCloudflareSkillsFlagship(),
+				"frameworks-on-cloudflare":     tr.SettingsPluginsServicesCloudflareSkillsFrameworksOnCloudflare(),
+				"gateway-workers":              tr.SettingsPluginsServicesCloudflareSkillsGatewayWorkers(),
+				"k2":                           tr.SettingsPluginsServicesCloudflareSkillsK2(),
+				"nextjs-on-cloudflare":         tr.SettingsPluginsServicesCloudflareSkillsNextjsOnCloudflare(),
+				"programmable-flow-protection": tr.SettingsPluginsServicesCloudflareSkillsProgrammableFlowProtection(),
+				"sandbox-migrate-to-next":      tr.SettingsPluginsServicesCloudflareSkillsSandboxMigrateToNext(),
+				"sandbox-next":                 tr.SettingsPluginsServicesCloudflareSkillsSandboxNext(),
+				"sandbox-stable":               tr.SettingsPluginsServicesCloudflareSkillsSandboxStable(),
+				"turnstile-spin":               tr.SettingsPluginsServicesCloudflareSkillsTurnstileSpin(),
+				"web-perf":                     tr.SettingsPluginsServicesCloudflareSkillsWebPerf(),
+				"workers-best-practices":       tr.SettingsPluginsServicesCloudflareSkillsWorkersBestPractices(),
+				"workers-development":          tr.SettingsPluginsServicesCloudflareSkillsWorkersDevelopment(),
+				"workers-profiling":            tr.SettingsPluginsServicesCloudflareSkillsWorkersProfiling(),
+				"wrangler":                     tr.SettingsPluginsServicesCloudflareSkillsWrangler(),
+			},
+		}
 	}
 	return pluginCopy{}
 }
