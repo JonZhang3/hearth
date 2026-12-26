@@ -79,12 +79,12 @@ func TestRuntimeOwnsHostPolicyProtocol(t *testing.T) {
 	t.Cleanup(client.Close)
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
-	var plugins []c.PluginSummary
+	var plugins []c.ServicePlugin
 	if err = client.Request(ctx, "plugins.list", struct{}{}, &plugins); err != nil {
 		t.Fatal(err)
 	}
-	if slices.ContainsFunc(plugins, func(plugin c.PluginSummary) bool { return plugin.ID == "hearth.code-simplifier" }) {
-		t.Fatal("production Runtime advertised a plugin excluded from the Native bundle")
+	if len(plugins) == 0 || slices.ContainsFunc(plugins, c.ServicePlugin.Added) {
+		t.Fatalf("a new installation offers no plugins, or added one by itself: %+v", plugins)
 	}
 	if err = client.UpdateProviderHostPower(ctx, c.ProviderHostPowerState{Locked: true, ThermalState: "serious"}); err != nil {
 		t.Fatal(err)

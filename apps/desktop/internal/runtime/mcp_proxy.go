@@ -49,7 +49,7 @@ type mcpProxyBinding struct {
 }
 
 type mcpSessionBinding struct {
-	name, alias, address, secret string
+	name, preferred, alias, address, secret string
 }
 
 func newMcpProxy(owner *McpSettings) (*mcpProxy, error) {
@@ -71,6 +71,7 @@ func newMcpProxy(owner *McpSettings) (*mcpProxy, error) {
 	return proxy, nil
 }
 
+// add opens a route to each record for one launch, and returns them by record ID.
 func (p *mcpProxy) add(session, provider string, scope mcpLaunchScope, records []mcpManagedRecord, env map[string]string) (map[string]mcpSessionBinding, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -85,9 +86,10 @@ func (p *mcpProxy) add(session, provider string, scope mcpLaunchScope, records [
 	for _, record := range records {
 		id, secret := rand.Text(), rand.Text()
 		ctx, cancel := context.WithCancel(context.Background())
-		p.routes[id] = &mcpProxyBinding{record: record, provider: provider, session: session, secret: secret, scope: scope, enabled: record.Providers[provider],
+		enabled, _ := record.provider(provider)
+		p.routes[id] = &mcpProxyBinding{record: record, provider: provider, session: session, secret: secret, scope: scope, enabled: enabled,
 			env: maps.Clone(env), ctx: ctx, cancel: cancel, upstreamSessions: map[string]bool{}}
-		bindings[record.Name] = mcpSessionBinding{name: record.providerName(), address: "http://" + p.host + "/mcp/" + id, secret: secret}
+		bindings[record.ID] = mcpSessionBinding{name: record.providerName(), preferred: record.alias(), address: "http://" + p.host + "/mcp/" + id, secret: secret}
 	}
 	return bindings, nil
 }
@@ -265,7 +267,7 @@ func (p *mcpProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if len(body) > 0 {
 		requestBody = &mcpRequestBody{reader: *bytes.NewReader(body), release: releaseBuffer}
 	}
-	upstream, err := http.NewRequestWithContext(ctx, r.Method, binding.record.Config.URL, requestBody)
+	upstream, err := http.NewRequestWithContext(ctx, r.Method, p.owner.upstreamAddress(binding.record), requestBody)
 	if err != nil {
 		w.WriteHeader(http.StatusBadGateway)
 		return
@@ -507,12 +509,38 @@ func copyMcpEvents(w io.Writer, controller *http.ResponseController, source io.R
 	}
 }
 
+// upstreamAddress is where a request goes, with the limits in force now. A
+// change of access reaches the agents that are already running.
+func (s *McpSettings) upstreamAddress(record mcpManagedRecord) string {
+	if record.Plugin == "" {
+		return record.Config.URL
+	}
+	s.mu.Lock()
+	if current, ok := s.managed[record.ID]; ok {
+		record = current
+	}
+	s.mu.Unlock()
+	return withMcpQuery(record.Config.URL, record.ReadOnly)
+}
+
+func withMcpQuery(address string, query url.Values) string {
+	parsed, err := url.Parse(address)
+	if err != nil || len(query) == 0 {
+		return address
+	}
+	values := parsed.Query()
+	maps.Copy(values, query)
+	parsed.RawQuery = values.Encode()
+	return parsed.String()
+}
+
 func (s *McpSettings) requireMcpAuthorization(binding *mcpProxyBinding, oauthToken string, explicitAuthorization bool, challenge *mcpOAuthChallenge, connectable bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	record := binding.record
 	current, ok := s.managed[record.ID]
-	if !ok || !current.Providers[binding.provider] || !mcpConnectionMatches(current, record) {
+	enabled, _ := current.provider(binding.provider)
+	if !ok || !enabled || !mcpConnectionMatches(current, record) {
 		return
 	}
 	// A response to a request sent before sign-in or token refresh must
@@ -538,7 +566,8 @@ func (s *McpSettings) notifyExpiredMcpAuthorization(binding *mcpProxyBinding) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	current, ok := s.managed[binding.record.ID]
-	if ok && current.Providers[binding.provider] && mcpConnectionMatches(current, binding.record) &&
+	enabled, _ := current.provider(binding.provider)
+	if ok && enabled && mcpConnectionMatches(current, binding.record) &&
 		s.authStates[current.ID] == "required" {
 		s.notifyChatMcpAuthorization(binding, current)
 	}

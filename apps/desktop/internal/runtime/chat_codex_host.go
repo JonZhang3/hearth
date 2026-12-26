@@ -11,6 +11,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -73,6 +74,35 @@ type codexHost struct {
 	hosts     *codexHosts
 	home      string // CODEX_HOME, which holds config.toml and the rollouts.
 	skills    *SkillCatalog
+
+	// skillRoots are the folders with the Skills of plugins that the app-server
+	// knows. skillsMu is held while that changes.
+	skillsMu   sync.Mutex
+	skillRoots []string
+}
+
+// shareSkills tells the app-server which Skills plugins bring, before a thread
+// loads. A Codex that does not know the request still finds them in its home,
+// as they were when it started.
+func (h *codexHost) shareSkills(ctx context.Context) {
+	if h.skills == nil || h.skills.services == nil {
+		return
+	}
+	h.skillsMu.Lock()
+	defer h.skillsMu.Unlock()
+	roots := h.skills.services.codexSkillRoots(ctx)
+	if slices.Equal(roots, h.skillRoots) {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	if err := h.host.Client().Request(ctx, "skills/extraRoots/set", map[string]any{"extraRoots": roots}, nil); err != nil {
+		log.Printf("Give Codex the Skills of plugins: %v", codexRequestError("skills/extraRoots/set", err))
+		if ctx.Err() != nil {
+			return // Try again with the next thread.
+		}
+	}
+	h.skillRoots = roots
 }
 
 // codexHosts holds the app-servers this Runtime runs, one per account.
@@ -351,6 +381,7 @@ func (service *ChatService) openCodexThread(ctx context.Context, h *codexHost, l
 		// Codex keeps a thread's tools with it, so only a new one needs them.
 		options.Tools = codexAgentTools()
 	}
+	h.shareSkills(ctx)
 	client := h.host.Client()
 	result, err = client.OpenThread(ctx, options)
 	if err == nil {
@@ -390,9 +421,9 @@ func codexThreadConfig(mcp mcpLaunch, settings codexThreadSettings) map[string]a
 // codexThreadSettings is what Hearth needs to know of the user's own Codex
 // settings to add its own to a thread without replacing them.
 type codexThreadSettings struct {
-	servers map[string]bool // MCP servers the settings define.
-	summary string          // The reasoning summary they ask for, if any.
-	tier    string          // The service tier they ask for, if any.
+	servers mcpEntries // MCP servers the settings define.
+	summary string     // The reasoning summary they ask for, if any.
+	tier    string     // The service tier they ask for, if any.
 	err     error
 }
 
@@ -430,10 +461,8 @@ func (h *codexHost) readThreadSettings(ctx context.Context, cwd string) codexThr
 	if reply.Config == nil {
 		return codexThreadSettings{err: errors.New("Codex returned no settings")}
 	}
-	settings := codexThreadSettings{servers: map[string]bool{}, summary: reply.Config.Summary, tier: reply.Config.Tier}
-	for name := range reply.Config.Servers {
-		settings.servers[name] = true
-	}
+	settings := codexThreadSettings{servers: mcpEntries{}, summary: reply.Config.Summary, tier: reply.Config.Tier}
+	maps.Copy(settings.servers, reply.Config.Servers)
 	return settings
 }
 

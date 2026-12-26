@@ -1,8 +1,21 @@
-# Bundled plugins
+# Plugins
+
+A service plugin connects an online service to every local agent: the official Skills for it, and its MCP server under one sign-in. [services.go](../apps/desktop/internal/plugins/services.go) lists them; Settings > Plugins shows them.
+
+- Hearth ships no Skills of a service. Connecting downloads the `skills` folder of the service's repository, and nothing else in it: no hooks, commands or MCP settings. The plugin is added only once the user signed in.
+- A plugin stays at the commit it was connected with until the user updates it. Runtime records the commit and a SHA-256 for each file under `service-plugins` in the data directory, and keeps the version before it for going back. An update that adds scripts or `allowed-tools` is confirmed first.
+- The files are checked before each launch. Changed or additional files leave the plugin's Skills out of that launch, and a plugin that cannot be used never keeps an agent from starting.
+- Skills reach an agent through its launch, never by changing the user's settings. Codex has no such option, so Runtime also links `hearth-<plugin>` into the `skills` folder of the shared Codex home. A Skill of the user's wins over a plugin's of the same name.
+- The sign-in is a row in `connections`, with its token sealed in `mcp_oauth_credentials`. Agents only see the local proxy, which adds the token and the service's read-only parameter, so changing the access takes effect in running sessions.
+- An agent that already reaches the service with a server of the user's own uses the plugin's instead, unless the user picks the own one for that agent on the plugin's page after connecting; connecting never asks. That covers MCP servers, plugins, connectors of a Claude account and apps of a ChatGPT account. Hearth hides the other server through the launch and never edits the agent's settings, so nothing changes outside Hearth. An agent that keeps its own still gets the Skills. Antigravity cannot hide a server and always keeps its own.
+
+To add a service, add it to `services.go`, its mark to [service_icons.go](../apps/desktop/internal/assets/service_icons.go) and its texts to `pluginCopy` and the five catalogs. The service has to register clients dynamically.
+
+## Bundled plugins
 
 Native loads its embedded plugin catalog from [internal/plugins](../apps/desktop/internal/plugins/bundled.go). The distributed catalog is currently empty. To ship a plugin, place its manifest and Skill resources in that package and include them in its embedded filesystem. Rebuild the desktop and Relay to deliver the resources to their respective hosts.
 
-The plugin catalog groups entries by the optional manifest `category`: `development`, `productivity`, `design`, or `other` (the default). Empty groups are hidden. Search matches display names, identifiers, descriptions, and localized categories; the enabled filter follows the plugin switch.
+Settings does not list bundled plugins; the Composer offers their Skills.
 
 An optional `icon: "./icon.png"` supplies a plugin-owned illustration. Native Runtime encodes the embedded PNG as base64 and reads Skill files as UTF-8. Runtime exposes a PNG data URL to the Renderer and decodes the original bytes when materializing native resources, including on SSH hosts.
 

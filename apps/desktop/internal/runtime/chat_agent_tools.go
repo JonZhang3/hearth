@@ -302,7 +302,7 @@ export default function(pi) {
 		}
 	case "antigravity":
 		// A resumed session finds the tools of its earlier turns under the same name.
-		taken, _ := antigravityServerNames(cfg, cwd, env)
+		taken, _ := antigravityServers(cfg, cwd, env)
 		name = launch.freeServerName(hearthAgentsServer, mcpNativeNames{configured: taken})
 		launch.acpServers, launch.acpOwn = append(launch.acpServers, acpServer(name, url, auth)), []string{name}
 		if len(browserTools) > 0 {

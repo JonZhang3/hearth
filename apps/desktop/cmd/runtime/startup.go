@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/JonZhang3/hearth/apps/desktop/internal/plugins"
 	r "github.com/JonZhang3/hearth/apps/desktop/internal/runtime"
 	"github.com/JonZhang3/hearth/apps/desktop/internal/runtime/ownership"
 	c "github.com/JonZhang3/hearth/internal/contracts"
@@ -167,14 +168,33 @@ func runRuntime(ctx context.Context, options runtimeOptions) (err error) {
 	skills := r.NewSkillCatalog(storage, home, environment, pluginCatalog, pluginSettings.Policy(), func() { publishChange("provider.skills.changed") })
 	skills.TrackUsage(ctx, filepath.Join(options.root, "caches", "skill-usage.json"))
 	mcp := r.NewMcpSettings(registry, storage, home, environment, func() { publishChange("provider.mcp.changed") })
+	servicePlugins, err := r.NewServicePlugins(ctx, plugins.Services(), storage, skills, mcp, filepath.Join(options.root, "service-plugins"), func() {
+		publishChange("plugins.changed")
+		publishChange("provider.skills.changed")
+	})
+	if err != nil {
+		log.Printf("Load plugins: %v", err) // Hearth works without them.
+	}
 	mcp.SetAuthChanged(func(state c.McpAuthorizationResult) {
+		servicePlugins.AuthorizationChanged(state)
 		_, _ = events.Publish(c.RuntimeEvent{Type: "provider.mcp.changed", McpChanged: &state})
 	})
 	if vault != nil {
 		mcp.SetVault(vault)
 	}
 	defer mcp.Close()
+	defer servicePlugins.Close()
 	terminals.AttachMcpSettings(mcp)
+
+	go func() {
+		select {
+		case <-providerPathReady: // Git is on the user's PATH.
+			if settings, err := storage.GetProviderApplicationSettings(); err == nil && settings.CheckForUpdates {
+				servicePlugins.CheckUpdates(probeContext)
+			}
+		case <-probeContext.Done():
+		}
+	}()
 
 	providerRefresh := r.NewProviderRefreshService(r.ProviderRefreshRegistry{
 		Refresh: func(id *string) ([]c.ProviderSnapshot, error) {
@@ -389,8 +409,7 @@ func runRuntime(ctx context.Context, options runtimeOptions) (err error) {
 		chats:                 chats,
 		mcp:                   mcp,
 		skills:                skills,
-		pluginCatalog:         pluginCatalog,
-		pluginSettings:        pluginSettings,
+		plugins:               servicePlugins,
 		websiteMetadata:       websiteMetadata,
 		registry:              registry,
 		accounts:              accounts,

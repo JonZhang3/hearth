@@ -210,7 +210,7 @@ func TestManagedMcpProxyEnforcesBindingAndDoesNotReplayTools(t *testing.T) {
 		_ = resp.Body.Close()
 		return resp.StatusCode
 	}
-	a, b := first["service"], second["service"]
+	a, b := first["fixture"], second["fixture"]
 	if got := send(a, b.secret, ""); got != 404 {
 		t.Fatalf("unowned request: %d", got)
 	}

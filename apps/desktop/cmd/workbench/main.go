@@ -1000,6 +1000,13 @@ func (d *desktop) sidebar(ctx *n.Context) {
 					d.openExpanded(d.createBrowserAt(blankBrowserPage))
 				}
 			})
+			if t.SidebarMenuButton(ctx, tr.SettingsSectionsPlugins(), false, false, func() {
+				n.Icon(ctx, icons.Get("PuzzleIcon", false)).Size(16, 16)
+				n.Text(ctx, tr.SettingsSectionsPlugins()).Grow(1).MinWidth(0).SingleLine()
+			}).Clicked() {
+				d.selectSettingsSection("plugins", "")
+				d.showSettings(ctx)
+			}
 		})
 		scroll := n.Scroll(ctx).Grow(1).MinHeight(0).FillWidth().Scrollbars(ctx.Preferences().ScrollbarMode != n.ScrollbarDefault).TrackScroll(&d.sidebarChats.scroll)
 		d.sidebarChats.viewport = scroll.Bounds()

@@ -41,7 +41,7 @@ type settingsView struct {
 	ssh                                sshSettingsView
 	skills                             skillSettingsView
 	mcp                                mcpSettingsView
-	skillPlugins                       skillPluginSettingsView
+	plugins                            pluginSettingsView
 	shortcuts                          shortcutSettings
 	source                             sourceSettings
 	providers                          providerSettingsView
@@ -176,6 +176,9 @@ func (d *desktop) showSettings(ctx *n.Context) {
 	if d.settings.section == "" {
 		d.settings.section = "general"
 	}
+	if d.settings.section == "plugins" {
+		d.enterPlugins()
+	}
 	if d.window != nil {
 		d.window.Invalidate()
 	}
@@ -218,7 +221,7 @@ func (d *desktop) settingsPage(ctx *n.Context) {
 	// Search entries for settings pages without a dedicated row.
 	rows = append(rows,
 		settingRow{id: "mcp-overview", section: "mcp", label: "MCP", description: d.tr.SettingsMcpDescription(), keywords: []string{"mcp", "model context protocol", "stdio", "http", "Codex", "Claude", "OpenCode", "Pi"}, searchOnly: true},
-		settingRow{id: "plugins-overview", section: "plugins", label: tr.SettingsSectionsPlugins(), description: tr.SettingsPluginsDescription(), keywords: []string{"plugin", "simplify", "code-simplifier"}, searchOnly: true},
+		settingRow{id: "plugins-overview", section: "plugins", label: tr.SettingsSectionsPlugins(), description: tr.SettingsPluginsDescription(), keywords: []string{"plugin", "supabase"}, searchOnly: true},
 		settingRow{id: "ssh-targets", section: "ssh", label: tr.SshTargets(), description: tr.SshDescription(), keywords: []string{"ssh", "remote", "host", "worktree", "远程", "主机"}, searchOnly: true},
 	)
 	rows = append(rows, settingRow{id: "archived-chats", section: "archived-chats", label: tr.SettingsArchiveTitle(), keywords: []string{"archive", tr.SettingsArchiveRestore()}, searchOnly: true})
@@ -340,10 +343,13 @@ func (d *desktop) settingsPage(ctx *n.Context) {
 				if windowTitleBarHeight == 0 {
 					n.Box(ctx).Height(52).Shrink(0).FillWidth().DragWindow()
 				}
-				// Each Provider detail page keeps its own scroll position.
+				// Each Provider's and plugin's page keeps its own scroll position.
 				scrollKey := state.section
 				if state.section == "providers" && state.providers.selected != "" {
 					scrollKey += "/" + state.providers.selected
+				}
+				if state.section == "plugins" && state.plugins.selected != "" {
+					scrollKey += "/" + state.plugins.selected
 				}
 				scroll := state.scroll[scrollKey]
 				if scroll == nil {
@@ -365,7 +371,7 @@ func (d *desktop) settingsPage(ctx *n.Context) {
 								if state.section == "skills" {
 									d.settingsSkillsPage(ctx, min(contentWidth, 768))
 								} else {
-									d.settingsSkillPluginsPage(ctx, min(contentWidth, 768))
+									d.settingsPluginsPage(ctx, min(contentWidth, 768))
 								}
 								return
 							}
@@ -616,6 +622,12 @@ func (d *desktop) selectSettingsSection(section, reveal string) {
 	if section == "providers" && reveal == "" {
 		// Choosing Agents from the navigation returns to the list.
 		state.providers.selected = ""
+	}
+	if section == "plugins" {
+		state.plugins.selected = ""
+		if state.open {
+			d.enterPlugins()
+		}
 	}
 	state.section, state.query, state.reveal = section, "", reveal
 	if id, ok := settingsProjectID(section); ok {

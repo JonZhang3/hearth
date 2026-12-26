@@ -1280,6 +1280,55 @@ func TestOpenCode2ComposerMatchesSkillsByFolder(t *testing.T) {
 	}
 }
 
+// installedProviderPrompt sets a real CLI up, in home and env, to send one prompt
+// to the model at a local address. It returns the arguments that do so, and
+// whether the CLI is OpenCode 2.
+func installedProviderPrompt(t *testing.T, kind, binary, home, cwd string, env map[string]string, model string) ([]string, bool) {
+	t.Helper()
+	var args []string
+	openCode2 := false
+	switch kind {
+	case "claude":
+		args = []string{"--print", "--model", "sonnet", "hi"}
+		// Claude resolves this path itself, and Hearth has to merge the file.
+		if err := os.WriteFile(filepath.Join(home, "mine.json"), []byte(`{"cleanupPeriodDays":30}`), 0600); err != nil {
+			t.Fatal(err)
+		}
+		env["ANTHROPIC_BASE_URL"], env["ANTHROPIC_API_KEY"], env["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"] = model, "fixture", "1"
+	case "codex":
+		args = []string{"exec", "--skip-git-repo-check"}
+		for _, value := range []string{`model_provider="fixture"`, `features.enable_request_compression=false`, `model_providers.fixture={name="fixture",base_url=` + mcpJSON(model+"/v1") + `,wire_api="responses",request_max_retries=0,stream_max_retries=0}`} {
+			args = append(args, "--config", value)
+		}
+	case "opencode":
+		args = []string{"run", "--model", "fixture/m", "hi"}
+		var err error
+		if openCode2, err = openCodeBinaryVersion2(t.Context(), c.ProviderInstanceConfig{Kind: kind, BinaryPath: binary}, cwd, env); err != nil {
+			t.Fatal(err)
+		}
+		if openCode2 {
+			args = []string{"run", "--standalone", "--model", "fixture/m", "hi"}
+		}
+		env["OPENCODE_DISABLE_AUTOUPDATE"], env["OPENCODE_PERMISSION"] = "1", `{"*":"allow"}`
+		if err := os.WriteFile(filepath.Join(cwd, "opencode.json"), []byte(`{"agent":{"build":{"permission":{"skill":"allow"}}}}`), 0600); err != nil {
+			t.Fatal(err)
+		}
+		env["OPENCODE_CONFIG_CONTENT"] = "// mine\n" + mcpJSON(map[string]any{"provider": map[string]any{"fixture": map[string]any{"npm": "@ai-sdk/openai-compatible", "options": map[string]string{"baseURL": model + "/v1", "apiKey": "fixture"}, "models": map[string]any{"m": map[string]string{"name": "m"}}}}})
+	case "pi":
+		args = []string{"--print", "--no-session", "--model", "fixture/m", "hi"}
+		env["PI_SKIP_VERSION_CHECK"] = "1"
+		models := mcpJSON(map[string]any{"providers": map[string]any{"fixture": map[string]any{"baseUrl": model + "/v1", "api": "openai-completions", "apiKey": "fixture", "models": []map[string]string{{"id": "m"}}}}})
+		dir := filepath.Join(home, ".pi", "agent")
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "models.json"), []byte(models), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return args, openCode2
+}
+
 // The installed CLIs must leave a disabled Skill out of the request they send.
 func TestInstalledProvidersHideDisabledSkills(t *testing.T) {
 	t.Parallel()
@@ -1307,46 +1356,7 @@ func TestInstalledProvidersHideDisabledSkills(t *testing.T) {
 				_, _ = w.Write([]byte(`{"type":"error","error":{"type":"invalid_request_error","message":"fixture"}}`))
 			}))
 			defer model.Close()
-			var args []string
-			openCode2 := false
-			switch kind {
-			case "claude":
-				args = []string{"--print", "--model", "sonnet", "hi"}
-				// Claude resolves this path itself, and Hearth has to merge the file.
-				if err := os.WriteFile(filepath.Join(home, "mine.json"), []byte(`{"cleanupPeriodDays":30}`), 0600); err != nil {
-					t.Fatal(err)
-				}
-				env["ANTHROPIC_BASE_URL"], env["ANTHROPIC_API_KEY"], env["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"] = model.URL, "fixture", "1"
-			case "codex":
-				args = []string{"exec", "--skip-git-repo-check"}
-				for _, value := range []string{`model_provider="fixture"`, `features.enable_request_compression=false`, `model_providers.fixture={name="fixture",base_url=` + mcpJSON(model.URL+"/v1") + `,wire_api="responses",request_max_retries=0,stream_max_retries=0}`} {
-					args = append(args, "--config", value)
-				}
-			case "opencode":
-				args = []string{"run", "--model", "fixture/m", "hi"}
-				if openCode2, err = openCodeBinaryVersion2(t.Context(), c.ProviderInstanceConfig{Kind: kind, BinaryPath: binary}, cwd, env); err != nil {
-					t.Fatal(err)
-				}
-				if openCode2 {
-					args = []string{"run", "--standalone", "--model", "fixture/m", "hi"}
-				}
-				env["OPENCODE_DISABLE_AUTOUPDATE"], env["OPENCODE_PERMISSION"] = "1", `{"*":"allow"}`
-				if err := os.WriteFile(filepath.Join(cwd, "opencode.json"), []byte(`{"agent":{"build":{"permission":{"skill":"allow"}}}}`), 0600); err != nil {
-					t.Fatal(err)
-				}
-				env["OPENCODE_CONFIG_CONTENT"] = "// mine\n" + mcpJSON(map[string]any{"provider": map[string]any{"fixture": map[string]any{"npm": "@ai-sdk/openai-compatible", "options": map[string]string{"baseURL": model.URL + "/v1", "apiKey": "fixture"}, "models": map[string]any{"m": map[string]string{"name": "m"}}}}})
-			case "pi":
-				args = []string{"--print", "--no-session", "--model", "fixture/m", "hi"}
-				env["PI_SKIP_VERSION_CHECK"] = "1"
-				models := mcpJSON(map[string]any{"providers": map[string]any{"fixture": map[string]any{"baseUrl": model.URL + "/v1", "api": "openai-completions", "apiKey": "fixture", "models": []map[string]string{{"id": "m"}}}}})
-				dir := filepath.Join(home, ".pi", "agent")
-				if err := os.MkdirAll(dir, 0700); err != nil {
-					t.Fatal(err)
-				}
-				if err := os.WriteFile(filepath.Join(dir, "models.json"), []byte(models), 0600); err != nil {
-					t.Fatal(err)
-				}
-			}
+			args, openCode2 := installedProviderPrompt(t, kind, binary, home, cwd, env, model.URL)
 			run := func(env map[string]string, extra ...string) string {
 				ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
 				defer cancel()
@@ -1370,6 +1380,7 @@ func TestInstalledProvidersHideDisabledSkills(t *testing.T) {
 			if !strings.Contains(run(env), "off-skill") {
 				t.Fatal("the fixture Skill is not loaded by default")
 			}
+			attachPluginSkill(t, service.skills, "plugin-skill")
 			launch := mcpLaunch{cleanup: func() {}, openCode2: openCode2}
 			if kind == "claude" {
 				launch.arguments = []string{"--settings=~/mine.json"}
@@ -1382,8 +1393,12 @@ func TestInstalledProvidersHideDisabledSkills(t *testing.T) {
 			for _, value := range launch.codex {
 				extra = append(extra, "--config", value)
 			}
-			if strings.Contains(run(env, extra...), "off-skill") {
+			offered := run(env, extra...)
+			if strings.Contains(offered, "off-skill") {
 				t.Fatal("the model was offered a disabled Skill")
+			}
+			if !strings.Contains(offered, "plugin-skill") {
+				t.Fatal("the model was not offered a plugin's Skill")
 			}
 			if kind == "claude" {
 				// The Composer must not suggest what the Chat would refuse.
@@ -1391,7 +1406,7 @@ func TestInstalledProvidersHideDisabledSkills(t *testing.T) {
 				has := func(name string) bool {
 					return slices.ContainsFunc(listed, func(item c.ChatResource) bool { return item.Name == name })
 				}
-				if err != nil || !has("kept-skill") || has("off-skill-link") {
+				if err != nil || !has("kept-skill") || !has("demo:plugin-skill") || has("off-skill-link") {
 					t.Fatalf("Composer Skills: %+v %v", listed, err)
 				}
 			}
