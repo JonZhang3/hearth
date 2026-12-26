@@ -5596,11 +5596,23 @@ func (t Translator) SettingsPluginsOwnPlugin(name string) string {
 func (t Translator) SettingsPluginsOwnTitle() string {
 	return catalog.Format(t.Locale, "settings.plugins.own.title", map[string]any{})
 }
-func (t Translator) SettingsPluginsOwnUnrestricted(connection string) string {
-	return catalog.Format(t.Locale, "settings.plugins.own.unrestricted", map[string]any{"connection": connection})
+func (t Translator) SettingsPluginsOwnUnrestricted() string {
+	return catalog.Format(t.Locale, "settings.plugins.own.unrestricted", map[string]any{})
 }
 func (t Translator) SettingsPluginsOwnUnused(connection string) string {
 	return catalog.Format(t.Locale, "settings.plugins.own.unused", map[string]any{"connection": connection})
+}
+func (t Translator) SettingsPluginsOwnUseApp() string {
+	return catalog.Format(t.Locale, "settings.plugins.own.useApp", map[string]any{})
+}
+func (t Translator) SettingsPluginsOwnUseConnector() string {
+	return catalog.Format(t.Locale, "settings.plugins.own.useConnector", map[string]any{})
+}
+func (t Translator) SettingsPluginsOwnUseInstalled() string {
+	return catalog.Format(t.Locale, "settings.plugins.own.useInstalled", map[string]any{})
+}
+func (t Translator) SettingsPluginsOwnUseMcp() string {
+	return catalog.Format(t.Locale, "settings.plugins.own.useMcp", map[string]any{})
 }
 func (t Translator) SettingsPluginsOwnUseOwn() string {
 	return catalog.Format(t.Locale, "settings.plugins.own.useOwn", map[string]any{})
@@ -5611,8 +5623,8 @@ func (t Translator) SettingsPluginsOwnUseOwnDescription() string {
 func (t Translator) SettingsPluginsOwnUsePlugin() string {
 	return catalog.Format(t.Locale, "settings.plugins.own.usePlugin", map[string]any{})
 }
-func (t Translator) SettingsPluginsOwnUsePluginDescription() string {
-	return catalog.Format(t.Locale, "settings.plugins.own.usePluginDescription", map[string]any{})
+func (t Translator) SettingsPluginsOwnUsePluginDescription(account string, access string) string {
+	return catalog.Format(t.Locale, "settings.plugins.own.usePluginDescription", map[string]any{"account": account, "access": access})
 }
 func (t Translator) SettingsPluginsProvided(developer string) string {
 	return catalog.Format(t.Locale, "settings.plugins.provided", map[string]any{"developer": developer})

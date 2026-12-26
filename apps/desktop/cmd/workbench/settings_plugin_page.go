@@ -309,6 +309,19 @@ func (d *desktop) pluginAccess(ctx *n.Context, plugin c.ServicePlugin) {
 // is added, the user chooses for each which of the two it uses.
 func (d *desktop) pluginOwn(ctx *n.Context, plugin c.ServicePlugin, own [][]c.ServiceDuplicate, width float32) {
 	t, tr := d.theme, d.tr
+	// here and elsewhere describe the plugin's connection and an agent's own.
+	readOnly := plugin.ReadOnlyOption && plugin.Access == c.ServiceAccessRead
+	here, elsewhere := plugin.Account, tr.SettingsPluginsOwnUseOwnDescription()
+	if plugin.ReadOnlyOption {
+		access := tr.SettingsPluginsAccessWrite()
+		if readOnly {
+			access, elsewhere = tr.SettingsPluginsAccessRead(), tr.SettingsPluginsOwnUnrestricted()
+		}
+		here = access
+		if plugin.Account != "" {
+			here = tr.SettingsPluginsOwnUsePluginDescription(plugin.Account, access)
+		}
+	}
 	n.Row(ctx).FillWidth().Wrap().GapX(40).GapY(12).Children(func() {
 		for _, entries := range own {
 			agent := entries[0]
@@ -319,8 +332,8 @@ func (d *desktop) pluginOwn(ctx *n.Context, plugin c.ServicePlugin, own [][]c.Se
 					line = tr.SettingsPluginsOwnFixed(line)
 				case !agent.Kept:
 					line = tr.SettingsPluginsOwnUnused(line)
-				case plugin.ReadOnlyOption && plugin.Access == c.ServiceAccessRead:
-					line = tr.SettingsPluginsOwnUnrestricted(line)
+				case readOnly:
+					line = tr.SettingsPluginsOwnUnrestricted() // The choice tells where it comes from.
 				}
 			}
 			n.Row(ctx.Key(agent.ProviderInstanceID)).Width(d.pluginColumn(width, 40)).MinWidth(0).Gap(12).AlignItems(n.Center).Children(func() {
@@ -333,8 +346,8 @@ func (d *desktop) pluginOwn(ctx *n.Context, plugin c.ServicePlugin, own [][]c.Se
 					value = "own"
 				}
 				t.SelectChoiceWithOptions(ctx.Key("use"), &value, []u.SelectOption{
-					{Value: "plugin", Label: tr.SettingsPluginsOwnUsePlugin(), Description: tr.SettingsPluginsOwnUsePluginDescription()},
-					{Value: "own", Label: tr.SettingsPluginsOwnUseOwn(), Description: tr.SettingsPluginsOwnUseOwnDescription()},
+					{Value: "plugin", Label: tr.SettingsPluginsOwnUsePlugin(), Description: here},
+					{Value: "own", Label: d.pluginOwnSource(entries), Description: elsewhere},
 				}, u.SelectChoiceOptions{Label: agent.ProviderName, Controlled: true, Inline: true, Small: true, Ghost: true, AlignEnd: true, PanelWidth: 260, Disabled: d.settings.plugins.pending[plugin.ID], OnValueChange: func(next []string) {
 					if len(next) == 0 || (next[0] == "own") == agent.Kept {
 						return
@@ -365,6 +378,23 @@ func (d *desktop) pluginAgent(ctx *n.Context, agent c.ServiceDuplicate, line str
 		n.Text(ctx, agent.ProviderName).FillWidth().SingleLine()
 		n.Text(ctx, line).FillWidth().Wrap().FontSize(t.CaptionFontSize()).TextColor(t.Tokens.Color("muted-foreground"))
 	})
+}
+
+// pluginOwnSource names where an agent's own servers come from, as a choice.
+func (d *desktop) pluginOwnSource(entries []c.ServiceDuplicate) string {
+	tr, first := d.tr, entries[0]
+	if slices.ContainsFunc(entries, func(entry c.ServiceDuplicate) bool { return entry.Kind != first.Kind }) {
+		return tr.SettingsPluginsOwnUseOwn()
+	}
+	switch {
+	case first.Kind == c.ServiceDuplicateConnector && first.ProviderKind == "codex":
+		return tr.SettingsPluginsOwnUseApp()
+	case first.Kind == c.ServiceDuplicateConnector:
+		return tr.SettingsPluginsOwnUseConnector()
+	case first.Kind == c.ServiceDuplicatePlugin:
+		return tr.SettingsPluginsOwnUseInstalled()
+	}
+	return tr.SettingsPluginsOwnUseMcp()
 }
 
 // pluginOwnLine names the servers of one agent.
