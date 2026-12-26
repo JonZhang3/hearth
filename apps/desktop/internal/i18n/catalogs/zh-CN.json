@@ -380,7 +380,7 @@
   "chat.placeholder": "来改变这个世界吧。输入 / 使用命令，@ 添加引用",
   "chat.providerChanged": "已从 {previous} 切换到 {current}。",
   "chat.providerSwitch.confirm": "切换",
-  "chat.providerSwitch.description": "{provider} 会收到这个对话中它还没有看过的消息，以及最近的命令和改动的文件。如果它之前参与过这个对话，会接着原来的会话继续，否则新建会话。对话很长时，较早的消息可能被省略，大部分工具输出也不会直接带上，但它可以自行查阅这些内容。发送下一条消息后，之前的消息将不能再编辑或回退。",
+  "chat.providerSwitch.description": "{provider} 会接着这个对话继续。发送下一条消息后，之前的消息将不能再编辑或回退。",
   "chat.providerSwitch.title": "切换到 {provider}？",
   "chat.searchBaseBranches": "搜索基准分支",
   "chat.searchBranches": "搜索分支",

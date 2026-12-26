@@ -380,7 +380,7 @@
   "chat.placeholder": "世界を変えよう。/ でコマンド、@ で参照を追加",
   "chat.providerChanged": "{previous} から {current} に切り替えました。",
   "chat.providerSwitch.confirm": "切り替える",
-  "chat.providerSwitch.description": "{provider} は、このチャットでまだ見ていないメッセージと、最近のコマンド、変更されたファイルを受け取ります。以前このチャットで使われていた場合は元のセッションを続け、そうでない場合は新しいセッションを開始します。非常に長いチャットでは古いメッセージが省略されることがあり、ツールの出力もほとんど含まれませんが、必要に応じて参照できます。次のメッセージを送信すると、以前のメッセージは編集も巻き戻しもできなくなります。",
+  "chat.providerSwitch.description": "{provider} がこのチャットを引き継ぎます。次のメッセージを送信すると、以前のメッセージは編集も巻き戻しもできなくなります。",
   "chat.providerSwitch.title": "{provider} に切り替えますか？",
   "chat.searchBaseBranches": "ベースブランチを検索",
   "chat.searchBranches": "ブランチを検索",
