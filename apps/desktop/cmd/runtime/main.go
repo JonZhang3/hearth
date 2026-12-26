@@ -18,6 +18,7 @@ import (
 type runtimeOptions struct {
 	root, workRoot, relayAssets, mcpHostPipe, browserHostPipe string
 	desktopPID                                                int
+	awaitOpening                                              bool
 }
 
 func main() {
@@ -66,6 +67,7 @@ func run() error {
 	flag.StringVar(&options.mcpHostPipe, "mcp-host", "", "inherited MCP host pipe handles")
 	flag.StringVar(&options.browserHostPipe, "browser-host", "", "inherited browser host pipe handles")
 	flag.IntVar(&options.desktopPID, "desktop-pid", 0, "PID of the supervising desktop")
+	flag.BoolVar(&options.awaitOpening, "await-opening", false, "start no program until the desktop's opening animation has ended")
 	flag.Parse()
 	if !filepath.IsAbs(options.root) {
 		return errors.New("absolute --data-root is required")

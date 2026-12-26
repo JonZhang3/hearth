@@ -16,6 +16,7 @@ import (
 	"github.com/JonZhang3/hearth/apps/desktop/internal/icons"
 	"github.com/JonZhang3/hearth/apps/desktop/internal/platform"
 
+	"io/fs"
 	"log"
 	"maps"
 	"os"
@@ -151,8 +152,10 @@ type desktop struct {
 	shell                           u.WorkbenchState
 	logo                            assets.LogoState
 	hearthling                      *assets.HearthlingState // The companion of the Chat presented last.
-	hearthlingArrives               bool                    // Turned on in Settings and not shown since.
-	tabs                            map[string]*viewTabs    // by ViewIdentity
+	onboarding                      onboardingState
+	opening                         *openingState        // While the first launch's animation plays.
+	hearthlingArrives               bool                 // Turned on in Settings and not shown since.
+	tabs                            map[string]*viewTabs // by ViewIdentity
 	presentedTabs                   *viewTabs
 	collapsed                       map[string]bool
 	palette, confirmation           bool
@@ -251,15 +254,23 @@ func main() {
 		}
 		*runtimePath = filepath.Join(filepath.Dir(exe), "hearth-runtime")
 	}
+	// The Runtime creates its database, so this has to be asked before it starts.
+	_, err := os.Stat(filepath.Join(*root, "hearth.sqlite3"))
+	windowTests := os.Getenv("HEARTH_RUN_WINDOW_TESTS") == "1"
+	firstLaunch := errors.Is(err, fs.ErrNotExist) && !windowTests
 	var readyBrowserHost atomic.Pointer[desktop]
 	defer readyBrowserHost.Store(nil)
 	vault := platform.NewMcpVault(*root, mygo.Shell.OpenExternal)
+	arguments := []string{"--data-root", *root, "--work-root", *workRoot, "--desktop-pid", fmt.Sprint(os.Getpid())}
+	if firstLaunch {
+		arguments = append(arguments, "--await-opening")
+	}
 	client, err := runtimeclient.StartSupervisedWithHosts(*runtimePath, vault, func(ctx context.Context, request c.BrowserAgentRequest) c.BrowserAgentResult {
 		if d := readyBrowserHost.Load(); d != nil {
 			return d.callBrowserAgent(ctx, request)
 		}
 		return c.BrowserAgentResult{Error: "Browser is unavailable"}
-	}, "--data-root", *root, "--work-root", *workRoot, "--desktop-pid", fmt.Sprint(os.Getpid()))
+	}, arguments...)
 	if err != nil {
 		log.Print(err)
 		// The workbench never opens, so its language is chosen here.
@@ -276,6 +287,17 @@ func main() {
 	// A write that kept a hand edit shows the file's value at once.
 	d.preferences.OnExternalEdit(func() { go mygo.RunOnMain(d.reloadPreferences) })
 	defer d.preferences.Close()
+	// After an update from a version without the opening, it plays once too, but
+	// without the pages: everything they ask is already set up. Someone still on
+	// the pages has seen it. The Runtime does not wait this time, as the system
+	// asked its questions long ago, and the workbench is ready sooner.
+	showOpening := firstLaunch || !windowTests && !d.preferences.Current.OpeningSeen && !d.preferences.Current.Onboarding
+	if showOpening || d.preferences.Current.Onboarding {
+		d.preferences.Update(func(p *app.Preferences) {
+			p.OpeningSeen = true
+			p.Onboarding = p.Onboarding || firstLaunch
+		})
+	}
 	for id := range d.preferences.Current.SidebarCollapsedProjects {
 		d.collapsed[id] = true
 	}
@@ -330,6 +352,10 @@ func main() {
 	defer client.OnRuntimeRecovered(func() {
 		mygo.RunOnMain(func() {
 			d.runtimeRecoveryPending = true
+			if firstLaunch && d.opening == nil {
+				// The new Runtime waits for the opening again.
+				d.reportOpeningEnd()
+			}
 			d.resetBrowserAgents()
 			d.resetResourceUsage()
 			d.providerUsage.loaded, d.providerUsage.lastOpenRefresh, d.providerUsage.values = false, time.Time{}, nil
@@ -352,6 +378,8 @@ func main() {
 			Maximized: true,
 			MinWidth:  840,
 			MinHeight: 620,
+			// The opening shows the window itself.
+			Hidden: showOpening,
 			// An inset title bar adds an empty AppKit toolbar to the full-screen reveal.
 			TitleBarStyle:        mygo.TitleBarHidden,
 			TitleBarHeight:       int(windowTitleBarHeight),
@@ -379,7 +407,13 @@ func main() {
 				d.saveAllFiles()
 			}
 		})
-		d.requestInitialNotificationPermission()
+		if showOpening && !d.playOpening() {
+			d.window.Show()
+			d.reportOpeningEnd()
+		}
+		if !d.onboardingShown() && d.opening == nil {
+			d.requestInitialNotificationPermission()
+		}
 		d.refreshProjects()
 		d.window.OnFocus(func() {
 			d.setToastWindow(d.window)
@@ -394,6 +428,10 @@ func main() {
 				d.refreshNotificationPermission(false)
 			}
 			d.rereadSharedLogin()
+			if d.onboardingShown() && d.onboarding.step == onboardingAgents {
+				// An Agent may have been installed or signed in to meanwhile.
+				d.refreshProviderSettings("")
+			}
 		})
 		// A quit starts here (Quit menu, Cmd+Q, Dock, update, session end);
 		// a close the window receives without one is its close button.
@@ -427,6 +465,10 @@ func main() {
 // beginQuit keeps the pending request, so a quit resumed after its work
 // settles closes the window it was waiting on.
 func (d *desktop) beginQuit() {
+	if d.opening != nil {
+		// Work that waits for the opening would hold up the quit.
+		d.reportOpeningEnd()
+	}
 	// A setting changed just before quitting is written now, not after a delay.
 	d.preferences.Close()
 	if d.quitRequest == nil {
@@ -787,9 +829,13 @@ func (d *desktop) render(ctx *n.Context) {
 		workbenchVisible := !d.settings.open
 		d.syncRightSidebarView()
 		n.Box(ctx).Key("retained-workbench").Fill().Hidden(d.settings.open).ObserveInput(func(ev n.InputEvent) { d.chatSwitcherReleased(ev) }).Children(func() {
-			t.Workbench(ctx, &d.shell, u.WorkbenchOptions{Layout: d.layout, Translate: tr, ToolsVisible: d.rightSidebarVisible(), ToolsWidth: d.rightSidebarWidth(), TitleBar: windowTitleBarHeight, FullScreen: d.window != nil && d.window.IsFullScreen(), ToggleRequested: toggleSidebar}, u.WorkbenchSlots{
-				Sidebar: func() { d.sidebar(ctx) }, Main: func(widths app.ShellWidths) { d.main(ctx, widths) }, Status: func() { d.workbenchStatus(ctx) },
-			})
+			if d.onboardingShown() {
+				d.onboardingPage(ctx.Key("onboarding"))
+			} else {
+				t.Workbench(ctx, &d.shell, u.WorkbenchOptions{Layout: d.layout, Translate: tr, ToolsVisible: d.rightSidebarVisible(), ToolsWidth: d.rightSidebarWidth(), TitleBar: windowTitleBarHeight, FullScreen: d.window != nil && d.window.IsFullScreen(), ToggleRequested: toggleSidebar}, u.WorkbenchSlots{
+					Sidebar: func() { d.sidebar(ctx) }, Main: func(widths app.ShellWidths) { d.main(ctx, widths) }, Status: func() { d.workbenchStatus(ctx) },
+				})
+			}
 			d.dialogs(ctx)
 			d.projectDialogs(ctx)
 			d.sidebarChatDialogs(ctx)
@@ -805,7 +851,7 @@ func (d *desktop) render(ctx *n.Context) {
 				d.settingsPage(ctx)
 			}
 		})
-		if windowTitleBarHeight > 0 {
+		if windowTitleBarHeight > 0 && !d.onboardingShown() {
 			d.windowTitleBar(ctx.Key("window-title-bar"))
 		}
 		d.videoScreenOverlay(ctx.Key("video-screen"))

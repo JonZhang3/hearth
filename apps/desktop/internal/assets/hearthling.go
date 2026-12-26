@@ -158,6 +158,9 @@ type hearthlingPose struct {
 	look, tilt, open, smile, blink float32
 	gaze                           ui.Point
 	bowed, peek, turn              float32
+	// wave raises the left arm as a limb of its own, at swing degrees from its
+	// middle, and warm is how much of the firelight's color the body takes.
+	wave, swing, warm float32
 }
 
 // hearthlingMotion is laid over the pose. Rise is 1 on the ground and 0 when
@@ -314,6 +317,10 @@ func (s hearthlingPose) paint(p *ui.Painter, path *ui.Path, bounds ui.Rect, moti
 			side, lift = -1, s.leftArm
 		}
 		x += (385.5 + side*266 - x) * fold
+		if side < 0 {
+			// The side stays plain while the waving limb has left it.
+			x += (141 - x) * smoothstep(s.wave, 0, .3)
+		}
 		y -= 30 * fold
 		return at(x+s.lean*(.55-.12*k)+side*(s.spread+.54*lift*(1-fold))*k, y-.55*s.lift-k*lift)
 	}
@@ -346,7 +353,14 @@ func (s hearthlingPose) paint(p *ui.Painter, path *ui.Path, bounds ui.Rect, moti
 	for _, v := range outline {
 		curve(v[0], v[1], v[2])
 	}
-	p.FillPathGradient(path.Close(), hearthlingGradient)
+	gradient := hearthlingGradient
+	if s.warm > 0 {
+		gradient = hearthlingWarmed(s.warm)
+	}
+	p.FillPathGradient(path.Close(), gradient)
+	if s.wave > 0 {
+		s.limb(p, path, path.Bounds(), gradient, face)
+	}
 	if weight > 0 {
 		art.limbs(&key, weight, bow, desk)
 	}

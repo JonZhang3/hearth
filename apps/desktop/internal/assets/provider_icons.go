@@ -28,10 +28,15 @@ var antigravityMark = sync.OnceValue(func() *n.Bitmap {
 
 // ProviderLogo preserves the original fills and lets currentColor inherit the theme.
 func ProviderLogo(ctx *n.Context, kind string, dark bool) n.Element {
+	return n.Image(ctx, ProviderMark(kind, dark)).AccessHidden(true)
+}
+
+// ProviderMark is the picture that ProviderLogo shows.
+func ProviderMark(kind string, dark bool) n.ImageSource {
 	if kind == "antigravity" {
-		return n.Image(ctx, antigravityMark()).AccessHidden(true)
+		return antigravityMark()
 	}
-	return n.Image(ctx, providerMark(kind, dark)).AccessHidden(true)
+	return providerMark(kind, dark)
 }
 
 func providerMark(kind string, dark bool) *n.SVG {

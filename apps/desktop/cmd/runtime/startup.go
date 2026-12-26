@@ -19,6 +19,10 @@ import (
 	"github.com/google/uuid"
 )
 
+// openingLimit is how long programs wait for the opening animation at most, in
+// case the desktop never reports its end.
+const openingLimit = 20 * time.Second
+
 func runRuntime(ctx context.Context, options runtimeOptions) (err error) {
 	r.ForgetInheritedChat()
 	storage, closeStorage, err := openRuntimeStorage(options.root)
@@ -49,8 +53,20 @@ func runRuntime(ctx context.Context, options runtimeOptions) (err error) {
 	path := newProgramPath(home, filepath.Join(options.root, "caches", "npm-folder"), storage.ListProviders)
 	pathReady := make(chan struct{})
 	providerPathReady := make(chan struct{}) // Only detecting Providers waits for npm.
+	opening := make(chan struct{})
+	endOpening := sync.OnceFunc(func() { close(opening) })
+	if !options.awaitOpening {
+		endOpening()
+	}
 	go func() {
 		defer close(providerPathReady)
+		// The login shell may make the system ask whether Hearth can read a
+		// folder. That question must not cover the opening animation.
+		select {
+		case <-opening:
+		case <-time.After(openingLimit):
+		case <-pathContext.Done():
+		}
 		path.load(pathContext)
 		close(pathReady)
 		path.findNpm(pathContext)
@@ -380,6 +396,7 @@ func runRuntime(ctx context.Context, options runtimeOptions) (err error) {
 		simulator:             simulator,
 		path:                  path,
 		pathReady:             pathReady,
+		endOpening:            endOpening,
 		probeContext:          probeContext,
 		commitGeneration:      commitGeneration,
 		sourceControl:         sourceControl,

@@ -138,6 +138,13 @@ func StartSupervisedWithHosts(executable string, vault func(string, string) (str
 	}, productionSupervisorTiming)
 }
 
+// EndOpening lets a Runtime started with --await-opening start programs.
+func (client *Client) EndOpening(ctx context.Context) error {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	return client.Request(ctx, "runtime.openingEnded", struct{}{}, nil)
+}
+
 // Give initialization its own deadline so a stalled child cannot block recovery.
 func waitRuntimeReady(ctx context.Context, child *Client, timeout time.Duration) error {
 	deadline, cancel := context.WithTimeout(ctx, timeout)

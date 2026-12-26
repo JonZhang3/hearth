@@ -237,7 +237,7 @@ func (d *desktop) dispatchWindowShortcuts(ctx *n.Context) {
 	d.keymap.pendingGuest = nil
 	chosen := d.keymap.pendingMenu
 	d.keymap.pendingMenu = nil
-	if d.quitRequest != nil || d.settings.shortcuts.open {
+	if d.quitRequest != nil || d.settings.shortcuts.open || d.onboardingShown() {
 		return
 	}
 	for _, run := range chosen {
