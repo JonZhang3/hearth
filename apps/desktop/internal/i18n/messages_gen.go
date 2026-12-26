@@ -3919,6 +3919,33 @@ func (t Translator) NotificationsSystemPermission() string {
 func (t Translator) NotificationsSystemPermissionDescription() string {
 	return catalog.Format(t.Locale, "notifications.systemPermissionDescription", map[string]any{})
 }
+func (t Translator) OnboardingAgentsDescription() string {
+	return catalog.Format(t.Locale, "onboarding.agentsDescription", map[string]any{})
+}
+func (t Translator) OnboardingAgentsTitle() string {
+	return catalog.Format(t.Locale, "onboarding.agentsTitle", map[string]any{})
+}
+func (t Translator) OnboardingAppearanceTitle() string {
+	return catalog.Format(t.Locale, "onboarding.appearanceTitle", map[string]any{})
+}
+func (t Translator) OnboardingContinue() string {
+	return catalog.Format(t.Locale, "onboarding.continue", map[string]any{})
+}
+func (t Translator) OnboardingProgress(step string, count int) string {
+	return catalog.Format(t.Locale, "onboarding.progress", map[string]any{"step": step, "count": count})
+}
+func (t Translator) OnboardingProjectLater() string {
+	return catalog.Format(t.Locale, "onboarding.projectLater", map[string]any{})
+}
+func (t Translator) OnboardingProjectTitle() string {
+	return catalog.Format(t.Locale, "onboarding.projectTitle", map[string]any{})
+}
+func (t Translator) OnboardingSignInNeeded() string {
+	return catalog.Format(t.Locale, "onboarding.signInNeeded", map[string]any{})
+}
+func (t Translator) OnboardingSignedIn() string {
+	return catalog.Format(t.Locale, "onboarding.signedIn", map[string]any{})
+}
 func (t Translator) PlanUiFeedbackPlaceholder() string {
 	return catalog.Format(t.Locale, "planUi.feedbackPlaceholder", map[string]any{})
 }

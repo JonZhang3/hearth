@@ -444,7 +444,8 @@ func (d *desktop) syncApplicationMenu() {
 			}
 		}
 	}
-	modal := d.theme.ModalPresent()
+	// Neither a dialog nor the first launch's pages leave the workbench to use.
+	modal := d.theme.ModalPresent() || d.onboardingShown()
 	workbench := !d.settings.open && !modal
 	session := d.presentedChatView()
 	view := workbench && session != nil
