@@ -16,6 +16,7 @@ type runtimeRequests struct {
 	simulator             *r.SimulatorService
 	path                  *programPath
 	pathReady             <-chan struct{}
+	endOpening            func()
 	probeContext          context.Context
 	commitGeneration      *r.SourceCommitGeneration
 	sourceControl         *r.SourceControlService
@@ -124,12 +125,16 @@ func (rpc *runtimeRequests) handle(ctx context.Context, request c.Request) (any,
 		return rpc.accounts.Handle(request)
 	}
 	switch request.Method {
-	case "runtime.flush", "runtime.ready", "runtime.restartCheck":
+	case "runtime.flush", "runtime.ready", "runtime.restartCheck", "runtime.openingEnded":
 		if len(request.Host) != 0 {
 			return nil, &c.RuntimeError{Code: "INVALID_REQUEST", Message: "Runtime lifecycle belongs to the local host."}
 		}
 		if request.Method == "runtime.flush" {
 			return nil, rpc.snapshots.Flush()
+		}
+		if request.Method == "runtime.openingEnded" {
+			rpc.endOpening()
+			return nil, nil
 		}
 		if request.Method == "runtime.restartCheck" {
 			return nil, rpc.terminals.CheckRestart()

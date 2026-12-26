@@ -815,10 +815,15 @@ func (d *desktop) preferenceChoice(ctx *n.Context, value, label string, options 
 	}
 }
 
+// languageOptions are the languages Hearth speaks, each by its own name.
+func (d *desktop) languageOptions() []u.SelectOption {
+	return []u.SelectOption{{Value: "system", Label: d.tr.SettingsThemeSystem()}, {Value: "en", Label: "English"}, {Value: "ja", Label: "日本語"}, {Value: "zh-CN", Label: "简体中文"}, {Value: "zh-TW", Label: "繁體中文（台灣）"}, {Value: "zh-HK", Label: "繁體中文（香港）"}}
+}
+
 func (d *desktop) settingRows() []settingRow {
 	tr := d.tr
 	rows := []settingRow{{id: "general-language", section: "general", label: tr.SettingsLanguageTitle(), description: tr.SettingsLanguageDescription(), keywords: []string{"English", "日本語", "简体中文", "繁體中文", "System"}, control: func(ctx *n.Context) {
-		d.preferenceChoice(ctx, d.preferences.Current.Language, tr.SettingsLanguageLabel(), []u.SelectOption{{Value: "system", Label: tr.SettingsThemeSystem()}, {Value: "en", Label: "English"}, {Value: "ja", Label: "日本語"}, {Value: "zh-CN", Label: "简体中文"}, {Value: "zh-TW", Label: "繁體中文（台灣）"}, {Value: "zh-HK", Label: "繁體中文（香港）"}}, func(p *app.Preferences, value string) { p.Language = value })
+		d.preferenceChoice(ctx, d.preferences.Current.Language, tr.SettingsLanguageLabel(), d.languageOptions(), func(p *app.Preferences, value string) { p.Language = value })
 	}}}
 	rows = append(rows, d.generalAutoSaveRows()...)
 	rows = append(rows, d.externalApplicationRow())

@@ -41,6 +41,9 @@ type Preferences struct {
 	// HearthlingPlace is where Hearthling stands on the Composer, from 0 at the
 	// right end to 1 at the left.
 	HearthlingPlace float32 `json:"-"`
+	// Onboarding is true from the first launch until the person has finished
+	// or skipped the pages it shows, so quitting in between keeps them.
+	Onboarding bool `json:"-"`
 	// Shortcuts keeps overrides per platform so a synced file never applies
 	// macOS bindings on Windows or Linux.
 	Shortcuts map[shortcuts.Platform]map[string][]shortcuts.StoredBinding `json:"shortcuts,omitempty"`
