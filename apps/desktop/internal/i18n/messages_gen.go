@@ -3922,8 +3922,17 @@ func (t Translator) NotificationsSystemPermissionDescription() string {
 func (t Translator) OnboardingAgentsDescription() string {
 	return catalog.Format(t.Locale, "onboarding.agentsDescription", map[string]any{})
 }
+func (t Translator) OnboardingAgentsProject() string {
+	return catalog.Format(t.Locale, "onboarding.agentsProject", map[string]any{})
+}
+func (t Translator) OnboardingAgentsProjectDescription() string {
+	return catalog.Format(t.Locale, "onboarding.agentsProjectDescription", map[string]any{})
+}
 func (t Translator) OnboardingAgentsTitle() string {
 	return catalog.Format(t.Locale, "onboarding.agentsTitle", map[string]any{})
+}
+func (t Translator) OnboardingAppearanceDescription() string {
+	return catalog.Format(t.Locale, "onboarding.appearanceDescription", map[string]any{})
 }
 func (t Translator) OnboardingAppearanceTitle() string {
 	return catalog.Format(t.Locale, "onboarding.appearanceTitle", map[string]any{})
@@ -3931,8 +3940,41 @@ func (t Translator) OnboardingAppearanceTitle() string {
 func (t Translator) OnboardingContinue() string {
 	return catalog.Format(t.Locale, "onboarding.continue", map[string]any{})
 }
+func (t Translator) OnboardingFlowCommit() string {
+	return catalog.Format(t.Locale, "onboarding.flowCommit", map[string]any{})
+}
+func (t Translator) OnboardingFlowCommitDescription() string {
+	return catalog.Format(t.Locale, "onboarding.flowCommitDescription", map[string]any{})
+}
+func (t Translator) OnboardingFlowExample() string {
+	return catalog.Format(t.Locale, "onboarding.flowExample", map[string]any{})
+}
+func (t Translator) OnboardingFlowExampleCommit() string {
+	return catalog.Format(t.Locale, "onboarding.flowExampleCommit", map[string]any{})
+}
+func (t Translator) OnboardingFlowProject() string {
+	return catalog.Format(t.Locale, "onboarding.flowProject", map[string]any{})
+}
+func (t Translator) OnboardingFlowProjectDescription() string {
+	return catalog.Format(t.Locale, "onboarding.flowProjectDescription", map[string]any{})
+}
+func (t Translator) OnboardingFlowReview() string {
+	return catalog.Format(t.Locale, "onboarding.flowReview", map[string]any{})
+}
+func (t Translator) OnboardingFlowReviewDescription() string {
+	return catalog.Format(t.Locale, "onboarding.flowReviewDescription", map[string]any{})
+}
+func (t Translator) OnboardingFlowTask() string {
+	return catalog.Format(t.Locale, "onboarding.flowTask", map[string]any{})
+}
+func (t Translator) OnboardingFlowTaskDescription() string {
+	return catalog.Format(t.Locale, "onboarding.flowTaskDescription", map[string]any{})
+}
 func (t Translator) OnboardingProgress(step string, count int) string {
 	return catalog.Format(t.Locale, "onboarding.progress", map[string]any{"step": step, "count": count})
+}
+func (t Translator) OnboardingProjectDescription() string {
+	return catalog.Format(t.Locale, "onboarding.projectDescription", map[string]any{})
 }
 func (t Translator) OnboardingProjectLater() string {
 	return catalog.Format(t.Locale, "onboarding.projectLater", map[string]any{})

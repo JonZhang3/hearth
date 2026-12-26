@@ -4,6 +4,7 @@ import (
 	"context"
 	"slices"
 	"strconv"
+	"time"
 
 	"github.com/JonZhang3/hearth/apps/desktop/internal/app"
 	"github.com/JonZhang3/hearth/apps/desktop/internal/assets"
@@ -17,13 +18,13 @@ import (
 )
 
 const (
-	// The panel keeps its size from page to page. Longer content scrolls.
-	onboardingWidth, onboardingHeight = 580, 480
+	// The steps keep their size from page to page. Longer content scrolls.
+	onboardingWidth, onboardingHeight = 572, 580
 	// onboardingInset is the space beside the content, whose scroll bar stays in it.
 	onboardingInset = 36
-	// onboardingHearthling is the height of the companion on the panel, and
-	// onboardingHearthlingInset the distance between its feet and the panel's end.
-	onboardingHearthling, onboardingHearthlingInset = float32(112), float32(86)
+	// onboardingPictureShare is how much of the window the picture beside the
+	// steps takes, as long as the steps have onboardingStepsWidth.
+	onboardingPictureShare, onboardingStepsWidth = float32(.445), float32(490)
 )
 
 type onboardingStep uint8
@@ -41,7 +42,10 @@ type onboardingState struct {
 	step       onboardingStep
 	hearthling assets.HearthlingState
 	foot       n.Point // Where Hearthling stands in the window.
-	copied     string  // The Agent whose sign-in command was copied last.
+	height     float32 // Hearthling's.
+	clock      float32 // Seconds the picture has moved, until painted.
+	painted    time.Time
+	copied     string // The Agent whose sign-in command was copied last.
 }
 
 // onboardingShown reports whether the first launch's pages show.
@@ -77,52 +81,48 @@ func (d *desktop) onboardingPage(ctx *n.Context) {
 			}
 		})
 	}
-	n.Column(ctx).Fill().Center().Background(t.Tokens.Color("background")).Children(func() {
-		panel := n.Column(ctx).Width(onboardingWidth).Height(onboardingHeight).MaxHeightPercent(80).
-			Margin(onboardingHearthling/2, 0, 0, 0).Padding(32, 0, 24, 0).Radius(18).Background(t.Tokens.Color("raised")).Border(1, t.Tokens.Color("edge"))
-		t.Tokens.Elevate(panel, "floating")
-		bounds := panel.Bounds()
-		s.foot = n.Point{X: bounds.X + bounds.W - onboardingHearthlingInset, Y: bounds.Y + 1}
-		panel.Children(func() {
-			d.onboardingCompanion(ctx.Key("hearthling"))
-			body := n.Scroll(ctx.Key(int(s.step))).FillWidth().Grow(1).MinHeight(0).PaddingX(onboardingInset)
-			body.AnimatePoseFrom(n.Pose{X: 12, Fade: 1}, n.Pose{}, t.Tokens.Animation("motion-base", "easing-standard"))
-			body.Children(func() {
-				switch s.step {
-				case onboardingAppearance:
-					d.onboardingAppearancePage(ctx)
-				case onboardingAgents:
-					d.onboardingAgentsPage(ctx)
-				default:
-					d.onboardingProjectPage(ctx)
-				}
+	window, height := ctx.Size()
+	picture := min(window*onboardingPictureShare, window-onboardingStepsWidth)
+	// The frame is the workbench's, which takes the page's place in the end.
+	n.Row(ctx).Fill().Padding(windowTitleBarHeight, 0, 0, 0).Background(t.Tokens.Color("canvas")).Children(func() {
+		n.Box(ctx).Width(picture).Shrink(0).FillHeight().Children(func() {
+			d.onboardingPicture(ctx, n.Rect{Y: windowTitleBarHeight, W: picture, H: height - windowTitleBarHeight})
+		})
+		inset := u.WorkbenchPanelInset(window)
+		top := inset
+		if windowTitleBarHeight > 0 {
+			top = 0
+		}
+		n.Box(ctx).Grow(1).MinWidth(0).FillHeight().Padding(top, inset, inset, 0).Children(func() {
+			panel := n.Column(ctx).Fill().Center().Radius(u.WorkbenchPanelRadius).Background(t.Tokens.Color("background"))
+			t.Tokens.Elevate(panel, "whisper")
+			panel.Children(func() {
+				n.Column(ctx).FillWidth().MaxWidth(onboardingWidth).Height(onboardingHeight).MaxHeightPercent(94).Children(func() {
+					body := n.Scroll(ctx.Key(int(s.step))).FillWidth().Grow(1).MinHeight(0).PaddingX(onboardingInset)
+					body.AnimatePoseFrom(n.Pose{X: 12, Fade: 1}, n.Pose{}, t.Tokens.Animation("motion-base", "easing-standard"))
+					body.Children(func() {
+						switch s.step {
+						case onboardingAppearance:
+							d.onboardingAppearancePage(ctx)
+						case onboardingAgents:
+							d.onboardingAgentsPage(ctx)
+						default:
+							d.onboardingProjectPage(ctx)
+						}
+					})
+					d.onboardingFooter(ctx.Key("footer"))
+				})
 			})
-			d.onboardingFooter(ctx.Key("footer"))
 		})
 	})
 	// The window has no title bar of its own to drag.
 	n.Box(ctx.Key("drag")).Absolute().Top(0).Left(0).Right(0).Height(max(windowTitleBarHeight, 36)).DragWindow()
 }
 
-// onboardingCompanion stands Hearthling on the panel. The opening draws it until
-// it has landed there.
-func (d *desktop) onboardingCompanion(ctx *n.Context) {
-	if !d.preferences.Current.ShowHearthling || d.opening != nil && !d.opening.handed {
-		return
-	}
-	const width = onboardingHearthling * 192 / 208
-	s := &d.onboarding
-	figure := s.hearthling.Render(ctx, assets.HearthlingView{Height: onboardingHearthling, Playing: ctx.WindowActive()}).
-		Absolute().Right(onboardingHearthlingInset - width/2).Top(-onboardingHearthling * assets.HearthlingFeet).KeepFocus().
-		HitTest(s.hearthling.Hit)
-	if figure.Clicked() {
-		s.hearthling.Pet(ctx.Now())
-	}
-}
-
-func (d *desktop) onboardingTitle(ctx *n.Context, title string) {
-	size := d.theme.UIFontSize * 1.6
-	n.Text(ctx, title).FontSize(size).FixedLineHeight(size * 1.3).FontWeight(600).Role(n.RoleHeading).Level(1)
+func (d *desktop) onboardingTitle(ctx *n.Context, title, description string) {
+	size := d.theme.UIFontSize * 1.85
+	n.Text(ctx, title).Wrap().FontSize(size).FixedLineHeight(size * 1.3).FontWeight(600).Role(n.RoleHeading).Level(1)
+	n.Text(ctx, description).Wrap().Margin(6, 0, 0, 0).TextColor(d.theme.Tokens.Color("muted-foreground"))
 }
 
 func (d *desktop) onboardingFooter(ctx *n.Context) {
@@ -142,7 +142,7 @@ func (d *desktop) onboardingFooter(ctx *n.Context) {
 		if s.step == onboardingProject && t.Button(ctx.Key("later"), u.ButtonOptions{Label: tr.OnboardingProjectLater(), Variant: u.ButtonGhost, Size: "lg", MutedForeground: true, Disabled: d.projectAdding}).Clicked() {
 			d.finishOnboarding()
 		}
-		if s.step > 0 && t.Button(ctx.Key("back"), u.ButtonOptions{Label: tr.CommonBack(), Variant: u.ButtonOutline, Size: "lg", Disabled: d.projectAdding}).Clicked() {
+		if s.step > 0 && t.Button(ctx.Key("back"), u.ButtonOptions{Label: tr.CommonBack(), Variant: u.ButtonGhost, Size: "lg", MutedForeground: true, Disabled: d.projectAdding}).Clicked() {
 			d.showOnboardingStep(s.step - 1)
 		}
 		if s.step < onboardingProject && t.Button(ctx.Key("continue"), u.ButtonOptions{Label: tr.OnboardingContinue(), Size: "lg"}).Clicked() {
@@ -154,7 +154,7 @@ func (d *desktop) onboardingFooter(ctx *n.Context) {
 
 func (d *desktop) onboardingAppearancePage(ctx *n.Context) {
 	t, tr, p := d.theme, d.tr, d.preferences.Current
-	d.onboardingTitle(ctx, tr.OnboardingAppearanceTitle())
+	d.onboardingTitle(ctx, tr.OnboardingAppearanceTitle(), tr.OnboardingAppearanceDescription())
 	n.Row(ctx).FillWidth().Margin(26, 0, 0, 0).AlignItems(n.Center).Children(func() {
 		n.Text(ctx, tr.SettingsLanguageTitle()).Grow(1)
 		d.preferenceChoice(ctx, p.Language, tr.SettingsLanguageLabel(), d.languageOptions(), func(p *app.Preferences, value string) { p.Language = value })
@@ -189,27 +189,25 @@ func (d *desktop) onboardingAppearancePage(ctx *n.Context) {
 		}
 	})
 
-	n.Row(ctx).FillWidth().Margin(24, 0, 0, 0).AlignItems(n.Center).Children(func() {
-		n.Text(ctx, tr.SettingsColorsTheme()).Grow(1)
-		n.Row(ctx).Gap(3).Role(n.RoleRadioGroup).Label(tr.SettingsColorsTheme()).FocusGroup(n.Horizontal).Children(func() {
-			for _, family := range design.ThemeFamilies() {
-				palette, selected := family.Light, family.ID == p.Appearance.Series
-				if t.Tokens.Dark {
-					palette = family.Dark
-				}
-				swatch := t.ButtonBase(ctx.Key(family.ID), false).Size(34, 34).Role(n.RoleRadio).Checked(selected).Label(family.Name).FocusRing(false)
-				d.onboardingChoiceFrame(swatch, swatch, selected, 13).Children(func() {
-					background, accent := n.Hex(palette.Background), n.Hex(palette.Accent)
-					n.Box(ctx).Fill().Radius(13).Border(1, t.Tokens.Color("edge-strong")).LinearGradient(n.LinearGradient{Angle: 135, Stops: []n.GradientStop{
-						{Color: background, At: 0}, {Color: background, At: .5}, {Color: accent, At: .5}, {Color: accent, At: 1},
-					}})
-				})
-				if t.Tooltip(ctx, swatch, family.Name).Clicked() {
-					d.preferences.Update(func(p *app.Preferences) { p.Appearance.Series = family.ID })
-					ctx.Invalidate()
-				}
+	n.Text(ctx, tr.SettingsColorsTheme()).Margin(24, 0, 10, 0)
+	n.Row(ctx).FillWidth().Justify(n.SpaceBetween).Role(n.RoleRadioGroup).Label(tr.SettingsColorsTheme()).FocusGroup(n.Horizontal).Children(func() {
+		for _, family := range design.ThemeFamilies() {
+			palette, selected := family.Light, family.ID == p.Appearance.Series
+			if t.Tokens.Dark {
+				palette = family.Dark
 			}
-		})
+			swatch := t.ButtonBase(ctx.Key(family.ID), false).Size(34, 34).Role(n.RoleRadio).Checked(selected).Label(family.Name).FocusRing(false)
+			d.onboardingChoiceFrame(swatch, swatch, selected, 13).Children(func() {
+				background, accent := n.Hex(palette.Background), n.Hex(palette.Accent)
+				n.Box(ctx).Fill().Radius(13).Border(1, t.Tokens.Color("edge-strong")).LinearGradient(n.LinearGradient{Angle: 135, Stops: []n.GradientStop{
+					{Color: background, At: 0}, {Color: background, At: .5}, {Color: accent, At: .5}, {Color: accent, At: 1},
+				}})
+			})
+			if t.Tooltip(ctx, swatch, family.Name).Clicked() {
+				d.preferences.Update(func(p *app.Preferences) { p.Appearance.Series = family.ID })
+				ctx.Invalidate()
+			}
+		}
 	})
 }
 
@@ -244,8 +242,8 @@ func onboardingModePicture(ctx *n.Context, palette design.Palette) {
 func (d *desktop) onboardingAgentsPage(ctx *n.Context) {
 	t, tr := d.theme, d.tr
 	muted := t.Tokens.Color("muted-foreground")
-	d.onboardingTitle(ctx, tr.OnboardingAgentsTitle())
-	n.Text(ctx, tr.OnboardingAgentsDescription()).Wrap().Margin(6, 0, 14, 0).TextColor(muted)
+	d.onboardingTitle(ctx, tr.OnboardingAgentsTitle(), tr.OnboardingAgentsDescription())
+	n.Box(ctx).Height(14).Shrink(0)
 	entries := d.sidebarProviders.entries
 	if len(entries) == 0 {
 		n.Text(ctx, tr.SettingsProvidersLoading()).TextColor(muted).Role(n.RoleStatus)
@@ -261,6 +259,14 @@ func (d *desktop) onboardingAgentsPage(ctx *n.Context) {
 		first = false
 		d.onboardingAgent(ctx.Key(entry.Config.InstanceID), entry)
 	}
+}
+
+// onboardingAgentReady reports whether an Agent can take work now.
+func (d *desktop) onboardingAgentReady(entry c.ProviderSettingsEntry) bool {
+	_, glyph, _ := d.providerSettingsStatus(entry)
+	accounts, _ := d.providerAccountState(entry.Config.InstanceID)
+	signedIn := entry.Snapshot != nil && entry.Snapshot.Installed && entry.Snapshot.Status != "checking" && accounts.ActiveAccountID != nil
+	return glyph == "CheckmarkCircle02Icon" || signedIn && glyph != "CancelCircleIcon"
 }
 
 // onboardingAgent shows whether an Agent is ready, and the one thing it needs.
@@ -401,7 +407,7 @@ func (d *desktop) signInFirstProviderAccount(row *providerAccountRow, instance s
 
 func (d *desktop) onboardingProjectPage(ctx *n.Context) {
 	t, tr := d.theme, d.tr
-	d.onboardingTitle(ctx, tr.OnboardingProjectTitle())
+	d.onboardingTitle(ctx, tr.OnboardingProjectTitle(), tr.OnboardingProjectDescription())
 	if d.failure.Text != "" && !d.palette && !d.confirmation {
 		n.Box(ctx).FillWidth().Margin(12, 0, 0, 0).Children(func() { d.failureNotice(ctx, tr.ErrorTitlesAddFolder(), d.failure) })
 	}

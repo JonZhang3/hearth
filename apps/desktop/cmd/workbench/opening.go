@@ -210,7 +210,7 @@ func (d *desktop) aimOpening(o *openingState) {
 	o.scene.Window = n.Rect{X: x, Y: y, W: float32(main.Width), H: float32(main.Height)}
 	o.scene.Surface, o.scene.Radius = d.theme.Tokens.Color("background"), openingWindowRadius()
 	if foot := d.onboarding.foot; foot != (n.Point{}) && d.preferences.Current.ShowHearthling {
-		o.scene.Landing, o.scene.Height = n.Point{X: x + foot.X, Y: y + foot.Y}, onboardingHearthling
+		o.scene.Landing, o.scene.Height = n.Point{X: x + foot.X, Y: y + foot.Y}, d.onboarding.height
 	}
 }
 
