@@ -2,6 +2,7 @@ package main
 
 import (
 	"cmp"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -22,6 +23,22 @@ const pluginSkillsShown = 4
 // Every part of a plugin's page is a block in the same color, with this padding.
 // Its labels, such as "Address", share one column.
 const pluginBlockPadding, pluginLabelWidth = 18, 140
+
+// pluginRowGap is the space between a row of a block and the line next to it.
+const pluginRowGap = 12
+
+// pluginRows lays out the rows of a block, one below the other with a line
+// between them.
+func (d *desktop) pluginRows(ctx *n.Context, count int, row func(i int)) {
+	n.Column(ctx).FillWidth().Gap(pluginRowGap).Children(func() {
+		for i := range count {
+			if i > 0 {
+				d.theme.Separator(ctx.Key("line-"+strconv.Itoa(i)), false, true)
+			}
+			row(i)
+		}
+	})
+}
 
 // pluginBlock is one part of a plugin's page. Its title stands above it, with
 // a count unless that is zero.
@@ -55,14 +72,13 @@ func (d *desktop) pluginPage(ctx *n.Context, plugin c.ServicePlugin, width float
 			d.pluginHeader(ctx, plugin)
 			d.pluginProblem(ctx, plugin)
 		})
-		inner := width - 2*pluginBlockPadding
 		d.pluginBlock(ctx, "about", tr.SettingsPluginsAbout(), 0, func() {
 			n.Text(ctx, copy.about).FillWidth().Wrap().FixedLineHeight(t.UIFontSize * 1.7)
 			d.pluginExamples(ctx, plugin, copy.examples)
 		})
 		d.pluginBlock(ctx, "server", tr.SettingsPluginsServer(), 0, func() { d.pluginServer(ctx, plugin) })
 		if len(plugin.Tools) > 0 {
-			d.pluginBlock(ctx, "tools", tr.SettingsPluginsToolsTitle(), 0, func() { d.pluginTools(ctx, plugin, inner) })
+			d.pluginBlock(ctx, "tools", tr.SettingsPluginsToolsTitle(), 0, func() { d.pluginTools(ctx, plugin) })
 		}
 		if own := pluginOwnServers(plugin); len(own) > 0 {
 			d.pluginBlock(ctx, "own", tr.SettingsPluginsOwnTitle(), 0, func() {
@@ -70,14 +86,14 @@ func (d *desktop) pluginPage(ctx *n.Context, plugin c.ServicePlugin, width float
 				if !plugin.Added() && slices.ContainsFunc(plugin.Own, func(entry c.ServiceDuplicate) bool { return !entry.Fixed }) {
 					n.Text(ctx, tr.SettingsPluginsOwnDefault()).FillWidth().Wrap().TextColor(t.Tokens.Color("muted-foreground"))
 				}
-				d.pluginOwn(ctx, plugin, own, inner)
+				d.pluginOwn(ctx, plugin, own)
 			})
 		}
 		skills := 0
 		if len(plugin.Skills) > pluginSkillsShown {
 			skills = len(plugin.Skills)
 		}
-		d.pluginBlock(ctx, "skills", tr.SettingsSectionsSkills(), skills, func() { d.pluginSkills(ctx, plugin, copy.skills, inner) })
+		d.pluginBlock(ctx, "skills", tr.SettingsSectionsSkills(), skills, func() { d.pluginSkills(ctx, plugin, copy.skills) })
 		n.Row(ctx.Key("source")).FillWidth().Gap(12).Wrap().AlignItems(n.Center).FontSize(t.CaptionFontSize()).TextColor(t.Tokens.Color("muted-foreground")).Children(func() {
 			if plugin.Version != nil {
 				if date, ok := pluginDate(*plugin.Version); ok {
@@ -323,9 +339,10 @@ type pluginToolGroup struct {
 
 // pluginTools lists what the service offers, first the tools that only read. A
 // permission is set for a group or for one tool.
-func (d *desktop) pluginTools(ctx *n.Context, plugin c.ServicePlugin, width float32) {
+func (d *desktop) pluginTools(ctx *n.Context, plugin c.ServicePlugin) {
 	s, t, tr := &d.settings.plugins, d.theme, d.tr
 	muted := t.Tokens.Color("muted-foreground")
+	first := true
 	for _, group := range []struct{ id, label string }{{c.ServiceToolsRead, tr.SettingsPluginsToolsRead()}, {c.ServiceToolsWrite, tr.SettingsPluginsToolsWrite()}} {
 		var tools []c.ServicePluginTool
 		permission := "" // What the group's tools have in common, if anything.
@@ -351,6 +368,10 @@ func (d *desktop) pluginTools(ctx *n.Context, plugin c.ServicePlugin, width floa
 			}
 			s.toolGroups[group.id] = view
 		}
+		if !first {
+			t.Separator(ctx.Key("line-"+group.id), false, true)
+		}
+		first = false
 		n.Column(ctx.Key("tools-" + group.id)).FillWidth().Children(func() {
 			n.Row(ctx).FillWidth().MinWidth(0).Gap(12).AlignItems(n.Center).Children(func() {
 				header := t.ButtonBase(ctx.Key("header"), false).Row().Grow(1).Basis(0).MinWidth(0).Gap(8).AlignItems(n.Center).Justify(n.Start).Label(group.label).Expanded(view.open)
@@ -372,10 +393,10 @@ func (d *desktop) pluginTools(ctx *n.Context, plugin c.ServicePlugin, width floa
 			// controls that reach past the row.
 			n.Column(ctx).Margin(0, -12, 0, 0).Children(func() {
 				t.Disclosure(ctx, &view.disclosure, view.open, func() {
-					n.Row(ctx).FillWidth().Wrap().GapX(40).GapY(16).Padding(16, 12, 10, 0).Children(func() {
-						for _, tool := range tools {
-							d.pluginTool(ctx, plugin.ID, tool, d.pluginColumn(width, 40))
-						}
+					// The tools line up with the group's name, right of its arrow.
+					n.Column(ctx).FillWidth().Gap(pluginRowGap).Padding(pluginRowGap, 12, 4, 24).Children(func() {
+						t.Separator(ctx, false, true)
+						d.pluginRows(ctx, len(tools), func(i int) { d.pluginTool(ctx, plugin.ID, tools[i]) })
 					})
 				})
 			})
@@ -384,10 +405,10 @@ func (d *desktop) pluginTools(ctx *n.Context, plugin c.ServicePlugin, width floa
 }
 
 // pluginTool is one tool with its permission.
-func (d *desktop) pluginTool(ctx *n.Context, plugin string, tool c.ServicePluginTool, width float32) {
+func (d *desktop) pluginTool(ctx *n.Context, plugin string, tool c.ServicePluginTool) {
 	t := d.theme
 	name := cmp.Or(tool.Title, tool.Name)
-	n.Row(ctx.Key(tool.Name)).Width(width).MinWidth(0).Gap(16).AlignItems(n.Center).Children(func() {
+	n.Row(ctx.Key(tool.Name)).FillWidth().MinWidth(0).Gap(24).AlignItems(n.Center).Children(func() {
 		about := n.Column(ctx).Grow(1).Basis(0).MinWidth(0).Gap(2)
 		if tool.Permission == c.ServiceToolOff {
 			about.Opacity(.5)
@@ -395,14 +416,27 @@ func (d *desktop) pluginTool(ctx *n.Context, plugin string, tool c.ServicePlugin
 		about.Children(func() {
 			n.Text(ctx, name).FillWidth().SingleLine()
 			if tool.Description != "" {
-				// Services write for models, so the line is often long.
-				line := strings.Join(strings.Fields(tool.Description), " ")
-				text := n.Text(ctx, line).FillWidth().SingleLine().TextColor(t.Tokens.Color("muted-foreground"))
-				t.TooltipIfTruncated(ctx, text, text, line)
+				// Services write for models, so only the first sentence is for people.
+				full := strings.Join(strings.Fields(tool.Description), " ")
+				line := firstSentence(full)
+				text := n.Text(ctx, line).FillWidth().Wrap().MaxLines(2).Ellipsis("…").TextColor(t.Tokens.Color("muted-foreground"))
+				t.TooltipWithOptions(ctx, text, full, u.TooltipOptions{Hidden: line == full && !text.Truncated()})
 			}
 		})
 		d.pluginPermission(ctx, plugin, name, tool.Permission, c.ServicePluginRequest{Tool: tool.Name})
 	})
+}
+
+// sentenceEnd is where one English sentence ends and another one starts. A single
+// letter before the period belongs to an abbreviation, such as "e.g.".
+var sentenceEnd = regexp.MustCompile("[a-zA-Z0-9)`]{2}[.!?] [A-Z`]")
+
+// firstSentence returns text up to the end of its first sentence.
+func firstSentence(text string) string {
+	if end := sentenceEnd.FindStringIndex(text); end != nil {
+		return text[:end[0]+3]
+	}
+	return text
 }
 
 // pluginPermission chooses what agents may do with the tool or group in change.
@@ -433,7 +467,7 @@ func (d *desktop) pluginPermission(ctx *n.Context, plugin, label, value string, 
 
 // pluginOwn lists the agents that have the service without the plugin. Once it
 // is added, the user chooses for each which of the two it uses.
-func (d *desktop) pluginOwn(ctx *n.Context, plugin c.ServicePlugin, own [][]c.ServiceDuplicate, width float32) {
+func (d *desktop) pluginOwn(ctx *n.Context, plugin c.ServicePlugin, own [][]c.ServiceDuplicate) {
 	t, tr := d.theme, d.tr
 	// here and elsewhere describe the plugin's connection and an agent's own.
 	readOnly := plugin.ReadOnlyOption && plugin.Access == c.ServiceAccessRead
@@ -448,51 +482,50 @@ func (d *desktop) pluginOwn(ctx *n.Context, plugin c.ServicePlugin, own [][]c.Se
 			here = tr.SettingsPluginsOwnUsePluginDescription(plugin.Account, access)
 		}
 	}
-	n.Row(ctx).FillWidth().Wrap().GapX(40).GapY(12).Children(func() {
-		for _, entries := range own {
-			agent := entries[0]
-			line := d.pluginOwnLine(entries)
-			if plugin.Added() {
-				switch {
-				case agent.Fixed:
-					line = tr.SettingsPluginsOwnFixed(line)
-				case !agent.Kept:
-					line = tr.SettingsPluginsOwnUnused(line)
-				case readOnly:
-					line = tr.SettingsPluginsOwnUnrestricted() // The choice tells where it comes from.
-				}
+	d.pluginRows(ctx, len(own), func(i int) {
+		entries := own[i]
+		agent := entries[0]
+		line := d.pluginOwnLine(entries)
+		if plugin.Added() {
+			switch {
+			case agent.Fixed:
+				line = tr.SettingsPluginsOwnFixed(line)
+			case !agent.Kept:
+				line = tr.SettingsPluginsOwnUnused(line)
+			case readOnly:
+				line = tr.SettingsPluginsOwnUnrestricted() // The choice tells where it comes from.
 			}
-			n.Row(ctx.Key(agent.ProviderInstanceID)).Width(d.pluginColumn(width, 40)).MinWidth(0).Gap(12).AlignItems(n.Center).Children(func() {
-				d.pluginAgent(ctx, agent, line)
-				if !plugin.Added() || agent.Fixed {
+		}
+		n.Row(ctx.Key(agent.ProviderInstanceID)).FillWidth().MinWidth(0).Gap(12).AlignItems(n.Center).Children(func() {
+			d.pluginAgent(ctx, agent, line)
+			if !plugin.Added() || agent.Fixed {
+				return
+			}
+			value := "plugin"
+			if agent.Kept {
+				value = "own"
+			}
+			t.SelectChoiceWithOptions(ctx.Key("use"), &value, []u.SelectOption{
+				{Value: "plugin", Label: tr.SettingsPluginsOwnUsePlugin(), Description: here},
+				{Value: "own", Label: d.pluginOwnSource(entries), Description: elsewhere},
+			}, u.SelectChoiceOptions{Label: agent.ProviderName, Controlled: true, Inline: true, Small: true, Ghost: true, AlignEnd: true, PanelWidth: 260, Disabled: d.settings.plugins.pending[plugin.ID], OnValueChange: func(next []string) {
+				if len(next) == 0 || (next[0] == "own") == agent.Kept {
 					return
 				}
-				value := "plugin"
-				if agent.Kept {
-					value = "own"
+				// Every choice is sent, with the one for this agent changed.
+				var kept []c.ServiceDuplicate
+				for _, entry := range plugin.Own {
+					keep := entry.Kept
+					if entry.ProviderInstanceID == agent.ProviderInstanceID {
+						keep = next[0] == "own"
+					}
+					if keep && !entry.Fixed {
+						kept = append(kept, entry)
+					}
 				}
-				t.SelectChoiceWithOptions(ctx.Key("use"), &value, []u.SelectOption{
-					{Value: "plugin", Label: tr.SettingsPluginsOwnUsePlugin(), Description: here},
-					{Value: "own", Label: d.pluginOwnSource(entries), Description: elsewhere},
-				}, u.SelectChoiceOptions{Label: agent.ProviderName, Controlled: true, Inline: true, Small: true, Ghost: true, AlignEnd: true, PanelWidth: 260, Disabled: d.settings.plugins.pending[plugin.ID], OnValueChange: func(next []string) {
-					if len(next) == 0 || (next[0] == "own") == agent.Kept {
-						return
-					}
-					// Every choice is sent, with the one for this agent changed.
-					var kept []c.ServiceDuplicate
-					for _, entry := range plugin.Own {
-						keep := entry.Kept
-						if entry.ProviderInstanceID == agent.ProviderInstanceID {
-							keep = next[0] == "own"
-						}
-						if keep && !entry.Fixed {
-							kept = append(kept, entry)
-						}
-					}
-					d.changePlugin("setOwn", c.ServicePluginRequest{ID: plugin.ID, Own: kept}, nil)
-				}}).Shrink(0).Margin(0, -12, 0, 0) // Its arrow ends where the row does.
-			})
-		}
+				d.changePlugin("setOwn", c.ServicePluginRequest{ID: plugin.ID, Own: kept}, nil)
+			}}).Shrink(0).Margin(0, -12, 0, 0) // Its arrow ends where the row does.
+		})
 	})
 }
 
@@ -577,48 +610,47 @@ func (d *desktop) usePlugin(ctx *n.Context, text string) {
 	d.createChatWith(text)
 }
 
-func (d *desktop) pluginSkills(ctx *n.Context, plugin c.ServicePlugin, lines map[string]string, width float32) {
+func (d *desktop) pluginSkills(ctx *n.Context, plugin c.ServicePlugin, lines map[string]string) {
 	s, t, tr := &d.settings.plugins, d.theme, d.tr
 	skills := plugin.Skills
 	if !s.allSkills && len(skills) > pluginSkillsShown {
 		skills = skills[:pluginSkillsShown]
 	}
 	muted := t.Tokens.Color("muted-foreground")
-	n.Row(ctx).FillWidth().Wrap().GapX(40).GapY(16).Children(func() {
-		for _, skill := range skills {
-			line := lines[skill.Name]
-			if line == "" {
-				line = skill.Description
-			}
-			n.Row(ctx.Key(skill.Name)).Width(d.pluginColumn(width, 40)).MinWidth(0).Gap(16).AlignItems(n.Center).Children(func() {
-				n.Column(ctx).Grow(1).MinWidth(0).Gap(2).Children(func() {
-					n.Row(ctx).FillWidth().MinWidth(0).Gap(8).AlignItems(n.Center).Children(func() {
-						n.Text(ctx, skill.Name).MinWidth(0).SingleLine()
-						if len(skill.Shadowed) > 0 {
-							note := n.Text(ctx, tr.SettingsPluginsShadowed()).Shrink(0).SingleLine().FontSize(t.CaptionFontSize()).TextColor(t.Tokens.Color("warning-foreground"))
-							t.Tooltip(ctx, note, tr.SettingsPluginsShadowedDescription(formatChatToolSummary(tr.Locale, skill.Shadowed)))
-						}
-					})
-					text := n.Text(ctx, line).FillWidth().SingleLine().TextColor(muted)
-					t.TooltipIfTruncated(ctx, text, text, line)
+	d.pluginRows(ctx, len(skills), func(i int) {
+		skill := skills[i]
+		line := lines[skill.Name]
+		if line == "" {
+			line = skill.Description
+		}
+		n.Row(ctx.Key(skill.Name)).FillWidth().MinWidth(0).Gap(24).AlignItems(n.Center).Children(func() {
+			n.Column(ctx).Grow(1).MinWidth(0).Gap(2).Children(func() {
+				n.Row(ctx).FillWidth().MinWidth(0).Gap(8).AlignItems(n.Center).Children(func() {
+					n.Text(ctx, skill.Name).MinWidth(0).SingleLine()
+					if len(skill.Shadowed) > 0 {
+						note := n.Text(ctx, tr.SettingsPluginsShadowed()).Shrink(0).SingleLine().FontSize(t.CaptionFontSize()).TextColor(t.Tokens.Color("warning-foreground"))
+						t.Tooltip(ctx, note, tr.SettingsPluginsShadowedDescription(formatChatToolSummary(tr.Locale, skill.Shadowed)))
+					}
 				})
-				if !plugin.Added() {
-					return
-				}
-				enabled := skill.Enabled
-				if t.Switch(ctx, &enabled, u.SwitchOptions{Label: skill.Name, Disabled: s.pending[plugin.ID]}).Changed() {
-					// Show the change while Runtime saves it.
-					if i := s.index(plugin.ID); i >= 0 {
-						for j := range s.entries[i].Skills {
-							if s.entries[i].Skills[j].Name == skill.Name {
-								s.entries[i].Skills[j].Enabled = enabled
-							}
+				text := n.Text(ctx, line).FillWidth().Wrap().MaxLines(2).Ellipsis("…").TextColor(muted)
+				t.TooltipIfTruncated(ctx, text, text, line)
+			})
+			if !plugin.Added() {
+				return
+			}
+			enabled := skill.Enabled
+			if t.Switch(ctx, &enabled, u.SwitchOptions{Label: skill.Name, Disabled: s.pending[plugin.ID]}).Changed() {
+				// Show the change while Runtime saves it.
+				if i := s.index(plugin.ID); i >= 0 {
+					for j := range s.entries[i].Skills {
+						if s.entries[i].Skills[j].Name == skill.Name {
+							s.entries[i].Skills[j].Enabled = enabled
 						}
 					}
-					d.changePlugin("setSkillEnabled", c.ServicePluginRequest{ID: plugin.ID, Skill: skill.Name, Enabled: enabled}, nil)
 				}
-			})
-		}
+				d.changePlugin("setSkillEnabled", c.ServicePluginRequest{ID: plugin.ID, Skill: skill.Name, Enabled: enabled}, nil)
+			}
+		})
 	})
 	if len(skills) < len(plugin.Skills) {
 		if t.Button(ctx.Key("all-skills"), u.ButtonOptions{Label: tr.SettingsPluginsShowAll(), Variant: u.ButtonGhost, Size: "sm", MutedForeground: true}).AlignSelf(n.Start).Margin(0, 0, 0, -10).Clicked() {
