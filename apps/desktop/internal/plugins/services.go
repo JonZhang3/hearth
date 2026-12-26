@@ -36,6 +36,9 @@ type Service struct {
 	AccountURL string
 	// Programs are the names of the service's local MCP servers.
 	Programs []string
+	// CodexApps are the IDs of the service's apps in ChatGPT. Codex loads an app
+	// the user connected there, whether or not a Codex plugin brings it.
+	CodexApps []string
 }
 
 // Host is the service's address in a connection.
@@ -71,6 +74,7 @@ var services = []Service{{
 	ReadOnlyQuery: url.Values{"read_only": {"true"}},
 	AccountURL:    "https://api.supabase.com/v1/organizations",
 	Programs:      []string{"@supabase/mcp-server-supabase", "mcp-server-supabase"},
+	CodexApps:     []string{"asdk_app_69d3e5ee6a708191baa733f7b8931995"},
 }}
 
 // Services returns the plugins Hearth offers.

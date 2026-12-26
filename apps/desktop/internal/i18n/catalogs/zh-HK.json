@@ -1769,6 +1769,7 @@
   "settings.plugins.filter": "篩選插件",
   "settings.plugins.noResults": "沒有符合條件的插件。",
   "settings.plugins.official": "官方插件",
+  "settings.plugins.own.app": "ChatGPT 應用程式「{name}」",
   "settings.plugins.own.connector": "Claude 連接器「{name}」",
   "settings.plugins.own.default": "連接後，這些智能體預設使用 Hearth 插件，之後可以隨時在這裏更改。",
   "settings.plugins.own.description": "這些智能體已有自己的 {name} 連接，可以選擇在 Hearth 中使用哪一個。",

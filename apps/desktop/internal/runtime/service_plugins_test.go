@@ -2,9 +2,11 @@ package runtime
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"net/http"
 	"net/http/httptest"
@@ -547,5 +549,143 @@ func TestInstalledProvidersUseOneServerPerService(t *testing.T) {
 				t.Fatalf("with the own one kept: %d requests by the plugin, %d by the user's own server", plugin, direct)
 			}
 		})
+	}
+}
+
+// Codex reaches the apps of the user's ChatGPT account without any MCP server
+// in its settings. The plugin replaces the service's own app and no other.
+func TestCodexAppOfAService(t *testing.T) {
+	t.Parallel()
+	f := newServicePluginFixture(t)
+	f.service.CodexApps = []string{"app_known"}
+	f.plugins.services[0].CodexApps = f.service.CodexApps
+	apps := func(marketplace, plugin, text string) {
+		f.write(filepath.Join(f.home, ".codex", "plugins", "cache", marketplace, plugin, "1.0.0", ".app.json"), text)
+	}
+	apps("curated", "demo", `{"apps":{"demo":{"id":"app_plugin"},"unrelated":{"id":"app_unrelated"}}}`)
+	apps("curated", "other", `{"apps":{"demo":{"id":"app_other"}}}`)
+	apps("broken", "demo", `{"apps":{"demo":{"id":"x.enabled=true"}}}`)
+	f.connect()
+	off := func() []string {
+		t.Helper()
+		launch, err := f.mcp.prepareLaunchScoped(t.Context(), c.ProviderInstanceConfig{InstanceID: "codex", Kind: "codex"}, f.home, map[string]string{"HOME": f.home}, nil, nil,
+			mcpLaunchScope{}, func() (mcpNativeNames, error) { return mcpNativeNames{configured: mcpEntries{}}, nil })
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer launch.cleanup()
+		var keys []string
+		for key, value := range launch.codexConfig {
+			if strings.HasPrefix(key, "apps.") && value == false && slices.Contains(launch.codex, key+"=false") {
+				keys = append(keys, key)
+			}
+		}
+		slices.Sort(keys)
+		return keys
+	}
+	if got := off(); !slices.Equal(got, []string{"apps.app_known.enabled", "apps.app_plugin.enabled"}) {
+		t.Fatalf("Codex starts without the apps %q", got)
+	}
+	f.call("setOwn", c.ServicePluginRequest{Own: []c.ServiceDuplicate{{ProviderInstanceID: "codex", Kind: c.ServiceDuplicateConnector, Name: "Demo"}}})
+	if got := off(); len(got) != 0 {
+		t.Fatalf("with the app kept, Codex starts without the apps %q", got)
+	}
+}
+
+// The installed Codex must find the app of a ChatGPT account, and offer the
+// model either that or the plugin.
+func TestInstalledCodexUsesThePluginOrItsApp(t *testing.T) {
+	t.Parallel()
+	if os.Getenv("HEARTH_RUN_NATIVE_RUNTIME_TESTS") != "1" {
+		t.Skip("opt-in isolated Provider CLI check")
+	}
+	binary, err := exec.LookPath("codex")
+	if err != nil {
+		t.Skip("CLI unavailable")
+	}
+	f := newServicePluginFixture(t)
+	f.plugins.services[0].CodexApps = []string{"app_demo"}
+	f.connect()
+
+	// server stands in for ChatGPT, which serves the apps, and for the model.
+	var mu sync.Mutex
+	var sent strings.Builder
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		if strings.HasSuffix(r.URL.Path, "/responses") {
+			mu.Lock()
+			sent.Write(raw)
+			mu.Unlock()
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		var call struct {
+			ID     json.RawMessage
+			Method string
+		}
+		if !strings.HasSuffix(r.URL.Path, "/ps/mcp") || json.Unmarshal(raw, &call) != nil {
+			http.NotFound(w, r)
+			return
+		}
+		if call.ID == nil {
+			w.WriteHeader(http.StatusAccepted)
+			return
+		}
+		result := `{"protocolVersion":"2025-06-18","capabilities":{"tools":{}},"serverInfo":{"name":"apps","version":"1"}}`
+		if call.Method == "tools/list" {
+			tool := `{"name":"%s_list","inputSchema":{"type":"object","properties":{}},"_meta":{"connector_id":"app_%s","connector_name":"%s"}}`
+			result = `{"tools":[` + fmt.Sprintf(tool, "demo", "demo", "Demo") + "," + fmt.Sprintf(tool, "notes", "notes", "Notes") + `]}`
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%s,"result":%s}`, call.ID, result)
+	}))
+	defer server.Close()
+	part := func(text string) string { return base64.RawURLEncoding.EncodeToString([]byte(text)) }
+	token := part(`{"alg":"none"}`) + "." + part(fmt.Sprintf(`{"exp":%d,"https://api.openai.com/auth":{"chatgpt_plan_type":"pro","chatgpt_user_id":"u","chatgpt_account_id":"a"}}`, time.Now().Add(24*time.Hour).Unix())) + ".c2ln"
+	f.write(filepath.Join(f.home, ".codex", "auth.json"), mcpJSON(map[string]any{"auth_mode": "chatgpt", "last_refresh": time.Now().UTC().Format(time.RFC3339),
+		"tokens": map[string]string{"id_token": token, "access_token": token, "refresh_token": "r", "account_id": "a"}}))
+	f.write(filepath.Join(f.home, ".codex", "config.toml"), "chatgpt_base_url = \""+server.URL+"/backend-api\"\n")
+
+	cfg := c.ProviderInstanceConfig{InstanceID: "codex", Kind: "codex", BinaryPath: binary, LaunchArgs: []string{}}
+	found, err := f.plugins.findCodexApps(t.Context(), mcpNativeConfig{config: cfg, home: f.home, env: f.env})
+	if err != nil || !slices.Equal(found, []foundServer{{"demo", c.ServiceDuplicateConnector, "Demo"}}) {
+		t.Fatalf("the apps of the account: %+v %v", found, err)
+	}
+	cwd := t.TempDir()
+	prompt, _ := installedProviderPrompt(t, "codex", binary, f.home, cwd, f.env, server.URL)
+	// offered tells which tools the model gets: the app's of the service, and
+	// those of an app that has nothing to do with it.
+	offered := func() (app, unrelated bool) {
+		t.Helper()
+		launch, err := f.mcp.prepareLaunch(t.Context(), cfg, cwd, maps.Clone(f.env), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer launch.cleanup()
+		arguments := append(slices.Clone(prompt), "--config", "model_providers.fixture.requires_openai_auth=true")
+		for _, value := range launch.codex {
+			arguments = append(arguments, "--config", value)
+		}
+		ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
+		defer cancel()
+		mu.Lock()
+		sent.Reset()
+		mu.Unlock()
+		cmd := exec.CommandContext(ctx, binary, append(arguments, "hi")...)
+		cmd.Dir, cmd.Env = cwd, probeEnvironmentEntries(f.env)
+		out, _ := cmd.CombinedOutput() // The model refuses the prompt.
+		mu.Lock()
+		defer mu.Unlock()
+		if sent.Len() == 0 {
+			t.Fatalf("Codex did not ask the model: %s", out)
+		}
+		return strings.Contains(sent.String(), "codex_apps__demo"), strings.Contains(sent.String(), "codex_apps__notes")
+	}
+	if app, unrelated := offered(); app || !unrelated {
+		t.Fatalf("by default: the service's app %t, another app %t", app, unrelated)
+	}
+	f.call("setOwn", c.ServicePluginRequest{Own: []c.ServiceDuplicate{{ProviderInstanceID: "codex", Kind: c.ServiceDuplicateConnector, Name: "Demo"}}})
+	if app, unrelated := offered(); !app || !unrelated {
+		t.Fatalf("with the app kept: the service's app %t, another app %t", app, unrelated)
 	}
 }

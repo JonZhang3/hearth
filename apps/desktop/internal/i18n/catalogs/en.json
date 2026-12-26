@@ -1769,6 +1769,7 @@
   "settings.plugins.filter": "Filter plugins",
   "settings.plugins.noResults": "No plugins match.",
   "settings.plugins.official": "Official",
+  "settings.plugins.own.app": "ChatGPT app “{name}”",
   "settings.plugins.own.connector": "Claude connector “{name}”",
   "settings.plugins.own.default": "After connecting, these agents use the Hearth plugin. You can change that here at any time.",
   "settings.plugins.own.description": "These agents already have their own {name} connection. Choose which one they use in Hearth.",

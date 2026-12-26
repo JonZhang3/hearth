@@ -357,6 +357,13 @@ func (s *McpSettings) prepareLaunchWith(parent context.Context, cfg c.ProviderIn
 			launch.codexConfig["mcp_servers."+name] = map[string]any{"enabled": false, key: target}
 			launch.expected[name] = mcpLaunchEndpoint{plugin: true}
 		}
+		for _, service := range launch.services {
+			// Turning off an app that Codex does not have changes nothing.
+			for _, id := range codexServiceApps(codexHome(env, s.home), service) {
+				launch.codex = append(launch.codex, "apps."+id+".enabled=false")
+				launch.codexConfig["apps."+id+".enabled"] = false
+			}
+		}
 		for _, record := range records {
 			item := bindings[record.ID]
 			if names[item.name] != nil {

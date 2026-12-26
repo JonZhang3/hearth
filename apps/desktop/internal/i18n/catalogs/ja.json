@@ -1769,6 +1769,7 @@
   "settings.plugins.filter": "プラグインを絞り込む",
   "settings.plugins.noResults": "条件に一致するプラグインはありません。",
   "settings.plugins.official": "公式",
+  "settings.plugins.own.app": "ChatGPT アプリ「{name}」",
   "settings.plugins.own.connector": "Claude コネクタ「{name}」",
   "settings.plugins.own.default": "接続後、これらのエージェントは Hearth プラグインを使います。ここでいつでも変更できます。",
   "settings.plugins.own.description": "これらのエージェントには自身の {name} 接続があります。Hearth で使う接続を選べます。",

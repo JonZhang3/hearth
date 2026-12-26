@@ -5569,6 +5569,9 @@ func (t Translator) SettingsPluginsNoResults() string {
 func (t Translator) SettingsPluginsOfficial() string {
 	return catalog.Format(t.Locale, "settings.plugins.official", map[string]any{})
 }
+func (t Translator) SettingsPluginsOwnApp(name string) string {
+	return catalog.Format(t.Locale, "settings.plugins.own.app", map[string]any{"name": name})
+}
 func (t Translator) SettingsPluginsOwnConnector(name string) string {
 	return catalog.Format(t.Locale, "settings.plugins.own.connector", map[string]any{"name": name})
 }

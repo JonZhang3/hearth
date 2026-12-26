@@ -12,25 +12,18 @@ import (
 )
 
 func (s *McpSettings) claudeAccountConnectors(parent context.Context, native mcpNativeConfig) ([]c.McpAccountConnector, error) {
-	config, env := native.config, native.env
-	if s.accounts != nil {
-		active, err := s.accounts.Resolve(config, nil)
-		if err != nil {
-			return nil, err
-		}
-		config = active.Config
-		env, err = BuildProviderEnvironment(config, s.environment(), active.EnvironmentOverrides, s.home, native.home)
-		if err != nil {
-			return nil, err
-		}
+	native, err := s.accountNative(native)
+	if err != nil {
+		return nil, err
 	}
+	config, env := native.config, native.env
 	claudeLaunchEnvironment(env)
 	options := providers.ProbeCommandOptions{Cwd: native.home, Kind: config.Kind, Env: probeEnvironmentEntries(env)}
 	ctx, cancel := context.WithTimeout(parent, 10*time.Second)
 	defer cancel()
 
 	var connectors []c.McpAccountConnector
-	err := withClaudeControls(ctx, config, options, "user", func(request func(string, any) error) error {
+	err = withClaudeControls(ctx, config, options, "user", func(request func(string, any) error) error {
 		if err := request("initialize", nil); err != nil {
 			return err
 		}

@@ -26,7 +26,7 @@ const (
 const (
 	ServiceDuplicateAgent     = "agent"     // An MCP server in the agent's own settings.
 	ServiceDuplicateHearth    = "hearth"    // An MCP server the user manages in Hearth.
-	ServiceDuplicateConnector = "connector" // A connector of the user's Claude account.
+	ServiceDuplicateConnector = "connector" // A connector of the user's Claude account, or an app of their ChatGPT account.
 	ServiceDuplicatePlugin    = "plugin"    // A plugin installed in the agent.
 )
 

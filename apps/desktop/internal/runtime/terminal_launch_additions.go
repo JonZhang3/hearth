@@ -22,6 +22,7 @@ func terminalLaunchAdditions(kind string, openCode2 bool) []c.TerminalLaunchAddi
 	case "codex":
 		additions = append(additions,
 			add("mcp", "arg", "--config mcp_servers.<name>={enabled=…,url=…,http_headers=…}", true),
+			add("mcp", "arg", "--config apps.<id>.enabled=false", true),
 			add("skills", "arg", "--config skills.config=[…]", true),
 			add("browser", "arg", "--config mcp_servers."+browser+"={url=…,http_headers=…}", false))
 		for _, event := range codexLaunchEvents {

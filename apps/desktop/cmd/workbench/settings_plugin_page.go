@@ -374,7 +374,11 @@ func (d *desktop) pluginOwnLine(entries []c.ServiceDuplicate) string {
 	for _, entry := range entries {
 		switch entry.Kind {
 		case c.ServiceDuplicateConnector:
-			names = append(names, tr.SettingsPluginsOwnConnector(entry.Name))
+			if entry.ProviderKind == "codex" {
+				names = append(names, tr.SettingsPluginsOwnApp(entry.Name))
+			} else {
+				names = append(names, tr.SettingsPluginsOwnConnector(entry.Name))
+			}
 		case c.ServiceDuplicatePlugin:
 			names = append(names, tr.SettingsPluginsOwnPlugin(entry.Name))
 		default:

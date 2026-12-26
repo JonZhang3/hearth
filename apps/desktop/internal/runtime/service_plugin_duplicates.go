@@ -3,6 +3,7 @@ package runtime
 import (
 	"context"
 	"encoding/json"
+	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"github.com/JonZhang3/hearth/apps/desktop/internal/plugins"
+	"github.com/JonZhang3/hearth/apps/desktop/internal/runtime/providers/codex"
 	c "github.com/JonZhang3/hearth/internal/contracts"
 )
 
@@ -71,8 +73,11 @@ func (p *ServicePlugins) scan(ctx context.Context) {
 			continue
 		}
 		look(cfg.InstanceID, p.findServers, cfg)
-		if cfg.Kind == "claude" {
+		switch cfg.Kind {
+		case "claude":
 			look(cfg.InstanceID+"/connectors", p.findConnectors, cfg)
+		case "codex":
+			look(cfg.InstanceID+"/connectors", p.findCodexApps, cfg)
 		}
 	}
 	wg.Wait()
@@ -143,6 +148,61 @@ func (p *ServicePlugins) findConnectors(ctx context.Context, native mcpNativeCon
 	return found, err
 }
 
+// findCodexApps asks Codex for the apps of the user's ChatGPT account. They are
+// no MCP servers in its settings: Codex reaches them all through one of its own.
+func (p *ServicePlugins) findCodexApps(ctx context.Context, native mcpNativeConfig) ([]foundServer, error) {
+	native, err := p.mcp.accountNative(native)
+	if err != nil {
+		return nil, err
+	}
+	var installed struct {
+		Apps []struct {
+			ID       string
+			Callable bool // The app is on and has tools for the model.
+		}
+	}
+	err = native.codex(ctx, func(client *codex.Client, _ mcpEntries, _ string) error {
+		return client.Request(ctx, "app/installed", map[string]bool{"forceRefresh": true}, &installed)
+	})
+	if err != nil {
+		return nil, err
+	}
+	var found []foundServer
+	for _, service := range p.services {
+		ids := codexServiceApps(codexHome(native.env, native.home), service)
+		for _, app := range installed.Apps {
+			if app.Callable && slices.Contains(ids, app.ID) {
+				found = append(found, foundServer{service.ID, c.ServiceDuplicateConnector, service.Name})
+				break
+			}
+		}
+	}
+	return found, nil
+}
+
+// codexServiceApps lists the IDs of the ChatGPT apps for service: the known
+// ones, and those that the service's plugin in a Codex home names.
+func codexServiceApps(home string, service plugins.Service) []string {
+	ids := slices.Clone(service.CodexApps)
+	// Plugins are kept as cache/<marketplace>/<plugin>/<version>.
+	cache := filepath.Join(home, "plugins", "cache")
+	files, _ := fs.Glob(os.DirFS(cache), "*/"+service.ID+"/*/.app.json")
+	for _, file := range files {
+		var declared struct {
+			Apps map[string]struct{ ID string }
+		}
+		raw, err := os.ReadFile(filepath.Join(cache, file))
+		if err != nil || json.Unmarshal(raw, &declared) != nil {
+			continue
+		}
+		// The ID becomes part of a settings key, so it has to be a plain one.
+		if id := declared.Apps[service.ID].ID; id != "" && !mcpAliasInvalid.MatchString(id) && !slices.Contains(ids, id) {
+			ids = append(ids, id)
+		}
+	}
+	return ids
+}
+
 // ownServers lists the user's own servers for a service, and which of them the
 // agents use. One the user kept stays in the list when it is not found, so that
 // the choice can be changed. It runs with mu held.
@@ -188,7 +248,7 @@ func (s *McpSettings) chooseServiceServers(launch *mcpLaunch, cfg c.ProviderInst
 				continue
 			}
 			// The plugin takes over once the user turned the own server off. Only
-			// asking the account, which takes too long here, tells of a connector.
+			// asking the account, which takes too long here, tells of a connector or app.
 			keep = entry.Kind == c.ServiceDuplicateConnector || len(own) > 0 || slices.ContainsFunc(records, rival) ||
 				cfg.Kind == "claude" && claudeInstalledPlugins(claudeConfigDir(env, s.home, providerHome("claude", env, "")))[plugin.Plugin]
 		}
