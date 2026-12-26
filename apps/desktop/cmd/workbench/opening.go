@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"log"
 	"runtime"
 	"time"
@@ -219,4 +220,15 @@ func (d *desktop) endOpening(o *openingState) {
 	o.closing = true
 	d.opening = nil
 	d.revealBehindOpening(o)
+	d.reportOpeningEnd()
+}
+
+// reportOpeningEnd lets the Runtime start other programs, for which the system
+// may ask the person for permissions.
+func (d *desktop) reportOpeningEnd() {
+	go func() {
+		if err := d.client.EndOpening(context.Background()); err != nil {
+			log.Printf("Report the end of the opening: %v", err)
+		}
+	}()
 }

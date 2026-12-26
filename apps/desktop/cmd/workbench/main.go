@@ -259,12 +259,16 @@ func main() {
 	var readyBrowserHost atomic.Pointer[desktop]
 	defer readyBrowserHost.Store(nil)
 	vault := platform.NewMcpVault(*root, mygo.Shell.OpenExternal)
+	arguments := []string{"--data-root", *root, "--work-root", *workRoot, "--desktop-pid", fmt.Sprint(os.Getpid())}
+	if firstLaunch {
+		arguments = append(arguments, "--await-opening")
+	}
 	client, err := runtimeclient.StartSupervisedWithHosts(*runtimePath, vault, func(ctx context.Context, request c.BrowserAgentRequest) c.BrowserAgentResult {
 		if d := readyBrowserHost.Load(); d != nil {
 			return d.callBrowserAgent(ctx, request)
 		}
 		return c.BrowserAgentResult{Error: "Browser is unavailable"}
-	}, "--data-root", *root, "--work-root", *workRoot, "--desktop-pid", fmt.Sprint(os.Getpid()))
+	}, arguments...)
 	if err != nil {
 		log.Print(err)
 		// The workbench never opens, so its language is chosen here.
@@ -338,6 +342,10 @@ func main() {
 	defer client.OnRuntimeRecovered(func() {
 		mygo.RunOnMain(func() {
 			d.runtimeRecoveryPending = true
+			if firstLaunch && d.opening == nil {
+				// The new Runtime waits for the opening again.
+				d.reportOpeningEnd()
+			}
 			d.resetBrowserAgents()
 			d.resetResourceUsage()
 			d.providerUsage.loaded, d.providerUsage.lastOpenRefresh, d.providerUsage.values = false, time.Time{}, nil
@@ -391,6 +399,7 @@ func main() {
 		})
 		if firstLaunch && !d.playOpening() {
 			d.window.Show()
+			d.reportOpeningEnd()
 		}
 		if !d.onboardingShown() {
 			d.requestInitialNotificationPermission()
@@ -446,6 +455,10 @@ func main() {
 // beginQuit keeps the pending request, so a quit resumed after its work
 // settles closes the window it was waiting on.
 func (d *desktop) beginQuit() {
+	if d.opening != nil {
+		// Work that waits for the opening would hold up the quit.
+		d.reportOpeningEnd()
+	}
 	// A setting changed just before quitting is written now, not after a delay.
 	d.preferences.Close()
 	if d.quitRequest == nil {
