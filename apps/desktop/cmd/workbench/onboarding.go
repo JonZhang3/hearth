@@ -126,8 +126,10 @@ func (d *desktop) onboardingTitle(ctx *n.Context, title, description string) {
 }
 
 func (d *desktop) onboardingFooter(ctx *n.Context) {
+	// The buttons have no surface, so their text lines up with the page's edge.
+	const buttonInset = 16
 	t, tr, s := d.theme, d.tr, &d.onboarding
-	n.Row(ctx).FillWidth().Shrink(0).Padding(16, onboardingInset, 0, onboardingInset).Gap(8).AlignItems(n.Center).Children(func() {
+	n.Row(ctx).FillWidth().Shrink(0).Padding(16, onboardingInset-buttonInset, 0, onboardingInset).Gap(8).AlignItems(n.Center).Children(func() {
 		n.Row(ctx).Grow(1).Gap(7).AlignItems(n.Center).Role(n.RoleImage).Label(tr.OnboardingProgress(strconv.Itoa(int(s.step)+1), int(onboardingSteps))).Children(func() {
 			for step := range onboardingSteps {
 				width, color := float32(6), t.Tokens.Color("edge-strong")
@@ -145,7 +147,7 @@ func (d *desktop) onboardingFooter(ctx *n.Context) {
 		if s.step > 0 && t.Button(ctx.Key("back"), u.ButtonOptions{Label: tr.CommonBack(), Variant: u.ButtonGhost, Size: "lg", MutedForeground: true, Disabled: d.projectAdding}).Clicked() {
 			d.showOnboardingStep(s.step - 1)
 		}
-		if s.step < onboardingProject && t.Button(ctx.Key("continue"), u.ButtonOptions{Label: tr.OnboardingContinue(), Size: "lg"}).Clicked() {
+		if s.step < onboardingProject && t.Button(ctx.Key("continue"), u.ButtonOptions{Label: tr.OnboardingContinue(), Variant: u.ButtonGhost, Size: "lg"}).TextColor(t.Tokens.Color("primary")).Clicked() {
 			d.showOnboardingStep(s.step + 1)
 			s.hearthling.React(ctx.Now(), assets.HearthlingCheer)
 		}
