@@ -558,7 +558,8 @@ func (d *desktop) pluginExamples(ctx *n.Context, plugin c.ServicePlugin, example
 			}
 			badge := t.ButtonBase(ctx.Key(example), false).Row().MaxWidthPercent(100).Padding(6, 14).Radius(16).Label(example)
 			if badge.Hovered() {
-				fill = t.Tokens.Color("raised-hover")
+				// It has to differ from the block, which can have the color of "raised-hover".
+				fill = t.Tokens.Color("state-active").Over(fill)
 			}
 			badge.Background(fill).Children(body)
 			if badge.Clicked() {
