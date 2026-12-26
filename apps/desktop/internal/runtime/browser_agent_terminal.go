@@ -2,11 +2,9 @@ package runtime
 
 import (
 	"context"
-	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"log"
-	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -81,23 +79,20 @@ func (s *TerminalService) attachTerminalBrowser(launch *mcpLaunch, config c.Prov
 	}
 	owner := "terminal:" + uuid.NewString()
 	tools := browserAgentTools(false)
-	listener, err := net.Listen("tcp4", "127.0.0.1:0")
+	session, err := s.chats.toolServer.open()
 	if err != nil {
 		return err
 	}
-	secret := uuid.NewString()
-	address := "http://" + listener.Addr().String() + "/mcp"
-	auth := map[string]string{"Authorization": "Bearer " + secret}
+	address, auth := session.address("browser"), session.headers()
 	name := launch.terminalBrowserName(config, cwd, home, env)
 	server := mcp.NewServer(&mcp.Implementation{Name: "hearth-browser", Version: "1"}, &mcp.ServerOptions{Instructions: terminalBrowserInstruction})
-	lifetime, stop := context.WithCancel(context.Background())
 	for _, tool := range tools {
 		server.AddTool(&mcp.Tool{Name: tool.Name, Description: tool.Description, InputSchema: tool.Schema}, func(ctx context.Context, request *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 			// The browser opens in the view that shows the Terminal, which
 			// may belong to another Worktree than the one it runs in.
 			call, cancel := context.WithTimeout(ctx, 25*time.Second)
 			defer cancel()
-			detach := context.AfterFunc(lifetime, cancel)
+			call, detach := session.callContext(call)
 			defer detach()
 			return dispatchBrowserTool(call, func(ctx context.Context, req c.BrowserAgentRequest) c.BrowserAgentResult {
 				// Resolve the view after dispatch names the internal tool, so
@@ -109,7 +104,7 @@ func (s *TerminalService) attachTerminalBrowser(launch *mcpLaunch, config c.Prov
 					localBrowserRequest(holder, &req)
 				}
 				s.chats.sessions.mu.Unlock()
-				if loadErr != nil || holder == nil || lifetime.Err() != nil {
+				if loadErr != nil || holder == nil || session.ctx.Err() != nil {
 					return c.BrowserAgentResult{Error: "The Terminal Agent is unavailable"}
 				}
 				return s.chats.browserHost(ctx, req)
@@ -117,20 +112,11 @@ func (s *TerminalService) attachTerminalBrowser(launch *mcpLaunch, config c.Prov
 		})
 	}
 	handler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server }, &mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true})
-	httpServer := &http.Server{ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 30 * time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/mcp" || r.Header.Get("Origin") != "" || subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), []byte(auth["Authorization"])) != 1 {
-			http.Error(w, "Unauthorized", http.StatusUnauthorized)
-			return
-		}
-		r.Body = http.MaxBytesReader(w, r.Body, 128<<10)
-		handler.ServeHTTP(w, r)
-	})}
+	session.serve("browser", http.MaxBytesHandler(handler, 128<<10))
 	var dir string
 	old := launch.cleanup
 	launch.cleanup = sync.OnceFunc(func() {
-		stop()
-		_ = httpServer.Close()
-		_ = listener.Close()
+		session.close()
 		if dir != "" {
 			_ = os.RemoveAll(dir)
 		}
@@ -142,11 +128,13 @@ func (s *TerminalService) attachTerminalBrowser(launch *mcpLaunch, config c.Prov
 	})
 	switch config.Kind {
 	case "codex":
-		launch.codex = append(launch.codex, "mcp_servers."+name+"={url="+mcpJSON(address)+",http_headers={Authorization="+mcpJSON(auth["Authorization"])+"}}")
+		launch.codex = append(launch.codex, "mcp_servers."+name+"={url="+mcpJSON(address)+",bearer_token_env_var="+mcpJSON(launch.codexSecret(session.secret))+"}")
 	case "claude":
-		launch.arguments = append(launch.arguments, "--mcp-config", mcpJSON(map[string]any{"mcpServers": map[string]any{
+		if err := launch.addClaudeServers(s.storage.agentLaunchDirectory(), map[string]any{
 			name: map[string]any{"type": "http", "url": address, "headers": auth},
-		}}))
+		}); err != nil {
+			return err
+		}
 	case "opencode":
 		server := map[string]any{"type": "remote", "url": address, "headers": auth, "oauth": false, "enabled": true}
 		if launch.openCode2 {
@@ -170,7 +158,6 @@ func (s *TerminalService) attachTerminalBrowser(launch *mcpLaunch, config c.Prov
 	default:
 		return errors.New("Unsupported Terminal Provider")
 	}
-	go func() { _ = httpServer.Serve(listener) }()
 	return nil
 }
 

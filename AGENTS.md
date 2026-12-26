@@ -33,6 +33,7 @@ Hearth desktop coding workspace built with Go and MyGo.
 ## Architecture
 
 - Let the Hearth desktop own window lifecycle, platform integration, and Runtime supervision. Keep Provider, Git, PTY, SQLite, and worktree operations in the supervised Go Runtime.
+- Serve Hearth's own tools to every agent, in a Chat or a Terminal, from the one port of `agentToolServer`: open a session per agent and close it when the agent ends. Never put a secret in a process's arguments, which other users can read. Pass it in a private file under `agent-launch` in the data directory, or in the environment.
 - Use typed, transport-neutral contracts across the process boundary. Keep the local Runtime and the SSH Relay entry points distinct.
 - Keep Desktop product UI and design tokens in `apps/desktop`. Move code into shared packages when it has a shared owner and real callers.
 

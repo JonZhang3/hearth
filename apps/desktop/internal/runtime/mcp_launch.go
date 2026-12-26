@@ -30,7 +30,10 @@ type mcpLaunch struct {
 	openCodeAgent   *openCodeAgentBinding
 	openCodeBrowser *openCodeAgentBinding
 	arguments       []string
-	codex           []string
+	// codex holds a Terminal's --config overrides. Arguments are public, so
+	// their secrets are in codexSecrets, by the variable that carries each.
+	codex        []string
+	codexSecrets map[string]string
 	// codexConfig holds the same overrides as codex, keyed for a thread's
 	// config in a shared app-server.
 	codexConfig   map[string]any
@@ -280,6 +283,7 @@ func (s *McpSettings) prepareLaunchScoped(parent context.Context, cfg c.Provider
 	defer func() {
 		if err != nil {
 			proxy.release(key)
+			launch.cleanup()
 		}
 	}()
 	occupied := map[string]bool{}
@@ -303,8 +307,8 @@ func (s *McpSettings) prepareLaunchScoped(parent context.Context, cfg c.Provider
 			}
 			enabled := record.Providers[cfg.InstanceID]
 			launch.expected[item.alias] = mcpLaunchEndpoint{address: item.address, enabled: enabled}
-			launch.codex = append(launch.codex, fmt.Sprintf("mcp_servers.%s={enabled=%t,url=%s,http_headers={Authorization=%s}}",
-				item.alias, enabled, mcpJSON(item.address), mcpJSON("Bearer "+item.secret)))
+			launch.codex = append(launch.codex, fmt.Sprintf("mcp_servers.%s={enabled=%t,url=%s,bearer_token_env_var=%s}",
+				item.alias, enabled, mcpJSON(item.address), mcpJSON(launch.codexSecret(item.secret))))
 			launch.codexConfig["mcp_servers."+item.alias] = map[string]any{"enabled": enabled, "url": item.address, "http_headers": map[string]string{"Authorization": "Bearer " + item.secret}}
 		}
 	case "claude":
@@ -314,7 +318,9 @@ func (s *McpSettings) prepareLaunchScoped(parent context.Context, cfg c.Provider
 			servers[item.alias] = map[string]any{"type": "http", "url": item.address, "headers": mcpSessionHeaders(item)}
 			blocked = append(blocked, map[string]string{"serverName": item.name})
 		}
-		launch.arguments = append(launch.arguments, "--mcp-config", mcpJSON(map[string]any{"mcpServers": servers}))
+		if err = launch.addClaudeServers(s.storage.agentLaunchDirectory(), servers); err != nil {
+			return launch, err
+		}
 		err = launch.editClaudeSettings(cwd, env, func(settings map[string]any) {
 			old, _ := settings["deniedMcpServers"].([]any)
 			for _, entry := range blocked {
@@ -528,6 +534,44 @@ func readMcpClaudeJSON(value, home, cwd string, missingOK bool) (map[string]any,
 		return nil, mcpError("MCP_CONFIG_INVALID")
 	}
 	return result, nil
+}
+
+// addClaudeServers gives Claude more MCP servers. Their headers hold secrets
+// and arguments are public, so a private file under directory carries them until
+// the launch ends.
+func (launch *mcpLaunch) addClaudeServers(directory string, servers map[string]any) error {
+	if directory != "" {
+		if err := os.MkdirAll(directory, 0700); err != nil {
+			return err
+		}
+	}
+	dir, err := os.MkdirTemp(directory, "hearth-claude-mcp-*")
+	if err != nil {
+		return err
+	}
+	path := filepath.Join(dir, "mcp.json")
+	if err := os.WriteFile(path, []byte(mcpJSON(map[string]any{"mcpServers": servers})), 0600); err != nil {
+		_ = os.RemoveAll(dir)
+		return err
+	}
+	launch.arguments = append(launch.arguments, "--mcp-config", path)
+	old := launch.cleanup
+	launch.cleanup = func() {
+		_ = os.RemoveAll(dir)
+		old()
+	}
+	return nil
+}
+
+// codexSecret keeps a secret for the environment of a Codex Terminal and
+// returns the name of the variable that carries it.
+func (launch *mcpLaunch) codexSecret(secret string) string {
+	if launch.codexSecrets == nil {
+		launch.codexSecrets = map[string]string{}
+	}
+	name := fmt.Sprintf("HEARTH_MCP_TOKEN_%d", len(launch.codexSecrets)+1)
+	launch.codexSecrets[name] = secret
+	return name
 }
 
 // editClaudeSettings changes the settings the arguments pass to Claude, which
