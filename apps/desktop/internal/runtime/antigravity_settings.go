@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -188,14 +189,15 @@ func writeChangedFile(path, content string) error {
 // disableAntigravitySkills hides the Skills turned off in Settings. Antigravity has
 // no launch setting for that, but a folder added to its workspace may hold a
 // skills.json that excludes Skills by the name of their folder. The Skills it
-// cannot exclude are named in a rule, which the model follows.
+// cannot exclude are named in a rule, which the model follows. The folder also
+// holds copies of the Skills that plugins bring, as links there are ignored.
 //
 // A session remembers the folders it was given, so each project has one that
 // stays, and Antigravity reads it again before each turn.
 func (s *SkillCatalog) disableAntigravitySkills(ctx context.Context, cfg c.ProviderInstanceConfig, cwd string, env map[string]string, launch *mcpLaunch) error {
 	off := s.disabled()
 	var excluded, named []string
-	enabled := map[string]bool{}
+	enabled := map[string]bool{} // By folder, and by name.
 	type disabledSkill struct {
 		discoveredSkill
 		excludable bool
@@ -206,7 +208,7 @@ func (s *SkillCatalog) disableAntigravitySkills(ctx context.Context, cfg c.Provi
 			if off(skill.path) {
 				disabled = append(disabled, disabledSkill{skill, root.excludable})
 			} else {
-				enabled[skill.folder] = true
+				enabled[skill.folder], enabled[skill.name] = true, true
 			}
 		}
 	}
@@ -221,9 +223,18 @@ func (s *SkillCatalog) disableAntigravitySkills(ctx context.Context, cfg c.Provi
 			named = append(named, fmt.Sprintf("- %s (%s)", skill.name, skill.path))
 		}
 	}
+	added := map[string]string{}
+	for _, set := range s.services.launchSkills(ctx) {
+		for _, skill := range set.skills {
+			// It would hide the user's own Skill of the same name.
+			if !enabled[skill.name] && !enabled[skill.folder] {
+				added[skill.folder] = filepath.Dir(skill.path)
+			}
+		}
+	}
 	key := sha256.Sum256([]byte(cfg.InstanceID + "\x00" + filepath.Clean(cwd)))
 	folder := filepath.Join(filepath.Dir(s.storage.path), "antigravity", fmt.Sprintf("%x", key[:8]))
-	if len(disabled) == 0 {
+	if len(disabled)+len(added) == 0 {
 		if _, err := os.Stat(folder); errors.Is(err, os.ErrNotExist) {
 			return nil
 		}
@@ -238,8 +249,56 @@ func (s *SkillCatalog) disableAntigravitySkills(ctx context.Context, cfg c.Provi
 			return err
 		}
 	}
-	if len(disabled) > 0 {
+	if err := syncSkillCopies(filepath.Join(folder, ".agents", "skills"), added); err != nil {
+		log.Printf("Give Antigravity the Skills of plugins: %v", err)
+	}
+	if len(disabled)+len(added) > 0 {
 		launch.arguments = append(slices.Clone(launch.arguments), "--add-dir", folder)
+	}
+	return nil
+}
+
+// syncSkillCopies makes folder hold a copy of each Skill, and nothing else. A
+// copy is complete when it appears, as a running session may read it.
+func syncSkillCopies(folder string, skills map[string]string) error {
+	entries, err := os.ReadDir(folder)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	// Each copy's source names its version, so an equal one needs no copying.
+	const sourceFile = ".hearth-source"
+	present := map[string]bool{}
+	for _, entry := range entries {
+		dir := filepath.Join(folder, entry.Name())
+		source, _ := os.ReadFile(filepath.Join(dir, sourceFile))
+		if skills[entry.Name()] != "" && string(source) == skills[entry.Name()] {
+			present[entry.Name()] = true
+		} else if err := os.RemoveAll(dir); err != nil {
+			return err
+		}
+	}
+	for name, source := range skills {
+		if present[name] {
+			continue
+		}
+		if err := os.MkdirAll(folder, 0o755); err != nil {
+			return err
+		}
+		work, err := os.MkdirTemp(filepath.Dir(folder), ".new-*")
+		if err != nil {
+			return err
+		}
+		err = os.CopyFS(filepath.Join(work, name), os.DirFS(source))
+		if err == nil {
+			err = os.WriteFile(filepath.Join(work, name, sourceFile), []byte(source), 0o600)
+		}
+		if err == nil {
+			err = os.Rename(filepath.Join(work, name), filepath.Join(folder, name))
+		}
+		_ = os.RemoveAll(work)
+		if err != nil {
+			return err
+		}
 	}
 	return nil
 }

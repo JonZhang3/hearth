@@ -47,13 +47,16 @@ type openCodeSkillRules struct {
 	// Configured agents, and those of the older "mode" field. Their own
 	// permissions come after the general ones, so each needs the rule too.
 	agents, modes []string
+	// paths are the folders of the Skills that plugins bring, with the user's own
+	// "paths" before them, as the launch replaces that setting.
+	paths []string
 }
 
 func (rules openCodeSkillRules) key() string {
-	if len(rules.denied)+len(rules.folders) == 0 {
+	if len(rules.denied)+len(rules.folders)+len(rules.paths) == 0 {
 		return ""
 	}
-	return mcpJSON([][]string{rules.denied, rules.folders, rules.agents, rules.modes})
+	return mcpJSON([][]string{rules.denied, rules.folders, rules.agents, rules.modes, rules.paths})
 }
 
 // openCodeSettings reads what decides about Skills in the configuration that
@@ -152,7 +155,8 @@ func openCode2ServerNames(userHome, cwd string, env map[string]string) map[strin
 }
 
 // openCodeDenied lists the Skills OpenCode must not offer in cwd: those turned
-// off in Settings, and removed ones, which OpenCode loads all the same.
+// off in Settings, and removed ones, which OpenCode loads all the same. It also
+// lists the ones plugins add.
 // OpenCode knows a Skill only by name, 2.x by that of its folder, and may load
 // any of several copies, so a name that also belongs to an enabled Skill stays
 // available.
@@ -188,10 +192,51 @@ func (s *SkillCatalog) openCodeDenied(ctx context.Context, cfg c.ProviderInstanc
 			}
 		}
 	}
+	// OpenCode would use a plugin's Skill in place of the user's own.
+	var added []string
+	for _, set := range s.services.launchSkills(ctx) {
+		for _, skill := range set.skills {
+			if !enabled[skill.name] && !enabledFolders[skill.folder] {
+				added = append(added, filepath.Dir(skill.path))
+				enabled[skill.name], enabledFolders[skill.folder] = true, true
+			}
+		}
+	}
+	if len(added) > 0 {
+		rules.paths = append(skillPaths, added...)
+	}
 	maps.DeleteFunc(denied, func(name string, _ bool) bool { return enabled[name] })
 	maps.DeleteFunc(deniedFolders, func(name string, _ bool) bool { return enabledFolders[name] })
 	rules.denied, rules.folders = slices.Sorted(maps.Keys(denied)), slices.Sorted(maps.Keys(deniedFolders))
 	return rules, ctx.Err()
+}
+
+// applyOpenCodeSkills adds the Skills of plugins and denies the ones turned off.
+func applyOpenCodeSkills(rules openCodeSkillRules, env map[string]string, v2 bool) error {
+	if len(rules.paths) > 0 {
+		config, err := parseOrderedObject(maskMcpJSONC(openCodeInlineConfig(env)))
+		if err != nil {
+			return err
+		}
+		if v2 { // It lists the folders without the object around.
+			config.setValue("skills", rules.paths)
+		} else {
+			skills, err := config.object("skills")
+			if err != nil {
+				skills = newOrderedObject()
+			}
+			skills.setValue("paths", rules.paths)
+			if err := config.setObject("skills", skills); err != nil {
+				return err
+			}
+		}
+		raw, err := config.MarshalJSON()
+		if err != nil {
+			return err
+		}
+		env["OPENCODE_CONFIG_CONTENT"] = string(raw)
+	}
+	return denyOpenCodeSkills(rules, env, v2)
 }
 
 // denyOpenCodeSkills adds a rule that denies the Skills after the user's own

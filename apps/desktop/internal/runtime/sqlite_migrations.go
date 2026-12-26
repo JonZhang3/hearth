@@ -32,6 +32,33 @@ var sqliteMigrations = []sqliteMigration{
 	{version: 5, apply: migrateChatReplacedItems},
 	{version: 6, apply: migrateChatPastSessions},
 	{version: 7, apply: migrateTerminalRecoveryKinds},
+	{version: 8, apply: migrateServicePlugins},
+}
+
+// migrateServicePlugins adds the accounts of online services that Hearth is
+// signed in to, and the plugins that use them. The sign-in itself is sealed in
+// mcp_oauth_credentials under the connection's id.
+func migrateServicePlugins(ctx context.Context, s *SQLiteStorage) error {
+	_, err := s.conn.ExecContext(ctx, `CREATE TABLE connections (
+  id TEXT PRIMARY KEY,
+  service TEXT NOT NULL,
+  host TEXT NOT NULL,
+  account_id TEXT NOT NULL,
+  account_name TEXT NOT NULL,
+  default_access TEXT NOT NULL DEFAULT 'none' CHECK (default_access IN ('none', 'read', 'write')),
+  created_at TEXT NOT NULL,
+  UNIQUE(service, host, account_id)
+);
+CREATE TABLE service_plugins (
+  id TEXT PRIMARY KEY,
+  connection_id TEXT NOT NULL REFERENCES connections(id),
+  version_json TEXT NOT NULL,
+  previous_json TEXT,
+  disabled_skills_json TEXT NOT NULL,
+  replaced_json TEXT NOT NULL,
+  added_at TEXT NOT NULL
+);`)
+	return err
 }
 
 // migrateTerminalRecoveryKinds lets the Terminal session of every Provider kind

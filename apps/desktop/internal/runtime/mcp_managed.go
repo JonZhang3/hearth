@@ -8,6 +8,7 @@ import (
 	"errors"
 	"log"
 	"maps"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -30,10 +31,37 @@ type mcpManagedRecord struct {
 	OAuth          *mcpOAuthSession
 	OAuthChallenge *mcpOAuthChallenge
 	AuthGeneration string
+	// Plugin is the service plugin the server belongs to. Every local Provider
+	// has it while the user is signed in, and it is not in config.toml.
+	Plugin string
+	// ReadOnly is added to the address of each request to keep the service
+	// from changing anything. It is empty when the user allows changes.
+	ReadOnly url.Values
 }
 
-// providerName retains the native entry an adopted service replaces.
+// provider reports whether a Provider has the server, and has it turned on.
+func (record mcpManagedRecord) provider(id string) (enabled, ok bool) {
+	if record.Plugin != "" {
+		return record.OAuth != nil, record.OAuth != nil
+	}
+	enabled, ok = record.Providers[id]
+	return enabled, ok
+}
+
+// alias is the name an agent sees the server under.
+func (record mcpManagedRecord) alias() string {
+	if record.Plugin != "" {
+		return "hearth_" + record.Plugin
+	}
+	return managedMcpAlias(record.Name)
+}
+
+// providerName retains the native entry an adopted service replaces. A plugin
+// replaces none.
 func (record mcpManagedRecord) providerName() string {
+	if record.Plugin != "" {
+		return ""
+	}
 	if record.NativeName != "" {
 		return record.NativeName
 	}
@@ -74,6 +102,12 @@ func (s *McpSettings) Close() {
 }
 
 func (s *McpSettings) readManaged(ctx context.Context) error {
+	for _, record := range s.connections {
+		// Without its sign-in the plugin asks the user to sign in again.
+		_ = s.loadManagedAuth(ctx, &record)
+		s.managed[record.ID] = record
+	}
+	s.connections = nil
 	raw, err := hearthconfig.Read(s.configPath)
 	if err != nil {
 		s.managedErr = s.managedConfigError(err.Error())
@@ -140,6 +174,11 @@ func (s *McpSettings) migrateManagedClients(ctx context.Context, raw []byte, rec
 
 func (s *McpSettings) applyManagedConfig(ctx context.Context, raw []byte, records map[string]mcpManagedRecord) error {
 	var authorizationChanges []mcpManagedRecord
+	for id, record := range s.managed {
+		if record.Plugin != "" {
+			records[id] = record // It is not the configuration's to remove.
+		}
+	}
 	for id, record := range records {
 		previous, ok := s.managed[id]
 		if ok && s.proxy != nil {

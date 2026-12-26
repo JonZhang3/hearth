@@ -1370,6 +1370,7 @@ func TestInstalledProvidersHideDisabledSkills(t *testing.T) {
 			if !strings.Contains(run(env), "off-skill") {
 				t.Fatal("the fixture Skill is not loaded by default")
 			}
+			attachPluginSkill(t, service.skills, "plugin-skill")
 			launch := mcpLaunch{cleanup: func() {}, openCode2: openCode2}
 			if kind == "claude" {
 				launch.arguments = []string{"--settings=~/mine.json"}
@@ -1382,8 +1383,12 @@ func TestInstalledProvidersHideDisabledSkills(t *testing.T) {
 			for _, value := range launch.codex {
 				extra = append(extra, "--config", value)
 			}
-			if strings.Contains(run(env, extra...), "off-skill") {
+			offered := run(env, extra...)
+			if strings.Contains(offered, "off-skill") {
 				t.Fatal("the model was offered a disabled Skill")
+			}
+			if !strings.Contains(offered, "plugin-skill") {
+				t.Fatal("the model was not offered a plugin's Skill")
 			}
 			if kind == "claude" {
 				// The Composer must not suggest what the Chat would refuse.
@@ -1391,7 +1396,7 @@ func TestInstalledProvidersHideDisabledSkills(t *testing.T) {
 				has := func(name string) bool {
 					return slices.ContainsFunc(listed, func(item c.ChatResource) bool { return item.Name == name })
 				}
-				if err != nil || !has("kept-skill") || has("off-skill-link") {
+				if err != nil || !has("kept-skill") || !has("demo:plugin-skill") || has("off-skill-link") {
 					t.Fatalf("Composer Skills: %+v %v", listed, err)
 				}
 			}

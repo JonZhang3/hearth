@@ -52,6 +52,7 @@ type mcpLaunchEndpoint struct {
 	address      string
 	enabled      bool
 	builtIn      bool
+	plugin       bool // A Chat goes on without it.
 	browserTools map[string]bool
 }
 
@@ -67,7 +68,7 @@ func (launch *mcpLaunch) verifyCodexThread(ctx context.Context, client *codex.Cl
 				launch.browserSource = browserToolSource{}
 			}
 			log.Printf("MCP verification failed for Codex thread %s, server %q: %v", thread, alias, err)
-			if requireBuiltIn || !expected.builtIn {
+			if !expected.plugin && (requireBuiltIn || !expected.builtIn) {
 				return mcpError("MCP_INTERFACE_UNAVAILABLE")
 			}
 		}
@@ -142,6 +143,9 @@ func missingBrowserTools(expected map[string]bool, tools map[string]json.RawMess
 
 func (launch mcpLaunch) verifyEndpoints(servers mcpEntries) error {
 	for alias, expected := range launch.expected {
+		if expected.plugin {
+			continue
+		}
 		entry := servers[alias]
 		if entry == nil || mcpServerEnabled(entry) != expected.enabled {
 			return mcpError("MCP_INTERFACE_UNAVAILABLE")
@@ -191,7 +195,45 @@ func (source mcpNameSource) read(ctx context.Context, cfg c.ProviderInstanceConf
 	return mcpNativeNames{configured: configured}, err
 }
 
+// prepareLaunchScoped adds the managed MCP servers to a launch. One the user set
+// up has to work, or the launch fails. Those of plugins are left out instead, so
+// that a plugin never keeps a Chat from starting.
 func (s *McpSettings) prepareLaunchScoped(parent context.Context, cfg c.ProviderInstanceConfig, cwd string, env map[string]string, args []string, reserved map[string]bool, scope mcpLaunchScope, source mcpNameSource) (mcpLaunch, error) {
+	if s == nil || !s.hasPlugins() || cfg.Kind == "opencode" && cfg.ServerURL != nil {
+		return s.prepareLaunchWith(parent, cfg, cwd, env, args, reserved, scope, source, false)
+	}
+	attempt := maps.Clone(env)
+	launch, err := s.prepareLaunchWith(parent, cfg, cwd, attempt, args, reserved, scope, source, true)
+	if err == nil {
+		maps.Copy(env, attempt)
+		return launch, nil
+	}
+	if parent.Err() != nil {
+		return launch, err
+	}
+	launch.cleanup()
+	launch, without := s.prepareLaunchWith(parent, cfg, cwd, env, args, reserved, scope, source, false)
+	if without == nil {
+		log.Printf("Start %s without the tools of plugins: %v", cfg.Kind, mcpSafeError(err))
+	}
+	return launch, without
+}
+
+func (s *McpSettings) hasPlugins() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.connections) > 0 {
+		return true
+	}
+	for _, record := range s.managed {
+		if record.Plugin != "" {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *McpSettings) prepareLaunchWith(parent context.Context, cfg c.ProviderInstanceConfig, cwd string, env map[string]string, args []string, reserved map[string]bool, scope mcpLaunchScope, source mcpNameSource, withPlugins bool) (mcpLaunch, error) {
 	launch := mcpLaunch{arguments: slices.Clone(args), cleanup: func() {}}
 	var err error
 	if launch.openCode2, err = openCodeBinaryVersion2(parent, cfg, cwd, env); err != nil {
@@ -215,7 +257,7 @@ func (s *McpSettings) prepareLaunchScoped(parent context.Context, cfg c.Provider
 	var records []mcpManagedRecord
 	for _, id := range slices.Sorted(maps.Keys(s.managed)) {
 		record := s.managed[id]
-		if _, ok := record.Providers[cfg.InstanceID]; ok {
+		if _, ok := record.provider(cfg.InstanceID); ok && (withPlugins || record.Plugin == "") {
 			if !mcpAddressUsable(record.Config.URL) || s.checkMcpAlias(cfg.InstanceID, record.Name, record.ID) != nil {
 				s.mu.Unlock()
 				return launch, mcpError("MCP_CONFIG_INVALID")
@@ -259,7 +301,7 @@ func (s *McpSettings) prepareLaunchScoped(parent context.Context, cfg c.Provider
 
 	for _, record := range records {
 		current, ok := s.managed[record.ID]
-		if _, present := current.Providers[cfg.InstanceID]; !ok || !present || current.Revision != record.Revision {
+		if _, present := current.provider(cfg.InstanceID); !ok || !present || current.Revision != record.Revision {
 			s.mu.Unlock()
 			return launch, mcpError("MCP_EDIT_CONFLICT")
 		}
@@ -292,7 +334,7 @@ func (s *McpSettings) prepareLaunchScoped(parent context.Context, cfg c.Provider
 	switch cfg.Kind {
 	case "codex":
 		for _, record := range records {
-			item := bindings[record.Name]
+			item := bindings[record.ID]
 			if launch.codexConfig == nil {
 				launch.codexConfig = map[string]any{}
 			}
@@ -301,8 +343,8 @@ func (s *McpSettings) prepareLaunchScoped(parent context.Context, cfg c.Provider
 				launch.codexConfig["mcp_servers."+item.name+".enabled"] = false
 				launch.expected[item.name] = mcpLaunchEndpoint{}
 			}
-			enabled := record.Providers[cfg.InstanceID]
-			launch.expected[item.alias] = mcpLaunchEndpoint{address: item.address, enabled: enabled}
+			enabled, _ := record.provider(cfg.InstanceID)
+			launch.expected[item.alias] = mcpLaunchEndpoint{address: item.address, enabled: enabled, plugin: record.Plugin != ""}
 			launch.codex = append(launch.codex, fmt.Sprintf("mcp_servers.%s={enabled=%t,url=%s,http_headers={Authorization=%s}}",
 				item.alias, enabled, mcpJSON(item.address), mcpJSON("Bearer "+item.secret)))
 			launch.codexConfig["mcp_servers."+item.alias] = map[string]any{"enabled": enabled, "url": item.address, "http_headers": map[string]string{"Authorization": "Bearer " + item.secret}}
@@ -312,7 +354,9 @@ func (s *McpSettings) prepareLaunchScoped(parent context.Context, cfg c.Provider
 		blocked := []map[string]string{}
 		for _, item := range bindings {
 			servers[item.alias] = map[string]any{"type": "http", "url": item.address, "headers": mcpSessionHeaders(item)}
-			blocked = append(blocked, map[string]string{"serverName": item.name})
+			if item.name != "" {
+				blocked = append(blocked, map[string]string{"serverName": item.name})
+			}
 		}
 		launch.arguments = append(launch.arguments, "--mcp-config", mcpJSON(map[string]any{"mcpServers": servers}))
 		err = launch.editClaudeSettings(cwd, env, func(settings map[string]any) {
@@ -343,7 +387,13 @@ func (s *McpSettings) prepareLaunchScoped(parent context.Context, cfg c.Provider
 			}
 		}
 		for _, record := range records {
-			item := bindings[record.Name]
+			item := bindings[record.ID]
+			enabled, _ := record.provider(cfg.InstanceID)
+			launch.expected[item.alias] = mcpLaunchEndpoint{address: item.address, enabled: enabled, plugin: record.Plugin != ""}
+			set(item.alias, map[string]any{"type": "remote", "url": item.address, "headers": mcpSessionHeaders(item), "oauth": false, "enabled": enabled})
+			if item.name == "" {
+				continue // It replaces no entry of the user's.
+			}
 			launch.managed = append(launch.managed, item.name)
 			var old map[string]any
 			if json.Unmarshal(existing.MCP[item.name], &old) != nil || old == nil {
@@ -362,8 +412,6 @@ func (s *McpSettings) prepareLaunchScoped(parent context.Context, cfg c.Provider
 			if names[item.name] || launch.openCode2 && taken {
 				launch.expected[item.name] = mcpLaunchEndpoint{}
 			}
-			launch.expected[item.alias] = mcpLaunchEndpoint{address: item.address, enabled: record.Providers[cfg.InstanceID]}
-			set(item.alias, map[string]any{"type": "remote", "url": item.address, "headers": mcpSessionHeaders(item), "oauth": false, "enabled": record.Providers[cfg.InstanceID]})
 		}
 		if err != nil {
 			return launch, err
@@ -383,8 +431,8 @@ func (s *McpSettings) prepareLaunchScoped(parent context.Context, cfg c.Provider
 		}
 	case "antigravity":
 		for _, record := range records {
-			if record.Providers[cfg.InstanceID] {
-				item := bindings[record.Name]
+			if enabled, _ := record.provider(cfg.InstanceID); enabled {
+				item := bindings[record.ID]
 				launch.acpServers = append(launch.acpServers, acpServer(item.alias, item.address, mcpSessionHeaders(item)))
 			}
 		}
@@ -414,13 +462,13 @@ func mcpJSON(value any) string { raw, _ := json.Marshal(value); return string(ra
 
 func allocateMcpAliases(bindings map[string]mcpSessionBinding, names map[string]bool) {
 	occupied, preferred := maps.Clone(names), map[string]bool{}
-	for name := range bindings {
-		occupied[name] = true
-		preferred[managedMcpAlias(name)] = true
+	for _, item := range bindings {
+		occupied[item.name] = true
+		preferred[item.preferred] = true
 	}
-	for _, name := range slices.Sorted(maps.Keys(bindings)) {
-		item := bindings[name]
-		base := managedMcpAlias(name)
+	for _, id := range slices.Sorted(maps.Keys(bindings)) {
+		item := bindings[id]
+		base := item.preferred
 		item.alias = base
 		for suffix := 2; occupied[item.alias]; suffix++ {
 			tail := fmt.Sprintf("_%d", suffix)
@@ -430,7 +478,7 @@ func allocateMcpAliases(bindings map[string]mcpSessionBinding, names map[string]
 			}
 		}
 		occupied[item.alias] = true
-		bindings[name] = item
+		bindings[id] = item
 	}
 }
 
@@ -764,8 +812,9 @@ func writePiMcpExtension(cfg c.ProviderInstanceConfig, cwd string, env map[strin
 	}
 	var entries []map[string]any
 	for _, record := range records {
-		b := bindings[record.Name]
-		entries = append(entries, map[string]any{"name": b.name, "alias": managedMcpAlias(record.Name), "url": b.address, "headers": mcpSessionHeaders(b), "enabled": record.Providers[cfg.InstanceID]})
+		b := bindings[record.ID]
+		enabled, _ := record.provider(cfg.InstanceID)
+		entries = append(entries, map[string]any{"name": b.name, "alias": b.preferred, "url": b.address, "headers": mcpSessionHeaders(b), "enabled": enabled})
 	}
 	script := fmt.Sprintf(`
 import { createMcpExtension } from %s;

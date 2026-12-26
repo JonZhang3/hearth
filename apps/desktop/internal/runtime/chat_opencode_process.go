@@ -564,7 +564,7 @@ func (s *ChatService) runOpenCodeHost(ctx context.Context, key openCodeHostKey, 
 	var exited <-chan struct{}
 	if h.err == nil {
 		defer h.launch.cleanup()
-		h.err = denyOpenCodeSkills(denied, env, h.launch.openCode2)
+		h.err = applyOpenCodeSkills(denied, env, h.launch.openCode2)
 	}
 	if h.err == nil {
 		cfg.LaunchArgs = h.launch.arguments

@@ -408,7 +408,7 @@ func (s *McpSettings) managedMcpToken(ctx context.Context, binding mcpManagedRec
 	defer s.mu.Unlock()
 	id := binding.ID
 	record, ok := s.managed[id]
-	_, present := record.Providers[provider]
+	_, present := record.provider(provider)
 	current := ok && present && mcpConnectionMatches(record, binding)
 	if !current {
 		// An in-flight binding retains its original endpoint and credentials.
