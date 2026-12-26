@@ -2168,7 +2168,7 @@ func TestChatAgentResultsContinueTheirTurn(t *testing.T) {
 	service.mu.Lock()
 	service.live["parent"] = &chatExecution{input: *input}
 	service.mu.Unlock()
-	page, err := service.readThreadTool(t.Context(), "parent", json.RawMessage(`{"threadId":"main"}`))
+	page, err := service.readThreadTool(t.Context(), "parent", json.RawMessage(`{"threadId":"main","turn":1}`))
 	if err != nil || !strings.Contains(page, "original task") || !strings.Contains(page, "done notice") || strings.Contains(page, "later result") {
 		t.Fatalf("continued side chat lost its main chat boundary: %s %v", page, err)
 	}
@@ -6737,11 +6737,11 @@ func TestQueuedSideQuestionRetainsVisibleParentHistory(t *testing.T) {
 			}
 		}
 		page, err := service.readThreadTool(t.Context(), side, json.RawMessage(`{"threadId":"main","includeOutputs":true,"maxOutputCharsPerItem":4900}`))
-		var result struct{ Turns []threadReadTurn }
-		if err != nil || json.Unmarshal([]byte(page), &result) != nil || len(result.Turns) != 1 || len(result.Turns[0].Items) != 2 {
+		var result threadReadTurn
+		if err != nil || json.Unmarshal([]byte(page), &result) != nil || len(result.Items) != 2 {
 			t.Fatalf("missing frozen items: %s, %v", page, err)
 		}
-		cursor := result.Turns[0].Items[1].NextContentCursor
+		cursor := result.Items[1].NextContentCursor
 		if cursor == "" {
 			t.Fatal("truncated output has no continuation")
 		}
@@ -6813,19 +6813,16 @@ func TestSideQuestionsRetainRemovedAttachmentTurn(t *testing.T) {
 	for _, command := range []string{"first", "second"} {
 		service.live["side"] = &chatExecution{input: c.ChatSendInput{CommandID: command}}
 		page, err := service.readThreadTool(t.Context(), "side", json.RawMessage(`{"threadId":"main"}`))
-		if err != nil || strings.Contains(page, "older turn") {
-			t.Fatalf("wrong turn: %v %s", err, page)
+		if err != nil {
+			t.Fatal(err)
 		}
-		{
-			output := page
-			for _, want := range []string{"screen.png", "report.pdf", "Provider disconnected"} {
-				if !strings.Contains(output, want) {
-					t.Fatalf("missing %q in %s", want, output)
-				}
+		for _, want := range []string{"older turn", "screen.png", "report.pdf", "Provider disconnected"} {
+			if !strings.Contains(page, want) {
+				t.Fatalf("missing %q in %s", want, page)
 			}
-			if strings.Contains(output, "Later") {
-				t.Fatalf("crossed cutoff: %s", output)
-			}
+		}
+		if strings.Contains(page, "Later") {
+			t.Fatalf("crossed cutoff: %s", page)
 		}
 		sqliteExec(t, storage, `DELETE FROM chat_side_references WHERE command_id=?`, command)
 	}
@@ -6870,18 +6867,16 @@ func TestReadThreadReferenceScopeAndHistory(t *testing.T) {
 		}
 		return out
 	}
-	out := read(map[string]any{"threadId": "target", "itemLimit": 1})
-	var result struct {
-		Turns []threadReadTurn
-		Page  struct{ NextCursor string }
-	}
-	if err := json.Unmarshal([]byte(out), &result); err != nil || len(result.Turns) != 1 || len(result.Turns[0].Items) != 1 || (!strings.Contains(result.Turns[0].Items[0].Text, "Which environment?") || !strings.Contains(result.Turns[0].Items[0].Text, "staging")) || result.Turns[0].NextItemCursor == "" || result.Page.NextCursor == "" {
+	out := read(map[string]any{"threadId": "target", "turn": 2, "itemLimit": 1})
+	var result threadReadTurn
+	// The user's question comes with the newest item, however many lie between.
+	if err := json.Unmarshal([]byte(out), &result); err != nil || len(result.Items) != 2 || result.Items[0].Text != "second question" || !strings.Contains(result.Items[1].Text, "Which environment?") || !strings.Contains(result.Items[1].Text, "staging") || result.NextItemCursor == "" {
 		t.Fatalf("missing turn boundary: %s", out)
 	}
-	if out := read(map[string]any{"threadId": "target", "itemCursor": result.Turns[0].NextItemCursor}); !strings.Contains(out, "second question") || strings.Contains(out, "first answer") {
+	if out := read(map[string]any{"threadId": "target", "itemCursor": result.NextItemCursor}); !strings.Contains(out, "second answer") || strings.Contains(out, "staging") || strings.Contains(out, "first answer") {
 		t.Fatalf("wrong turn items: %s", out)
 	}
-	if out := read(map[string]any{"threadId": "target", "cursor": result.Page.NextCursor}); !strings.Contains(out, "first answer") || strings.Contains(out, "second answer") {
+	if out := read(map[string]any{"threadId": "target", "turn": 1}); !strings.Contains(out, "first answer") || strings.Contains(out, "second") {
 		t.Fatalf("wrong older turn: %s", out)
 	}
 	if _, err := service.callAgentTool(t.Context(), "caller", threadReaderTool(), json.RawMessage(`{"threadId":"outside"}`)); err == nil {
@@ -7002,6 +6997,111 @@ func TestReferencedChatIsReadableOnlyWhileTheUserReferencesIt(t *testing.T) {
 	sqliteExec(t, storage, `DELETE FROM chat_messages WHERE message_id='question'`)
 	if reads("asking", "target") {
 		t.Fatal("the Chat stayed readable after its reference was taken back")
+	}
+}
+
+// Reading a long Chat of another Project starts with an overview that says where
+// it worked and what was asked and concluded in each of its newest turns, however
+// long the answers and however many the tool calls. It stays small enough for an
+// agent to keep, in any language. Every older turn, whole answer, command and
+// output can be read from there.
+func TestReadingALongChatStartsWithAnOverview(t *testing.T) {
+	t.Parallel()
+	storage := sqliteWorktreeFixture(t, "here", "there")
+	service := &ChatService{storage: storage, live: map[string]*chatExecution{}}
+	seedSQLiteThread(t, storage, "there", "caller", nil)
+	seedSQLiteThread(t, storage, "there", "long", map[string]any{"title": "Login fix"})
+	const turns, calls = 23, 60
+	question := func(i int) string { return fmt.Sprintf("question-%02d", i) }
+	answer := func(i int) string {
+		return fmt.Sprintf("answer-%02d", i) + strings.Repeat("答\n", 2000) + fmt.Sprintf("conclusion-%02d", i)
+	}
+	ordinal := 0
+	add := func(table string, row map[string]any) {
+		t.Helper()
+		ordinal++
+		row["ordinal"], row["status"], row["createdAt"] = ordinal, "done", "2026-01-01T00:00:00Z"
+		raw, err := json.Marshal(row)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sqliteExec(t, storage, `INSERT INTO `+table+` VALUES(?,'long',?,'now','now')`, uuid.NewString(), string(raw))
+	}
+	for i := 1; i <= turns; i++ {
+		add("chat_messages", map[string]any{"role": "user", "source": "user", "content": question(i)})
+		for call := range calls {
+			add("chat_activities", map[string]any{"kind": "tool", "title": "Bash", "payload": map[string]any{"target": fmt.Sprintf("make step-%02d-%02d", i, call), "output": strings.Repeat("<输出>", 1000)}})
+		}
+		add("chat_activities", map[string]any{"kind": "tool", "title": "Edit", "tool": map[string]any{"action": "edit", "changes": []map[string]string{{"path": fmt.Sprintf("/project/there/login-%02d.go", i)}}}})
+		add("chat_messages", map[string]any{"role": "assistant", "content": answer(i)})
+	}
+	read := func(args map[string]any, out any) {
+		t.Helper()
+		args["threadId"] = "long"
+		raw, _ := json.Marshal(args)
+		page, err := service.callAgentTool(t.Context(), "caller", threadReaderTool(), raw)
+		if err != nil || len(page) > threadReadLimit*11/10 {
+			t.Fatalf("%s returned %d bytes: %v", raw, len(page), err)
+		}
+		if err := json.Unmarshal([]byte(page), out); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	next, expected := "", turns
+	for pages := 0; pages == 0 || next != ""; pages++ {
+		var page threadOverview
+		args := map[string]any{}
+		if next != "" {
+			args["cursor"] = next
+		}
+		read(args, &page)
+		if page.Title != "Login fix" || page.Project != "Project" || page.Directory != "/project/there" || page.TurnCount != turns {
+			t.Fatalf("the overview does not say what was read: %+v", page.threadReadHeader)
+		}
+		if (page.FirstQuestion == question(1)) != (pages == 0) {
+			t.Fatalf("page %d begins with %q", pages, page.FirstQuestion)
+		}
+		for i, turn := range page.Turns {
+			if turn.Turn != expected || turn.Question != question(expected) || !strings.HasPrefix(turn.Answer, fmt.Sprintf("answer-%02d", expected)) ||
+				!strings.HasSuffix(turn.Answer, fmt.Sprintf("conclusion-%02d", expected)) || turn.Work != fmt.Sprintf("61 tool calls; changed login-%02d.go", expected) {
+				t.Fatalf("turn %d is shown as %+v", expected, turn)
+			}
+			if i > 1 && len(turn.Answer) > len(page.Turns[0].Answer) {
+				t.Fatalf("turn %d has more room than the newest", expected)
+			}
+			expected--
+		}
+		next = page.Page.NextCursor
+	}
+	if expected != 0 {
+		t.Fatalf("the oldest %d turns are missing", expected)
+	}
+
+	// One read has a turn's question, whole answer and what was called.
+	var turn threadReadTurn
+	read(map[string]any{"turn": 3}, &turn)
+	if len(turn.Items) != calls+3 || turn.Items[0].Text != question(3) || turn.Items[1].Text != "Bash: make step-03-00" || turn.Items[calls+2].Text != answer(3) {
+		t.Fatalf("turn 3 has %d items: %+v", len(turn.Items), turn.Items[:min(2, len(turn.Items))])
+	}
+	// Outputs take several, without a gap.
+	seen := map[string]bool{}
+	args := map[string]any{"turn": 3, "includeOutputs": true}
+	for args != nil {
+		var part threadReadTurn
+		read(args, &part)
+		for _, item := range part.Items {
+			if command, output, ok := strings.Cut(item.Text, "\n<输出>"); ok && output != "" {
+				seen[command] = true
+			}
+		}
+		args = nil
+		if part.NextItemCursor != "" {
+			args = map[string]any{"itemCursor": part.NextItemCursor, "includeOutputs": true}
+		}
+	}
+	if len(seen) != calls {
+		t.Fatalf("read the output of %d commands of %d", len(seen), calls)
 	}
 }
 

@@ -1157,31 +1157,35 @@ func TestLongChatIsHandedOverWithAWayToTheRest(t *testing.T) {
 		}
 	}
 
-	// The omitted messages follow from the cursor, without those already given.
+	// The cursor leads to the turns of the omitted messages, and those to every
+	// message.
 	omitted, cursor := marked(`\[(\d+) older messages omitted: cursor "([^"]+)"\]`)
 	seen := map[string]bool{}
 	for cursor != "" {
-		var page struct {
-			Turns []threadReadTurn
-			Page  struct{ NextCursor string }
-		}
-		read(map[string]any{"cursor": cursor, "turnLimit": 10}, &page)
-		for _, turn := range page.Turns {
+		var page threadOverview
+		read(map[string]any{"cursor": cursor}, &page)
+		for _, shown := range page.Turns {
+			var turn threadReadTurn
+			read(map[string]any{"turn": shown.Turn}, &turn)
 			for _, item := range turn.Items {
 				seen[item.Text] = true
 			}
 		}
 		cursor = page.Page.NextCursor
 	}
+	missing := 0
 	for i := range turns {
 		for _, message := range []string{question(i), answer(i)} {
-			if given := strings.Contains(text, message); i > 0 && given == seen[message] {
-				t.Fatalf("%.12s is given: %t, read: %t", message, given, seen[message])
+			if strings.Contains(text, message) {
+				continue
+			}
+			if missing++; !seen[message] {
+				t.Fatalf("%.12s is neither given nor found", message)
 			}
 		}
 	}
-	if omitted != len(seen)-1 {
-		t.Fatalf("%d messages are said to be omitted, besides the first; %d were read", omitted, len(seen))
+	if omitted != missing {
+		t.Fatalf("%d messages are said to be omitted, besides the first; %d are", omitted, missing)
 	}
 
 	// The rest of a shortened message can be read to its end.
@@ -1202,9 +1206,9 @@ func TestLongChatIsHandedOverWithAWayToTheRest(t *testing.T) {
 
 	// A message still being written has no fixed rest to continue in.
 	sqliteExec(t, storage, `UPDATE chat_messages SET snapshot_json=json_set(snapshot_json,'$.status','streaming') WHERE json_extract(snapshot_json,'$.content')=?`, long)
-	var page struct{ Turns []threadReadTurn }
-	read(map[string]any{}, &page)
-	if item := page.Turns[0].Items[1]; !item.Truncated || item.NextContentCursor != "" {
+	var page threadReadTurn
+	read(map[string]any{"turn": turns + 1}, &page)
+	if item := page.Items[1]; !item.Truncated || item.NextContentCursor != "" {
 		t.Fatalf("a growing message can be continued: %+v", item.NextContentCursor)
 	}
 }

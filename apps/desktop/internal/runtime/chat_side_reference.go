@@ -107,6 +107,10 @@ const referenceToolDetail = `coalesce(nullif(json_extract(snapshot_json,'$.detai
 	             json_extract(snapshot_json,'$.payload.data.item.aggregatedOutput'),
 	             json_extract(snapshot_json,'$.payload.data.params.item.aggregatedOutput'))`
 
+// referenceProjection makes one list of what was said and done in a Chat. An
+// entry's body is all of it; a tool call's summary names only what was called,
+// and its files are those it changed. The list of a Turn's changed files is no
+// call, and has nothing to read.
 const referenceProjection = `SELECT 'message:' || message_id AS id, CAST(json_extract(snapshot_json,'$.ordinal') AS INTEGER) AS ordinal,
 	 CASE WHEN json_extract(snapshot_json,'$.source')='agent-notification' THEN 'agent-notification' ELSE json_extract(snapshot_json,'$.role') END AS kind, coalesce(json_extract(snapshot_json,'$.source'),'') AS source, coalesce(json_extract(snapshot_json,'$.status'),'') AS status,
 	 concat_ws(char(10), nullif(json_extract(snapshot_json,'$.content'),''),
@@ -115,7 +119,8 @@ const referenceProjection = `SELECT 'message:' || message_id AS id, CAST(json_ex
      (SELECT group_concat('Context: ' || json_extract(value,'$.label') ||
         CASE WHEN json_extract(value,'$.kind')='` + c.ChatContextChat + `' THEN ' (Hearth chat, threadId: ' || json_extract(value,'$.threadId') || ')' ELSE '' END,char(10)) FROM json_each(snapshot_json,'$.document.contexts')),
      CASE WHEN coalesce(json_array_length(snapshot_json,'$.document.images'),0)=0 THEN
-        (SELECT group_concat('Image: ' || value,char(10)) FROM json_each(snapshot_json,'$.codexImageNames')) END) AS body FROM messages
+        (SELECT group_concat('Image: ' || value,char(10)) FROM json_each(snapshot_json,'$.codexImageNames')) END) AS body,
+	 '' AS summary, NULL AS files, json_extract(snapshot_json,'$.createdAt') AS created FROM messages
 	 WHERE message_id NOT IN (
 	      SELECT value FROM boundary,json_each(boundary.failed_ids)
 	 ) AND (json_extract(snapshot_json,'$.role')='user' OR
@@ -135,8 +140,12 @@ const referenceProjection = `SELECT 'message:' || message_id AS id, CAST(json_ex
 	         ELSE coalesce(json_extract(snapshot_json,'$.payload.result'),json_extract(snapshot_json,'$.payload.output')) END,
 	    json_extract(snapshot_json,'$.payload.error'), json_extract(snapshot_json,'$.payload.decision'),
 	    CASE WHEN json_extract(snapshot_json,'$.payload.exitCode') IS NOT NULL
-	         THEN 'Exit code: ' || json_extract(snapshot_json,'$.payload.exitCode') END))
-	 FROM activities WHERE json_extract(snapshot_json,'$.kind') IN ('tool','approval','user-input','error')`
+	         THEN 'Exit code: ' || json_extract(snapshot_json,'$.payload.exitCode') END)),
+	 concat_ws(': ',nullif(json_extract(snapshot_json,'$.title'),''),nullif(nullif(json_extract(snapshot_json,'$.payload.target'),''),json_extract(snapshot_json,'$.title'))),
+	 (SELECT json_group_array(json_extract(value,'$.path')) FROM json_each(snapshot_json,'$.tool.changes')),
+	 json_extract(snapshot_json,'$.createdAt')
+	 FROM activities WHERE json_extract(snapshot_json,'$.kind') IN ('tool','approval','user-input','error')
+	 AND coalesce(json_extract(snapshot_json,'$.eventType'),'')<>'` + c.ChatTurnDiffUpdated + `'`
 
 // Verify the frozen reader belongs to this question before dispatch.
 func (s *SQLiteStorage) checkSideReference(thread c.ChatThread, command string) error {
