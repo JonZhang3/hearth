@@ -44,6 +44,9 @@ type Preferences struct {
 	// Onboarding is true from the first launch until the person has finished
 	// or skipped the pages it shows, so quitting in between keeps them.
 	Onboarding bool `json:"-"`
+	// OpeningSeen is true once the opening animation has played, so it plays
+	// once for a new data directory and once for an earlier version's.
+	OpeningSeen bool `json:"-"`
 	// Shortcuts keeps overrides per platform so a synced file never applies
 	// macOS bindings on Windows or Linux.
 	Shortcuts map[shortcuts.Platform]map[string][]shortcuts.StoredBinding `json:"shortcuts,omitempty"`

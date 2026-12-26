@@ -25,6 +25,8 @@ const (
 	Swell = pushAt + .22
 	// Covered is when the opening covers the window, which can show behind it.
 	Covered = pushAt + .72
+	// Faded is when the light has gone, and the end where Hearthling left with it.
+	Faded = Covered + .3
 
 	// The scene's size beside the pixels of its painting, on a display with
 	// enough room for it.
@@ -118,10 +120,18 @@ func (s *Scene) Paint(p *ui.Painter, r ui.Rect, t float32) {
 	if fade > 0 {
 		p.Transform(painting, 0, 0, func() { s.paintRoom(p, t, fade, figure, place) })
 	}
+	over := place == actorOver
+	if over && s.Height == 0 && s.Window.W > 0 {
+		// It stays on its seat until the light has grown over it.
+		over = false
+		if t < Covered {
+			p.Transform(painting, 0, 0, func() { figure.Paint(p) })
+		}
+	}
 	if t > pushAt {
 		s.paintOpening(p, r, ui.Point{X: x + pit.X*scale, Y: y + (pit.Y-30)*scale}, t)
 	}
-	if place == actorOver && (s.Height > 0 || t < Swell) {
+	if over && (s.Height > 0 || t < Swell) {
 		p.Transform(painting, 0, 0, func() { figure.Paint(p) })
 	}
 }
@@ -295,7 +305,7 @@ func (s *Scene) paintOpening(p *ui.Painter, r ui.Rect, fire ui.Point, t float32)
 			},
 		}, 0)
 	}
-	fade := 1 - ease(t, Covered+.04, Covered+.3)
+	fade := 1 - ease(t, Covered+.04, Faded)
 	if s.Window.W <= 0 || fade <= 0 {
 		return
 	}

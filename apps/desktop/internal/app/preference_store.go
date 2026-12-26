@@ -525,10 +525,11 @@ type desktopState struct {
 	SidebarCollapsedProjects map[string]bool                    `json:"sidebarCollapsedProjects,omitempty"`
 	HearthlingPlace          float32                            `json:"hearthlingPlace,omitempty"`
 	Onboarding               bool                               `json:"onboarding,omitempty"`
+	OpeningSeen              bool                               `json:"openingSeen,omitempty"`
 }
 
 func stateBytes(p Preferences) []byte {
-	raw, _ := json.Marshal(desktopState{p.LastChatProvider, p.ChatSelections, p.HostChatSelections, p.SourceDiffTabs, p.SourceCommitDrafts, p.SidebarCollapsedProjects, p.HearthlingPlace, p.Onboarding})
+	raw, _ := json.Marshal(desktopState{p.LastChatProvider, p.ChatSelections, p.HostChatSelections, p.SourceDiffTabs, p.SourceCommitDrafts, p.SidebarCollapsedProjects, p.HearthlingPlace, p.Onboarding, p.OpeningSeen})
 	return raw
 }
 
@@ -544,7 +545,7 @@ func (s *PreferenceStore) loadState() {
 		return
 	}
 	p := &s.Current
-	for key, target := range map[string]any{"lastChatProvider": &p.LastChatProvider, "chatSelections": &p.ChatSelections, "hostChatSelections": &p.HostChatSelections, "sourceDiffTabs": &p.SourceDiffTabs, "sourceCommitDrafts": &p.SourceCommitDrafts, "sidebarCollapsedProjects": &p.SidebarCollapsedProjects, "hearthlingPlace": &p.HearthlingPlace, "onboarding": &p.Onboarding} {
+	for key, target := range map[string]any{"lastChatProvider": &p.LastChatProvider, "chatSelections": &p.ChatSelections, "hostChatSelections": &p.HostChatSelections, "sourceDiffTabs": &p.SourceDiffTabs, "sourceCommitDrafts": &p.SourceCommitDrafts, "sidebarCollapsedProjects": &p.SidebarCollapsedProjects, "hearthlingPlace": &p.HearthlingPlace, "onboarding": &p.Onboarding, "openingSeen": &p.OpeningSeen} {
 		_ = json.Unmarshal(fields[key], target)
 	}
 	p.HearthlingPlace = min(1, max(0, p.HearthlingPlace))

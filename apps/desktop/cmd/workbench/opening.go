@@ -38,8 +38,9 @@ func openingWindowRadius() float32 {
 	return 0
 }
 
-// openingState is the animation of the first launch, in a transparent window
-// over the desktop. The main window waits behind it, invisible.
+// openingState is the animation of the first launch, or of the first one after
+// an update from a version without it, in a transparent window over the desktop.
+// The main window waits behind it, invisible.
 type openingState struct {
 	window *mygo.Window
 	scene  *intro.Scene
@@ -185,6 +186,9 @@ func (d *desktop) paintOpening(p *n.Painter, r n.Rect, o *openingState) {
 	if !o.placed {
 		// The light cannot open into the main window, so it fades away over it.
 		reveal, end = intro.Swell, intro.Covered
+	} else if o.scene.Height == 0 {
+		// Nobody lands on the workbench, which takes clicks again at once.
+		end = intro.Faded
 	}
 	if o.clock >= reveal && !o.revealed {
 		o.handed = !o.placed
@@ -246,6 +250,12 @@ func (d *desktop) endOpening(o *openingState) {
 	d.opening = nil
 	d.revealBehindOpening(o)
 	d.reportOpeningEnd()
+	if !d.onboardingShown() && d.quitRequest == nil {
+		// The workbench opens at once. After the pages, finishOnboarding does this.
+		d.hearthlingArrives = true
+		d.requestInitialNotificationPermission()
+		d.window.Invalidate()
+	}
 }
 
 // reportOpeningEnd lets the Runtime start other programs, for which the system
