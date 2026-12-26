@@ -7,8 +7,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-
-	c "github.com/JonZhang3/hearth/internal/contracts"
 )
 
 // codexPluginLink prefixes the links to plugins in a Codex home. Codex has no
@@ -165,14 +163,4 @@ func (s *SkillCatalog) userSkillOwners(ctx context.Context) map[string][]string 
 		}
 	}
 	return owners
-}
-
-// setDuplicateEnabled turns one of the user's own entries on or off.
-func (p *ServicePlugins) setDuplicateEnabled(ctx context.Context, entry c.ServiceDuplicate, enabled bool) error {
-	if !entry.Replaceable() {
-		return nil
-	}
-	_, err := p.mcp.Handle(ctx, c.Request{Method: "provider.mcp.setEnabled",
-		Params: []byte(mcpJSON(map[string]any{"providerInstanceId": entry.ProviderInstanceID, "name": entry.Name, "enabled": enabled}))})
-	return err
 }

@@ -421,9 +421,9 @@ func codexThreadConfig(mcp mcpLaunch, settings codexThreadSettings) map[string]a
 // codexThreadSettings is what Hearth needs to know of the user's own Codex
 // settings to add its own to a thread without replacing them.
 type codexThreadSettings struct {
-	servers map[string]bool // MCP servers the settings define.
-	summary string          // The reasoning summary they ask for, if any.
-	tier    string          // The service tier they ask for, if any.
+	servers mcpEntries // MCP servers the settings define.
+	summary string     // The reasoning summary they ask for, if any.
+	tier    string     // The service tier they ask for, if any.
 	err     error
 }
 
@@ -461,10 +461,8 @@ func (h *codexHost) readThreadSettings(ctx context.Context, cwd string) codexThr
 	if reply.Config == nil {
 		return codexThreadSettings{err: errors.New("Codex returned no settings")}
 	}
-	settings := codexThreadSettings{servers: map[string]bool{}, summary: reply.Config.Summary, tier: reply.Config.Tier}
-	for name := range reply.Config.Servers {
-		settings.servers[name] = true
-	}
+	settings := codexThreadSettings{servers: mcpEntries{}, summary: reply.Config.Summary, tier: reply.Config.Tier}
+	maps.Copy(settings.servers, reply.Config.Servers)
 	return settings
 }
 

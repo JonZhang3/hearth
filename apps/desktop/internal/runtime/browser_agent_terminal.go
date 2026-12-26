@@ -36,13 +36,13 @@ func (launch mcpLaunch) terminalBrowserName(config c.ProviderInstanceConfig, cwd
 func terminalServerNames(kind, cwd, home string, env map[string]string, args []string) (mcpNativeNames, error) {
 	switch kind {
 	case "claude":
-		names, err := readMcpClaudeNames(cwd, env, args)
-		return mcpNativeNames{configured: names}, err
+		servers, err := readMcpClaudeServers(cwd, env, args)
+		return mcpNativeNames{configured: servers}, err
 	case "opencode":
-		return mcpNativeNames{configured: openCode2ServerNames(home, cwd, env)}, nil
+		return mcpNativeNames{configured: openCode2Servers(home, cwd, env)}, nil
 	case "codex":
 		root := codexHome(env, home)
-		names := mcpNativeNames{configured: map[string]bool{}, plugins: codexPluginServers(root)}
+		names := mcpNativeNames{configured: mcpEntries{}, plugins: codexPluginServers(root)}
 		files := []string{"/etc/codex/config.toml", filepath.Join(root, "config.toml")}
 		for dir := cwd; ; dir = filepath.Dir(dir) {
 			files = append(files, filepath.Join(dir, ".codex", "config.toml"))
@@ -65,7 +65,7 @@ func terminalServerNames(kind, cwd, home string, env map[string]string, args []s
 				return names, errors.New("Invalid Codex settings")
 			}
 			for name := range settings.Servers {
-				names.configured[name] = true
+				names.configured[name] = json.RawMessage("{}")
 			}
 		}
 		return names, nil

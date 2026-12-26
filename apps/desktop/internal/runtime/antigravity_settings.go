@@ -90,9 +90,9 @@ func writeAntigravityServer(raw json.RawMessage) json.RawMessage {
 	return translated
 }
 
-// antigravityServerNames lists the MCP servers that Antigravity loads by itself in
+// antigravityServers lists the MCP servers that Antigravity loads by itself in
 // cwd. A file it cannot read has none for it either.
-func antigravityServerNames(config c.ProviderInstanceConfig, cwd string, env map[string]string) (map[string]bool, error) {
+func antigravityServers(config c.ProviderInstanceConfig, cwd string, env map[string]string) (mcpEntries, error) {
 	directory := antigravityConfigDirectory(config, env, "")
 	if directory == "" {
 		return nil, mcpError("MCP_INTERFACE_UNAVAILABLE")
@@ -102,17 +102,17 @@ func antigravityServerNames(config c.ProviderInstanceConfig, cwd string, env map
 	for _, dir := range antigravityProjectDirs(cwd) {
 		files = append(files, filepath.Join(dir, ".agents", antigravityServersFile))
 	}
-	names := map[string]bool{}
+	servers := mcpEntries{}
 	for _, file := range files {
 		doc, err := readMcpDocument(file, "mcpServers", false)
 		if err != nil {
 			continue
 		}
-		for name := range doc.entries {
-			names[name] = true
+		for name, entry := range doc.entries {
+			servers[name] = readAntigravityServer(entry)
 		}
 	}
-	return names, nil
+	return servers, nil
 }
 
 // acpServer describes an MCP server of Hearth's for a session.

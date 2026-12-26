@@ -4,9 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"maps"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -36,6 +40,7 @@ type servicePluginFixture struct {
 	browser func(address string) error
 	mu      sync.Mutex
 	queries []string // Of the requests that reached the service.
+	direct  int      // Counts requests that did not come through Hearth.
 }
 
 const testPluginSkill = "---\nname: demo-skill\ndescription: how to use the demo\n---\n"
@@ -49,6 +54,11 @@ func newServicePluginFixture(t *testing.T) *servicePluginFixture {
 	next := oauth.Config.Handler
 	oauth.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer fixture-token" {
+			if r.URL.Query().Has("direct") {
+				f.mu.Lock()
+				f.direct++
+				f.mu.Unlock()
+			}
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -151,9 +161,9 @@ func (f *servicePluginFixture) wait(what string, done func(c.ServicePlugin) bool
 	}
 }
 
-func (f *servicePluginFixture) connect(disable ...c.ServiceDuplicate) c.ServicePlugin {
+func (f *servicePluginFixture) connect(own ...c.ServiceDuplicate) c.ServicePlugin {
 	f.t.Helper()
-	f.call("connect", c.ServicePluginRequest{Disable: disable})
+	f.call("connect", c.ServicePluginRequest{Own: own})
 	return f.wait("connected", func(view c.ServicePlugin) bool {
 		return view.State == c.ServicePluginConnected && view.Account != ""
 	})
@@ -379,43 +389,68 @@ func TestServicePluginRunsOnlyWhatTheUserAccepted(t *testing.T) {
 	}
 }
 
-// A user's entry for the same service is turned off only when the plugin works
-// in its place, and a plugin that cannot be used never keeps an agent from
-// starting.
-func TestServicePluginLeavesTheUsersSetupWorking(t *testing.T) {
+// An agent that has its own server for a service uses the plugin's instead,
+// unless the user keeps the own one. The user's settings stay as they are, and
+// a plugin that cannot be used never keeps an agent from starting.
+func TestServicePluginAndTheUsersOwnServers(t *testing.T) {
 	t.Parallel()
 	f := newServicePluginFixture(t)
-	servers := filepath.Join(f.home, ".pi", "agent", "mcp.json")
-	f.write(servers, `{"mcpServers":{"mine":{"url":"`+f.service.Endpoint+`?project=1"},"other":{"url":"https://example.com/mcp"}}}`)
-	enabled := func(name string) bool {
-		native, err := f.mcp.native("pi")
-		if err != nil {
-			t.Fatal(err)
-		}
-		entries, err := native.read(t.Context())
-		if err != nil {
-			t.Fatal(err)
-		}
-		return mcpServerEnabled(entries[name])
+	own := `{"mcpServers":{"mine":{"type":"http","url":"` + f.service.Endpoint + `?project=1"},"other":{"type":"http","url":"https://example.com/mcp"}}}`
+	files := []string{filepath.Join(f.home, ".claude.json"), filepath.Join(f.home, ".pi", "agent", "mcp.json")}
+	for _, file := range files {
+		f.write(file, own)
 	}
-	found := f.mcp.serviceDuplicates(t.Context(), c.ProviderInstanceConfig{InstanceID: "pi", Kind: "pi", DisplayName: "Pi"}, f.service)
-	if len(found) != 1 || found[0].Name != "mine" || found[0].Kind != c.ServiceDuplicateAgent {
-		t.Fatalf("duplicates: %+v", found)
+	if _, err := f.plugins.Handle(t.Context(), c.Request{Method: "plugins.scan", Params: json.RawMessage("{}")}); err != nil {
+		t.Fatal(err)
 	}
-	// Claude Code has no way to turn one of its servers off.
-	f.write(filepath.Join(f.home, ".claude.json"), `{"mcpServers":{"fixed":{"type":"http","url":"`+f.service.Endpoint+`"}}}`)
-	if fixed := f.mcp.serviceDuplicates(t.Context(), c.ProviderInstanceConfig{InstanceID: "claude", Kind: "claude"}, f.service); len(fixed) != 1 || fixed[0].Replaceable() {
-		t.Fatalf("duplicates of Claude Code: %+v", fixed)
+	found := f.view().Own
+	if len(found) != 2 || found[0].ProviderInstanceID != "claude" || found[0].Name != "mine" || found[0].Kept || found[1].ProviderInstanceID != "pi" {
+		t.Fatalf("the user's own servers: %+v", found)
+	}
+
+	// gets tells which servers of the service an agent has: the plugin's, the
+	// user's, or both.
+	gets := func() (plugin, mine bool) {
+		t.Helper()
+		arguments := strings.Join(f.launchClaude().arguments, " ")
+		return strings.Contains(arguments, `"hearth_demo"`), !strings.Contains(arguments, `{"serverName":"mine"}`)
 	}
 	browser := f.browser
 	f.browser = func(string) error { return errors.New("no browser") }
-	f.call("connect", c.ServicePluginRequest{Disable: found})
-	if view := f.wait("done", func(view c.ServicePlugin) bool { return view.Failure != "" }); view.Added() || !enabled("mine") {
-		t.Fatalf("a failed sign-in changed the user's setup: %+v", view)
+	f.call("connect", c.ServicePluginRequest{})
+	f.wait("done", func(view c.ServicePlugin) bool { return view.Failure != "" })
+	if plugin, mine := gets(); plugin || !mine {
+		t.Fatal("a failed sign-in took the user's own server away")
 	}
 	f.browser = browser
-	if view := f.connect(found...); view.Failure != "" || len(view.Replaced) != 1 || enabled("mine") || !enabled("other") {
-		t.Fatalf("after connecting: %+v", view)
+	f.connect(found[0])
+	if plugin, mine := gets(); plugin || !mine {
+		t.Fatal("Claude Code does not use the server the user kept")
+	}
+	view := f.call("setOwn", c.ServicePluginRequest{})
+	if plugin, mine := gets(); !plugin || mine || view.Own[0].Kept {
+		t.Fatalf("Claude Code does not use the plugin: %+v", view.Own)
+	}
+	if strings.Contains(strings.Join(f.launchClaude().arguments, " "), `"serverName":"other"`) {
+		t.Fatal("an unrelated server was hidden")
+	}
+	f.call("setOwn", c.ServicePluginRequest{Own: found[:1]})
+	for _, file := range files {
+		if raw, err := os.ReadFile(file); err != nil || string(raw) != own {
+			t.Fatalf("the user's settings changed: %s %v", raw, err)
+		}
+	}
+
+	// The plugin takes over when the kept server is gone, and the choice stays.
+	f.write(files[0], "{}")
+	if _, err := f.plugins.Handle(t.Context(), c.Request{Method: "plugins.scan", Params: json.RawMessage("{}")}); err != nil {
+		t.Fatal(err)
+	}
+	if plugin, _ := gets(); !plugin {
+		t.Fatal("Claude Code has neither server")
+	}
+	if own := f.view().Own; len(own) != 2 || !slices.ContainsFunc(own, func(entry c.ServiceDuplicate) bool { return entry.ProviderInstanceID == "claude" && entry.Kept }) {
+		t.Fatalf("the user's choice was lost: %+v", own)
 	}
 
 	// This Pi is not installed, so it cannot take the plugin's tools.
@@ -439,4 +474,74 @@ func attachPluginSkill(t *testing.T, skills *SkillCatalog, name string) {
 		t.Fatal(err)
 	}
 	skills.services = p
+}
+
+// A Chat of a real CLI reaches a service either through the plugin or through
+// the user's own server, never through both.
+func TestInstalledProvidersUseOneServerPerService(t *testing.T) {
+	t.Parallel()
+	if os.Getenv("HEARTH_RUN_NATIVE_RUNTIME_TESTS") != "1" {
+		t.Skip("opt-in isolated Provider CLI check")
+	}
+	for kind, setup := range map[string]struct{ file, text string }{
+		"claude":   {".claude.json", `{"mcpServers":{"mine":{"type":"http","url":"%s"}}}`},
+		"codex":    {".codex/config.toml", "[mcp_servers.mine]\nurl = \"%s\"\n"},
+		"opencode": {".config/opencode/opencode.json", `{"mcp":{"mine":{"type":"remote","url":"%s"}}}`},
+		"pi":       {".pi/agent/mcp.json", `{"mcpServers":{"mine":{"url":"%s"}}}`},
+	} {
+		t.Run(kind, func(t *testing.T) {
+			t.Parallel()
+			binary, err := exec.LookPath(kind)
+			if err != nil {
+				t.Skip("CLI unavailable")
+			}
+			f := newServicePluginFixture(t)
+			f.write(filepath.Join(f.home, setup.file), fmt.Sprintf(setup.text, f.service.Endpoint+"?direct=1"))
+			f.connect()
+			model := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusBadRequest) }))
+			defer model.Close()
+			cwd := t.TempDir()
+			prompt, _ := installedProviderPrompt(t, kind, binary, f.home, cwd, f.env, model.URL)
+			// reach starts a Chat, and counts the requests each way.
+			reach := func() (plugin, direct int) {
+				t.Helper()
+				env := maps.Clone(f.env)
+				launch, err := f.mcp.prepareLaunch(t.Context(), c.ProviderInstanceConfig{InstanceID: kind, Kind: kind, BinaryPath: binary, LaunchArgs: []string{}}, cwd, env, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer launch.cleanup()
+				arguments := append(slices.Clone(launch.arguments), prompt...)
+				if kind == "codex" {
+					arguments = slices.Clone(prompt)
+					for _, value := range launch.codex {
+						arguments = append(arguments, "--config", value)
+					}
+					arguments = append(arguments, "hi")
+				}
+				// Asking Codex for its servers already contacted them.
+				f.mu.Lock()
+				f.queries, f.direct = nil, 0
+				f.mu.Unlock()
+				ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
+				defer cancel()
+				cmd := exec.CommandContext(ctx, binary, arguments...)
+				cmd.Dir, cmd.Env = cwd, probeEnvironmentEntries(env)
+				out, _ := cmd.CombinedOutput() // The model refuses the prompt.
+				f.mu.Lock()
+				defer f.mu.Unlock()
+				if len(f.queries)+f.direct == 0 {
+					t.Fatalf("the CLI did not reach the service: %s", out)
+				}
+				return len(f.queries), f.direct
+			}
+			if plugin, direct := reach(); plugin == 0 || direct != 0 {
+				t.Fatalf("by default: %d requests by the plugin, %d by the user's own server", plugin, direct)
+			}
+			f.call("setOwn", c.ServicePluginRequest{Own: []c.ServiceDuplicate{{ProviderInstanceID: kind, Kind: c.ServiceDuplicateAgent, Name: "mine"}}})
+			if plugin, direct := reach(); plugin != 0 || direct == 0 {
+				t.Fatalf("with the own one kept: %d requests by the plugin, %d by the user's own server", plugin, direct)
+			}
+		})
+	}
 }

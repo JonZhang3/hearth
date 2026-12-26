@@ -49,6 +49,10 @@ type ServicePlugins struct {
 	failures map[string]string
 	checks   map[string]servicePluginCheck
 	damaged  map[string]bool
+	// found are the user's own servers for the services, by where the last scan
+	// found them and then by service.
+	found map[string]map[string][]c.ServiceDuplicate
+	scans sync.Mutex // Held during a scan.
 }
 
 // servicePluginJob is a connection the user is making.
@@ -75,7 +79,7 @@ func servicePluginError(code, message string) error {
 // agents through skills and mcp.
 func NewServicePlugins(ctx context.Context, services []plugins.Service, storage *SQLiteStorage, skills *SkillCatalog, mcp *McpSettings, root string, changed func()) (*ServicePlugins, error) {
 	p := &ServicePlugins{services: services, storage: storage, skills: skills, mcp: mcp, root: root, changed: changed,
-		added: map[string]servicePluginRecord{}, jobs: map[string]*servicePluginJob{}, failures: map[string]string{}, checks: map[string]servicePluginCheck{}, damaged: map[string]bool{}}
+		added: map[string]servicePluginRecord{}, jobs: map[string]*servicePluginJob{}, failures: map[string]string{}, checks: map[string]servicePluginCheck{}, damaged: map[string]bool{}, found: map[string]map[string][]c.ServiceDuplicate{}}
 	records, err := storage.ListServicePlugins(ctx)
 	if err != nil {
 		return nil, err
@@ -87,7 +91,7 @@ func NewServicePlugins(ctx context.Context, services []plugins.Service, storage 
 			continue // A newer Hearth added it.
 		}
 		p.added[record.id] = record
-		connections = append(connections, connectionServer(service, record.connection))
+		connections = append(connections, connectionServer(service, record))
 	}
 	mcp.AttachConnections(connections)
 	p.removeUnusedFolders()
@@ -117,18 +121,14 @@ func (p *ServicePlugins) service(id string) (plugins.Service, bool) {
 	return p.services[i], true
 }
 
-// connectionServer is the MCP server of a service, with the connection's limit.
-func connectionServer(service plugins.Service, connection serviceConnection) mcpManagedRecord {
-	record := mcpManagedRecord{ID: connection.id, Name: service.Name, Plugin: service.ID, Config: c.McpConfig{Type: "http", URL: service.Endpoint}}
-	record.ReadOnly = connectionLimit(service, connection.access)
-	return record
-}
-
-func connectionLimit(service plugins.Service, access string) url.Values {
-	if access == c.ServiceAccessWrite {
-		return nil
+// connectionServer is the MCP server of a plugin, with what the user allows.
+func connectionServer(service plugins.Service, record servicePluginRecord) mcpManagedRecord {
+	server := mcpManagedRecord{ID: record.connection.id, Name: service.Name, Plugin: service.ID, Service: service, Own: record.own,
+		Config: c.McpConfig{Type: "http", URL: service.Endpoint}}
+	if record.connection.access != c.ServiceAccessWrite {
+		server.ReadOnly = service.ReadOnlyQuery
 	}
-	return service.ReadOnlyQuery
+	return server
 }
 
 // Handle answers the "plugins." requests.
@@ -147,16 +147,18 @@ func (p *ServicePlugins) Handle(ctx context.Context, request c.Request) (any, er
 		p.CheckUpdates(ctx)
 		return p.List(ctx), nil
 	}
+	if request.Method == "plugins.scan" {
+		p.scan(ctx)
+		return p.List(ctx), nil
+	}
 	service, ok := p.service(in.ID)
 	if !ok {
 		return nil, servicePluginError("PLUGIN_NOT_FOUND", "This plugin is not available.")
 	}
 	var err error
 	switch request.Method {
-	case "plugins.duplicates":
-		return p.duplicates(ctx, service), nil
 	case "plugins.connect":
-		p.connect(service, in.Disable)
+		p.connect(service, in.Own)
 	case "plugins.cancel":
 		p.cancel(service)
 	default:
@@ -208,7 +210,14 @@ func (p *ServicePlugins) change(ctx context.Context, method string, service plug
 		if err := p.save(ctx, service, record); err != nil {
 			return err
 		}
-		p.mcp.limitConnection(ctx, record.connection.id, connectionLimit(service, in.Access))
+		p.mcp.configureConnection(ctx, connectionServer(service, record))
+		return nil
+	case "plugins.setOwn":
+		record.own = in.Own
+		if err := p.save(ctx, service, record); err != nil {
+			return err
+		}
+		p.mcp.configureConnection(ctx, connectionServer(service, record))
 		return nil
 	case "plugins.disconnect":
 		return p.mcp.signOutConnection(ctx, record.connection.id)
@@ -219,8 +228,9 @@ func (p *ServicePlugins) change(ctx context.Context, method string, service plug
 }
 
 // connect adds the plugin and signs in to its service, or only signs in again
-// if it is there already. The plugin is not added unless both succeed.
-func (p *ServicePlugins) connect(service plugins.Service, disable []c.ServiceDuplicate) {
+// if it is there already. The plugin is not added unless both succeed. The
+// agents of own go on with their own servers.
+func (p *ServicePlugins) connect(service plugins.Service, own []c.ServiceDuplicate) {
 	p.mu.Lock()
 	if p.jobs[service.ID] != nil || p.closed {
 		p.mu.Unlock()
@@ -236,7 +246,7 @@ func (p *ServicePlugins) connect(service plugins.Service, disable []c.ServiceDup
 	delete(p.failures, service.ID)
 	p.workers.Go(func() {
 		defer cancel()
-		failure := p.runConnect(ctx, job, service, record, added, disable)
+		failure := p.runConnect(ctx, job, service, record, added, own)
 		p.mu.Lock()
 		if p.jobs[service.ID] == job { // Otherwise the user canceled it.
 			delete(p.jobs, service.ID)
@@ -252,7 +262,7 @@ func (p *ServicePlugins) connect(service plugins.Service, disable []c.ServiceDup
 }
 
 // runConnect returns why connecting did not finish.
-func (p *ServicePlugins) runConnect(ctx context.Context, job *servicePluginJob, service plugins.Service, record servicePluginRecord, added bool, disable []c.ServiceDuplicate) string {
+func (p *ServicePlugins) runConnect(ctx context.Context, job *servicePluginJob, service plugins.Service, record servicePluginRecord, added bool, own []c.ServiceDuplicate) string {
 	if !added {
 		version, err := p.skills.downloadPlugin(ctx, service, "", p.folder(service.ID))
 		if err != nil {
@@ -262,7 +272,7 @@ func (p *ServicePlugins) runConnect(ctx context.Context, job *servicePluginJob, 
 		if len(service.ReadOnlyQuery) > 0 {
 			access = c.ServiceAccessRead
 		}
-		record = servicePluginRecord{id: service.ID, version: version, addedAt: time.Now().UTC().Format(time.RFC3339),
+		record = servicePluginRecord{id: service.ID, version: version, own: own, addedAt: time.Now().UTC().Format(time.RFC3339),
 			connection: serviceConnection{id: uuid.NewString(), service: service.ID, host: service.Host(), access: access}}
 		p.mu.Lock()
 		job.state = c.ServicePluginSigningIn
@@ -271,7 +281,7 @@ func (p *ServicePlugins) runConnect(ctx context.Context, job *servicePluginJob, 
 	}
 	signInCtx, cancel := context.WithTimeout(ctx, servicePluginSignInTimeout)
 	defer cancel()
-	server := connectionServer(service, record.connection)
+	server := connectionServer(service, record)
 	session, err := p.mcp.signIn(signInCtx, server)
 	if err != nil {
 		log.Printf("Connect %s: %v", service.Name, err)
@@ -284,7 +294,6 @@ func (p *ServicePlugins) runConnect(ctx context.Context, job *servicePluginJob, 
 	if !current {
 		return ""
 	}
-	failure := ""
 	_, err = p.writes.Run(service.ID, func() (any, error) {
 		// The user can change or remove the plugin while the browser is open.
 		p.mu.Lock()
@@ -296,7 +305,7 @@ func (p *ServicePlugins) runConnect(ctx context.Context, job *servicePluginJob, 
 		if added {
 			record = latest
 		}
-		server = connectionServer(service, record.connection)
+		server = connectionServer(service, record)
 		server.OAuth = session
 		if !added {
 			if err := p.save(ctx, service, record); err != nil {
@@ -309,25 +318,13 @@ func (p *ServicePlugins) runConnect(ctx context.Context, job *servicePluginJob, 
 			}
 			return nil, err
 		}
-		// Only now is there something to use instead.
-		for _, entry := range disable {
-			if err := p.setDuplicateEnabled(ctx, entry, false); err != nil {
-				log.Printf("Turn off %s for %s: %v", entry.Name, entry.ProviderName, err)
-				failure = c.ServicePluginReplaceFailed
-				continue
-			}
-			record.replaced = append(slices.Clone(record.replaced), entry)
-		}
-		if len(disable) == 0 {
-			return nil, nil
-		}
-		return nil, p.save(ctx, service, record)
+		return nil, nil
 	})
 	if err != nil {
 		log.Printf("Connect %s: %v", service.Name, err)
 		return c.ServicePluginStorageFailed
 	}
-	return failure
+	return ""
 }
 
 // cancel ends the connection the user is making.
@@ -632,7 +629,7 @@ func (p *ServicePlugins) view(ctx context.Context, service plugins.Service) c.Se
 	record, added := p.added[service.ID]
 	check := p.checks[service.ID]
 	view := c.ServicePlugin{ID: service.ID, Name: service.Name, Category: service.Category, Developer: service.Developer, License: service.License,
-		Repository: service.Repository, State: c.ServicePluginAvailable, Failure: p.failures[service.ID], ReadOnlyOption: len(service.ReadOnlyQuery) > 0, Skills: []c.ServicePluginSkill{}}
+		Repository: service.Repository, State: c.ServicePluginAvailable, Failure: p.failures[service.ID], ReadOnlyOption: len(service.ReadOnlyQuery) > 0, Own: p.ownServers(service.ID, record.own), Skills: []c.ServicePluginSkill{}}
 	job := ""
 	if p.jobs[service.ID] != nil {
 		job = p.jobs[service.ID].state
@@ -643,7 +640,7 @@ func (p *ServicePlugins) view(ctx context.Context, service plugins.Service) c.Se
 			view.Skills = append(view.Skills, c.ServicePluginSkill{Name: name, Enabled: true})
 		}
 	} else {
-		view.Account, view.Access, view.Replaced = record.connection.accountName, record.connection.access, record.replaced
+		view.Account, view.Access = record.connection.accountName, record.connection.access
 		version := record.version.ServicePluginVersion
 		view.Version = &version
 		if record.previous != nil {
@@ -739,7 +736,7 @@ func (p *ServicePlugins) launchSkills(ctx context.Context) []servicePluginSkills
 	return sets
 }
 
-// revision identifies the Skills a launch gets, so that a Provider kept from
+// revision identifies what plugins give a launch, so that a Provider kept from
 // before a change is started again.
 func (p *ServicePlugins) revision() string {
 	if p == nil {
@@ -751,6 +748,9 @@ func (p *ServicePlugins) revision() string {
 	for id, record := range p.added {
 		if !p.damaged[id] {
 			parts = append(parts, path.Join(id, record.version.without(record.disabled).folder()))
+		}
+		for _, entry := range record.own {
+			parts = append(parts, path.Join(id, "own", entry.ProviderInstanceID))
 		}
 	}
 	slices.Sort(parts)

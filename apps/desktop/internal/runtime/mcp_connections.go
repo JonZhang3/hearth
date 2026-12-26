@@ -3,7 +3,6 @@ package runtime
 import (
 	"context"
 	"fmt"
-	"net/url"
 
 	c "github.com/JonZhang3/hearth/internal/contracts"
 	"github.com/google/uuid"
@@ -90,14 +89,15 @@ func (s *McpSettings) removeConnection(ctx context.Context, id string) {
 	}
 }
 
-// limitConnection changes what the service allows, also for running agents.
-func (s *McpSettings) limitConnection(ctx context.Context, id string, readOnly url.Values) {
+// configureConnection changes what the service allows, also for running agents,
+// and which agents use their own server for it, from their next launch.
+func (s *McpSettings) configureConnection(ctx context.Context, server mcpManagedRecord) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	_ = s.readManaged(ctx)
-	if record, ok := s.managed[id]; ok {
-		record.ReadOnly = readOnly
-		s.managed[id] = record
+	if record, ok := s.managed[server.ID]; ok {
+		record.ReadOnly, record.Own = server.ReadOnly, server.Own
+		s.managed[server.ID] = record
 	}
 }
 

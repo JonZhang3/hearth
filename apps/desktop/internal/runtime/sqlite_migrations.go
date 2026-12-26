@@ -55,7 +55,7 @@ CREATE TABLE service_plugins (
   version_json TEXT NOT NULL,
   previous_json TEXT,
   disabled_skills_json TEXT NOT NULL,
-  replaced_json TEXT NOT NULL,
+  own_servers_json TEXT NOT NULL,
   added_at TEXT NOT NULL
 );`)
 	return err

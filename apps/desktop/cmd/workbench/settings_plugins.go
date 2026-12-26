@@ -28,18 +28,13 @@ type pluginSettingsView struct {
 	selected       string // The ID of the plugin whose page is open.
 	allSkills      bool   // The page lists every Skill.
 	pending        map[string]bool
-	duplicates     map[string]*pluginDuplicates
-	menu           u.ContextMenuState
-	dialog         pluginDialog
-}
-
-// pluginDuplicates is what the agents already have for a plugin's service.
-// Asking them takes seconds, so it starts when the plugin's page opens.
-type pluginDuplicates struct {
-	done    bool
-	entries []c.ServiceDuplicate
-	// connect tells that the user pressed Connect before the answer came.
-	connect bool
+	// scanning tells that Runtime is asking the agents for their own servers,
+	// which takes seconds. connecting is the ID of a plugin the user wants to
+	// connect once it knows.
+	scanning   bool
+	connecting string
+	menu       u.ContextMenuState
+	dialog     pluginDialog
 }
 
 // pluginCopy is what Hearth itself says about a plugin.
@@ -72,6 +67,34 @@ func (d *desktop) enterPlugins() {
 	go func() {
 		// Finding one publishes plugins.changed. No answer changes nothing here.
 		_ = d.client.Request(context.Background(), "plugins.checkUpdates", map[string]any{}, nil)
+	}()
+	d.scanPlugins()
+}
+
+// scanPlugins looks for the servers the agents have of their own, and goes on
+// with a connection that waits for them. What each agent has shows as soon as it
+// is known.
+func (d *desktop) scanPlugins() {
+	s := &d.settings.plugins
+	if s.scanning {
+		return
+	}
+	s.scanning = true
+	go func() {
+		var entries []c.ServicePlugin
+		err := d.client.Request(context.Background(), "plugins.scan", map[string]any{}, &entries)
+		mygo.RunOnMain(func() {
+			s.scanning = false
+			if err == nil {
+				s.entries = entries
+			}
+			// An agent that does not answer must not keep the user from connecting.
+			if id := s.connecting; id != "" {
+				s.connecting = ""
+				d.connectPlugin(id)
+			}
+			d.window.Invalidate()
+		})
 	}()
 }
 
@@ -164,34 +187,6 @@ func (d *desktop) openPlugin(plugin c.ServicePlugin) {
 	s := &d.settings.plugins
 	s.selected, s.allSkills = plugin.ID, false
 	delete(d.settings.scroll, "plugins/"+plugin.ID)
-	if !plugin.Added() {
-		d.findPluginDuplicates(plugin.ID)
-	}
-}
-
-func (d *desktop) findPluginDuplicates(id string) {
-	s := &d.settings.plugins
-	if known := s.duplicates[id]; known != nil && !known.done {
-		return
-	}
-	if s.duplicates == nil {
-		s.duplicates = map[string]*pluginDuplicates{}
-	}
-	found := &pluginDuplicates{}
-	s.duplicates[id] = found
-	go func() {
-		var entries []c.ServiceDuplicate
-		// An agent that does not answer must not keep the user from connecting.
-		_ = d.client.Request(context.Background(), "plugins.duplicates", c.ServicePluginRequest{ID: id}, &entries)
-		mygo.RunOnMain(func() {
-			found.done, found.entries = true, entries
-			if found.connect {
-				found.connect = false
-				d.connectPlugin(id)
-			}
-			d.window.Invalidate()
-		})
-	}()
 }
 
 // connectPlugin starts the download and sign-in, after a question when an agent
@@ -204,18 +199,12 @@ func (d *desktop) connectPlugin(id string) {
 	}
 	plugin := s.entries[i]
 	if !plugin.Added() {
-		found := s.duplicates[id]
-		if found == nil {
-			d.findPluginDuplicates(id)
-			found = s.duplicates[id]
-		}
-		if !found.done {
-			found.connect = true
+		if s.scanning {
+			s.connecting = id
 			return
 		}
-		if len(found.entries) > 0 {
+		if len(pluginOwnServers(plugin, true)) > 0 {
 			s.dialog.show("duplicates", plugin)
-			s.dialog.duplicates = found.entries
 			return
 		}
 	}
@@ -250,19 +239,70 @@ func (d *desktop) pluginMark(ctx *n.Context, icon, label, color string, size flo
 	d.theme.Tooltip(ctx, mark, label)
 }
 
-// pluginMarks follow a plugin's name. A state that needs the user is in words.
-func (d *desktop) pluginMarks(ctx *n.Context, plugin c.ServicePlugin, size float32) {
+// pluginMarks follow a plugin's name: that it is official, and in the list which
+// agents reach the service without it.
+func (d *desktop) pluginMarks(ctx *n.Context, plugin c.ServicePlugin, size float32, agents bool) {
 	t, tr := d.theme, d.tr
 	d.pluginMark(ctx, "CheckmarkBadge01Icon", tr.SettingsPluginsOfficial(), "info", size)
-	switch plugin.State {
-	case c.ServicePluginConnected:
-		d.pluginMark(ctx, "Link01Icon", tr.SettingsPluginsConnected(), "success", size)
-	case c.ServicePluginSignInRequired:
-		n.Row(ctx.Key("sign-in")).Shrink(0).Gap(4).AlignItems(n.Center).TextColor(t.Tokens.Color("warning-foreground")).FontSize(t.CaptionFontSize()).Children(func() {
-			n.Icon(ctx, icons.Get("Alert02Icon", false)).Size(14, 14).AccessHidden(true)
-			n.Text(ctx, tr.SettingsPluginsSignInRequired()).SingleLine()
-		})
+	if !agents {
+		return
 	}
+	var kinds, names []string
+	for _, own := range pluginOwnServers(plugin, false) {
+		if plugin.Added() && !own[0].Kept {
+			continue
+		}
+		names = append(names, own[0].ProviderName)
+		if !slices.Contains(kinds, own[0].ProviderKind) {
+			kinds = append(kinds, own[0].ProviderKind)
+		}
+	}
+	if len(kinds) == 0 {
+		return
+	}
+	label := tr.SettingsPluginsOwnFound(formatChatToolSummary(tr.Locale, names))
+	marks := n.Row(ctx.Key("agents")).Shrink(0).Gap(6).AlignItems(n.Center).Role(n.RoleImage).Label(label)
+	marks.Children(func() {
+		for _, kind := range kinds {
+			assets.ProviderLogo(ctx, kind, t.Tokens.Dark).Size(size-2, size-2).Shrink(0).AccessHidden(true)
+		}
+	})
+	t.Tooltip(ctx, marks, label)
+}
+
+// pluginStatus tells at the right whether the user added the plugin, or that it
+// needs them.
+func (d *desktop) pluginStatus(ctx *n.Context, plugin c.ServicePlugin) {
+	t, tr := d.theme, d.tr
+	icon, label, iconColor, color := "Tick02Icon", tr.SettingsPluginsAdded(), "success", "muted-foreground"
+	switch {
+	case plugin.State == c.ServicePluginSignInRequired:
+		icon, label, iconColor, color = "Alert02Icon", tr.SettingsPluginsSignInRequired(), "warning-foreground", "warning-foreground"
+	case !plugin.Added():
+		return
+	}
+	n.Row(ctx.Key("status")).Shrink(0).Gap(4).AlignItems(n.Center).TextColor(t.Tokens.Color(color)).Children(func() {
+		n.Icon(ctx, icons.Get(icon, false)).Size(16, 16).TextColor(t.Tokens.Color(iconColor)).AccessHidden(true)
+		n.Text(ctx, label).SingleLine()
+	})
+}
+
+// pluginOwnServers groups the servers the agents have of their own by agent.
+// With choice, those of an agent that can only use its own are left out.
+func pluginOwnServers(plugin c.ServicePlugin, choice bool) [][]c.ServiceDuplicate {
+	var groups [][]c.ServiceDuplicate
+	for _, entry := range plugin.Own {
+		if choice && entry.Fixed {
+			continue
+		}
+		i := slices.IndexFunc(groups, func(group []c.ServiceDuplicate) bool { return group[0].ProviderInstanceID == entry.ProviderInstanceID })
+		if i < 0 {
+			groups = append(groups, nil)
+			i = len(groups) - 1
+		}
+		groups[i] = append(groups[i], entry)
+	}
+	return groups
 }
 
 func (d *desktop) settingsPluginsPage(ctx *n.Context, width float32) {
@@ -377,7 +417,7 @@ func (d *desktop) pluginRow(ctx *n.Context, plugin c.ServicePlugin, width float3
 		n.Column(ctx).Grow(1).MinWidth(0).Gap(2).Children(func() {
 			n.Row(ctx).FillWidth().MinWidth(0).Gap(6).AlignItems(n.Center).Children(func() {
 				n.Text(ctx, plugin.Name).MinWidth(0).SingleLine().FontWeight(500)
-				d.pluginMarks(ctx, plugin, 16)
+				d.pluginMarks(ctx, plugin, 16, true)
 				if plugin.Update != nil {
 					n.Text(ctx, tr.SettingsPluginsUpdateAvailable()).SingleLine().Shrink(0).FontSize(t.CaptionFontSize()).TextColor(t.Tokens.Color("primary-text"))
 				}
@@ -385,6 +425,7 @@ func (d *desktop) pluginRow(ctx *n.Context, plugin c.ServicePlugin, width float3
 			tagline := n.Text(ctx, d.pluginCopy(plugin.ID).tagline).FillWidth().SingleLine().TextColor(t.Tokens.Color("muted-foreground"))
 			t.TooltipIfTruncated(ctx, tagline, tagline, d.pluginCopy(plugin.ID).tagline)
 		})
+		d.pluginStatus(ctx, plugin)
 	})
 	if row.Clicked() {
 		d.openPlugin(plugin)

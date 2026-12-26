@@ -138,20 +138,18 @@ func openCodeConfigDocuments(userHome, cwd string, env map[string]string, agents
 	return append(documents, openCodeInlineConfig(env))
 }
 
-// openCode2ServerNames lists the MCP servers configured for OpenCode 2 in cwd.
+// openCode2Servers lists the MCP servers configured for OpenCode 2 in cwd.
 // Its "debug config" would start a server that stays.
-func openCode2ServerNames(userHome, cwd string, env map[string]string) map[string]bool {
-	names := map[string]bool{}
+func openCode2Servers(userHome, cwd string, env map[string]string) mcpEntries {
+	servers := mcpEntries{}
 	for _, raw := range openCodeConfigDocuments(userHome, cwd, env, nil) {
 		var config struct{ MCP mcpEntries }
 		if json.Unmarshal(maskMcpJSONC(raw), &config) == nil {
 			entries, _ := openCodeServerEntries(config.MCP)
-			for name := range entries {
-				names[name] = true
-			}
+			maps.Copy(servers, entries)
 		}
 	}
-	return names
+	return servers
 }
 
 // openCodeDenied lists the Skills OpenCode must not offer in cwd: those turned

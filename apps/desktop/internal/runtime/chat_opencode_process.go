@@ -29,7 +29,7 @@ type openCodeHosts struct {
 	hosts  map[openCodeHostKey]*openCodeHost
 	closed bool
 	// Remember project-owned names across host replacements to avoid alias churn between Worktrees.
-	reserved map[openCodeHostKey]map[string]bool
+	reserved map[openCodeHostKey]mcpEntries
 }
 type openCodeHost struct {
 	cancel      context.CancelFunc
@@ -411,7 +411,7 @@ func (pool *openCodeHosts) projectLease(ctx context.Context, hostKey openCodeHos
 					err = errOpenCodeReload
 				}
 			}
-			var names map[string]bool
+			var names mcpEntries
 			if err == nil {
 				reportChatTurnStage(ctx, c.ChatTurnStageLoading)
 				if err = conn.loadProject(ctx); err == nil {
@@ -421,10 +421,10 @@ func (pool *openCodeHosts) projectLease(ctx context.Context, hostKey openCodeHos
 			pool.mu.Lock()
 			if len(names) > 0 && !h.wasRevoked {
 				if pool.reserved == nil {
-					pool.reserved = make(map[openCodeHostKey]map[string]bool)
+					pool.reserved = make(map[openCodeHostKey]mcpEntries)
 				}
 				if pool.reserved[hostKey] == nil {
-					pool.reserved[hostKey] = make(map[string]bool)
+					pool.reserved[hostKey] = make(mcpEntries)
 				}
 				maps.Copy(pool.reserved[hostKey], names)
 			}
@@ -460,26 +460,34 @@ func (pool *openCodeHosts) projectLease(ctx context.Context, hostKey openCodeHos
 	}
 }
 
-func (h *openCodeHost) verifyProject(ctx context.Context, cfg c.ProviderInstanceConfig, cwd string, env map[string]string, conn openCodeConnection) (map[string]bool, error) {
+func (h *openCodeHost) verifyProject(ctx context.Context, cfg c.ProviderInstanceConfig, cwd string, env map[string]string, conn openCodeConnection) (mcpEntries, error) {
 	if len(h.launch.expected) == 0 {
 		return nil, nil
 	}
-	var names map[string]bool
+	var names mcpEntries
 	var err error
 	if conn.v2 {
-		names = openCode2ServerNames(mcpFirst(env["HOME"], cwd), cwd, env)
+		names = openCode2Servers(mcpFirst(env["HOME"], cwd), cwd, env)
 		// A server the launch did not know is still on. Only a new launch can
 		// replace it with the managed one.
 		for _, name := range h.launch.managed {
-			if _, known := h.launch.expected[name]; names[name] && !known {
+			if _, known := h.launch.expected[name]; names[name] != nil && !known {
 				return names, errOpenCodeReload
 			}
 		}
-	} else if names, err = mcpLaunchNames(ctx, cfg, cwd, env, cfg.LaunchArgs); err != nil {
+	} else if names, err = mcpLaunchServers(ctx, cfg, cwd, env, cfg.LaunchArgs); err != nil {
 		return nil, err
 	}
+	// A project can have its own server for the service of a plugin.
+	for _, service := range h.launch.services {
+		for _, name := range ownServiceServers(names, service) {
+			if _, known := h.launch.expected[name]; !known {
+				return names, errOpenCodeReload
+			}
+		}
+	}
 	for alias, endpoint := range h.launch.expected {
-		if endpoint.address != "" && names[alias] {
+		if endpoint.address != "" && names[alias] != nil {
 			return names, errOpenCodeReload
 		}
 	}
@@ -542,7 +550,7 @@ func (pool *openCodeHosts) release(h *openCodeHost) {
 }
 
 // Keep ownership until the child is reaped and the proxy bindings are gone.
-func (s *ChatService) runOpenCodeHost(ctx context.Context, key openCodeHostKey, h *openCodeHost, cfg c.ProviderInstanceConfig, home string, env map[string]string, denied openCodeSkillRules, reserved map[string]bool) {
+func (s *ChatService) runOpenCodeHost(ctx context.Context, key openCodeHostKey, h *openCodeHost, cfg c.ProviderInstanceConfig, home string, env map[string]string, denied openCodeSkillRules, reserved mcpEntries) {
 	pool := &s.openCodeHosts
 	defer func() {
 		pool.mu.Lock()

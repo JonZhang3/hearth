@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/JonZhang3/hearth/apps/desktop/internal/hearthconfig"
+	"github.com/JonZhang3/hearth/apps/desktop/internal/plugins"
 	c "github.com/JonZhang3/hearth/internal/contracts"
 	"github.com/google/uuid"
 )
@@ -37,6 +38,10 @@ type mcpManagedRecord struct {
 	// ReadOnly is added to the address of each request to keep the service
 	// from changing anything. It is empty when the user allows changes.
 	ReadOnly url.Values
+	// Service is that of the plugin, and Own are the agents' own servers for it
+	// that the user kept.
+	Service plugins.Service
+	Own     []c.ServiceDuplicate
 }
 
 // provider reports whether a Provider has the server, and has it turned on.

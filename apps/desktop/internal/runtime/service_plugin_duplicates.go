@@ -15,83 +15,220 @@ import (
 	c "github.com/JonZhang3/hearth/internal/contracts"
 )
 
-// servicePluginDuplicateTimeout bounds the look for duplicates. What an agent
-// has not told by then is left out.
-const servicePluginDuplicateTimeout = 15 * time.Second
+// An agent can already reach a plugin's service with a server of the user's
+// own. It uses one of the two: the plugin's, unless the user chose otherwise.
+// Hearth hides the other for the launch alone and leaves the user's settings as
+// they are, so the agent works as before outside Hearth.
 
-// duplicates finds the ways an agent already reaches the service, so that the
-// user does not connect it twice by accident. MCP servers of single Projects are
-// not looked at.
-func (p *ServicePlugins) duplicates(ctx context.Context, service plugins.Service) []c.ServiceDuplicate {
-	ctx, cancel := context.WithTimeout(ctx, servicePluginDuplicateTimeout)
+// servicePluginScanTimeout bounds the look for the user's own servers. What an
+// agent has not told by then stays as it was known before.
+const servicePluginScanTimeout = 15 * time.Second
+
+// claudeConnectorPrefix starts the names Claude Code gives the connectors of a
+// Claude account.
+const claudeConnectorPrefix = "claude.ai "
+
+// scan looks for the user's own servers for every service in every agent. Each
+// answer shows at once, as some take seconds. Servers of single Projects are
+// only found by a launch there.
+func (p *ServicePlugins) scan(ctx context.Context) {
+	p.scans.Lock()
+	defer p.scans.Unlock()
+	ctx, cancel := context.WithTimeout(ctx, servicePluginScanTimeout)
 	defer cancel()
 	configs, err := p.storage.ListProviders()
 	if err != nil {
-		return []c.ServiceDuplicate{}
+		return
 	}
-	results := make([][]c.ServiceDuplicate, len(configs))
 	var wg sync.WaitGroup
-	for i, cfg := range configs {
-		if cfg.Enabled {
-			wg.Go(func() { results[i] = p.mcp.serviceDuplicates(ctx, cfg, service) })
+	sources := map[string]bool{}
+	look := func(source string, find func(context.Context, mcpNativeConfig) ([]foundServer, error), cfg c.ProviderInstanceConfig) {
+		sources[source] = true
+		wg.Go(func() {
+			native, err := p.mcp.native(cfg.InstanceID)
+			if err != nil {
+				return
+			}
+			servers, err := find(ctx, native)
+			if err != nil {
+				return
+			}
+			found := map[string][]c.ServiceDuplicate{}
+			for _, server := range servers {
+				found[server.service] = append(found[server.service], c.ServiceDuplicate{Kind: server.kind, Name: server.name,
+					ProviderInstanceID: cfg.InstanceID, ProviderName: cfg.DisplayName, ProviderKind: cfg.Kind,
+					// Antigravity always loads its own servers.
+					Fixed: cfg.Kind == "antigravity" && server.kind == c.ServiceDuplicateAgent})
+			}
+			p.mu.Lock()
+			p.found[source] = found
+			p.mu.Unlock()
+			p.changed()
+		})
+	}
+	for _, cfg := range configs {
+		if !cfg.Enabled {
+			continue
+		}
+		look(cfg.InstanceID, p.findServers, cfg)
+		if cfg.Kind == "claude" {
+			look(cfg.InstanceID+"/connectors", p.findConnectors, cfg)
 		}
 	}
 	wg.Wait()
-	return append([]c.ServiceDuplicate{}, slices.Concat(results...)...)
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	maps.DeleteFunc(p.found, func(source string, _ map[string][]c.ServiceDuplicate) bool { return !sources[source] })
 }
 
-func (s *McpSettings) serviceDuplicates(ctx context.Context, cfg c.ProviderInstanceConfig, service plugins.Service) []c.ServiceDuplicate {
-	native, err := s.native(cfg.InstanceID)
+// foundServer is a server of the user's own for a service.
+type foundServer struct{ service, kind, name string }
+
+// findServers looks in what an agent is set up with, in its own settings and in
+// Hearth's.
+func (p *ServicePlugins) findServers(ctx context.Context, native mcpNativeConfig) ([]foundServer, error) {
+	entries, err := native.read(ctx)
 	if err != nil {
-		return nil
+		return nil, err
 	}
-	var found []c.ServiceDuplicate
-	add := func(kind, name string) {
-		found = append(found, c.ServiceDuplicate{Kind: kind, ProviderInstanceID: cfg.InstanceID, ProviderName: cfg.DisplayName, Name: name,
-			Fixed: kind == c.ServiceDuplicateAgent && cfg.Kind == "claude"})
-	}
-	s.mu.Lock()
-	_ = s.readManaged(ctx)
-	managed := map[string]bool{}
-	for _, id := range slices.Sorted(maps.Keys(s.managed)) {
-		record := s.managed[id]
-		if record.Providers[cfg.InstanceID] && service.Serves(record.Config.URL, nil) {
-			add(c.ServiceDuplicateHearth, record.Name)
-		}
-		if _, ok := record.Providers[cfg.InstanceID]; ok {
-			managed[record.providerName()] = true // The agent does not use its own entry.
-		}
-	}
-	s.mu.Unlock()
-	// An agent that does not answer has nothing to report.
-	entries, _ := native.read(ctx)
-	for _, name := range slices.Sorted(maps.Keys(entries)) {
-		if managed[name] || !mcpServerEnabled(entries[name]) {
-			continue
-		}
-		if address, command := mcpEntryTarget(entries[name]); service.Serves(address, command) {
-			add(c.ServiceDuplicateAgent, name)
-		}
-	}
-	switch cfg.Kind {
+	var installed map[string]bool // Claude plugins are known by name only.
+	var pluginServers mcpEntries
+	switch native.config.Kind {
 	case "claude":
-		for name := range claudeInstalledPlugins(claudeConfigDir(native.env, s.home, native.home)) {
-			if strings.EqualFold(name, service.ID) {
-				add(c.ServiceDuplicatePlugin, name)
+		installed = claudeInstalledPlugins(claudeConfigDir(native.env, p.mcp.home, native.home))
+	case "codex":
+		pluginServers = codexPluginServers(filepath.Dir(native.target))
+	}
+	p.mcp.mu.Lock()
+	defer p.mcp.mu.Unlock()
+	_ = p.mcp.readManaged(ctx)
+	records := slices.SortedFunc(maps.Values(p.mcp.managed), func(a, b mcpManagedRecord) int { return strings.Compare(a.ID, b.ID) })
+	entries = maps.Clone(entries)
+	for _, record := range records {
+		if _, ok := record.Providers[native.config.InstanceID]; ok {
+			delete(entries, record.providerName()) // The agent does not use its own entry.
+		}
+	}
+	var found []foundServer
+	for _, service := range p.services {
+		for _, record := range records {
+			if record.Providers[native.config.InstanceID] && service.Serves(record.Config.URL, nil) {
+				found = append(found, foundServer{service.ID, c.ServiceDuplicateHearth, record.Name})
 			}
 		}
-		connectors, _ := s.claudeAccountConnectors(ctx, native)
+		for _, name := range ownServiceServers(entries, service) {
+			found = append(found, foundServer{service.ID, c.ServiceDuplicateAgent, name})
+		}
+		for _, name := range ownServiceServers(pluginServers, service) {
+			found = append(found, foundServer{service.ID, c.ServiceDuplicatePlugin, name})
+		}
+		if installed[service.ID] {
+			found = append(found, foundServer{service.ID, c.ServiceDuplicatePlugin, service.Name})
+		}
+	}
+	return found, nil
+}
+
+// findConnectors asks Claude Code, which needs several seconds.
+func (p *ServicePlugins) findConnectors(ctx context.Context, native mcpNativeConfig) ([]foundServer, error) {
+	connectors, err := p.mcp.claudeAccountConnectors(ctx, native)
+	var found []foundServer
+	for _, service := range p.services {
 		for _, connector := range connectors {
 			if strings.EqualFold(connector.Name, service.Name) && connector.Status != "disabled" {
-				add(c.ServiceDuplicateConnector, connector.Name)
+				found = append(found, foundServer{service.ID, c.ServiceDuplicateConnector, connector.Name})
 			}
 		}
-	case "codex":
-		if codexPluginServers(filepath.Dir(native.target))[service.ID] {
-			add(c.ServiceDuplicatePlugin, service.ID)
+	}
+	return found, err
+}
+
+// ownServers lists the user's own servers for a service, and which of them the
+// agents use. One the user kept stays in the list when it is not found, so that
+// the choice can be changed. It runs with mu held.
+func (p *ServicePlugins) ownServers(id string, kept []c.ServiceDuplicate) []c.ServiceDuplicate {
+	var own []c.ServiceDuplicate
+	for _, source := range slices.Sorted(maps.Keys(p.found)) {
+		own = append(own, p.found[source][id]...)
+	}
+	for i := range own {
+		own[i].Kept = own[i].Fixed || slices.ContainsFunc(kept, func(entry c.ServiceDuplicate) bool { return entry.ProviderInstanceID == own[i].ProviderInstanceID })
+	}
+	for _, entry := range kept {
+		if !slices.ContainsFunc(own, func(other c.ServiceDuplicate) bool { return other.ProviderInstanceID == entry.ProviderInstanceID }) {
+			entry.Kept = true
+			own = append(own, entry)
 		}
 	}
-	return found
+	return own
+}
+
+// chooseServiceServers decides, for each plugin among records, whether this
+// launch gets the plugin's server or keeps the user's own. It returns the
+// records that remain, and notes in launch what the plugins' servers replace.
+func (s *McpSettings) chooseServiceServers(launch *mcpLaunch, cfg c.ProviderInstanceConfig, env map[string]string, records []mcpManagedRecord, native mcpNativeNames, reserved mcpEntries) []mcpManagedRecord {
+	servers := mcpEntries{}
+	for _, entries := range []mcpEntries{reserved, native.plugins, native.configured} {
+		maps.Copy(servers, entries)
+	}
+	for _, record := range records {
+		delete(servers, record.providerName()) // The launch handles it already.
+	}
+	for _, plugin := range slices.Clone(records) {
+		if plugin.Plugin == "" {
+			continue
+		}
+		rival := func(record mcpManagedRecord) bool {
+			return record.Plugin == "" && record.Providers[cfg.InstanceID] && plugin.Service.Serves(record.Config.URL, nil)
+		}
+		own := ownServiceServers(servers, plugin.Service)
+		keep := cfg.Kind == "antigravity" && len(own) > 0 // It cannot be hidden there.
+		for _, entry := range plugin.Own {
+			if entry.ProviderInstanceID != cfg.InstanceID || keep {
+				continue
+			}
+			// The plugin takes over once the user turned the own server off. Only
+			// asking the account, which takes too long here, tells of a connector.
+			keep = entry.Kind == c.ServiceDuplicateConnector || len(own) > 0 || slices.ContainsFunc(records, rival) ||
+				cfg.Kind == "claude" && claudeInstalledPlugins(claudeConfigDir(env, s.home, providerHome("claude", env, "")))[plugin.Plugin]
+		}
+		if keep {
+			records = slices.DeleteFunc(records, func(record mcpManagedRecord) bool { return record.ID == plugin.ID })
+			continue
+		}
+		records = slices.DeleteFunc(records, func(record mcpManagedRecord) bool {
+			if !rival(record) {
+				return false
+			}
+			// Without the record, the agent's entry it stands for would be back.
+			if name := record.providerName(); native.configured[name] != nil {
+				own, servers[name] = append(own, name), native.configured[name]
+			}
+			return true
+		})
+		if cfg.Kind == "codex" { // Codex does not load a server with such a name.
+			own = slices.DeleteFunc(own, mcpAliasInvalid.MatchString)
+		}
+		launch.services = append(launch.services, plugin.Service)
+		for _, name := range own {
+			if launch.replaced == nil {
+				launch.replaced = mcpEntries{}
+			}
+			launch.replaced[name] = servers[name]
+		}
+	}
+	return records
+}
+
+// ownServiceServers names the servers in entries that are on and reach service.
+func ownServiceServers(entries mcpEntries, service plugins.Service) []string {
+	var names []string
+	for _, name := range slices.Sorted(maps.Keys(entries)) {
+		if address, command := mcpEntryTarget(entries[name]); mcpServerEnabled(entries[name]) && service.Serves(address, command) {
+			names = append(names, name)
+		}
+	}
+	return names
 }
 
 // mcpEntryTarget reads the address of an MCP server, or the command that starts
@@ -104,7 +241,7 @@ func mcpEntryTarget(raw json.RawMessage) (address string, command []string) {
 	}
 	_ = json.Unmarshal(raw, &entry)
 	var program string
-	if json.Unmarshal(entry.Command, &command) != nil && json.Unmarshal(entry.Command, &program) == nil {
+	if json.Unmarshal(entry.Command, &command) != nil && json.Unmarshal(entry.Command, &program) == nil && program != "" {
 		command = []string{program}
 	}
 	return entry.URL, append(command, entry.Args...)
@@ -126,7 +263,7 @@ func claudeInstalledPlugins(dir string) map[string]bool {
 	for key := range installed.Plugins { // As plugin@marketplace.
 		if string(settings.EnabledPlugins[key]) != "false" {
 			name, _, _ := strings.Cut(key, "@")
-			names[name] = true
+			names[strings.ToLower(name)] = true
 		}
 	}
 	return names

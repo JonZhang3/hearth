@@ -52,7 +52,7 @@ func (s *McpSettings) claudeAccountConnectors(parent context.Context, native mcp
 				if row.Source != "claudeai" && row.Scope != "claudeai" {
 					continue
 				}
-				name := strings.TrimSpace(strings.TrimPrefix(row.Name, "claude.ai "))
+				name := strings.TrimSpace(strings.TrimPrefix(row.Name, claudeConnectorPrefix))
 				if name != "" {
 					connectors = append(connectors, c.McpAccountConnector{Name: name, Status: claudeAccountConnectorStatus(row.Status)})
 				}

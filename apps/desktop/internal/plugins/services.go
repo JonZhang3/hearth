@@ -44,6 +44,12 @@ func (s Service) Host() string {
 	return address.Hostname()
 }
 
+// Origin is the scheme and host of the MCP server.
+func (s Service) Origin() string {
+	address, _ := url.Parse(s.Endpoint)
+	return address.Scheme + "://" + address.Host
+}
+
 // Serves reports whether an MCP server at address, or started with command,
 // reaches this service.
 func (s Service) Serves(address string, command []string) bool {

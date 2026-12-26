@@ -20,9 +20,6 @@ const (
 const (
 	ServicePluginSignInFailed  = "signIn"
 	ServicePluginStorageFailed = "storage"
-	// ServicePluginReplaceFailed is reported by a connected plugin: an entry it
-	// was to replace is still on.
-	ServicePluginReplaceFailed = "replace"
 )
 
 // Where a connection the user already has for the same service comes from.
@@ -56,8 +53,8 @@ type ServicePlugin struct {
 	// agent gets them until they are downloaded again.
 	Damaged bool                 `json:"damaged,omitempty"`
 	Skills  []ServicePluginSkill `json:"skills"`
-	// Replaced are the user's own entries that connecting turned off.
-	Replaced []ServiceDuplicate `json:"replaced,omitempty"`
+	// Own are the ways the agents reach the service without the plugin.
+	Own []ServiceDuplicate `json:"own,omitempty"`
 }
 
 // Added reports whether the user has the plugin, signed in or not.
@@ -98,21 +95,20 @@ type ServiceDuplicate struct {
 	Kind               string `json:"kind"`
 	ProviderInstanceID string `json:"providerInstanceId"`
 	ProviderName       string `json:"providerName"`
+	ProviderKind       string `json:"providerKind"`
 	Name               string `json:"name"`
-	// Fixed marks an entry of an agent that has no way to turn one off.
+	// Kept tells that the agent uses this one, and gets only the Skills of the
+	// plugin.
+	Kept bool `json:"kept,omitempty"`
+	// Fixed marks one the agent always loads, so that it is always kept.
 	Fixed bool `json:"fixed,omitempty"`
-}
-
-// Replaceable reports whether Hearth can turn the entry off.
-func (d ServiceDuplicate) Replaceable() bool {
-	return !d.Fixed && (d.Kind == ServiceDuplicateAgent || d.Kind == ServiceDuplicateHearth)
 }
 
 // ServicePluginRequest is the input of every "plugins." method.
 type ServicePluginRequest struct {
 	ID string `json:"pluginId"`
-	// Disable lists the entries a connection replaces.
-	Disable []ServiceDuplicate `json:"disable,omitempty"`
+	// Own lists the servers of the agents that are to go on with theirs.
+	Own []ServiceDuplicate `json:"own,omitempty"`
 	// Confirmed is the commit whose new permissions the user accepted.
 	Confirmed string `json:"confirmed,omitempty"`
 	Skill     string `json:"skill,omitempty"`
