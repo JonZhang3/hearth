@@ -29,12 +29,10 @@ type pluginSettingsView struct {
 	allSkills      bool   // The page lists every Skill.
 	pending        map[string]bool
 	// scanning tells that Runtime is asking the agents for their own servers,
-	// which takes seconds. connecting is the ID of a plugin the user wants to
-	// connect once it knows.
-	scanning   bool
-	connecting string
-	menu       u.ContextMenuState
-	dialog     pluginDialog
+	// which takes seconds.
+	scanning bool
+	menu     u.ContextMenuState
+	dialog   pluginDialog
 }
 
 // pluginCopy is what Hearth itself says about a plugin.
@@ -71,9 +69,8 @@ func (d *desktop) enterPlugins() {
 	d.scanPlugins()
 }
 
-// scanPlugins looks for the servers the agents have of their own, and goes on
-// with a connection that waits for them. What each agent has shows as soon as it
-// is known.
+// scanPlugins looks for the servers the agents have of their own. What each
+// agent has shows as soon as it is known.
 func (d *desktop) scanPlugins() {
 	s := &d.settings.plugins
 	if s.scanning {
@@ -87,11 +84,6 @@ func (d *desktop) scanPlugins() {
 			s.scanning = false
 			if err == nil {
 				s.entries = entries
-			}
-			// An agent that does not answer must not keep the user from connecting.
-			if id := s.connecting; id != "" {
-				s.connecting = ""
-				d.connectPlugin(id)
 			}
 			d.window.Invalidate()
 		})
@@ -189,28 +181,6 @@ func (d *desktop) openPlugin(plugin c.ServicePlugin) {
 	delete(d.settings.scroll, "plugins/"+plugin.ID)
 }
 
-// connectPlugin starts the download and sign-in, after a question when an agent
-// already has the service.
-func (d *desktop) connectPlugin(id string) {
-	s := &d.settings.plugins
-	i := s.index(id)
-	if i < 0 {
-		return
-	}
-	plugin := s.entries[i]
-	if !plugin.Added() {
-		if s.scanning {
-			s.connecting = id
-			return
-		}
-		if len(pluginOwnServers(plugin, true)) > 0 {
-			s.dialog.show("duplicates", plugin)
-			return
-		}
-	}
-	d.changePlugin("connect", c.ServicePluginRequest{ID: id}, nil)
-}
-
 func (d *desktop) pluginCategoryLabel(category string) string {
 	if category == plugins.CategoryCode {
 		return d.tr.SettingsPluginsCategoriesCode()
@@ -248,7 +218,7 @@ func (d *desktop) pluginMarks(ctx *n.Context, plugin c.ServicePlugin, size float
 		return
 	}
 	var kinds, names []string
-	for _, own := range pluginOwnServers(plugin, false) {
+	for _, own := range pluginOwnServers(plugin) {
 		if plugin.Added() && !own[0].Kept {
 			continue
 		}
@@ -288,13 +258,9 @@ func (d *desktop) pluginStatus(ctx *n.Context, plugin c.ServicePlugin) {
 }
 
 // pluginOwnServers groups the servers the agents have of their own by agent.
-// With choice, those of an agent that can only use its own are left out.
-func pluginOwnServers(plugin c.ServicePlugin, choice bool) [][]c.ServiceDuplicate {
+func pluginOwnServers(plugin c.ServicePlugin) [][]c.ServiceDuplicate {
 	var groups [][]c.ServiceDuplicate
 	for _, entry := range plugin.Own {
-		if choice && entry.Fixed {
-			continue
-		}
 		i := slices.IndexFunc(groups, func(group []c.ServiceDuplicate) bool { return group[0].ProviderInstanceID == entry.ProviderInstanceID })
 		if i < 0 {
 			groups = append(groups, nil)

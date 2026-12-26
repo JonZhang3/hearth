@@ -158,7 +158,7 @@ func (p *ServicePlugins) Handle(ctx context.Context, request c.Request) (any, er
 	var err error
 	switch request.Method {
 	case "plugins.connect":
-		p.connect(service, in.Own)
+		p.connect(service)
 	case "plugins.cancel":
 		p.cancel(service)
 	default:
@@ -228,9 +228,8 @@ func (p *ServicePlugins) change(ctx context.Context, method string, service plug
 }
 
 // connect adds the plugin and signs in to its service, or only signs in again
-// if it is there already. The plugin is not added unless both succeed. The
-// agents of own go on with their own servers.
-func (p *ServicePlugins) connect(service plugins.Service, own []c.ServiceDuplicate) {
+// if it is there already. The plugin is not added unless both succeed.
+func (p *ServicePlugins) connect(service plugins.Service) {
 	p.mu.Lock()
 	if p.jobs[service.ID] != nil || p.closed {
 		p.mu.Unlock()
@@ -246,7 +245,7 @@ func (p *ServicePlugins) connect(service plugins.Service, own []c.ServiceDuplica
 	delete(p.failures, service.ID)
 	p.workers.Go(func() {
 		defer cancel()
-		failure := p.runConnect(ctx, job, service, record, added, own)
+		failure := p.runConnect(ctx, job, service, record, added)
 		p.mu.Lock()
 		if p.jobs[service.ID] == job { // Otherwise the user canceled it.
 			delete(p.jobs, service.ID)
@@ -262,7 +261,7 @@ func (p *ServicePlugins) connect(service plugins.Service, own []c.ServiceDuplica
 }
 
 // runConnect returns why connecting did not finish.
-func (p *ServicePlugins) runConnect(ctx context.Context, job *servicePluginJob, service plugins.Service, record servicePluginRecord, added bool, own []c.ServiceDuplicate) string {
+func (p *ServicePlugins) runConnect(ctx context.Context, job *servicePluginJob, service plugins.Service, record servicePluginRecord, added bool) string {
 	if !added {
 		version, err := p.skills.downloadPlugin(ctx, service, "", p.folder(service.ID))
 		if err != nil {
@@ -272,7 +271,7 @@ func (p *ServicePlugins) runConnect(ctx context.Context, job *servicePluginJob, 
 		if len(service.ReadOnlyQuery) > 0 {
 			access = c.ServiceAccessRead
 		}
-		record = servicePluginRecord{id: service.ID, version: version, own: own, addedAt: time.Now().UTC().Format(time.RFC3339),
+		record = servicePluginRecord{id: service.ID, version: version, addedAt: time.Now().UTC().Format(time.RFC3339),
 			connection: serviceConnection{id: uuid.NewString(), service: service.ID, host: service.Host(), access: access}}
 		p.mu.Lock()
 		job.state = c.ServicePluginSigningIn

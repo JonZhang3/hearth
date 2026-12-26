@@ -42,9 +42,19 @@ func (d *desktop) pluginPage(ctx *n.Context, plugin c.ServicePlugin, width float
 		heading := func(text string) {
 			n.Text(ctx, text).FontWeight(600).Role(n.RoleHeading).Level(2)
 		}
-		if own := pluginOwnServers(plugin, false); len(own) > 0 {
+		if own := pluginOwnServers(plugin); len(own) > 0 {
 			n.Column(ctx.Key("own")).FillWidth().Gap(12).Children(func() {
-				heading(tr.SettingsPluginsOwnTitle())
+				n.Column(ctx).FillWidth().Gap(4).Children(func() {
+					heading(tr.SettingsPluginsOwnTitle())
+					// Nothing can be chosen when every agent always uses its own.
+					if slices.ContainsFunc(plugin.Own, func(entry c.ServiceDuplicate) bool { return !entry.Fixed }) {
+						text := tr.SettingsPluginsOwnDefault()
+						if plugin.Added() {
+							text = tr.SettingsPluginsOwnDescription(plugin.Name)
+						}
+						n.Text(ctx, text).FillWidth().Wrap().TextColor(t.Tokens.Color("muted-foreground"))
+					}
+				})
 				d.pluginOwn(ctx, plugin, own, width)
 			})
 		}
@@ -135,7 +145,7 @@ func (d *desktop) pluginHeader(ctx *n.Context, plugin c.ServicePlugin) {
 
 // pluginActions are the buttons for the plugin's state. The main one is last.
 func (d *desktop) pluginActions(ctx *n.Context, plugin c.ServicePlugin) {
-	s, t, tr := &d.settings.plugins, d.theme, d.tr
+	s, tr := &d.settings.plugins, d.tr
 	busy := s.pending[plugin.ID]
 	change := func(method string) { d.changePlugin(method, c.ServicePluginRequest{ID: plugin.ID}, nil) }
 	if plugin.State == c.ServicePluginDownloading || plugin.State == c.ServicePluginSigningIn {
@@ -149,12 +159,8 @@ func (d *desktop) pluginActions(ctx *n.Context, plugin c.ServicePlugin) {
 		if plugin.Failure != "" {
 			label, icon = tr.SettingsPluginsRetry(), "RefreshIcon"
 		}
-		waiting := s.connecting == plugin.ID
-		if waiting {
-			t.Spinner(ctx, label).Size(16, 16)
-		}
-		if d.pluginButton(ctx, label, icon, u.ButtonDefault, busy || waiting) {
-			d.connectPlugin(plugin.ID)
+		if d.pluginButton(ctx, label, icon, u.ButtonDefault, busy) {
+			change("connect")
 		}
 		return
 	}
@@ -312,7 +318,7 @@ func (d *desktop) pluginOwn(ctx *n.Context, plugin c.ServicePlugin, own [][]c.Se
 				case agent.Fixed:
 					line = tr.SettingsPluginsOwnFixed(line)
 				case !agent.Kept:
-					line = tr.SettingsPluginsOwnHidden(line)
+					line = tr.SettingsPluginsOwnUnused(line)
 				case plugin.ReadOnlyOption && plugin.Access == c.ServiceAccessRead:
 					line = tr.SettingsPluginsOwnUnrestricted(line)
 				}
@@ -327,9 +333,9 @@ func (d *desktop) pluginOwn(ctx *n.Context, plugin c.ServicePlugin, own [][]c.Se
 					value = "own"
 				}
 				t.SelectChoiceWithOptions(ctx.Key("use"), &value, []u.SelectOption{
-					{Value: "plugin", Label: tr.SettingsPluginsOwnUsePlugin()},
-					{Value: "own", Label: tr.SettingsPluginsOwnUseOwn()},
-				}, u.SelectChoiceOptions{Label: agent.ProviderName, Controlled: true, Inline: true, Small: true, Ghost: true, AlignEnd: true, Disabled: d.settings.plugins.pending[plugin.ID], OnValueChange: func(next []string) {
+					{Value: "plugin", Label: tr.SettingsPluginsOwnUsePlugin(), Description: tr.SettingsPluginsOwnUsePluginDescription()},
+					{Value: "own", Label: tr.SettingsPluginsOwnUseOwn(), Description: tr.SettingsPluginsOwnUseOwnDescription()},
+				}, u.SelectChoiceOptions{Label: agent.ProviderName, Controlled: true, Inline: true, Small: true, Ghost: true, AlignEnd: true, PanelWidth: 260, Disabled: d.settings.plugins.pending[plugin.ID], OnValueChange: func(next []string) {
 					if len(next) == 0 || (next[0] == "own") == agent.Kept {
 						return
 					}
@@ -368,11 +374,11 @@ func (d *desktop) pluginOwnLine(entries []c.ServiceDuplicate) string {
 	for _, entry := range entries {
 		switch entry.Kind {
 		case c.ServiceDuplicateConnector:
-			names = append(names, tr.SettingsPluginsDuplicatesConnector(entry.Name))
+			names = append(names, tr.SettingsPluginsOwnConnector(entry.Name))
 		case c.ServiceDuplicatePlugin:
-			names = append(names, tr.SettingsPluginsDuplicatesPlugin(entry.Name))
+			names = append(names, tr.SettingsPluginsOwnPlugin(entry.Name))
 		default:
-			names = append(names, tr.SettingsPluginsDuplicatesMcp(entry.Name))
+			names = append(names, tr.SettingsPluginsOwnMcp(entry.Name))
 		}
 	}
 	return formatChatToolSummary(tr.Locale, names)
@@ -475,7 +481,7 @@ func (d *desktop) updatePlugin(plugin c.ServicePlugin, confirmed string) {
 type pluginDialog struct {
 	state u.DialogState
 	open  bool
-	kind  string // "duplicates", "update", "write" or "remove"
+	kind  string // "update", "write" or "remove"
 	// plugin stays as it was asked about while the dialog closes.
 	plugin c.ServicePlugin
 }
@@ -490,17 +496,9 @@ func (d *desktop) pluginDialogs(ctx *n.Context) {
 	plugin := p.plugin
 	var title, action string
 	var texts, list []string
-	var agents [][]c.ServiceDuplicate // Listed with their icons instead of list.
 	variant := u.ButtonDefault
 	var confirm func()
 	switch p.kind {
-	case "duplicates":
-		title, action, texts = tr.SettingsPluginsDuplicatesTitle(plugin.Name), tr.SettingsPluginsDuplicatesReplace(), []string{tr.SettingsPluginsDuplicatesDescription()}
-		agents = pluginOwnServers(plugin, true)
-		for _, own := range agents {
-			list = append(list, own[0].ProviderName+": "+d.pluginOwnLine(own))
-		}
-		confirm = func() { d.changePlugin("connect", c.ServicePluginRequest{ID: plugin.ID}, nil) }
 	case "update":
 		title, action, texts = tr.SettingsPluginsUpdatePermissionsTitle(), tr.SettingsPluginsUpdate(), []string{tr.SettingsPluginsUpdatePermissionsDescription()}
 		for _, permission := range plugin.Update.Permissions {
@@ -528,10 +526,6 @@ func (d *desktop) pluginDialogs(ctx *n.Context) {
 	options := u.AlertDialogOptions{Title: title, Description: strings.Join(append(slices.Clone(texts), list...), "\n")}
 	options.Footer = func() {
 		t.AlertDialogCancel(ctx, &p.open, options, u.ButtonOptions{Label: tr.CommonCancel()})
-		if p.kind == "duplicates" &&
-			t.AlertDialogAction(ctx.Key("keep"), &p.open, options, u.ButtonOptions{Label: tr.SettingsPluginsDuplicatesKeep(), Variant: u.ButtonOutline}, false).Clicked() {
-			d.changePlugin("connect", c.ServicePluginRequest{ID: plugin.ID, Own: slices.Concat(agents...)}, nil)
-		}
 		if t.AlertDialogAction(ctx.Key("confirm"), &p.open, options, u.ButtonOptions{Label: action, Variant: variant}, false).Clicked() {
 			confirm()
 		}
@@ -547,16 +541,6 @@ func (d *desktop) pluginDialogs(ctx *n.Context) {
 			return
 		}
 		n.Scroll(ctx.Key("list")).FillWidth().MaxHeight(200).Children(func() {
-			if len(agents) > 0 {
-				n.Column(ctx).FillWidth().Gap(12).Children(func() {
-					for _, own := range agents {
-						n.Row(ctx.Key(own[0].ProviderInstanceID)).FillWidth().MinWidth(0).Gap(12).AlignItems(n.Center).Children(func() {
-							d.pluginAgent(ctx, own[0], d.pluginOwnLine(own))
-						})
-					}
-				})
-				return
-			}
 			n.Column(ctx).FillWidth().Gap(6).Children(func() {
 				for i, line := range list {
 					n.Text(ctx.Key(strconv.Itoa(i)), line).FillWidth().Wrap()

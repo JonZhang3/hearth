@@ -161,9 +161,9 @@ func (f *servicePluginFixture) wait(what string, done func(c.ServicePlugin) bool
 	}
 }
 
-func (f *servicePluginFixture) connect(own ...c.ServiceDuplicate) c.ServicePlugin {
+func (f *servicePluginFixture) connect() c.ServicePlugin {
 	f.t.Helper()
-	f.call("connect", c.ServicePluginRequest{Own: own})
+	f.call("connect", c.ServicePluginRequest{})
 	return f.wait("connected", func(view c.ServicePlugin) bool {
 		return view.State == c.ServicePluginConnected && view.Account != ""
 	})
@@ -423,7 +423,11 @@ func TestServicePluginAndTheUsersOwnServers(t *testing.T) {
 		t.Fatal("a failed sign-in took the user's own server away")
 	}
 	f.browser = browser
-	f.connect(found[0])
+	f.connect()
+	if plugin, mine := gets(); !plugin || mine {
+		t.Fatal("Claude Code does not use the plugin once it is connected")
+	}
+	f.call("setOwn", c.ServicePluginRequest{Own: found[:1]})
 	if plugin, mine := gets(); plugin || !mine {
 		t.Fatal("Claude Code does not use the server the user kept")
 	}
