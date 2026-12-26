@@ -23,8 +23,11 @@ const (
 	openingHandover = 120 * time.Millisecond
 	// openingBehind is the opacity of the main window until it shows.
 	openingBehind = .01
-	// openingDeadline shows the main window even if the opening gets no frames.
+	// openingDeadline shows the main window even if the opening never does.
 	openingDeadline = 15 * time.Second
+	// openingStall ends an opening that no longer draws. The still picture
+	// draws nothing for most of openingStillTime.
+	openingStall = 2500 * time.Millisecond
 )
 
 // openingWindowRadius rounds the light as it opens into the main window.
@@ -44,7 +47,8 @@ type openingState struct {
 
 	started time.Time // Of the first frame shown.
 	last    time.Time
-	clock   float32 // Seconds the animation has played.
+	drawn   time.Time // Of the latest frame, by the wall clock.
+	clock   float32   // Seconds the animation has played.
 	still   bool
 
 	leaving  time.Time // When it began to fade away early.
@@ -76,7 +80,9 @@ func (d *desktop) playOpening() bool {
 	d.window.ShowInactive()
 	// GTK applies no opacity before a window shows, and none it already has.
 	d.window.SetOpacity(openingBehind)
-	area := mygo.Screen.PrimaryDisplay().WorkArea
+	// The system may open the main window on another display than the primary
+	// one, for example when a full-screen app covers that.
+	area := mygo.Screen.DisplayMatching(d.window.Bounds()).WorkArea
 	o.window = mygo.NewWindow(mygo.WindowOptions{
 		Title: mygo.App.Name(), X: area.X, Y: area.Y, Width: area.Width, Height: area.Height,
 		Hidden: true, Frameless: true, Transparent: true, DisableShadow: true, AlwaysOnTop: true, SkipTaskbar: true, AutoHideMenuBar: true,
@@ -86,12 +92,30 @@ func (d *desktop) playOpening() bool {
 	room := intro.Bounds(n.Rect{W: float32(area.Width), H: float32(area.Height)})
 	// The desktop around the room keeps working.
 	o.window.SetInputRegion([]mygo.Rectangle{{X: int(room.X), Y: int(room.Y), Width: int(room.W), Height: int(room.H)}})
-	o.window.OnReadyToShow(o.window.Show)
+	o.window.OnReadyToShow(func() {
+		o.window.Show()
+		o.drawn = time.Now()
+		d.watchOpening(o)
+	})
 	// Closing the window by any other way ends the opening too.
 	o.window.OnClosed(func() { d.endOpening(o) })
 	d.window.OnClosed(func() { d.closeOpening(o) })
 	time.AfterFunc(openingDeadline, func() { mygo.RunOnMain(func() { d.closeOpening(o) }) })
 	return true
+}
+
+// watchOpening ends an opening that gets no frames, as behind a full-screen app,
+// so the main window does not stay invisible.
+func (d *desktop) watchOpening(o *openingState) {
+	if o.closing {
+		return
+	}
+	left := openingStall - time.Since(o.drawn)
+	if left <= 0 {
+		d.closeOpening(o)
+		return
+	}
+	time.AfterFunc(left, func() { mygo.RunOnMain(func() { d.watchOpening(o) }) })
 }
 
 // openingView is the content of the opening's window. It handles skipping and
@@ -137,6 +161,7 @@ func (d *desktop) paintOpening(p *n.Painter, r n.Rect, o *openingState) {
 		return
 	}
 	now := p.Now()
+	o.drawn = time.Now()
 	if o.started.IsZero() {
 		o.started, o.last = now, now
 		if o.still = p.Preferences().ReduceMotion || !p.Accelerated(); o.still {
