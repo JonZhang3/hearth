@@ -20,6 +20,8 @@ const (
 	// openingHandover keeps the last frame until the page below has drawn its
 	// own Hearthling in the same place.
 	openingHandover = 120 * time.Millisecond
+	// openingBehind is the opacity of the main window until it shows.
+	openingBehind = .01
 	// openingDeadline shows the main window even if the opening gets no frames.
 	openingDeadline = 15 * time.Second
 )
@@ -65,12 +67,14 @@ func (d *desktop) playOpening() bool {
 	o := &openingState{scene: scene, placed: placed}
 	d.opening = o
 	// Showing the main window now keeps the work of its first frames out of the
-	// animation. Until the light opens into it, it neither shows nor takes clicks.
-	d.window.SetOpacity(.01)
+	// animation, and tells where the page puts Hearthling. Until the light opens
+	// into it, nobody sees it and it takes no clicks. It is not quite transparent,
+	// as macOS counts such a window as hidden, and hidden windows get no frames.
+	d.window.SetOpacity(2 * openingBehind)
 	d.window.SetIgnoreMouseEvents(true)
 	d.window.ShowInactive()
 	// GTK applies no opacity before a window shows, and none it already has.
-	d.window.SetOpacity(0)
+	d.window.SetOpacity(openingBehind)
 	area := mygo.Screen.PrimaryDisplay().WorkArea
 	o.window = mygo.NewWindow(mygo.WindowOptions{
 		Title: mygo.App.Name(), X: area.X, Y: area.Y, Width: area.Width, Height: area.Height,
@@ -126,6 +130,9 @@ func (d *desktop) openingView(ctx *n.Context, o *openingState) {
 // paintOpening draws one frame and moves the opening on to its next stage.
 func (d *desktop) paintOpening(p *n.Painter, r n.Rect, o *openingState) {
 	if o.window == nil || !o.window.IsVisible() {
+		// The first frame comes before the window shows, and without a request
+		// it could stay the only one.
+		p.AnimationFrame()
 		return
 	}
 	now := p.Now()
