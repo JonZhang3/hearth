@@ -5515,8 +5515,11 @@ func (t Translator) SettingsPluginsAll() string {
 func (t Translator) SettingsPluginsAuthorization() string {
 	return catalog.Format(t.Locale, "settings.plugins.authorization", map[string]any{})
 }
-func (t Translator) SettingsPluginsAuthorizationOAuth() string {
-	return catalog.Format(t.Locale, "settings.plugins.authorizationOAuth", map[string]any{})
+func (t Translator) SettingsPluginsAuthorizationNeeded() string {
+	return catalog.Format(t.Locale, "settings.plugins.authorizationNeeded", map[string]any{})
+}
+func (t Translator) SettingsPluginsAuthorizationSignedIn() string {
+	return catalog.Format(t.Locale, "settings.plugins.authorizationSignedIn", map[string]any{})
 }
 func (t Translator) SettingsPluginsCategoriesCloud() string {
 	return catalog.Format(t.Locale, "settings.plugins.categories.cloud", map[string]any{})

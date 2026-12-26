@@ -261,7 +261,11 @@ func (d *desktop) pluginAccount(ctx *n.Context, plugin c.ServicePlugin, width fl
 			t.TooltipIfTruncated(ctx, text, text, account)
 		})
 		fact(tr.SettingsPluginsAuthorization(), func() {
-			n.Text(ctx, tr.SettingsPluginsAuthorizationOAuth()).MinWidth(0).SingleLine()
+			status := tr.SettingsPluginsAuthorizationNeeded()
+			if plugin.State == c.ServicePluginConnected {
+				status = tr.SettingsPluginsAuthorizationSignedIn()
+			}
+			n.Text(ctx, status).MinWidth(0).SingleLine()
 		})
 		fact(tr.SettingsPluginsAccess(), func() { d.pluginAccess(ctx, plugin) })
 	})
