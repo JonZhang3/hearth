@@ -292,11 +292,14 @@ func (d *desktop) settingsProviderModels(ctx *n.Context, entry c.ProviderSetting
 					return
 				}
 				isHidden, model, i := r.hidden, r.model, r.index
+				hoverFill := t.Tokens.Color("state-hover")
 				if isHidden {
-					row.Background(t.Tokens.Color("well"))
+					fill := t.Tokens.Color("well")
+					row.Background(fill)
+					hoverFill = hoverFill.Over(fill)
 				}
 				if row.Hovered() {
-					row.Background(t.Tokens.Color("state-hover"))
+					row.Background(hoverFill)
 				}
 				if !isHidden {
 					if data, over := n.DragOver[providerModelDrag](row); over && data.instance == instance && data.model != model.ID && movable(data.model, i) {
