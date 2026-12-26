@@ -1808,7 +1808,7 @@
   "settings.plugins.own.usePlugin": "This connection",
   "settings.plugins.own.usePluginDescription": "{account}, {access}",
   "settings.plugins.provided": "By {developer}",
-  "settings.plugins.readOnly": "Read-only connection",
+  "settings.plugins.readOnly": "Read-only access",
   "settings.plugins.readOnlyDescription": "{name} refuses every change",
   "settings.plugins.reconnect": "Reconnect",
   "settings.plugins.remove": "Remove",
