@@ -89,4 +89,4 @@ go run ./apps/desktop/scripts dev
 
 ## 许可证
 
-Copyright 2026 Jon. 使用 [Apache License 2.0](LICENSE) 许可证。第三方依赖和资源遵循各自的许可证，见 [NOTICE](NOTICE)。
+使用 [Apache License 2.0](LICENSE) 许可证。第三方依赖和资源遵循各自的许可证，见 [NOTICE](NOTICE)。

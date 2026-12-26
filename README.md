@@ -89,4 +89,4 @@ Report bugs and request features in [GitHub Issues](https://github.com/JonZhang3
 
 ## License
 
-Copyright 2026 Jon. Licensed under the [Apache License 2.0](LICENSE). Third-party dependencies and assets remain under their respective licenses, see [NOTICE](NOTICE).
+Licensed under the [Apache License 2.0](LICENSE). Third-party dependencies and assets remain under their respective licenses, see [NOTICE](NOTICE).
