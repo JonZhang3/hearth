@@ -17,7 +17,7 @@
   <a href="README.zh-CN.md">简体中文</a>
 </p>
 
-![Hearth with a Chat, its Project list and Source Control](docs/images/workspace.png)
+![Hearth with a Chat and its Project list](docs/images/workspace.png)
 
 Hearth keeps your Projects, Chats, terminals, files, Git changes and web previews together. It works with the coding agents you already use, and each task keeps its own Tabs and running processes while you switch between them. The app is written in Go and draws its own native interface with [MyGo](https://github.com/egoist/mygo).
 

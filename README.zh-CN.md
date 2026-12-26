@@ -17,7 +17,7 @@
   <a href="README.md">English</a>
 </p>
 
-![Hearth 主界面：项目列表、聊天和源代码管理](docs/images/workspace.zh-CN.png)
+![Hearth 主界面：项目列表和聊天](docs/images/workspace.zh-CN.png)
 
 Hearth 把项目、聊天、终端、文件、Git 改动和网页预览放在一起，直接使用你已有的编程智能体。切换任务时，每个任务的标签页和运行中的进程都会保留。应用用 Go 编写，界面由 [MyGo](https://github.com/egoist/mygo) 原生绘制。
 
