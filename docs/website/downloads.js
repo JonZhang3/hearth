@@ -1,27 +1,43 @@
-// MacIntel and the legacy Intel user agent can also describe Apple silicon.
-async function macArchitecture() {
+// detectSystem names the visitor's system, with the installer that fits when
+// that is certain. A phone or tablet has no system here.
+async function detectSystem() {
   const hints = navigator.userAgentData;
-  if (hints?.platform === "macOS" && hints.getHighEntropyValues) {
-    try {
-      const { architecture } = await hints.getHighEntropyValues(["architecture"]);
-      if (architecture === "arm") return "arm64";
-      if (architecture === "x86") return "amd64";
-    } catch {
-      // The browser may withhold client hints.
-    }
+  const platform = hints?.platform || navigator.platform;
+  if (/android/i.test(navigator.userAgent) || navigator.maxTouchPoints > 1 && /^mac/i.test(platform)) return {};
+  let architecture;
+  try {
+    ({ architecture } = await hints.getHighEntropyValues(["architecture"]));
+  } catch {
+    // Only Chromium has client hints, and it may withhold them.
   }
-  if (navigator.maxTouchPoints <= 1 && /^MacARM64$/i.test(navigator.platform)) return "arm64";
+
+  if (/^mac/i.test(platform)) {
+    // MacIntel and the legacy Intel user agent can also describe Apple silicon.
+    const target = { arm: "mac-arm64", x86: "mac-amd64" }[architecture];
+    return { system: "Mac", target };
+  }
+  if (/^win/i.test(platform)) {
+    // Windows on ARM also runs the x64 version, so it is the safe guess.
+    return { system: "Windows", target: architecture === "arm" ? "windows-arm64" : "windows-amd64" };
+  }
+  // The browser does not tell which package format a distribution uses.
+  if (/^linux/i.test(platform)) return { system: "Linux" };
+  return {};
 }
 
-function setupPicker(picker, preferred) {
+// setupPicker turns the plain list of installers into a menu below a button.
+// The button downloads the target, or opens the menu when there is none.
+function setupPicker(picker, { system, target }) {
   const bar = picker.querySelector(".download-bar");
   const toggle = bar.querySelector("button");
   const list = picker.querySelector(".installers");
-  const match = preferred && list.querySelector(`[data-arch="${preferred}"]`);
-  if (match) {
-    match.replaceChildren(match.querySelector("svg"), toggle.querySelector("span"));
-    bar.prepend(match);
-    toggle.replaceChildren(toggle.querySelector(".download-chevron"));
+  if (system) toggle.querySelector("span").textContent = `Download for ${system}`;
+  if (target) {
+    const link = list.querySelector(`[data-target="${target}"]`).cloneNode();
+    link.removeAttribute("aria-label");
+    const chevron = toggle.querySelector(".download-chevron");
+    link.append(...[...toggle.children].filter((child) => child !== chevron));
+    bar.prepend(link);
     toggle.setAttribute("aria-label", "选择其他版本");
   }
 
@@ -53,15 +69,15 @@ function setupPicker(picker, preferred) {
 }
 
 const footerPicker = document.querySelector("#download .download-picker");
-macArchitecture().then((preferred) => {
+detectSystem().then((detected) => {
   const heroPicker = footerPicker.cloneNode(true);
   heroPicker.querySelector(".installers").id = "hero-installers";
-  setupPicker(footerPicker, preferred);
-  setupPicker(heroPicker, preferred);
+  setupPicker(footerPicker, detected);
+  setupPicker(heroPicker, detected);
   document.querySelector('.actions a[href="#download"]').replaceWith(heroPicker);
 });
 
-// Keep the static DMGs usable while checking for a newer public release.
+// Keep the static links usable while checking for a newer public release.
 async function refreshInstallers() {
   const response = await fetch("https://api.github.com/repos/JonZhang3/hearth/releases/latest", {
     referrerPolicy: "no-referrer",
@@ -71,8 +87,8 @@ async function refreshInstallers() {
   const { tag_name: tag, assets } = await response.json();
   if (!/^v\d+\.\d+\.\d+$/.test(tag) || !Array.isArray(assets)) return;
 
-  for (const link of document.querySelectorAll(".download-picker a[data-arch]")) {
-    const name = `hearth-${tag.slice(1)}-${link.dataset.arch}.dmg`;
+  for (const link of document.querySelectorAll(".download-picker a")) {
+    const name = link.pathname.split("/").pop().replace(/\d+\.\d+\.\d+/, tag.slice(1));
     if (assets.some((asset) => asset.name === name && asset.state === "uploaded")) {
       link.href = `https://github.com/JonZhang3/hearth/releases/download/${tag}/${name}`;
     }
