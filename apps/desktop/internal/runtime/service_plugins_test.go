@@ -402,6 +402,11 @@ func TestServicePluginLeavesTheUsersSetupWorking(t *testing.T) {
 	if len(found) != 1 || found[0].Name != "mine" || found[0].Kind != c.ServiceDuplicateAgent {
 		t.Fatalf("duplicates: %+v", found)
 	}
+	// Claude Code has no way to turn one of its servers off.
+	f.write(filepath.Join(f.home, ".claude.json"), `{"mcpServers":{"fixed":{"type":"http","url":"`+f.service.Endpoint+`"}}}`)
+	if fixed := f.mcp.serviceDuplicates(t.Context(), c.ProviderInstanceConfig{InstanceID: "claude", Kind: "claude"}, f.service); len(fixed) != 1 || fixed[0].Replaceable() {
+		t.Fatalf("duplicates of Claude Code: %+v", fixed)
+	}
 	browser := f.browser
 	f.browser = func(string) error { return errors.New("no browser") }
 	f.call("connect", c.ServicePluginRequest{Disable: found})

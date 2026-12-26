@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"context"
+	"fmt"
 	"net/url"
 
 	c "github.com/JonZhang3/hearth/internal/contracts"
@@ -22,9 +23,9 @@ func (s *McpSettings) signIn(ctx context.Context, record mcpManagedRecord) (*mcp
 	if s.vault == nil {
 		return nil, mcpError("MCP_SECURE_STORAGE_UNAVAILABLE")
 	}
-	session, _ := s.fetchMcpAuthorization(ctx, record)
+	session, state := s.fetchMcpAuthorization(ctx, record)
 	if session == nil {
-		return nil, mcpError("MCP_AUTH_REQUIRED")
+		return nil, fmt.Errorf("sign-in ended as %q", state)
 	}
 	return session, nil
 }

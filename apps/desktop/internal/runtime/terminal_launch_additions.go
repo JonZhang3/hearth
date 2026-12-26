@@ -31,6 +31,7 @@ func terminalLaunchAdditions(kind string, openCode2 bool) []c.TerminalLaunchAddi
 	case "claude":
 		additions = append(additions,
 			add("mcp", "arg", "--mcp-config {…}", true),
+			add("skills", "arg", "--plugin-dir …", true),
 			add("browser", "arg", "--mcp-config {\"mcpServers\":{\""+browser+"\":…}}", false),
 			// Skills and hooks join the user's own --settings, which Claude reads once.
 			add("status", "arg", "--settings {…}", false))
@@ -43,6 +44,7 @@ func terminalLaunchAdditions(kind string, openCode2 bool) []c.TerminalLaunchAddi
 		additions = append(additions,
 			add("mcp", "arg", "--extension … --no-mcp", true),
 			add("skills", "arg", "--extension …", true),
+			add("skills", "arg", "--skill …", true),
 			add("browser", "arg", "--extension …", false),
 			add("status", "arg", "--extension …", false))
 	case "antigravity":

@@ -47,7 +47,8 @@ func (s *McpSettings) serviceDuplicates(ctx context.Context, cfg c.ProviderInsta
 	}
 	var found []c.ServiceDuplicate
 	add := func(kind, name string) {
-		found = append(found, c.ServiceDuplicate{Kind: kind, ProviderInstanceID: cfg.InstanceID, ProviderName: cfg.DisplayName, Name: name})
+		found = append(found, c.ServiceDuplicate{Kind: kind, ProviderInstanceID: cfg.InstanceID, ProviderName: cfg.DisplayName, Name: name,
+			Fixed: kind == c.ServiceDuplicateAgent && cfg.Kind == "claude"})
 	}
 	s.mu.Lock()
 	_ = s.readManaged(ctx)

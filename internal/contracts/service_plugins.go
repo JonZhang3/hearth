@@ -99,11 +99,13 @@ type ServiceDuplicate struct {
 	ProviderInstanceID string `json:"providerInstanceId"`
 	ProviderName       string `json:"providerName"`
 	Name               string `json:"name"`
+	// Fixed marks an entry of an agent that has no way to turn one off.
+	Fixed bool `json:"fixed,omitempty"`
 }
 
 // Replaceable reports whether Hearth can turn the entry off.
 func (d ServiceDuplicate) Replaceable() bool {
-	return d.Kind == ServiceDuplicateAgent || d.Kind == ServiceDuplicateHearth
+	return !d.Fixed && (d.Kind == ServiceDuplicateAgent || d.Kind == ServiceDuplicateHearth)
 }
 
 // ServicePluginRequest is the input of every "plugins." method.

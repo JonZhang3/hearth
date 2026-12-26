@@ -586,10 +586,6 @@ func (d *desktop) skillDialogs(ctx *n.Context, skills []c.DiscoveredSkill) {
 						s.removing, s.removeOpen, s.removeErr, s.removeChanged = &skill, true, nil, false
 					}
 				}
-				if skill.PluginOwner != nil && t.Button(ctx, u.ButtonOptions{Label: tr.SettingsPluginsManageOwner(), Variant: u.ButtonGhost}).Clicked() {
-					s.detailOpen = false
-					d.revealSkillOwner(skill.PluginOwner.PluginID)
-				}
 			})
 			t.Separator(ctx, false, true)
 			t.DialogScrollBody(ctx.Key(skill.ID), u.DialogScrollBodyOptions{Unpadded: true, Background: t.Tokens.Color("well")}).Grow(1).PaddingX(24).Background(t.Tokens.Color("well")).Children(func() {

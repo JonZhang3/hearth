@@ -274,6 +274,7 @@ func (p *ServicePlugins) runConnect(ctx context.Context, job *servicePluginJob, 
 	server := connectionServer(service, record.connection)
 	session, err := p.mcp.signIn(signInCtx, server)
 	if err != nil {
+		log.Printf("Connect %s: %v", service.Name, err)
 		return c.ServicePluginSignInFailed
 	}
 	p.mu.Lock()

@@ -54,6 +54,7 @@ func (v servicePluginVersion) skills() []string {
 			names = append(names, name)
 		}
 	}
+	slices.Sort(names) // The files are in the order of their paths.
 	return names
 }
 
