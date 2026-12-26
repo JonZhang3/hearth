@@ -5569,8 +5569,26 @@ func (t Translator) SettingsPluginsAccessRead() string {
 func (t Translator) SettingsPluginsAccessWrite() string {
 	return catalog.Format(t.Locale, "settings.plugins.accessWrite", map[string]any{})
 }
-func (t Translator) SettingsPluginsAccount() string {
-	return catalog.Format(t.Locale, "settings.plugins.account", map[string]any{})
+func (t Translator) SettingsPluginsAccountsAdd() string {
+	return catalog.Format(t.Locale, "settings.plugins.accounts.add", map[string]any{})
+}
+func (t Translator) SettingsPluginsAccountsConnected() string {
+	return catalog.Format(t.Locale, "settings.plugins.accounts.connected", map[string]any{})
+}
+func (t Translator) SettingsPluginsAccountsDisconnected() string {
+	return catalog.Format(t.Locale, "settings.plugins.accounts.disconnected", map[string]any{})
+}
+func (t Translator) SettingsPluginsAccountsExpired() string {
+	return catalog.Format(t.Locale, "settings.plugins.accounts.expired", map[string]any{})
+}
+func (t Translator) SettingsPluginsAccountsRemove() string {
+	return catalog.Format(t.Locale, "settings.plugins.accounts.remove", map[string]any{})
+}
+func (t Translator) SettingsPluginsAccountsRemoveDescription() string {
+	return catalog.Format(t.Locale, "settings.plugins.accounts.removeDescription", map[string]any{})
+}
+func (t Translator) SettingsPluginsAccountsUnnamed(number string) string {
+	return catalog.Format(t.Locale, "settings.plugins.accounts.unnamed", map[string]any{"number": number})
 }
 func (t Translator) SettingsPluginsAdded() string {
 	return catalog.Format(t.Locale, "settings.plugins.added", map[string]any{})
@@ -5586,9 +5604,6 @@ func (t Translator) SettingsPluginsAuthorization() string {
 }
 func (t Translator) SettingsPluginsAuthorizationNeeded() string {
 	return catalog.Format(t.Locale, "settings.plugins.authorizationNeeded", map[string]any{})
-}
-func (t Translator) SettingsPluginsAuthorizationSignedIn() string {
-	return catalog.Format(t.Locale, "settings.plugins.authorizationSignedIn", map[string]any{})
 }
 func (t Translator) SettingsPluginsCategoriesCloud() string {
 	return catalog.Format(t.Locale, "settings.plugins.categories.cloud", map[string]any{})
@@ -5613,6 +5628,12 @@ func (t Translator) SettingsPluginsDownloadAgain() string {
 }
 func (t Translator) SettingsPluginsDownloading() string {
 	return catalog.Format(t.Locale, "settings.plugins.downloading", map[string]any{})
+}
+func (t Translator) SettingsPluginsFailuresOtherAccount() string {
+	return catalog.Format(t.Locale, "settings.plugins.failures.otherAccount", map[string]any{})
+}
+func (t Translator) SettingsPluginsFailuresSameAccount(name string) string {
+	return catalog.Format(t.Locale, "settings.plugins.failures.sameAccount", map[string]any{"name": name})
 }
 func (t Translator) SettingsPluginsFailuresSignIn() string {
 	return catalog.Format(t.Locale, "settings.plugins.failures.signIn", map[string]any{})

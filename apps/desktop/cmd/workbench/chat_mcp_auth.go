@@ -37,17 +37,17 @@ func (d *desktop) applyChatMcpAuthorization(state c.McpAuthorizationResult) bool
 		}
 		return changed
 	}
-	if state.State != "required" || required[scope][state.ManagedID] == state.Name {
+	if state.State != "required" || required[scope][state.ManagedID] == state {
 		return false
 	}
 	if required == nil {
-		required = make(map[chatMcpScope]map[string]string)
+		required = make(map[chatMcpScope]map[string]c.McpAuthorizationResult)
 		d.chat.mcpAuthRequired = required
 	}
 	if required[scope] == nil {
-		required[scope] = make(map[string]string)
+		required[scope] = make(map[string]c.McpAuthorizationResult)
 	}
-	required[scope][state.ManagedID] = state.Name
+	required[scope][state.ManagedID] = state
 	return true
 }
 
@@ -68,7 +68,7 @@ func (d *desktop) chatMcpAuthNotices(ctx *n.Context, thread c.ChatThread) {
 	t, tr := d.theme, d.tr
 	n.Column(ctx).FillWidth().Gap(6).Margin(0, 0, 6, 0).Children(func() {
 		for _, id := range visible {
-			name, row := services[id], ctx.Key(id)
+			name, row := services[id].Name, ctx.Key(id)
 			t.Alert(row, u.AlertOptions{
 				Variant: u.AlertWarning,
 				Glass:   true,
@@ -79,7 +79,11 @@ func (d *desktop) chatMcpAuthNotices(ctx *n.Context, thread c.ChatThread) {
 				Action: func() {
 					n.Row(row).Gap(4).AlignItems(n.Center).Children(func() {
 						if t.Button(row.Key("connect"), u.ButtonOptions{Label: tr.SettingsMcpAuthorize(), Variant: u.ButtonOutline, Size: "sm"}).Clicked() {
-							d.connectChatMcp(row, id, name)
+							if plugin := services[id].PluginID; plugin != "" {
+								d.reconnectPlugin(row, plugin, id)
+							} else {
+								d.connectChatMcp(row, id, name)
+							}
 						}
 						closeCtx := row.Key("dismiss")
 						if t.Button(closeCtx, u.ButtonOptions{

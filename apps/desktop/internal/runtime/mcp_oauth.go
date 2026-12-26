@@ -78,7 +78,7 @@ func (s *McpSettings) authorizeManaged(ctx context.Context, in mcpSettingsInput)
 	if !ok && loadErr != nil {
 		return result, loadErr
 	}
-	if !ok {
+	if !ok || record.Plugin != "" { // The page of a plugin signs in to it.
 		return result, mcpError("MCP_EDIT_EXPIRED")
 	}
 	switch in.Action {
@@ -437,6 +437,9 @@ func (s *McpSettings) managedMcpToken(ctx context.Context, binding mcpManagedRec
 	client := mcpOAuthHTTPClient(mcpIsLoopback(address.Hostname()))
 	defer client.CloseIdleConnections()
 	token, err := session.Client.TokenSource(context.WithValue(ctx, oauth2.HTTPClient, client), session.Token).Token()
+	if mcpRefreshUnavailable(err) {
+		return "", mcpError("MCP_OPERATION_FAILED")
+	}
 	if err != nil || !strings.EqualFold(token.Type(), "Bearer") {
 		if current && s.authStates[id] != "required" {
 			s.authStates[id] = "required"
@@ -454,6 +457,18 @@ func (s *McpSettings) managedMcpToken(ctx context.Context, binding mcpManagedRec
 	delete(s.authStates, id)
 	s.emitMcpState(record)
 	return token.AccessToken, nil
+}
+
+// mcpRefreshUnavailable reports whether a token could not be renewed for a reason
+// that says nothing about the sign-in, such as a lost network connection.
+func mcpRefreshUnavailable(err error) bool {
+	var network *url.Error
+	var refused *oauth2.RetrieveError
+	if errors.As(err, &refused) && refused.Response != nil {
+		status := refused.Response.StatusCode
+		return status >= 500 || status == http.StatusTooManyRequests || status == http.StatusRequestTimeout
+	}
+	return errors.As(err, &network)
 }
 
 func mcpConnectionMatches(current, binding mcpManagedRecord) bool {

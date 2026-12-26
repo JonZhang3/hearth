@@ -243,7 +243,8 @@ func (w *mcpWaitingWriter) finish() {
 }
 
 // permittedTools leaves the tools that no agent may use out of an answer to
-// tools/list, and marks those as read-only that the service forgot to.
+// tools/list, marks those as read-only that the service forgot to, and tells
+// whose they are if the plugin has several accounts.
 func (record mcpManagedRecord) permittedTools(data []byte) []byte {
 	var message, result map[string]json.RawMessage
 	var tools []map[string]json.RawMessage
@@ -257,6 +258,12 @@ func (record mcpManagedRecord) permittedTools(data []byte) []byte {
 		return json.Unmarshal(tool["name"], &name) != nil || mcpToolAppOnly(meta) || record.Tools.permission(name) == c.ServiceToolOff
 	})
 	for _, tool := range tools {
+		if record.Account != "" {
+			// The alias alone does not always tell the accounts apart.
+			var description string
+			_ = json.Unmarshal(tool["description"], &description)
+			tool["description"], _ = json.Marshal(strings.TrimSpace("Account: " + record.Account + ". " + description))
+		}
 		var name string
 		if _ = json.Unmarshal(tool["name"], &name); slices.Contains(record.Service.ReadOnlyTools, name) {
 			marks := map[string]any{}

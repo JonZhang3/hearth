@@ -269,7 +269,9 @@ func (s *McpSettings) chooseServiceServers(launch *mcpLaunch, cfg c.ProviderInst
 		if cfg.Kind == "codex" { // Codex does not load a server with such a name.
 			own = slices.DeleteFunc(own, mcpAliasInvalid.MatchString)
 		}
-		launch.services = append(launch.services, plugin.Service)
+		if !slices.ContainsFunc(launch.services, func(other plugins.Service) bool { return other.ID == plugin.Plugin }) { // Another account's.
+			launch.services = append(launch.services, plugin.Service)
+		}
 		for _, name := range own {
 			if launch.replaced == nil {
 				launch.replaced = mcpEntries{}

@@ -17,12 +17,14 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/JonZhang3/hearth/apps/desktop/internal/plugins"
 	c "github.com/JonZhang3/hearth/internal/contracts"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"golang.org/x/oauth2"
 )
 
 // servicePluginFixture is a plugin whose repository and service are local, for
@@ -46,6 +48,10 @@ type servicePluginFixture struct {
 	calls   []string // The tools the service ran.
 	events  bool     // The service answers with events, not plain JSON.
 	direct  int      // Counts requests that did not come through Hearth.
+	// account is whose sign-in the service gives out, and refused are the accounts
+	// whose sign-in it no longer accepts.
+	account string
+	refused map[string]bool
 }
 
 const testPluginSkill = "---\nname: demo-skill\ndescription: how to use the demo\n---\n"
@@ -55,10 +61,25 @@ func newServicePluginFixture(t *testing.T) *servicePluginFixture {
 	service, storage, _, env := disabledSkillFixture(t)
 	oauth := newMcpOAuthFixture(t, mcpOAuthFixtureOptions{})
 	t.Cleanup(oauth.Close)
-	f := &servicePluginFixture{t: t, skills: service.skills, storage: storage, env: env, home: env["HOME"], browser: oauth.openBrowser}
+	f := &servicePluginFixture{t: t, skills: service.skills, storage: storage, env: env, home: env["HOME"], browser: oauth.openBrowser, account: "Acme", refused: map[string]bool{}}
 	next := oauth.Config.Handler
 	oauth.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("Authorization") != "Bearer fixture-token" {
+		if r.URL.Path == "/token" {
+			// The same sign-in as in every other test, but for this account.
+			answer := httptest.NewRecorder()
+			next.ServeHTTP(answer, r)
+			f.mu.Lock()
+			defer f.mu.Unlock()
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(answer.Code)
+			_, _ = io.WriteString(w, strings.Replace(answer.Body.String(), "fixture-token", "fixture-token-"+f.account, 1))
+			return
+		}
+		account, signedIn := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer fixture-token-")
+		f.mu.Lock()
+		signedIn = signedIn && !f.refused[account]
+		f.mu.Unlock()
+		if !signedIn {
 			if r.URL.Query().Has("direct") {
 				f.mu.Lock()
 				f.direct++
@@ -69,11 +90,11 @@ func newServicePluginFixture(t *testing.T) *servicePluginFixture {
 		}
 		w.Header().Set("Content-Type", "application/json")
 		if r.URL.Path == "/organizations" {
-			_, _ = w.Write([]byte(`[{"id":"org","name":"Acme"}]`))
+			_, _ = fmt.Fprintf(w, `[{"id":"org-%s","name":%q}]`, account, account)
 			return
 		}
 		f.mu.Lock()
-		f.queries = append(f.queries, r.URL.RawQuery)
+		f.queries = append(f.queries, strings.TrimSpace(strings.TrimSuffix(account, "Acme")+" "+r.URL.RawQuery))
 		events := f.events
 		f.mu.Unlock()
 		w.Header().Del("Content-Type")
@@ -170,6 +191,9 @@ func (f *servicePluginFixture) call(method string, in c.ServicePluginRequest) c.
 
 func (f *servicePluginFixture) request(method string, in c.ServicePluginRequest) (c.ServicePlugin, error) {
 	in.ID = f.service.ID
+	if (method == "setAccess" || method == "disconnect") && in.Account == "" {
+		in.Account = f.view().Accounts[0].ID
+	}
 	raw, _ := json.Marshal(in)
 	value, err := f.plugins.Handle(f.t.Context(), c.Request{Method: "plugins." + method, Params: raw})
 	view, _ := value.(c.ServicePlugin)
@@ -194,9 +218,13 @@ func (f *servicePluginFixture) wait(what string, done func(c.ServicePlugin) bool
 
 func (f *servicePluginFixture) connect() c.ServicePlugin {
 	f.t.Helper()
-	f.call("connect", c.ServicePluginRequest{})
+	in := c.ServicePluginRequest{}
+	if accounts := f.view().Accounts; len(accounts) > 0 {
+		in.Account = accounts[0].ID
+	}
+	f.call("connect", in)
 	return f.wait("connected", func(view c.ServicePlugin) bool {
-		return view.State == c.ServicePluginConnected && view.Account != ""
+		return len(view.Tools) > 0 && view.Accounts[0].State == c.ServicePluginConnected
 	})
 }
 
@@ -227,6 +255,12 @@ func (f *servicePluginFixture) useTool(launch mcpLaunch) int {
 // post sends a message the way an agent does, and returns the whole answer.
 func (f *servicePluginFixture) post(launch mcpLaunch, body string) (int, string) {
 	f.t.Helper()
+	return f.postTo(launch, "hearth_demo", body)
+}
+
+// postTo sends it to the server the agent has under alias.
+func (f *servicePluginFixture) postTo(launch mcpLaunch, alias, body string) (int, string) {
+	f.t.Helper()
 	i := slices.Index(launch.arguments, "--mcp-config")
 	if i < 0 {
 		f.t.Fatalf("the agent has no tools: %q", launch.arguments)
@@ -243,7 +277,10 @@ func (f *servicePluginFixture) post(launch mcpLaunch, body string) (int, string)
 	if err := json.Unmarshal([]byte(launch.arguments[i+1]), &config); err != nil {
 		f.t.Fatal(err)
 	}
-	server := config.Servers["hearth_demo"]
+	server, ok := config.Servers[alias]
+	if !ok {
+		f.t.Fatalf("the agent has no server %s: %v", alias, slices.Sorted(maps.Keys(config.Servers)))
+	}
 	request, _ := http.NewRequestWithContext(f.t.Context(), http.MethodPost, server.URL, strings.NewReader(body))
 	request.Header.Set("Accept", "application/json, text/event-stream")
 	request.Header.Set("Content-Type", "application/json")
@@ -299,7 +336,7 @@ func TestServicePluginAccessFollowsTheUser(t *testing.T) {
 
 	f.browser = browser
 	view := f.connect()
-	if view.Access != c.ServiceAccessRead || view.Account != "Acme" {
+	if len(view.Accounts) != 1 || view.Accounts[0].Access != c.ServiceAccessRead || view.Accounts[0].Name != "Acme" {
 		t.Fatalf("new connection: %+v", view)
 	}
 	launch := f.launchClaude()
@@ -323,7 +360,7 @@ func TestServicePluginAccessFollowsTheUser(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.start(configs)
-	if view := f.view(); view.State != c.ServicePluginConnected || view.Access != c.ServiceAccessRead {
+	if view := f.view(); view.State != c.ServicePluginConnected || view.Accounts[0].Access != c.ServiceAccessRead || len(view.Tools) == 0 {
 		t.Fatalf("after a restart: %+v", view)
 	}
 	launch = f.launchClaude()
@@ -363,6 +400,161 @@ func TestServicePluginAccessFollowsTheUser(t *testing.T) {
 	var stored int
 	if err := f.storage.conn.QueryRowContext(t.Context(), "SELECT (SELECT count(*) FROM mcp_oauth_credentials)+(SELECT count(*) FROM connections)+(SELECT count(*) FROM service_plugins)").Scan(&stored); err != nil || stored != 0 {
 		t.Fatalf("a removed plugin left %d records: %v", stored, err)
+	}
+}
+
+// With several accounts each one is a server of its own, so that an agent and the
+// user can tell whose data a call is about. Each has its own limits and sign-in.
+func TestServicePluginAccounts(t *testing.T) {
+	t.Parallel()
+	f := newServicePluginFixture(t)
+	first := f.connect().Accounts[0]
+	single := f.launchClaude()
+	signIn := func(browser, account string) c.ServicePlugin {
+		t.Helper()
+		f.mu.Lock()
+		f.account = browser
+		f.mu.Unlock()
+		f.call("connect", c.ServicePluginRequest{Account: account})
+		f.plugins.workers.Wait()
+		return f.view()
+	}
+	list := `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`
+	call := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"%s","arguments":{}}}`
+
+	// The browser is often still signed in to the account that is there.
+	if view := signIn("Acme", ""); view.Failure != c.ServicePluginSameAccount || len(view.Accounts) != 1 || view.State != c.ServicePluginConnected {
+		t.Fatalf("the same account again: %+v", view)
+	}
+	view := signIn("Zoo", "")
+	if view.Failure != "" || len(view.Accounts) != 2 || view.Accounts[0].ID != first.ID || view.Accounts[1].Name != "Zoo" || view.Accounts[1].Access != c.ServiceAccessRead {
+		t.Fatalf("a second account: %+v", view)
+	}
+	second := view.Accounts[1]
+	launch := f.launchClaude()
+	if status, answer := f.postTo(launch, "hearth_demo_zoo", list); status != http.StatusOK || f.lastQuery() != "Zoo read_only=true" || !strings.Contains(answer, "Account: Zoo. About list") {
+		t.Fatalf("the tools of the second account: %d %q %s", status, f.lastQuery(), answer)
+	}
+	if status, _ := f.postTo(launch, "hearth_demo_acme", list); status != http.StatusOK || f.lastQuery() != "read_only=true" {
+		t.Fatalf("the tools of the first account: %d %q", status, f.lastQuery())
+	}
+	if status := f.useTool(single); status != http.StatusOK {
+		t.Fatalf("an agent from before lost the first account: %d", status)
+	}
+
+	// Changes are allowed for one account only, and a question tells for which.
+	view = f.call("setAccess", c.ServicePluginRequest{Account: second.ID, Access: c.ServiceAccessWrite})
+	if view.Accounts[0].Access != c.ServiceAccessRead || view.Accounts[1].Access != c.ServiceAccessWrite {
+		t.Fatalf("access of the second account: %+v", view.Accounts)
+	}
+	f.call("setToolPermission", c.ServicePluginRequest{Tool: "change", Permission: c.ServiceToolAsk})
+	done := make(chan struct{})
+	go func() { defer close(done); f.postTo(launch, "hearth_demo_zoo", fmt.Sprintf(call, "change")) }()
+	for deadline := time.Now().Add(20 * time.Second); len(f.plugins.approvals()) == 0; time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the user was never asked")
+		}
+	}
+	question := f.plugins.approvals()[0]
+	raw, _ := json.Marshal(c.ServicePluginAnswer{ID: question.ID})
+	if _, err := f.plugins.Handle(t.Context(), c.Request{Method: "plugins.answer", Params: raw}); err != nil || question.PluginName != "Demo (Zoo)" {
+		t.Fatalf("the question: %+v %v", question, err)
+	}
+	<-done
+	if f.postTo(launch, "hearth_demo_acme", list); f.lastQuery() != "read_only=true" {
+		t.Fatal("the first account can change things as well")
+	}
+
+	// The service withdraws one sign-in. The other account goes on, and only the
+	// same account can take the place of the lost one.
+	f.mu.Lock()
+	f.refused["Zoo"] = true
+	f.mu.Unlock()
+	f.plugins.CheckAccounts(t.Context())
+	if view = f.view(); view.State != c.ServicePluginConnected || view.Accounts[0].State != c.ServicePluginConnected || view.Accounts[1].State != c.ServicePluginSignInRequired {
+		t.Fatalf("a withdrawn sign-in: %+v", view.Accounts)
+	}
+	if view = signIn("Other", second.ID); view.Failure != c.ServicePluginOtherAccount || view.Accounts[1].Name != "Zoo" || view.Accounts[1].State != c.ServicePluginSignInRequired {
+		t.Fatalf("another account took over: %+v", view)
+	}
+	f.mu.Lock()
+	f.refused["Zoo"] = false
+	f.mu.Unlock()
+	if view = signIn("Zoo", second.ID); view.Failure != "" || len(view.Accounts) != 2 || view.Accounts[1].State != c.ServicePluginConnected || view.Accounts[1].Access != c.ServiceAccessWrite {
+		t.Fatalf("signing in again: %+v", view)
+	}
+
+	// A restart keeps the accounts and their order.
+	f.plugins.Close()
+	f.mcp.Close()
+	configs, err := f.storage.ListProviders()
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.start(configs)
+	if view = f.view(); len(view.Accounts) != 2 || view.Accounts[0].ID != first.ID || view.Accounts[1].Access != c.ServiceAccessWrite || !slices.ContainsFunc(view.Tools, func(tool c.ServicePluginTool) bool { return tool.Name == "change" }) {
+		t.Fatalf("after a restart: %+v", view)
+	}
+
+	launch = f.launchClaude()
+	view = f.call("removeAccount", c.ServicePluginRequest{Account: first.ID})
+	if len(view.Accounts) != 1 || view.Accounts[0].ID != second.ID {
+		t.Fatalf("removing an account: %+v", view.Accounts)
+	}
+	if status, _ := f.postTo(launch, "hearth_demo_acme", list); status != http.StatusNotFound {
+		t.Fatalf("a removed account answered a running agent: %d", status)
+	}
+	if status := f.useTool(f.launchClaude()); status != http.StatusOK || f.lastQuery() != "Zoo" {
+		t.Fatalf("the account that is left: %d %q", status, f.lastQuery())
+	}
+	if _, err := f.request("removeAccount", c.ServicePluginRequest{Account: second.ID}); err == nil {
+		t.Fatal("a plugin was left without an account")
+	}
+}
+
+// Only the service can tell that a sign-in expired. Being offline while the token
+// has to be renewed does not make the user sign in again.
+func TestServicePluginSignInExpires(t *testing.T) {
+	t.Parallel()
+	f := newServicePluginFixture(t)
+	account := f.connect().Accounts[0]
+	f.plugins.workers.Wait()
+	var status atomic.Int32
+	status.Store(http.StatusServiceUnavailable)
+	tokens := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(int(status.Load()))
+		_, _ = io.WriteString(w, `{"error":"invalid_grant"}`)
+	}))
+	t.Cleanup(tokens.Close)
+	// use has an agent call a tool with a token that is past its time.
+	use := func(tokenURL string) string {
+		t.Helper()
+		f.mcp.mu.Lock()
+		record := f.mcp.managed[account.ID]
+		session := *record.OAuth
+		session.Client.Endpoint.TokenURL = tokenURL
+		session.Token = &oauth2.Token{AccessToken: session.Token.AccessToken, RefreshToken: "renew", Expiry: time.Now().Add(-time.Hour)}
+		record.OAuth = &session
+		f.mcp.managed[account.ID] = record
+		f.mcp.mu.Unlock()
+		if status := f.useTool(f.launchClaude()); status == http.StatusOK {
+			t.Fatal("a tool ran without a valid sign-in")
+		}
+		return f.view().Accounts[0].State
+	}
+	if state := use("http://127.0.0.1:1/token"); state != c.ServicePluginConnected {
+		t.Fatalf("offline: %s", state)
+	}
+	if state := use(tokens.URL); state != c.ServicePluginConnected {
+		t.Fatalf("the service has a problem: %s", state)
+	}
+	status.Store(http.StatusBadRequest)
+	if state := use(tokens.URL); state != c.ServicePluginSignInRequired {
+		t.Fatalf("an expired sign-in: %s", state)
+	}
+	if view := f.connect(); view.Accounts[0].State != c.ServicePluginConnected || f.useTool(f.launchClaude()) != http.StatusOK {
+		t.Fatalf("after signing in again: %+v", view)
 	}
 }
 
@@ -731,11 +923,18 @@ func TestInstalledProvidersUseOneServerPerService(t *testing.T) {
 			f := newServicePluginFixture(t)
 			f.write(filepath.Join(f.home, setup.file), fmt.Sprintf(setup.text, f.service.Endpoint+"?direct=1"))
 			f.connect()
+			f.mu.Lock()
+			f.account = "Zoo"
+			f.mu.Unlock()
+			f.call("connect", c.ServicePluginRequest{})
+			f.wait("connected twice", func(view c.ServicePlugin) bool { return len(view.Accounts) == 2 && !view.AddingAccount })
+			f.plugins.workers.Wait()
 			model := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusBadRequest) }))
 			defer model.Close()
 			cwd := t.TempDir()
 			prompt, _ := installedProviderPrompt(t, kind, binary, f.home, cwd, f.env, model.URL)
-			// reach starts a Chat, and counts the requests each way.
+			// reach starts a Chat, and counts the requests each way. With the plugin
+			// the agent asks both accounts.
 			reach := func() (plugin, direct int) {
 				t.Helper()
 				env := maps.Clone(f.env)
@@ -765,6 +964,11 @@ func TestInstalledProvidersUseOneServerPerService(t *testing.T) {
 				defer f.mu.Unlock()
 				if len(f.queries)+f.direct == 0 {
 					t.Fatalf("the CLI did not reach the service: %s", out)
+				}
+				second := slices.ContainsFunc(f.queries, func(query string) bool { return strings.HasPrefix(query, "Zoo") })
+				first := slices.ContainsFunc(f.queries, func(query string) bool { return !strings.HasPrefix(query, "Zoo") })
+				if first != second {
+					t.Fatalf("the CLI reached one account only: %q", f.queries)
 				}
 				return len(f.queries), f.direct
 			}

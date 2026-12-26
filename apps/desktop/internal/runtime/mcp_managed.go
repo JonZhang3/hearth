@@ -35,6 +35,9 @@ type mcpManagedRecord struct {
 	// Plugin is the service plugin the server belongs to. Every local Provider
 	// has it while the user is signed in, and it is not in config.toml.
 	Plugin string
+	// Alias is the name agents see a plugin's server under. Account is whose
+	// server it is, if the plugin has several.
+	Alias, Account string
 	// ReadOnly is added to the address of each request to keep the service
 	// from changing anything. It is empty when the user allows changes.
 	ReadOnly url.Values
@@ -58,7 +61,7 @@ func (record mcpManagedRecord) provider(id string) (enabled, ok bool) {
 // alias is the name an agent sees the server under.
 func (record mcpManagedRecord) alias() string {
 	if record.Plugin != "" {
-		return "hearth_" + record.Plugin
+		return record.Alias
 	}
 	return managedMcpAlias(record.Name)
 }

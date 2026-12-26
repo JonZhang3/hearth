@@ -12,6 +12,7 @@ import (
 	"path"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -61,8 +62,9 @@ type ServicePlugins struct {
 
 // servicePluginJob is a connection the user is making.
 type servicePluginJob struct {
-	state  string
-	cancel context.CancelFunc
+	state   string
+	account string // The one to sign in to again, or empty for a new one.
+	cancel  context.CancelFunc
 }
 
 // servicePluginCheck is what is known about the newest version.
@@ -95,7 +97,7 @@ func NewServicePlugins(ctx context.Context, services []plugins.Service, storage 
 			continue // A newer Hearth added it.
 		}
 		p.added[record.id] = record
-		connections = append(connections, connectionServer(service, record))
+		connections = append(connections, connectionServers(service, record)...)
 	}
 	mcp.AttachConnections(connections)
 	mcp.askTool = p.ask
@@ -126,14 +128,49 @@ func (p *ServicePlugins) service(id string) (plugins.Service, bool) {
 	return p.services[i], true
 }
 
-// connectionServer is the MCP server of a plugin, with what the user allows.
-func connectionServer(service plugins.Service, record servicePluginRecord) mcpManagedRecord {
-	server := mcpManagedRecord{ID: record.connection.id, Name: service.Name, Plugin: service.ID, Service: service, Own: record.own, Tools: record.tools,
-		Config: c.McpConfig{Type: "http", URL: service.Endpoint}}
-	if record.connection.access != c.ServiceAccessWrite {
-		server.ReadOnly = service.ReadOnlyQuery
+// connectionServers are the MCP servers of a plugin, one for each account, with
+// what the user allows. If there are several, each name tells the account.
+func connectionServers(service plugins.Service, record servicePluginRecord) []mcpManagedRecord {
+	var servers []mcpManagedRecord
+	aliases := map[string]bool{}
+	for i, connection := range record.connections {
+		server := mcpManagedRecord{ID: connection.id, Name: service.Name, Plugin: service.ID, Alias: "hearth_" + service.ID, Service: service, Own: record.own, Tools: record.tools,
+			Config: c.McpConfig{Type: "http", URL: service.Endpoint}}
+		if connection.access != c.ServiceAccessWrite {
+			server.ReadOnly = service.ReadOnlyQuery
+		}
+		if len(record.connections) > 1 {
+			number := strconv.Itoa(i + 1)
+			server.Account = mcpFirst(connection.accountName, number)
+			server.Name += " (" + server.Account + ")"
+			// Not every name can be written this way.
+			alias := server.Alias + "_" + serviceAccountAlias(connection.accountName)
+			if strings.HasSuffix(alias, "_") || aliases[alias] {
+				alias = server.Alias + "_" + number
+			}
+			server.Alias, aliases[alias] = alias, true
+		}
+		servers = append(servers, server)
 	}
-	return server
+	return servers
+}
+
+// connectionServer is the server of one account.
+func connectionServer(service plugins.Service, record servicePluginRecord, id string) mcpManagedRecord {
+	for _, server := range connectionServers(service, record) {
+		if server.ID == id {
+			return server
+		}
+	}
+	return mcpManagedRecord{}
+}
+
+// serviceAccountAlias is the part of a server's alias that stands for the
+// account. It is short, as agents limit the length of a tool's whole name.
+func serviceAccountAlias(name string) string {
+	words := strings.FieldsFunc(strings.ToLower(name), func(r rune) bool { return (r < 'a' || r > 'z') && (r < '0' || r > '9') })
+	alias := strings.Join(words, "_")
+	return strings.TrimRight(alias[:min(len(alias), 12)], "_")
 }
 
 // Handle answers the "plugins." requests.
@@ -169,13 +206,14 @@ func (p *ServicePlugins) Handle(ctx context.Context, request c.Request) (any, er
 	var err error
 	switch request.Method {
 	case "plugins.connect":
-		p.connect(service)
+		err = p.connect(service, in.Account)
 	case "plugins.cancel":
 		p.cancel(service)
 	default:
 		_, err = p.writes.Run(service.ID, func() (any, error) {
 			p.mu.Lock()
 			record, added := p.added[service.ID]
+			delete(p.failures, service.ID) // The user moved on.
 			p.mu.Unlock()
 			if !added {
 				return nil, servicePluginError("PLUGIN_NOT_FOUND", "This plugin was not added.")
@@ -214,36 +252,48 @@ func (p *ServicePlugins) change(ctx context.Context, method string, service plug
 		}
 		return p.save(ctx, service, record)
 	case "plugins.setAccess":
-		return p.setAccess(ctx, service, record, in.Access)
+		return p.setAccess(ctx, service, record, in.Account, in.Access)
 	case "plugins.setToolPermission":
 		tools, err := record.tools.withPermission(in.Tool, in.Group, in.Permission)
 		if err != nil {
 			return err
 		}
 		record.tools = tools
-		return p.saveServer(ctx, service, record)
+		return p.saveServers(ctx, service, record)
 	case "plugins.setOwn":
 		record.own = in.Own
-		return p.saveServer(ctx, service, record)
+		return p.saveServers(ctx, service, record)
 	case "plugins.disconnect":
-		return p.mcp.signOutConnection(ctx, record.connection.id)
+		if _, ok := record.connection(in.Account); !ok {
+			return errServiceAccountUnknown
+		}
+		return p.mcp.signOutConnection(ctx, in.Account)
+	case "plugins.removeAccount":
+		return p.removeAccount(ctx, service, record, in.Account)
 	case "plugins.remove":
 		return p.remove(ctx, service, record)
 	}
 	return servicePluginError("METHOD_NOT_FOUND", "Unknown plugin operation.")
 }
 
-// connect adds the plugin and signs in to its service, or only signs in again
-// if it is there already. The plugin is not added unless both succeed.
-func (p *ServicePlugins) connect(service plugins.Service) {
+var errServiceAccountUnknown = servicePluginError("PLUGIN_ACCOUNT_NOT_FOUND", "This account was removed.")
+
+// connect adds the plugin and signs in to its service. If the plugin is there
+// already, it signs in to account again, or adds one more account if that is
+// empty. Nothing is added unless the sign-in succeeds.
+func (p *ServicePlugins) connect(service plugins.Service, account string) error {
 	p.mu.Lock()
 	if p.jobs[service.ID] != nil || p.closed {
 		p.mu.Unlock()
-		return
+		return nil
+	}
+	record, added := p.added[service.ID]
+	if _, known := record.connection(account); account != "" && !known {
+		p.mu.Unlock()
+		return errServiceAccountUnknown
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	job := &servicePluginJob{state: c.ServicePluginDownloading, cancel: cancel}
-	record, added := p.added[service.ID]
+	job := &servicePluginJob{state: c.ServicePluginDownloading, account: account, cancel: cancel}
 	if added {
 		job.state = c.ServicePluginSigningIn
 	}
@@ -264,33 +314,41 @@ func (p *ServicePlugins) connect(service plugins.Service) {
 	})
 	p.mu.Unlock()
 	p.changed()
+	return nil
 }
 
 // runConnect returns why connecting did not finish.
 func (p *ServicePlugins) runConnect(ctx context.Context, job *servicePluginJob, service plugins.Service, record servicePluginRecord, added bool) string {
+	now := time.Now().UTC().Format(time.RFC3339)
 	if !added {
 		version, err := p.skills.downloadPlugin(ctx, service, "", p.folder(service.ID))
 		if err != nil {
 			return skillUpdateReason(err)
 		}
-		access := c.ServiceAccessWrite
-		if len(service.ReadOnlyQuery) > 0 {
-			access = c.ServiceAccessRead
-		}
-		record = servicePluginRecord{id: service.ID, version: version, addedAt: time.Now().UTC().Format(time.RFC3339),
-			connection: serviceConnection{id: uuid.NewString(), service: service.ID, host: service.Host(), access: access}}
+		record = servicePluginRecord{id: service.ID, version: version, addedAt: now}
 		p.mu.Lock()
 		job.state = c.ServicePluginSigningIn
 		p.mu.Unlock()
 		p.changed()
 	}
+	connection, known := record.connection(job.account)
+	if !known {
+		connection = serviceConnection{id: uuid.NewString(), service: service.ID, host: service.Host(), access: c.ServiceAccessWrite, addedAt: now}
+		if len(service.ReadOnlyQuery) > 0 {
+			connection.access = c.ServiceAccessRead
+		}
+	}
 	signInCtx, cancel := context.WithTimeout(ctx, servicePluginSignInTimeout)
 	defer cancel()
-	server := connectionServer(service, record)
-	session, err := p.mcp.signIn(signInCtx, server)
+	session, err := p.mcp.signIn(signInCtx, connectionServer(service, record.withConnection(connection), connection.id))
 	if err != nil {
 		log.Printf("Connect %s: %v", service.Name, err)
 		return c.ServicePluginSignInFailed
+	}
+	// The plugin works without knowing the account.
+	accountID, accountName, err := readServiceAccount(ctx, service.AccountURL, session.Token)
+	if err != nil {
+		log.Printf("Read the %s account: %v", service.Name, err)
 	}
 	p.mu.Lock()
 	current := p.jobs[service.ID] == job
@@ -299,6 +357,7 @@ func (p *ServicePlugins) runConnect(ctx context.Context, job *servicePluginJob, 
 	if !current {
 		return ""
 	}
+	failure := ""
 	_, err = p.writes.Run(service.ID, func() (any, error) {
 		// The user can change or remove the plugin while the browser is open.
 		p.mu.Lock()
@@ -310,16 +369,33 @@ func (p *ServicePlugins) runConnect(ctx context.Context, job *servicePluginJob, 
 		if added {
 			record = latest
 		}
-		server = connectionServer(service, record)
-		server.OAuth = session
-		if !added {
-			if err := p.save(ctx, service, record); err != nil {
-				return nil, err
+		if known {
+			if connection, present = record.connection(job.account); !present {
+				return nil, nil
 			}
+			if connection.otherAccount(accountID) {
+				failure = c.ServicePluginOtherAccount
+				return nil, nil
+			}
+		} else if i := slices.IndexFunc(record.connections, func(n serviceConnection) bool { return n.accountID == accountID }); i >= 0 && accountID != "" {
+			// The browser was still signed in to it. The new sign-in serves as well.
+			connection, known, failure = record.connections[i], true, c.ServicePluginSameAccount
 		}
+		if accountID != "" {
+			connection.accountID, connection.accountName = accountID, accountName
+		}
+		before := record
+		record = record.withConnection(connection)
+		if err := p.saveServers(ctx, service, record); err != nil {
+			return nil, err
+		}
+		server := connectionServer(service, record, connection.id)
+		server.OAuth = session
 		if err := p.mcp.saveConnection(ctx, server); err != nil {
 			if !added {
 				_ = p.remove(ctx, service, record)
+			} else if !known {
+				_ = p.saveServers(ctx, service, before)
 			}
 			return nil, err
 		}
@@ -329,7 +405,7 @@ func (p *ServicePlugins) runConnect(ctx context.Context, job *servicePluginJob, 
 		log.Printf("Connect %s: %v", service.Name, err)
 		return c.ServicePluginStorageFailed
 	}
-	return ""
+	return failure
 }
 
 // cancel ends the connection the user is making.
@@ -361,10 +437,25 @@ func (p *ServicePlugins) save(ctx context.Context, service plugins.Service, reco
 	return nil
 }
 
+// removeAccount signs out of one of several accounts and forgets it. The last
+// one goes with the plugin.
+func (p *ServicePlugins) removeAccount(ctx context.Context, service plugins.Service, record servicePluginRecord, id string) error {
+	if _, ok := record.connection(id); !ok {
+		return errServiceAccountUnknown
+	}
+	if len(record.connections) == 1 {
+		return servicePluginError("INVALID_REQUEST", "A plugin needs an account.")
+	}
+	p.mcp.removeConnection(ctx, id)
+	return p.saveServers(ctx, service, record.withoutConnection(id))
+}
+
 // remove signs out, takes the plugin from every agent and forgets it. Its files
 // go with the next start, as a running Chat may still read them.
 func (p *ServicePlugins) remove(ctx context.Context, service plugins.Service, record servicePluginRecord) error {
-	p.mcp.removeConnection(ctx, record.connection.id)
+	for _, connection := range record.connections {
+		p.mcp.removeConnection(ctx, connection.id)
+	}
 	if err := p.storage.DeleteServicePlugin(ctx, record); err != nil {
 		return err
 	}
@@ -444,19 +535,37 @@ func (p *ServicePlugins) restore(ctx context.Context, service plugins.Service, r
 	return nil
 }
 
-// CheckUpdates asks each service for its tools, and for the newest version of
-// its plugin at most every few hours. It downloads no files.
-func (p *ServicePlugins) CheckUpdates(ctx context.Context) {
+// CheckAccounts asks each service for the tools of every account, which also
+// tells whether the sign-in is still accepted.
+func (p *ServicePlugins) CheckAccounts(ctx context.Context) {
 	if p == nil {
 		return
 	}
 	var wg sync.WaitGroup
 	for _, service := range p.services {
 		p.mu.Lock()
+		record := p.added[service.ID]
+		p.mu.Unlock()
+		for _, connection := range record.connections {
+			wg.Go(func() { p.refreshTools(ctx, service, connection.id) })
+		}
+	}
+	wg.Wait()
+}
+
+// CheckUpdates checks the accounts, and looks for the newest version of each
+// plugin at most every few hours. It downloads no files.
+func (p *ServicePlugins) CheckUpdates(ctx context.Context) {
+	if p == nil {
+		return
+	}
+	var wg sync.WaitGroup
+	wg.Go(func() { p.CheckAccounts(ctx) })
+	for _, service := range p.services {
+		p.mu.Lock()
 		_, added := p.added[service.ID]
 		check := p.checks[service.ID]
 		p.mu.Unlock()
-		wg.Go(func() { p.refreshTools(ctx, service) })
 		lifetime := skillUpdateLifetime
 		if check.failed {
 			lifetime = skillUpdateRetry
@@ -543,7 +652,7 @@ func (p *ServicePlugins) AuthorizationChanged(state c.McpAuthorizationResult) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	for id, record := range p.added {
-		if record.connection.id != state.ManagedID || p.closed {
+		if _, ok := record.connection(state.ManagedID); !ok || p.closed {
 			continue
 		}
 		p.workers.Go(func() {
@@ -551,31 +660,24 @@ func (p *ServicePlugins) AuthorizationChanged(state c.McpAuthorizationResult) {
 				service, _ := p.service(id)
 				ctx, cancel := context.WithTimeout(context.Background(), 2*servicePluginToolsTimeout)
 				defer cancel()
-				p.refreshAccount(ctx, service)
-				p.refreshTools(ctx, service)
+				p.refreshAccount(ctx, service, state.ManagedID)
+				p.refreshTools(ctx, service, state.ManagedID)
 			}
 			p.changed()
 		})
 	}
 }
 
-// refreshAccount asks the service whose sign-in it is. The plugin works without
-// the name, so a failure only leaves it out.
-func (p *ServicePlugins) refreshAccount(ctx context.Context, service plugins.Service) {
-	if service.AccountURL == "" {
-		return
-	}
-	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
-	defer cancel()
+// refreshAccount asks the service whose sign-in it is, as the name can change.
+// The plugin works without it, so a failure only leaves it out.
+func (p *ServicePlugins) refreshAccount(ctx context.Context, service plugins.Service, id string) {
 	_, _ = p.writes.Run(service.ID, func() (any, error) {
 		p.mu.Lock()
-		record, added := p.added[service.ID]
+		record := p.added[service.ID]
 		p.mu.Unlock()
-		if !added {
-			return nil, nil
-		}
-		server, _ := p.mcp.connection(ctx, record.connection.id)
-		if server.OAuth == nil {
+		connection, ok := record.connection(id)
+		server, _ := p.mcp.connection(ctx, id)
+		if !ok || server.OAuth == nil {
 			return nil, nil
 		}
 		account, name, err := readServiceAccount(ctx, service.AccountURL, server.OAuth.Token)
@@ -583,16 +685,22 @@ func (p *ServicePlugins) refreshAccount(ctx context.Context, service plugins.Ser
 			log.Printf("Read the %s account: %v", service.Name, err)
 			return nil, nil
 		}
-		if account == record.connection.accountID && name == record.connection.accountName {
+		if account == "" || account == connection.accountID && name == connection.accountName {
 			return nil, nil
 		}
-		record.connection.accountID, record.connection.accountName = account, name
-		return nil, p.save(ctx, service, record)
+		connection.accountID, connection.accountName = account, name
+		return nil, p.saveServers(ctx, service, record.withConnection(connection))
 	})
 }
 
-// readServiceAccount lists the organizations the token is for.
+// readServiceAccount lists the organizations the token is for. It tells nothing
+// without an address to ask.
 func readServiceAccount(ctx context.Context, address string, token *oauth2.Token) (id, name string, err error) {
+	if address == "" {
+		return "", "", nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
 	target, err := url.Parse(address)
 	if err != nil {
 		return "", "", err
@@ -639,17 +747,18 @@ func (p *ServicePlugins) view(ctx context.Context, service plugins.Service) c.Se
 	check := p.checks[service.ID]
 	view := c.ServicePlugin{ID: service.ID, Name: service.Name, Category: service.Category, Developer: service.Developer, License: service.License,
 		Repository: service.Repository, Endpoint: service.Endpoint, State: c.ServicePluginAvailable, Failure: p.failures[service.ID], ReadOnlyOption: len(service.ReadOnlyQuery) > 0, Own: p.ownServers(service.ID, record.own), Skills: []c.ServicePluginSkill{}}
-	job := ""
-	if p.jobs[service.ID] != nil {
-		job = p.jobs[service.ID].state
+	var job servicePluginJob
+	if running := p.jobs[service.ID]; running != nil {
+		job = *running
 	}
 	p.mu.Unlock()
 	if !added {
+		view.State = mcpFirst(job.state, view.State)
 		for _, name := range service.Skills {
 			view.Skills = append(view.Skills, c.ServicePluginSkill{Name: name, Enabled: true})
 		}
 	} else {
-		view.Account, view.Access = record.connection.accountName, record.connection.access
+		view.AddingAccount = job.state != "" && job.account == ""
 		view.Tools = record.tools.views()
 		version := record.version.ServicePluginVersion
 		view.Version = &version
@@ -660,19 +769,25 @@ func (p *ServicePlugins) view(ctx context.Context, service plugins.Service) c.Se
 		if check.latest.Commit != "" && check.latest.Tree != record.version.Tree {
 			view.Update = &c.ServicePluginUpdate{ServicePluginVersion: check.latest.ServicePluginVersion, Permissions: check.permissions}
 		}
-		view.State = c.ServicePluginSignInRequired
-		if server, state := p.mcp.connection(ctx, record.connection.id); state == "unauthorized" {
-			view.State = c.ServicePluginDisconnected
-		} else if state == "authorizing" {
-			view.State = c.ServicePluginSigningIn
-		} else if server.OAuth != nil && state == "authorized" {
-			view.State = c.ServicePluginConnected
+		// One connected account is enough to use the plugin.
+		view.State = c.ServicePluginDisconnected
+		for _, connection := range record.connections {
+			account := c.ServicePluginAccount{ID: connection.id, Name: connection.accountName, Access: connection.access, State: c.ServicePluginSignInRequired}
+			if server, state := p.mcp.connection(ctx, connection.id); state == "unauthorized" {
+				account.State = c.ServicePluginDisconnected
+			} else if server.OAuth != nil && state == "authorized" {
+				account.State = c.ServicePluginConnected
+			}
+			if account.State == c.ServicePluginConnected || account.State == c.ServicePluginSignInRequired && view.State != c.ServicePluginConnected {
+				view.State = account.State
+			}
+			if job.account == connection.id {
+				account.State = c.ServicePluginSigningIn
+			}
+			view.Accounts = append(view.Accounts, account)
 		}
 		view.Damaged = p.verify(service, record) != nil
 		view.Skills = p.skillViews(ctx, service, record)
-	}
-	if job != "" {
-		view.State = job
 	}
 	return view
 }

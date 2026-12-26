@@ -89,17 +89,33 @@ func (s *McpSettings) removeConnection(ctx context.Context, id string) {
 	}
 }
 
-// configureConnection changes what the service and the user allow, also for
-// running agents, and which agents use their own server for the service, from
-// their next launch.
-func (s *McpSettings) configureConnection(ctx context.Context, server mcpManagedRecord) {
+// configureConnections changes what the service and the user allow, also for
+// running agents, and from their next launch what the servers are called and
+// which agents use their own server for the service.
+func (s *McpSettings) configureConnections(ctx context.Context, servers []mcpManagedRecord) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	_ = s.readManaged(ctx)
-	if record, ok := s.managed[server.ID]; ok {
-		record.ReadOnly, record.Own, record.Tools = server.ReadOnly, server.Own, server.Tools
-		s.managed[server.ID] = record
+	for _, server := range servers {
+		if record, ok := s.managed[server.ID]; ok {
+			record.Name, record.Account, record.Alias = server.Name, server.Account, server.Alias
+			record.ReadOnly, record.Own, record.Tools = server.ReadOnly, server.Own, server.Tools
+			s.managed[server.ID] = record
+		}
 	}
+}
+
+// expireConnection notes that the service no longer accepts token, unless the
+// server has a newer one by now.
+func (s *McpSettings) expireConnection(id, token string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	record, ok := s.managed[id]
+	if !ok || record.OAuth == nil || record.OAuth.Token.AccessToken != token || s.authStates[id] == "required" {
+		return
+	}
+	s.authStates[id] = "required"
+	s.emitMcpState(record)
 }
 
 // connection returns the server of a plugin, and the state of its sign-in.

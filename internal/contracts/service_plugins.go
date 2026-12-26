@@ -20,6 +20,10 @@ const (
 const (
 	ServicePluginSignInFailed  = "signIn"
 	ServicePluginStorageFailed = "storage"
+	// The user signed in to an account that is there already instead of another
+	// one, or to another account than the one to connect again.
+	ServicePluginSameAccount  = "sameAccount"
+	ServicePluginOtherAccount = "otherAccount"
 )
 
 // Where a connection the user already has for the same service comes from.
@@ -59,8 +63,11 @@ type ServicePlugin struct {
 	State    string `json:"state"`
 	// Failure is why the last attempt to connect did not finish.
 	Failure string `json:"failure,omitempty"`
-	Account string `json:"account,omitempty"`
-	Access  string `json:"access,omitempty"`
+	// Accounts are those the user added, oldest first. Agents can use every one
+	// that is connected.
+	Accounts []ServicePluginAccount `json:"accounts,omitempty"`
+	// AddingAccount tells that the user is signing in to one more account.
+	AddingAccount bool `json:"addingAccount,omitempty"`
 	// ReadOnlyOption tells that the service itself can refuse every change.
 	ReadOnlyOption bool                  `json:"readOnlyOption,omitempty"`
 	Version        *ServicePluginVersion `json:"version,omitempty"`
@@ -79,6 +86,16 @@ type ServicePlugin struct {
 // Added reports whether the user has the plugin, signed in or not.
 func (p ServicePlugin) Added() bool {
 	return p.State == ServicePluginConnected || p.State == ServicePluginSignInRequired || p.State == ServicePluginDisconnected
+}
+
+// ServicePluginAccount is an account of the service. Its state is one of
+// ServicePluginConnected, ServicePluginSignInRequired if the sign-in expired or
+// was withdrawn, ServicePluginDisconnected and ServicePluginSigningIn.
+type ServicePluginAccount struct {
+	ID     string `json:"id"`
+	Name   string `json:"name,omitempty"` // Empty if the service did not tell.
+	State  string `json:"state"`
+	Access string `json:"access"`
 }
 
 type ServicePluginVersion struct {
@@ -152,6 +169,9 @@ type ServiceDuplicate struct {
 // ServicePluginRequest is the input of every "plugins." method.
 type ServicePluginRequest struct {
 	ID string `json:"pluginId"`
+	// Account is the ID of the account to change. Connecting without one adds
+	// an account.
+	Account string `json:"accountId,omitempty"`
 	// Own lists the servers of the agents that are to go on with theirs.
 	Own []ServiceDuplicate `json:"own,omitempty"`
 	// Confirmed is the commit whose new permissions the user accepted.

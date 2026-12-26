@@ -59,7 +59,7 @@ type chatAreaState struct {
 	pathNavigation   uint64
 	linkDirectories  map[[2]string]*chatDirectoryInfo
 	views            map[string]*chatView
-	mcpAuthRequired  map[chatMcpScope]map[string]string
+	mcpAuthRequired  map[chatMcpScope]map[string]c.McpAuthorizationResult
 	mcpAuthDismissed map[string]map[string]bool // Chat ID to dismissed managed MCP IDs.
 	// landing holds each Worktree's new-chat page; landingShown records the
 	// active Tab the page was opened over, so activating any Tab dismisses it.

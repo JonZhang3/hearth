@@ -191,6 +191,8 @@ func runRuntime(ctx context.Context, options runtimeOptions) (err error) {
 		case <-providerPathReady: // Git is on the user's PATH.
 			if settings, err := storage.GetProviderApplicationSettings(); err == nil && settings.CheckForUpdates {
 				servicePlugins.CheckUpdates(probeContext)
+			} else {
+				servicePlugins.CheckAccounts(probeContext)
 			}
 		case <-probeContext.Done():
 		}

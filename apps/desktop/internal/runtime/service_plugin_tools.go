@@ -12,13 +12,13 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/JonZhang3/hearth/apps/desktop/internal/plugins"
 	c "github.com/JonZhang3/hearth/internal/contracts"
 	"github.com/google/uuid"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
-	"golang.org/x/oauth2"
 )
 
 // The tools of a plugin come from its service: Hearth asks for them after a
@@ -44,10 +44,28 @@ type servicePluginTool struct {
 	AppOnly bool `json:"appOnly,omitempty"`
 }
 
+// mergeServiceTools lists what any of the accounts offers. The user decides
+// about a tool once for all of them, so one that can change something with one
+// account counts as such.
+func mergeServiceTools(connections []serviceConnection) []servicePluginTool {
+	var merged []servicePluginTool
+	for _, connection := range connections {
+		for _, tool := range connection.tools {
+			i := slices.IndexFunc(merged, func(known servicePluginTool) bool { return known.Name == tool.Name })
+			if i < 0 {
+				merged = append(merged, tool)
+				continue
+			}
+			merged[i].ReadOnly = merged[i].ReadOnly && tool.ReadOnly
+		}
+	}
+	return merged
+}
+
 // servicePluginTools are the tools of a plugin and what the user allows. The
 // maps and the list are replaced, never changed, as launches and calls read them.
 type servicePluginTools struct {
-	List []servicePluginTool `json:"list,omitempty"`
+	List []servicePluginTool `json:"-"` // Each account keeps its own.
 	// Groups holds the permission of each group, also for tools the service adds
 	// later. Choices holds those of single tools, by name.
 	Groups  map[string]string `json:"groups,omitempty"`
@@ -125,13 +143,13 @@ func (t servicePluginTools) withList(list []servicePluginTool) servicePluginTool
 	return next
 }
 
-// withoutMarks is for when it is unknown which tools only read.
-func (t servicePluginTools) withoutMarks() servicePluginTools {
-	list := slices.Clone(t.List)
+// withoutReadOnlyMarks is for when it is unknown which tools only read.
+func withoutReadOnlyMarks(list []servicePluginTool) []servicePluginTool {
+	list = slices.Clone(list)
 	for i := range list {
 		list[i].ReadOnly = false
 	}
-	return t.withList(list)
+	return list
 }
 
 // views describes the tools for the plugin page.
@@ -161,6 +179,10 @@ func mcpToolAppOnly(meta map[string]any) bool {
 	return ok && !slices.Contains(visibility, any("model"))
 }
 
+type roundTripper func(*http.Request) (*http.Response, error)
+
+func (f roundTripper) RoundTrip(request *http.Request) (*http.Response, error) { return f(request) }
+
 // readConnectionTools asks a plugin's service for its tools, under the limits
 // of server.
 func (s *McpSettings) readConnectionTools(ctx context.Context, server mcpManagedRecord) ([]servicePluginTool, error) {
@@ -179,7 +201,21 @@ func (s *McpSettings) readConnectionTools(ctx context.Context, server mcpManaged
 	}
 	base := mcpOAuthHTTPClient(mcpIsLoopback(address.Hostname()))
 	defer base.CloseIdleConnections()
-	client := &http.Client{CheckRedirect: base.CheckRedirect, Transport: &oauth2.Transport{Base: base.Transport, Source: oauth2.StaticTokenSource(&oauth2.Token{AccessToken: token})}}
+	var refused atomic.Bool // The service no longer accepts the sign-in.
+	client := &http.Client{CheckRedirect: base.CheckRedirect, Transport: roundTripper(func(request *http.Request) (*http.Response, error) {
+		request = request.Clone(request.Context())
+		request.Header.Set("Authorization", "Bearer "+token)
+		response, err := base.Transport.RoundTrip(request)
+		if err == nil && response.StatusCode == http.StatusUnauthorized {
+			refused.Store(true)
+		}
+		return response, err
+	})}
+	defer func() {
+		if refused.Load() {
+			s.expireConnection(server.ID, token)
+		}
+	}()
 	session, err := mcp.NewClient(&mcp.Implementation{Name: "hearth", Version: "1"}, nil).Connect(ctx,
 		&mcp.StreamableClientTransport{Endpoint: withMcpQuery(server.Config.URL, server.ReadOnly), HTTPClient: client, MaxRetries: -1, DisableStandaloneSSE: true}, nil)
 	if err != nil {
@@ -209,16 +245,14 @@ func (s *McpSettings) readConnectionTools(ctx context.Context, server mcpManaged
 	return tools, nil
 }
 
-// refreshTools asks the service again. A failure keeps what is known.
-func (p *ServicePlugins) refreshTools(ctx context.Context, service plugins.Service) {
+// refreshTools asks the service again for one account. A failure keeps what is
+// known.
+func (p *ServicePlugins) refreshTools(ctx context.Context, service plugins.Service, id string) {
 	p.mu.Lock()
-	record, added := p.added[service.ID]
+	asked, ok := p.added[service.ID].connection(id)
 	p.mu.Unlock()
-	if !added {
-		return
-	}
-	server, _ := p.mcp.connection(ctx, record.connection.id)
-	if server.OAuth == nil {
+	server, _ := p.mcp.connection(ctx, id)
+	if !ok || server.OAuth == nil {
 		return
 	}
 	list, err := p.mcp.readConnectionTools(ctx, server)
@@ -228,46 +262,51 @@ func (p *ServicePlugins) refreshTools(ctx context.Context, service plugins.Servi
 	}
 	_, err = p.writes.Run(service.ID, func() (any, error) {
 		p.mu.Lock()
-		current, added := p.added[service.ID]
+		record := p.added[service.ID]
 		p.mu.Unlock()
-		// The answer only holds for the account and the access it was given for.
-		if !added || current.connection.id != record.connection.id || current.connection.access != record.connection.access || reflect.DeepEqual(current.tools.List, list) {
+		connection, ok := record.connection(id)
+		// The answer only holds for the access it was given for.
+		if !ok || connection.access != asked.access || reflect.DeepEqual(connection.tools, list) {
 			return nil, nil
 		}
-		current.tools = current.tools.withList(list)
-		return nil, p.saveServer(ctx, service, current)
+		connection.tools = list
+		return nil, p.saveServers(ctx, service, record.withConnection(connection))
 	})
 	if err != nil {
 		log.Printf("Save the tools of %s: %v", service.Name, err)
 	}
 }
 
-// setAccess lets the service change things or keeps it from that. The service
-// then offers other tools, and marks them differently.
-func (p *ServicePlugins) setAccess(ctx context.Context, service plugins.Service, record servicePluginRecord, access string) error {
+// setAccess lets the service change things with an account or keeps it from that.
+// The service then offers other tools, and marks them differently.
+func (p *ServicePlugins) setAccess(ctx context.Context, service plugins.Service, record servicePluginRecord, id, access string) error {
 	if len(service.ReadOnlyQuery) == 0 || access != c.ServiceAccessRead && access != c.ServiceAccessWrite {
 		return servicePluginError("INVALID_REQUEST", "Unknown access.")
 	}
-	record.connection.access = access
-	server, _ := p.mcp.connection(ctx, record.connection.id)
-	server.ReadOnly = connectionServer(service, record).ReadOnly
+	connection, ok := record.connection(id)
+	if !ok {
+		return errServiceAccountUnknown
+	}
+	connection.access = access
+	server, _ := p.mcp.connection(ctx, id)
+	server.ReadOnly = connectionServer(service, record.withConnection(connection), id).ReadOnly
 	if server.OAuth == nil {
-		record.tools = record.tools.withoutMarks()
+		connection.tools = withoutReadOnlyMarks(connection.tools)
 	} else if list, err := p.mcp.readConnectionTools(ctx, server); err == nil {
-		record.tools = record.tools.withList(list)
+		connection.tools = list
 	} else {
 		log.Printf("Read the tools of %s: %v", service.Name, mcpSafeError(err))
-		record.tools = record.tools.withoutMarks()
+		connection.tools = withoutReadOnlyMarks(connection.tools)
 	}
-	return p.saveServer(ctx, service, record)
+	return p.saveServers(ctx, service, record.withConnection(connection))
 }
 
-// saveServer stores a change that also concerns the agents that run already.
-func (p *ServicePlugins) saveServer(ctx context.Context, service plugins.Service, record servicePluginRecord) error {
+// saveServers stores a change that also concerns the agents that run already.
+func (p *ServicePlugins) saveServers(ctx context.Context, service plugins.Service, record servicePluginRecord) error {
 	if err := p.save(ctx, service, record); err != nil {
 		return err
 	}
-	p.mcp.configureConnection(ctx, connectionServer(service, record))
+	p.mcp.configureConnections(ctx, connectionServers(service, record))
 	return nil
 }
 
@@ -282,7 +321,7 @@ type mcpToolQuestion struct {
 	arguments         json.RawMessage
 }
 
-// title names the plugin and the tool.
+// title names the plugin, the account if there are several, and the tool.
 func (q mcpToolQuestion) title() string {
 	return q.record.Name + ": " + q.record.Tools.title(q.tool)
 }

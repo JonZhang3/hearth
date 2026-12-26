@@ -538,7 +538,7 @@ func (s *McpSettings) launchRevisions(instanceID string) []string {
 			entry := hearthMcpEntry(record)
 			entry.Providers = map[string]bool{instanceID: enabled}
 			raw, _ := json.Marshal(entry)
-			result = append(result, id+"@"+hearthMcpDigest(raw)+"@"+record.AuthGeneration+record.ReadOnly.Encode())
+			result = append(result, id+"@"+hearthMcpDigest(raw)+"@"+record.AuthGeneration+record.ReadOnly.Encode()+record.Alias)
 		}
 	}
 	return result

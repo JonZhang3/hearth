@@ -165,7 +165,7 @@ func (d *desktop) pluginHeader(ctx *n.Context, plugin c.ServicePlugin) {
 // pluginActions are the buttons for the plugin's state. The main one is last.
 func (d *desktop) pluginActions(ctx *n.Context, plugin c.ServicePlugin) {
 	s, tr := &d.settings.plugins, d.tr
-	busy := s.pending[plugin.ID]
+	busy := s.pending[plugin.ID] || pluginSigningIn(plugin)
 	change := func(method string) { d.changePlugin(method, c.ServicePluginRequest{ID: plugin.ID}, nil) }
 	if plugin.State == c.ServicePluginDownloading || plugin.State == c.ServicePluginSigningIn {
 		if d.pluginButton(ctx, tr.CommonCancel(), "Cancel01Icon", u.ButtonOutline, busy) {
@@ -185,13 +185,13 @@ func (d *desktop) pluginActions(ctx *n.Context, plugin c.ServicePlugin) {
 	}
 	connected := plugin.State == c.ServicePluginConnected
 	d.pluginStatus(ctx, plugin)
-	d.pluginMenu(ctx, plugin, connected, busy)
+	d.pluginMenu(ctx, plugin, busy)
 	if plugin.Update != nil && !plugin.Damaged && d.pluginButton(ctx, tr.SettingsPluginsUpdate(), "Download01Icon", u.ButtonOutline, busy) {
 		d.updatePlugin(plugin, "")
 	}
 	if !connected {
-		if d.pluginButton(ctx, tr.SettingsPluginsReconnect(), "Link01Icon", u.ButtonDefault, busy) {
-			change("connect")
+		if len(plugin.Accounts) > 0 && d.pluginButton(ctx, tr.SettingsPluginsReconnect(), "Link01Icon", u.ButtonDefault, busy) {
+			d.changePlugin("connect", c.ServicePluginRequest{ID: plugin.ID, Account: plugin.Accounts[0].ID}, nil)
 		}
 		return
 	}
@@ -207,45 +207,38 @@ func (d *desktop) pluginButton(ctx *n.Context, label, icon string, variant u.But
 	}}).Clicked()
 }
 
-func (d *desktop) pluginMenu(ctx *n.Context, plugin c.ServicePlugin, connected, busy bool) {
-	s, t, tr := &d.settings.plugins, d.theme, d.tr
-	label := tr.CommonMoreActions()
-	trigger := t.Button(ctx.Key("more"), u.ButtonOptions{Label: label, Variant: u.ButtonGhost, Size: "icon", Popup: n.PopupMenu, Expanded: s.menu.Open, Disabled: busy, Children: func() {
+// pluginMenu holds what is rarely done to the plugin itself.
+func (d *desktop) pluginMenu(ctx *n.Context, plugin c.ServicePlugin, busy bool) {
+	s, tr := &d.settings.plugins, d.tr
+	var actions []u.ContextMenuAction
+	if plugin.Previous != nil {
+		actions = append(actions, u.ContextMenuAction{ID: "restore", Label: tr.SettingsPluginsRestore(), Icon: "Undo02Icon"}, u.ContextMenuAction{})
+	}
+	actions = append(actions, u.ContextMenuAction{ID: "remove", Label: tr.SettingsPluginsRemove(), Icon: "Delete02Icon", Destructive: true})
+	switch d.pluginMoreMenu(ctx, &s.menu, "icon", actions, busy) {
+	case "remove":
+		s.dialog.show("remove", plugin)
+	case "restore":
+		d.changePlugin("restore", c.ServicePluginRequest{ID: plugin.ID}, nil)
+	}
+}
+
+// pluginMoreMenu is a "more" button with its menu. It returns the chosen action.
+func (d *desktop) pluginMoreMenu(ctx *n.Context, state *u.ContextMenuState, size string, actions []u.ContextMenuAction, busy bool) string {
+	t, label := d.theme, d.tr.CommonMoreActions()
+	trigger := t.Button(ctx.Key("more"), u.ButtonOptions{Label: label, Variant: u.ButtonGhost, Size: size, Popup: n.PopupMenu, Expanded: state.Open, Disabled: busy, Children: func() {
 		n.Icon(ctx, icons.Get("MoreHorizontalIcon", false)).Size(16, 16).AccessHidden(true)
 	}})
 	t.Tooltip(ctx, trigger, label)
-	var actions []u.ContextMenuAction
-	if plugin.Previous != nil {
-		actions = append(actions, u.ContextMenuAction{ID: "restore", Label: tr.SettingsPluginsRestore(), Icon: "Undo02Icon"})
-	}
-	if connected {
-		actions = append(actions, u.ContextMenuAction{ID: "connect", Label: tr.SettingsPluginsReconnect(), Icon: "RefreshIcon"},
-			u.ContextMenuAction{ID: "disconnect", Label: tr.SettingsPluginsDisconnect(), Icon: "LinkOffIcon"})
-	}
-	if len(actions) > 0 {
-		actions = append(actions, u.ContextMenuAction{})
-	}
-	actions = append(actions, u.ContextMenuAction{ID: "remove", Label: tr.SettingsPluginsRemove(), Icon: "Delete02Icon", Destructive: true})
-	s.menu.AlignEnd = true
-	switch action := t.ContextMenu(ctx, &s.menu, trigger, actions); action {
-	case "remove":
-		s.dialog.show("remove", plugin)
-	case "restore", "connect", "disconnect":
-		d.changePlugin(action, c.ServicePluginRequest{ID: plugin.ID}, nil)
-	}
+	state.AlignEnd = true
+	return t.ContextMenu(ctx, state, trigger, actions)
 }
 
 // pluginProblem explains what keeps the plugin from working.
 func (d *desktop) pluginProblem(ctx *n.Context, plugin c.ServicePlugin) {
 	t, tr := d.theme, d.tr
-	switch plugin.Failure {
-	case "":
-	case c.ServicePluginSignInFailed:
-		t.Notice(ctx.Key("failure"), u.NoticeOptions{Text: tr.SettingsPluginsFailuresSignIn()})
-	case c.ServicePluginStorageFailed:
-		t.Notice(ctx.Key("failure"), u.NoticeOptions{Text: tr.SettingsPluginsFailuresStorage()})
-	default:
-		t.Notice(ctx.Key("failure"), u.NoticeOptions{Text: d.skillUpdateReason(plugin.Failure)})
+	if !plugin.Added() { // Otherwise it stands with the accounts.
+		d.pluginFailure(ctx, plugin)
 	}
 	if plugin.Damaged {
 		n.Column(ctx.Key("damaged")).FillWidth().Gap(8).AlignItems(n.Start).Children(func() {
@@ -257,60 +250,194 @@ func (d *desktop) pluginProblem(ctx *n.Context, plugin c.ServicePlugin) {
 	}
 }
 
-// pluginServer tells which account and server the plugin's tools come from.
+// pluginFailure tells why the last attempt to connect did not finish.
+func (d *desktop) pluginFailure(ctx *n.Context, plugin c.ServicePlugin) {
+	t, tr := d.theme, d.tr
+	switch plugin.Failure {
+	case "":
+	case c.ServicePluginSignInFailed:
+		t.Notice(ctx.Key("failure"), u.NoticeOptions{Text: tr.SettingsPluginsFailuresSignIn()})
+	case c.ServicePluginSameAccount:
+		t.Notice(ctx.Key("failure"), u.NoticeOptions{Text: tr.SettingsPluginsFailuresSameAccount(plugin.Name), Neutral: true})
+	case c.ServicePluginOtherAccount:
+		t.Notice(ctx.Key("failure"), u.NoticeOptions{Text: tr.SettingsPluginsFailuresOtherAccount()})
+	case c.ServicePluginStorageFailed:
+		t.Notice(ctx.Key("failure"), u.NoticeOptions{Text: tr.SettingsPluginsFailuresStorage()})
+	default:
+		t.Notice(ctx.Key("failure"), u.NoticeOptions{Text: d.skillUpdateReason(plugin.Failure)})
+	}
+}
+
+// pluginLabelRow is a row of a block whose label stands in the common column.
+func (d *desktop) pluginLabelRow(ctx *n.Context, label string, content func()) {
+	n.Row(ctx.Key(label)).FillWidth().MinWidth(0).MinHeight(20).Gap(16).AlignItems(n.Center).Children(func() {
+		n.Text(ctx, label).Width(pluginLabelWidth).Shrink(0).SingleLine().TextColor(d.theme.Tokens.Color("muted-foreground"))
+		content()
+	})
+}
+
+// pluginSigningIn reports whether the user is signing in to the added plugin.
+// The browser serves one sign-in at a time.
+func pluginSigningIn(plugin c.ServicePlugin) bool {
+	return plugin.AddingAccount || slices.ContainsFunc(plugin.Accounts, func(account c.ServicePluginAccount) bool { return account.State == c.ServicePluginSigningIn })
+}
+
+// pluginServer tells which server the plugin's tools come from, and manages the
+// accounts they are used with.
 func (d *desktop) pluginServer(ctx *n.Context, plugin c.ServicePlugin) {
 	s, t, tr := &d.settings.plugins, d.theme, d.tr
-	muted := t.Tokens.Color("muted-foreground")
-	row := func(label string, content func()) {
-		n.Row(ctx.Key(label)).FillWidth().MinWidth(0).MinHeight(20).Gap(16).AlignItems(n.Center).Children(func() {
-			n.Text(ctx, label).Width(pluginLabelWidth).Shrink(0).SingleLine().TextColor(muted)
-			content()
-		})
-	}
-	if plugin.Account != "" {
-		row(tr.SettingsPluginsAccount(), func() {
-			text := n.Text(ctx, plugin.Account).MinWidth(0).SingleLine()
-			t.TooltipIfTruncated(ctx, text, text, plugin.Account)
-		})
-	}
-	row(tr.SettingsPluginsAuthorization(), func() {
-		status := tr.SettingsPluginsAuthorizationNeeded()
-		if plugin.State == c.ServicePluginConnected {
-			status = tr.SettingsPluginsAuthorizationSignedIn()
-		}
-		n.Text(ctx, status).MinWidth(0).SingleLine()
-	})
-	row(tr.SettingsPluginsAddress(), func() {
+	d.pluginLabelRow(ctx, tr.SettingsPluginsAddress(), func() {
 		n.Row(ctx).Grow(1).Basis(0).MinWidth(0).Gap(6).AlignItems(n.Center).Children(func() {
 			n.Text(ctx, plugin.Endpoint).MinWidth(0).SingleLine().Selectable()
 			d.pluginCopyAddress(ctx, plugin.Endpoint)
 		})
 	})
-	if !plugin.ReadOnlyOption || !plugin.Added() {
+	if !plugin.Added() {
+		d.pluginLabelRow(ctx, tr.SettingsPluginsAuthorization(), func() {
+			n.Text(ctx, tr.SettingsPluginsAuthorizationNeeded()).MinWidth(0).SingleLine()
+		})
 		return
 	}
-	row(tr.SettingsPluginsReadOnly(), func() {
-		n.Text(ctx, tr.SettingsPluginsReadOnlyDescription(plugin.Name)).Grow(1).Basis(0).MinWidth(0).Wrap().TextColor(muted)
-		readOnly := plugin.Access == c.ServiceAccessRead
+	for i, account := range plugin.Accounts {
+		t.Separator(ctx.Key("line-"+account.ID), false, true)
+		n.Column(ctx.Key(account.ID)).FillWidth().Gap(pluginRowGap).Children(func() { d.pluginAccount(ctx, plugin, i) })
+	}
+	t.Separator(ctx.Key("line"), false, true)
+	n.Row(ctx.Key("add")).FillWidth().MinWidth(0).Gap(12).AlignItems(n.Center).Children(func() {
+		if plugin.AddingAccount {
+			d.pluginBrowserWait(ctx, plugin.ID)
+			return
+		}
+		if d.pluginAccountButton(ctx, tr.SettingsPluginsAccountsAdd(), "Add01Icon", s.pending[plugin.ID] || pluginSigningIn(plugin)) {
+			d.changePlugin("connect", c.ServicePluginRequest{ID: plugin.ID}, nil)
+		}
+	})
+	d.pluginFailure(ctx, plugin)
+}
+
+// pluginAccount shows one account: whether its sign-in still holds, and whether
+// the service may change things with it.
+func (d *desktop) pluginAccount(ctx *n.Context, plugin c.ServicePlugin, i int) {
+	s, t, tr := &d.settings.plugins, d.theme, d.tr
+	account, busy := plugin.Accounts[i], s.pending[plugin.ID] || pluginSigningIn(plugin)
+	change := func(method string) {
+		d.changePlugin(method, c.ServicePluginRequest{ID: plugin.ID, Account: account.ID}, nil)
+	}
+	// The name has no label, which would leave it too little room.
+	n.Row(ctx.Key("account")).FillWidth().MinWidth(0).Gap(16).AlignItems(n.Center).Children(func() {
+		name := d.pluginAccountName(plugin, i)
+		n.Row(ctx).Grow(1).Basis(0).MinWidth(0).Children(func() {
+			text := n.Text(ctx, name).MinWidth(0).SingleLine().FontWeight(500)
+			t.TooltipIfTruncated(ctx, text, text, name)
+		})
+		n.Row(ctx).Shrink(0).Gap(12).AlignItems(n.Center).Children(func() {
+			label, icon, action := tr.SettingsPluginsReconnect(), "Link01Icon", "connect"
+			switch account.State {
+			case c.ServicePluginSigningIn:
+				d.pluginBrowserWait(ctx, plugin.ID)
+				return
+			case c.ServicePluginConnected:
+				d.pluginState(ctx, "Tick02Icon", tr.SettingsPluginsAccountsConnected(), "success")
+				label, icon, action = tr.SettingsPluginsDisconnect(), "LinkOffIcon", "disconnect"
+			case c.ServicePluginSignInRequired:
+				d.pluginState(ctx, "Alert02Icon", tr.SettingsPluginsAccountsExpired(), "warning-foreground")
+			default:
+				n.Text(ctx, tr.SettingsPluginsAccountsDisconnected()).SingleLine().TextColor(t.Tokens.Color("muted-foreground"))
+			}
+			if d.pluginAccountButton(ctx, label, icon, busy) {
+				change(action)
+			}
+			var actions []u.ContextMenuAction
+			if account.State == c.ServicePluginConnected {
+				actions = append(actions, u.ContextMenuAction{ID: "connect", Label: tr.SettingsPluginsReconnect(), Icon: "RefreshIcon"})
+			}
+			if len(plugin.Accounts) > 1 { // The last one goes with the plugin.
+				actions = append(actions, u.ContextMenuAction{ID: "removeAccount", Label: tr.SettingsPluginsAccountsRemove(), Icon: "Delete02Icon", Destructive: true})
+			}
+			if len(actions) == 0 {
+				return
+			}
+			menu := s.accountMenus[account.ID]
+			if menu == nil {
+				menu = &u.ContextMenuState{}
+				if s.accountMenus == nil {
+					s.accountMenus = map[string]*u.ContextMenuState{}
+				}
+				s.accountMenus[account.ID] = menu
+			}
+			action = ""
+			n.Row(ctx).Margin(0, -6, 0, -6).Children(func() { // Its dots end where the row does.
+				action = d.pluginMoreMenu(ctx, menu, "icon-sm", actions, busy)
+			})
+			switch action {
+			case "connect":
+				change("connect")
+			case "removeAccount":
+				s.dialog.show("removeAccount", plugin)
+				s.dialog.account, s.dialog.name = account.ID, name
+			}
+		})
+	})
+	if !plugin.ReadOnlyOption {
+		return
+	}
+	d.pluginLabelRow(ctx, tr.SettingsPluginsReadOnly(), func() {
+		n.Text(ctx, tr.SettingsPluginsReadOnlyDescription(plugin.Name)).Grow(1).Basis(0).MinWidth(0).Wrap().TextColor(t.Tokens.Color("muted-foreground"))
+		readOnly := account.Access == c.ServiceAccessRead
 		if !t.Switch(ctx, &readOnly, u.SwitchOptions{Label: tr.SettingsPluginsReadOnly(), Disabled: s.pending[plugin.ID]}).Changed() {
 			return
 		}
 		if readOnly {
-			d.setPluginAccess(plugin.ID, c.ServiceAccessRead)
-		} else {
-			s.dialog.show("write", plugin)
+			d.setPluginAccess(plugin.ID, account.ID, c.ServiceAccessRead)
+			return
+		}
+		s.dialog.show("write", plugin)
+		s.dialog.account, s.dialog.name = account.ID, plugin.Name
+		if len(plugin.Accounts) > 1 {
+			s.dialog.name = d.pluginAccountName(plugin, i)
 		}
 	})
 }
 
-// setPluginAccess limits the plugin to reading, or no longer. The switch shows
+// pluginAccountName is the account's name, or its number if the service did not
+// tell it.
+func (d *desktop) pluginAccountName(plugin c.ServicePlugin, i int) string {
+	if name := plugin.Accounts[i].Name; name != "" {
+		return name
+	}
+	return d.tr.SettingsPluginsAccountsUnnamed(strconv.Itoa(i + 1))
+}
+
+// pluginBrowserWait shows that the user has to go on in the browser.
+func (d *desktop) pluginBrowserWait(ctx *n.Context, plugin string) {
+	status := d.tr.SettingsPluginsSigningIn()
+	d.theme.Spinner(ctx, status).Size(14, 14).AccessHidden(true)
+	n.Text(ctx, status).Role(n.RoleStatus).MinWidth(0).SingleLine().TextColor(d.theme.Tokens.Color("muted-foreground"))
+	if d.pluginAccountButton(ctx, d.tr.CommonCancel(), "Cancel01Icon", d.settings.plugins.pending[plugin]) {
+		d.changePlugin("cancel", c.ServicePluginRequest{ID: plugin}, nil)
+	}
+}
+
+// pluginAccountButton is a small button inside a block.
+func (d *desktop) pluginAccountButton(ctx *n.Context, label, icon string, disabled bool) bool {
+	return d.theme.Button(ctx.Key(icon), u.ButtonOptions{Label: label, Variant: u.ButtonOutline, Size: "sm", Disabled: disabled, InlineStart: true, Children: func() {
+		n.Icon(ctx, icons.Get(icon, false)).Size(16, 16).AccessHidden(true)
+		n.Text(ctx, label).SingleLine()
+	}}).Shrink(0).Clicked()
+}
+
+// setPluginAccess limits an account to reading, or no longer. The switch shows
 // it while Runtime asks the service what it offers then.
-func (d *desktop) setPluginAccess(id, access string) {
+func (d *desktop) setPluginAccess(id, account, access string) {
 	s := &d.settings.plugins
 	if i := s.index(id); i >= 0 {
-		s.entries[i].Access = access
+		for j := range s.entries[i].Accounts {
+			if s.entries[i].Accounts[j].ID == account {
+				s.entries[i].Accounts[j].Access = access
+			}
+		}
 	}
-	d.changePlugin("setAccess", c.ServicePluginRequest{ID: id, Access: access}, nil)
+	d.changePlugin("setAccess", c.ServicePluginRequest{ID: id, Account: account, Access: access}, nil)
 }
 
 // pluginCopyAddress copies the server's address and shows for a moment that it did.
@@ -470,17 +597,22 @@ func (d *desktop) pluginPermission(ctx *n.Context, plugin, label, value string, 
 func (d *desktop) pluginOwn(ctx *n.Context, plugin c.ServicePlugin, own [][]c.ServiceDuplicate) {
 	t, tr := d.theme, d.tr
 	// here and elsewhere describe the plugin's connection and an agent's own.
-	readOnly := plugin.ReadOnlyOption && plugin.Access == c.ServiceAccessRead
-	here, elsewhere := plugin.Account, tr.SettingsPluginsOwnUseOwnDescription()
-	if plugin.ReadOnlyOption {
+	readOnly := false
+	var names []string
+	for i, account := range plugin.Accounts {
+		readOnly = readOnly || plugin.ReadOnlyOption && account.Access == c.ServiceAccessRead
+		names = append(names, d.pluginAccountName(plugin, i))
+	}
+	here, elsewhere := formatChatToolSummary(tr.Locale, names), tr.SettingsPluginsOwnUseOwnDescription()
+	if readOnly {
+		elsewhere = tr.SettingsPluginsOwnUnrestricted()
+	}
+	if plugin.ReadOnlyOption && len(names) == 1 {
 		access := tr.SettingsPluginsAccessWrite()
 		if readOnly {
-			access, elsewhere = tr.SettingsPluginsAccessRead(), tr.SettingsPluginsOwnUnrestricted()
+			access = tr.SettingsPluginsAccessRead()
 		}
-		here = access
-		if plugin.Account != "" {
-			here = tr.SettingsPluginsOwnUsePluginDescription(plugin.Account, access)
-		}
+		here = tr.SettingsPluginsOwnUsePluginDescription(here, access)
 	}
 	d.pluginRows(ctx, len(own), func(i int) {
 		entries := own[i]
@@ -673,9 +805,12 @@ func (d *desktop) updatePlugin(plugin c.ServicePlugin, confirmed string) {
 type pluginDialog struct {
 	state u.DialogState
 	open  bool
-	kind  string // "update", "write" or "remove"
+	kind  string // "update", "write", "removeAccount" or "remove"
 	// plugin stays as it was asked about while the dialog closes.
 	plugin c.ServicePlugin
+	// account is the ID of the one that "write" and "removeAccount" are about,
+	// and name what the dialog calls it.
+	account, name string
 }
 
 func (p *pluginDialog) show(kind string, plugin c.ServicePlugin) {
@@ -702,8 +837,14 @@ func (d *desktop) pluginDialogs(ctx *n.Context) {
 		}
 		confirm = func() { d.updatePlugin(plugin, plugin.Update.Commit) }
 	case "write":
-		title, action, texts = tr.SettingsPluginsWriteTitle(plugin.Name), tr.SettingsPluginsWriteConfirm(), []string{tr.SettingsPluginsWriteDescription()}
-		confirm = func() { d.setPluginAccess(plugin.ID, c.ServiceAccessWrite) }
+		title, action, texts = tr.SettingsPluginsWriteTitle(p.name), tr.SettingsPluginsWriteConfirm(), []string{tr.SettingsPluginsWriteDescription()}
+		confirm = func() { d.setPluginAccess(plugin.ID, p.account, c.ServiceAccessWrite) }
+	case "removeAccount":
+		title, action, variant = tr.SettingsPluginsRemoveTitle(p.name), tr.SettingsPluginsRemove(), u.ButtonDestructive
+		texts = []string{tr.SettingsPluginsAccountsRemoveDescription(), tr.SettingsPluginsRemoveRevoke(plugin.Name)}
+		confirm = func() {
+			d.changePlugin("removeAccount", c.ServicePluginRequest{ID: plugin.ID, Account: p.account}, nil)
+		}
 	case "remove":
 		title, action, variant = tr.SettingsPluginsRemoveTitle(plugin.Name), tr.SettingsPluginsRemove(), u.ButtonDestructive
 		texts = []string{tr.SettingsPluginsRemoveDescription(), tr.SettingsPluginsRemoveRevoke(plugin.Name)}

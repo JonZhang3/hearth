@@ -328,9 +328,11 @@ func (p *mcpProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if !explicitAuthorization {
 		oauthToken, err = p.owner.managedMcpToken(ctx, binding.record, binding.provider)
 		if err != nil {
-			if mcpErrorCode(err) == "MCP_AUTH_REQUIRED" {
-				p.owner.notifyExpiredMcpAuthorization(binding)
+			if mcpErrorCode(err) != "MCP_AUTH_REQUIRED" {
+				w.WriteHeader(http.StatusBadGateway)
+				return
 			}
+			p.owner.notifyExpiredMcpAuthorization(binding)
 			http.Error(w, "MCP_AUTH_REQUIRED", http.StatusForbidden)
 			return
 		}
@@ -620,7 +622,7 @@ func (s *McpSettings) notifyChatMcpAuthorization(binding *mcpProxyBinding, curre
 	if binding.scope == (mcpLaunchScope{}) || s.authChanged == nil {
 		return
 	}
-	state := c.McpAuthorizationResult{ThreadID: binding.scope.threadID, ManagedID: current.ID, Name: current.Name, State: "required"}
+	state := c.McpAuthorizationResult{ThreadID: binding.scope.threadID, ManagedID: current.ID, Name: current.Name, State: "required", PluginID: current.Plugin}
 	if binding.scope.sharedProvider {
 		state.ProviderInstanceID = binding.provider
 	}

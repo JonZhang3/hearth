@@ -34,6 +34,40 @@ var sqliteMigrations = []sqliteMigration{
 	{version: 7, apply: migrateTerminalRecoveryKinds},
 	{version: 8, apply: migrateServicePlugins},
 	{version: 9, apply: migrateServicePluginTools},
+	{version: 10, apply: migrateServiceAccounts},
+}
+
+// migrateServiceAccounts lets a plugin have several accounts, which are the
+// connections of its service, each with the tools it offers. The service does
+// not always tell whose account it is, so that is no longer unique.
+func migrateServiceAccounts(ctx context.Context, s *SQLiteStorage) error {
+	_, err := s.conn.ExecContext(ctx, `CREATE TABLE connections_new (
+  id TEXT PRIMARY KEY,
+  service TEXT NOT NULL,
+  host TEXT NOT NULL,
+  account_id TEXT NOT NULL,
+  account_name TEXT NOT NULL,
+  default_access TEXT NOT NULL DEFAULT 'none' CHECK (default_access IN ('none', 'read', 'write')),
+  tools_json TEXT NOT NULL DEFAULT '[]',
+  created_at TEXT NOT NULL
+);
+INSERT INTO connections_new SELECT n.id, n.service, n.host, n.account_id, n.account_name, n.default_access,
+  COALESCE((SELECT json_extract(p.tools_json, '$.list') FROM service_plugins p WHERE p.connection_id = n.id), '[]'), n.created_at FROM connections n;
+CREATE TABLE service_plugins_new (
+  id TEXT PRIMARY KEY,
+  version_json TEXT NOT NULL,
+  previous_json TEXT,
+  disabled_skills_json TEXT NOT NULL,
+  own_servers_json TEXT NOT NULL,
+  tools_json TEXT NOT NULL DEFAULT '{}',
+  added_at TEXT NOT NULL
+);
+INSERT INTO service_plugins_new SELECT id, version_json, previous_json, disabled_skills_json, own_servers_json, tools_json, added_at FROM service_plugins;
+DROP TABLE service_plugins;
+DROP TABLE connections;
+ALTER TABLE connections_new RENAME TO connections;
+ALTER TABLE service_plugins_new RENAME TO service_plugins;`)
+	return err
 }
 
 // migrateServicePluginTools adds the tools of a plugin's service, and what the

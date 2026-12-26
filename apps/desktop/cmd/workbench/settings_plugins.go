@@ -34,7 +34,9 @@ type pluginSettingsView struct {
 	// which takes seconds.
 	scanning bool
 	menu     u.ContextMenuState
-	dialog   pluginDialog
+	// accountMenus are the menus of the accounts, by their ID.
+	accountMenus map[string]*u.ContextMenuState
+	dialog       pluginDialog
 }
 
 // pluginCopy is what Hearth itself says about a plugin.
@@ -183,6 +185,14 @@ func (d *desktop) openPlugin(plugin c.ServicePlugin) {
 	delete(d.settings.scroll, "plugins/"+plugin.ID)
 }
 
+// reconnectPlugin opens the page of a plugin and signs in to an account again.
+func (d *desktop) reconnectPlugin(ctx *n.Context, plugin, account string) {
+	d.selectSettingsSection("plugins", "")
+	d.showSettings(ctx)
+	d.openPlugin(c.ServicePlugin{ID: plugin})
+	d.changePlugin("connect", c.ServicePluginRequest{ID: plugin, Account: account}, nil)
+}
+
 func (d *desktop) pluginCategoryLabel(category string) string {
 	if category == plugins.CategoryCode {
 		return d.tr.SettingsPluginsCategoriesCode()
@@ -245,14 +255,18 @@ func (d *desktop) pluginMarks(ctx *n.Context, plugin c.ServicePlugin, size float
 // pluginStatus tells at the right whether the user added the plugin, or that it
 // needs them.
 func (d *desktop) pluginStatus(ctx *n.Context, plugin c.ServicePlugin) {
-	t, tr := d.theme, d.tr
-	icon, label, color := "Tick02Icon", tr.SettingsPluginsAdded(), "success"
+	expired := slices.ContainsFunc(plugin.Accounts, func(account c.ServicePluginAccount) bool { return account.State == c.ServicePluginSignInRequired })
 	switch {
-	case plugin.State == c.ServicePluginSignInRequired:
-		icon, label, color = "Alert02Icon", tr.SettingsPluginsSignInRequired(), "warning-foreground"
-	case !plugin.Added():
-		return
+	case expired:
+		d.pluginState(ctx, "Alert02Icon", d.tr.SettingsPluginsSignInRequired(), "warning-foreground")
+	case plugin.Added():
+		d.pluginState(ctx, "Tick02Icon", d.tr.SettingsPluginsAdded(), "success")
 	}
+}
+
+// pluginState is an icon with a word in the same color.
+func (d *desktop) pluginState(ctx *n.Context, icon, label, color string) {
+	t := d.theme
 	n.Row(ctx.Key("status")).Shrink(0).Gap(4).AlignItems(n.Center).TextColor(t.Tokens.Color(color)).Children(func() {
 		n.Icon(ctx, icons.Get(icon, false)).Size(16, 16).AccessHidden(true)
 		n.Text(ctx, label).SingleLine()
