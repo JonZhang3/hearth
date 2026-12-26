@@ -80,8 +80,9 @@ func (i pictureInk) icon(name string, x, y, size float32, color n.Color) {
 // here, so that the picture keeps up with a window that changes its size.
 func (d *desktop) onboardingPicture(ctx *n.Context, bounds n.Rect) {
 	t, s := d.theme, &d.onboarding
-	// The opening's window is the active one while it gives way to this picture.
-	playing := (ctx.WindowActive() || d.opening != nil) && !ctx.Preferences().ReduceMotion
+	// It plays in an inactive window too: that is what this window is until the
+	// opening's has closed, and longer if the person has turned to another app.
+	playing := !ctx.Preferences().ReduceMotion
 	area := n.Box(ctx).Fill().Clip()
 	scale := min(bounds.W/pictureWidth, bounds.H/pictureHeight, pictureMaxScale)
 	place := func(x, y float32) n.Point {
@@ -139,7 +140,7 @@ func (d *desktop) onboardingPicture(ctx *n.Context, bounds n.Rect) {
 		if !d.preferences.Current.ShowHearthling || d.opening != nil && !d.opening.handed {
 			return
 		}
-		figure := s.hearthling.Render(ctx.Key("hearthling"), assets.HearthlingView{Height: height, Playing: ctx.WindowActive()}).
+		figure := s.hearthling.Render(ctx.Key("hearthling"), assets.HearthlingView{Height: height, Playing: true}).
 			Absolute().Left(foot.X - height*192/208/2).Top(foot.Y - height*assets.HearthlingFeet).KeepFocus().HitTest(s.hearthling.Hit)
 		if figure.Clicked() {
 			s.hearthling.Pet(ctx.Now())

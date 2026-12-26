@@ -144,10 +144,16 @@ func (d *desktop) onboardingFooter(ctx *n.Context) {
 		if s.step == onboardingProject && t.Button(ctx.Key("later"), u.ButtonOptions{Label: tr.OnboardingProjectLater(), Variant: u.ButtonGhost, Size: "lg", MutedForeground: true, Disabled: d.projectAdding}).Clicked() {
 			d.finishOnboarding()
 		}
-		if s.step > 0 && t.Button(ctx.Key("back"), u.ButtonOptions{Label: tr.CommonBack(), Variant: u.ButtonGhost, Size: "lg", MutedForeground: true, Disabled: d.projectAdding}).Clicked() {
+		if s.step > 0 && t.Button(ctx.Key("back"), u.ButtonOptions{Label: tr.CommonBack(), Variant: u.ButtonGhost, Size: "lg", MutedForeground: true, Disabled: d.projectAdding, Children: func() {
+			n.Icon(ctx, icons.Get("ArrowLeft02Icon", false)).Size(16, 16).Shrink(0).AccessHidden(true)
+			n.Text(ctx, tr.CommonBack()).MaxLines(1)
+		}}).Clicked() {
 			d.showOnboardingStep(s.step - 1)
 		}
-		if s.step < onboardingProject && t.Button(ctx.Key("continue"), u.ButtonOptions{Label: tr.OnboardingContinue(), Variant: u.ButtonGhost, Size: "lg"}).TextColor(t.Tokens.Color("primary")).Clicked() {
+		if s.step < onboardingProject && t.Button(ctx.Key("continue"), u.ButtonOptions{Label: tr.OnboardingContinue(), Variant: u.ButtonGhost, Size: "lg", Children: func() {
+			n.Text(ctx, tr.OnboardingContinue()).MaxLines(1)
+			n.Icon(ctx, icons.Get("ArrowRight02Icon", false)).Size(16, 16).Shrink(0).AccessHidden(true)
+		}}).TextColor(t.Tokens.Color("primary")).Clicked() {
 			d.showOnboardingStep(s.step + 1)
 			s.hearthling.React(ctx.Now(), assets.HearthlingCheer)
 		}
