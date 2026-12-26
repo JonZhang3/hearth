@@ -89,14 +89,15 @@ func (s *McpSettings) removeConnection(ctx context.Context, id string) {
 	}
 }
 
-// configureConnection changes what the service allows, also for running agents,
-// and which agents use their own server for it, from their next launch.
+// configureConnection changes what the service and the user allow, also for
+// running agents, and which agents use their own server for the service, from
+// their next launch.
 func (s *McpSettings) configureConnection(ctx context.Context, server mcpManagedRecord) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	_ = s.readManaged(ctx)
 	if record, ok := s.managed[server.ID]; ok {
-		record.ReadOnly, record.Own = server.ReadOnly, server.Own
+		record.ReadOnly, record.Own, record.Tools = server.ReadOnly, server.Own, server.Tools
 		s.managed[server.ID] = record
 	}
 }

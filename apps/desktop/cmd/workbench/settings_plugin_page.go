@@ -1,9 +1,11 @@
 package main
 
 import (
+	"cmp"
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/JonZhang3/hearth/apps/desktop/internal/assets"
 	"github.com/JonZhang3/hearth/apps/desktop/internal/icons"
@@ -16,6 +18,25 @@ import (
 
 // pluginSkillsShown is how many Skills a plugin's page lists at first.
 const pluginSkillsShown = 4
+
+// Every part of a plugin's page is a block in the same color, with this padding.
+// Its labels, such as "Address", share one column.
+const pluginBlockPadding, pluginLabelWidth = 18, 140
+
+// pluginBlock is one part of a plugin's page. Its title stands above it, with
+// a count unless that is zero.
+func (d *desktop) pluginBlock(ctx *n.Context, key, title string, count int, content func()) {
+	t := d.theme
+	n.Column(ctx.Key(key)).FillWidth().Gap(12).Children(func() {
+		n.Row(ctx).Gap(8).AlignItems(n.Baseline).Children(func() {
+			n.Text(ctx, title).FontWeight(600).Role(n.RoleHeading).Level(2)
+			if count > 0 {
+				n.Text(ctx, strconv.Itoa(count)).FontFeatures("tnum").TextColor(t.Tokens.Color("muted-foreground"))
+			}
+		})
+		n.Column(ctx).FillWidth().Gap(14).Padding(pluginBlockPadding).Radius(u.RadiusXL).Background(t.Tokens.Color("sunken")).Children(content)
+	})
+}
 
 // pluginPage shows one plugin and everything the user can do with it.
 func (d *desktop) pluginPage(ctx *n.Context, plugin c.ServicePlugin, width float32) {
@@ -34,47 +55,29 @@ func (d *desktop) pluginPage(ctx *n.Context, plugin c.ServicePlugin, width float
 			d.pluginHeader(ctx, plugin)
 			d.pluginProblem(ctx, plugin)
 		})
-		n.Column(ctx).FillWidth().Gap(20).Children(func() {
-			t.Separator(ctx, false, true)
-			d.pluginAccount(ctx, plugin, width)
-			t.Separator(ctx, false, true)
-		})
-		heading := func(text string) {
-			n.Text(ctx, text).FontWeight(600).Role(n.RoleHeading).Level(2)
-		}
-		if own := pluginOwnServers(plugin); len(own) > 0 {
-			n.Column(ctx.Key("own")).FillWidth().Gap(12).Children(func() {
-				n.Column(ctx).FillWidth().Gap(4).Children(func() {
-					heading(tr.SettingsPluginsOwnTitle())
-					// Nothing can be chosen when every agent always uses its own.
-					if slices.ContainsFunc(plugin.Own, func(entry c.ServiceDuplicate) bool { return !entry.Fixed }) {
-						text := tr.SettingsPluginsOwnDefault()
-						if plugin.Added() {
-							text = tr.SettingsPluginsOwnDescription(plugin.Name)
-						}
-						n.Text(ctx, text).FillWidth().Wrap().TextColor(t.Tokens.Color("muted-foreground"))
-					}
-				})
-				d.pluginOwn(ctx, plugin, own, width)
-			})
-		}
-		n.Column(ctx.Key("about")).FillWidth().Gap(8).Children(func() {
-			heading(tr.SettingsPluginsAbout())
+		inner := width - 2*pluginBlockPadding
+		d.pluginBlock(ctx, "about", tr.SettingsPluginsAbout(), 0, func() {
 			n.Text(ctx, copy.about).FillWidth().Wrap().FixedLineHeight(t.UIFontSize * 1.7)
-		})
-		n.Column(ctx.Key("examples")).FillWidth().Gap(10).Children(func() {
-			heading(tr.SettingsPluginsExamples())
 			d.pluginExamples(ctx, plugin, copy.examples)
 		})
-		n.Column(ctx.Key("skills")).FillWidth().Gap(12).Children(func() {
-			n.Row(ctx).Gap(8).AlignItems(n.Baseline).Children(func() {
-				heading(tr.SettingsSectionsSkills())
-				if len(plugin.Skills) > pluginSkillsShown {
-					n.Text(ctx, strconv.Itoa(len(plugin.Skills))).FontFeatures("tnum").TextColor(t.Tokens.Color("muted-foreground"))
+		d.pluginBlock(ctx, "server", tr.SettingsPluginsServer(), 0, func() { d.pluginServer(ctx, plugin) })
+		if len(plugin.Tools) > 0 {
+			d.pluginBlock(ctx, "tools", tr.SettingsPluginsToolsTitle(), 0, func() { d.pluginTools(ctx, plugin, inner) })
+		}
+		if own := pluginOwnServers(plugin); len(own) > 0 {
+			d.pluginBlock(ctx, "own", tr.SettingsPluginsOwnTitle(), 0, func() {
+				// Nothing can be chosen when every agent always uses its own.
+				if !plugin.Added() && slices.ContainsFunc(plugin.Own, func(entry c.ServiceDuplicate) bool { return !entry.Fixed }) {
+					n.Text(ctx, tr.SettingsPluginsOwnDefault()).FillWidth().Wrap().TextColor(t.Tokens.Color("muted-foreground"))
 				}
+				d.pluginOwn(ctx, plugin, own, inner)
 			})
-			d.pluginSkills(ctx, plugin, copy.skills, width)
-		})
+		}
+		skills := 0
+		if len(plugin.Skills) > pluginSkillsShown {
+			skills = len(plugin.Skills)
+		}
+		d.pluginBlock(ctx, "skills", tr.SettingsSectionsSkills(), skills, func() { d.pluginSkills(ctx, plugin, copy.skills, inner) })
 		n.Row(ctx.Key("source")).FillWidth().Gap(12).Wrap().AlignItems(n.Center).FontSize(t.CaptionFontSize()).TextColor(t.Tokens.Color("muted-foreground")).Children(func() {
 			if plugin.Version != nil {
 				if date, ok := pluginDate(*plugin.Version); ok {
@@ -238,71 +241,194 @@ func (d *desktop) pluginProblem(ctx *n.Context, plugin c.ServicePlugin) {
 	}
 }
 
-// pluginAccount is the row of facts about the connection.
-func (d *desktop) pluginAccount(ctx *n.Context, plugin c.ServicePlugin, width float32) {
-	t, tr := d.theme, d.tr
+// pluginServer tells which account and server the plugin's tools come from.
+func (d *desktop) pluginServer(ctx *n.Context, plugin c.ServicePlugin) {
+	s, t, tr := &d.settings.plugins, d.theme, d.tr
 	muted := t.Tokens.Color("muted-foreground")
-	column := width/3 - 16
-	if width < 480 {
-		column = width
-	}
-	fact := func(label string, value func()) {
-		n.Column(ctx.Key(label)).Width(column).MinWidth(0).Gap(4).Children(func() {
-			n.Text(ctx, label).SingleLine().FontSize(t.CaptionFontSize()).TextColor(muted)
-			n.Row(ctx).FillWidth().MinWidth(0).MinHeight(24).AlignItems(n.Center).Children(value)
+	row := func(label string, content func()) {
+		n.Row(ctx.Key(label)).FillWidth().MinWidth(0).MinHeight(20).Gap(16).AlignItems(n.Center).Children(func() {
+			n.Text(ctx, label).Width(pluginLabelWidth).Shrink(0).SingleLine().TextColor(muted)
+			content()
 		})
 	}
-	n.Row(ctx.Key("facts")).FillWidth().GapX(24).GapY(16).Wrap().AlignItems(n.Start).Children(func() {
-		fact(tr.SettingsPluginsAccount(), func() {
-			account, color := plugin.Account, t.Tokens.Color("foreground")
-			switch {
-			case plugin.State != c.ServicePluginConnected && plugin.State != c.ServicePluginSignInRequired:
-				account, color = tr.SettingsPluginsDisconnected(), muted
-			case account == "" && plugin.State == c.ServicePluginConnected:
-				account = tr.SettingsPluginsConnected()
-			case account == "":
-				account = "—"
-			}
-			text := n.Text(ctx, account).MinWidth(0).SingleLine().TextColor(color)
-			t.TooltipIfTruncated(ctx, text, text, account)
+	if plugin.Account != "" {
+		row(tr.SettingsPluginsAccount(), func() {
+			text := n.Text(ctx, plugin.Account).MinWidth(0).SingleLine()
+			t.TooltipIfTruncated(ctx, text, text, plugin.Account)
 		})
-		fact(tr.SettingsPluginsAuthorization(), func() {
-			status := tr.SettingsPluginsAuthorizationNeeded()
-			if plugin.State == c.ServicePluginConnected {
-				status = tr.SettingsPluginsAuthorizationSignedIn()
-			}
-			n.Text(ctx, status).MinWidth(0).SingleLine()
+	}
+	row(tr.SettingsPluginsAuthorization(), func() {
+		status := tr.SettingsPluginsAuthorizationNeeded()
+		if plugin.State == c.ServicePluginConnected {
+			status = tr.SettingsPluginsAuthorizationSignedIn()
+		}
+		n.Text(ctx, status).MinWidth(0).SingleLine()
+	})
+	row(tr.SettingsPluginsAddress(), func() {
+		n.Row(ctx).Grow(1).Basis(0).MinWidth(0).Gap(6).AlignItems(n.Center).Children(func() {
+			n.Text(ctx, plugin.Endpoint).MinWidth(0).SingleLine().Selectable()
+			d.pluginCopyAddress(ctx, plugin.Endpoint)
 		})
-		fact(tr.SettingsPluginsAccess(), func() { d.pluginAccess(ctx, plugin) })
+	})
+	if !plugin.ReadOnlyOption || !plugin.Added() {
+		return
+	}
+	row(tr.SettingsPluginsReadOnly(), func() {
+		n.Text(ctx, tr.SettingsPluginsReadOnlyDescription(plugin.Name)).Grow(1).Basis(0).MinWidth(0).Wrap().TextColor(muted)
+		readOnly := plugin.Access == c.ServiceAccessRead
+		if !t.Switch(ctx, &readOnly, u.SwitchOptions{Label: tr.SettingsPluginsReadOnly(), Disabled: s.pending[plugin.ID]}).Changed() {
+			return
+		}
+		if readOnly {
+			d.setPluginAccess(plugin.ID, c.ServiceAccessRead)
+		} else {
+			s.dialog.show("write", plugin)
+		}
 	})
 }
 
-func (d *desktop) pluginAccess(ctx *n.Context, plugin c.ServicePlugin) {
+// setPluginAccess limits the plugin to reading, or no longer. The switch shows
+// it while Runtime asks the service what it offers then.
+func (d *desktop) setPluginAccess(id, access string) {
+	s := &d.settings.plugins
+	if i := s.index(id); i >= 0 {
+		s.entries[i].Access = access
+	}
+	d.changePlugin("setAccess", c.ServicePluginRequest{ID: id, Access: access}, nil)
+}
+
+// pluginCopyAddress copies the server's address and shows for a moment that it did.
+func (d *desktop) pluginCopyAddress(ctx *n.Context, address string) {
+	s, t, label := &d.settings.plugins, d.theme, d.tr.ChatResponseCopy()
+	button := t.Button(ctx.Key("copy"), u.ButtonOptions{Label: label, Variant: u.ButtonGhost, Size: "icon-xs", Children: func() {
+		if remaining := s.copied.Sub(ctx.Now()); remaining > 0 {
+			n.Icon(ctx, icons.Get("Tick02Icon", false)).Size(16, 16).TextColor(t.Tokens.Color("success")).AccessHidden(true)
+			ctx.After(remaining)
+			return
+		}
+		n.Icon(ctx, icons.Get("Copy01Icon", false)).Size(16, 16).AccessHidden(true)
+	}}).Shrink(0).MarginY(-4) // The row keeps the height of its text.
+	if t.Tooltip(ctx, button, label).Clicked() {
+		mygo.Clipboard.WriteText(address)
+		s.copied = ctx.Now().Add(1600 * time.Millisecond)
+		ctx.Invalidate()
+	}
+}
+
+// pluginToolGroup is a folded or open group of tools on a plugin's page.
+type pluginToolGroup struct {
+	open       bool
+	disclosure u.DisclosureState
+}
+
+// pluginTools lists what the service offers, first the tools that only read. A
+// permission is set for a group or for one tool.
+func (d *desktop) pluginTools(ctx *n.Context, plugin c.ServicePlugin, width float32) {
+	s, t, tr := &d.settings.plugins, d.theme, d.tr
+	muted := t.Tokens.Color("muted-foreground")
+	for _, group := range []struct{ id, label string }{{c.ServiceToolsRead, tr.SettingsPluginsToolsRead()}, {c.ServiceToolsWrite, tr.SettingsPluginsToolsWrite()}} {
+		var tools []c.ServicePluginTool
+		permission := "" // What the group's tools have in common, if anything.
+		for _, tool := range plugin.Tools {
+			if tool.Group != group.id {
+				continue
+			}
+			if len(tools) == 0 {
+				permission = tool.Permission
+			} else if permission != tool.Permission {
+				permission = ""
+			}
+			tools = append(tools, tool)
+		}
+		if len(tools) == 0 {
+			continue
+		}
+		view := s.toolGroups[group.id]
+		if view == nil {
+			view = &pluginToolGroup{}
+			if s.toolGroups == nil {
+				s.toolGroups = map[string]*pluginToolGroup{}
+			}
+			s.toolGroups[group.id] = view
+		}
+		n.Column(ctx.Key("tools-" + group.id)).FillWidth().Children(func() {
+			n.Row(ctx).FillWidth().MinWidth(0).Gap(12).AlignItems(n.Center).Children(func() {
+				header := t.ButtonBase(ctx.Key("header"), false).Row().Grow(1).Basis(0).MinWidth(0).Gap(8).AlignItems(n.Center).Justify(n.Start).Label(group.label).Expanded(view.open)
+				header.Children(func() {
+					icon := "ArrowRight01Icon"
+					if view.open {
+						icon = "ArrowDown01Icon"
+					}
+					n.Icon(ctx, icons.Get(icon, false)).Size(16, 16).TextColor(muted).AccessHidden(true)
+					n.Text(ctx, group.label).SingleLine().FontWeight(500)
+					n.Text(ctx, strconv.Itoa(len(tools))).FontFeatures("tnum").TextColor(muted)
+				})
+				if header.Clicked() {
+					view.open = !view.open
+				}
+				d.pluginPermission(ctx, plugin.ID, group.label, permission, c.ServicePluginRequest{Group: group.id})
+			})
+			// What unfolds is cut off at its edges, so it leaves room for the
+			// controls that reach past the row.
+			n.Column(ctx).Margin(0, -12, 0, 0).Children(func() {
+				t.Disclosure(ctx, &view.disclosure, view.open, func() {
+					n.Row(ctx).FillWidth().Wrap().GapX(40).GapY(16).Padding(16, 12, 10, 0).Children(func() {
+						for _, tool := range tools {
+							d.pluginTool(ctx, plugin.ID, tool, d.pluginColumn(width, 40))
+						}
+					})
+				})
+			})
+		})
+	}
+}
+
+// pluginTool is one tool with its permission.
+func (d *desktop) pluginTool(ctx *n.Context, plugin string, tool c.ServicePluginTool, width float32) {
+	t := d.theme
+	name := cmp.Or(tool.Title, tool.Name)
+	n.Row(ctx.Key(tool.Name)).Width(width).MinWidth(0).Gap(16).AlignItems(n.Center).Children(func() {
+		about := n.Column(ctx).Grow(1).Basis(0).MinWidth(0).Gap(2)
+		if tool.Permission == c.ServiceToolOff {
+			about.Opacity(.5)
+		}
+		about.Children(func() {
+			n.Text(ctx, name).FillWidth().SingleLine()
+			if tool.Description != "" {
+				// Services write for models, so the line is often long.
+				line := strings.Join(strings.Fields(tool.Description), " ")
+				text := n.Text(ctx, line).FillWidth().SingleLine().TextColor(t.Tokens.Color("muted-foreground"))
+				t.TooltipIfTruncated(ctx, text, text, line)
+			}
+		})
+		d.pluginPermission(ctx, plugin, name, tool.Permission, c.ServicePluginRequest{Tool: tool.Name})
+	})
+}
+
+// pluginPermission chooses what agents may do with the tool or group in change.
+// An empty value stands for a group whose tools differ.
+func (d *desktop) pluginPermission(ctx *n.Context, plugin, label, value string, change c.ServicePluginRequest) {
 	t, tr := d.theme, d.tr
-	if !plugin.ReadOnlyOption {
-		n.Text(ctx, tr.SettingsPluginsAccessAtSignIn()).MinWidth(0).SingleLine()
-		return
-	}
-	if !plugin.Added() {
-		n.Text(ctx, tr.SettingsPluginsAccessRead()).SingleLine()
-		return
-	}
-	access := plugin.Access
-	control := t.SelectChoiceWithOptions(ctx.Key("access"), &access, []u.SelectOption{
-		{Value: c.ServiceAccessRead, Label: tr.SettingsPluginsAccessRead()},
-		{Value: c.ServiceAccessWrite, Label: tr.SettingsPluginsAccessWrite()},
-	}, u.SelectChoiceOptions{Label: tr.SettingsPluginsAccess(), Controlled: true, Inline: true, Small: true, Ghost: true, Disabled: d.settings.plugins.pending[plugin.ID], OnValueChange: func(next []string) {
-		if len(next) == 0 || next[0] == plugin.Access {
-			return
-		}
-		if next[0] == c.ServiceAccessWrite {
-			d.settings.plugins.dialog.show("write", plugin)
-			return
-		}
-		d.changePlugin("setAccess", c.ServicePluginRequest{ID: plugin.ID, Access: next[0]}, nil)
-	}})
-	// Its text lines up with the label, and the row keeps its height.
-	control.Margin(-2, 0, -2, -12)
+	t.SelectChoiceWithOptions(ctx.Key("permission"), &value, []u.SelectOption{
+		{Value: c.ServiceToolAllow, Label: tr.SettingsPluginsToolsAllow(), Description: tr.SettingsPluginsToolsAllowDescription(), Icon: "CheckmarkCircle01Icon"},
+		{Value: c.ServiceToolFollow, Label: tr.SettingsPluginsToolsFollow(), Description: tr.SettingsPluginsToolsFollowDescription(), Icon: "Message01Icon"},
+		{Value: c.ServiceToolAsk, Label: tr.SettingsPluginsToolsAsk(), Description: tr.SettingsPluginsToolsAskDescription(), Icon: "HandIcon"},
+		{Value: c.ServiceToolOff, Label: tr.SettingsPluginsToolsOff(), Description: tr.SettingsPluginsToolsOffDescription(), Icon: "UnavailableIcon"},
+	}, u.SelectChoiceOptions{Label: tr.SettingsPluginsToolsPermission(label), Placeholder: tr.SettingsPluginsToolsMixed(), Controlled: true, Inline: true, Small: true, Ghost: true, AlignEnd: true, PanelWidth: 260, Disabled: d.settings.plugins.pending[plugin],
+		RenderValue: func(ctx *n.Context, text string) {
+			// Only a permission the user set stands out.
+			shown := n.Text(ctx, text).Grow(1).MinWidth(0).SingleLine()
+			if value == "" || value == c.ServiceToolFollow {
+				shown.TextColor(t.Tokens.Color("muted-foreground"))
+			}
+		},
+		OnValueChange: func(next []string) {
+			if len(next) > 0 && next[0] != value {
+				change.ID, change.Permission = plugin, next[0]
+				d.changePlugin("setToolPermission", change, nil)
+			}
+		},
+	}).Shrink(0).Margin(-4, -12, -4, 0) // Its arrow ends where the row does.
 }
 
 // pluginOwn lists the agents that have the service without the plugin. Once it
@@ -421,11 +547,10 @@ func (d *desktop) pluginOwnLine(entries []c.ServiceDuplicate) string {
 // pluginExamples start a new Chat once the agents can do what they ask for.
 func (d *desktop) pluginExamples(ctx *n.Context, plugin c.ServicePlugin, examples []string) {
 	t := d.theme
-	_, brand := assets.ServiceIcon(plugin.ID)
 	usable := plugin.State == c.ServicePluginConnected && d.canStartChat()
 	n.Row(ctx).FillWidth().Gap(8).Wrap().Children(func() {
 		for _, example := range examples {
-			fill := brand.Alpha(.1)
+			fill := t.Tokens.Color("raised")
 			body := func() { n.Text(ctx, example).MinWidth(0).SingleLine() }
 			if !usable {
 				n.Row(ctx.Key(example)).MaxWidthPercent(100).Padding(6, 14).Radius(16).Background(fill).Children(body)
@@ -433,7 +558,7 @@ func (d *desktop) pluginExamples(ctx *n.Context, plugin c.ServicePlugin, example
 			}
 			badge := t.ButtonBase(ctx.Key(example), false).Row().MaxWidthPercent(100).Padding(6, 14).Radius(16).Label(example)
 			if badge.Hovered() {
-				fill = brand.Alpha(.18)
+				fill = t.Tokens.Color("raised-hover")
 			}
 			badge.Background(fill).Children(body)
 			if badge.Clicked() {
@@ -545,9 +670,7 @@ func (d *desktop) pluginDialogs(ctx *n.Context) {
 		confirm = func() { d.updatePlugin(plugin, plugin.Update.Commit) }
 	case "write":
 		title, action, texts = tr.SettingsPluginsWriteTitle(plugin.Name), tr.SettingsPluginsWriteConfirm(), []string{tr.SettingsPluginsWriteDescription()}
-		confirm = func() {
-			d.changePlugin("setAccess", c.ServicePluginRequest{ID: plugin.ID, Access: c.ServiceAccessWrite}, nil)
-		}
+		confirm = func() { d.setPluginAccess(plugin.ID, c.ServiceAccessWrite) }
 	case "remove":
 		title, action, variant = tr.SettingsPluginsRemoveTitle(plugin.Name), tr.SettingsPluginsRemove(), u.ButtonDestructive
 		texts = []string{tr.SettingsPluginsRemoveDescription(), tr.SettingsPluginsRemoveRevoke(plugin.Name)}

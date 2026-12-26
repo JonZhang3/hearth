@@ -30,6 +30,21 @@ const (
 	ServiceDuplicatePlugin    = "plugin"    // A plugin installed in the agent.
 )
 
+// What an agent may do with a tool of a plugin. The user chooses it for a group
+// of tools or for one of them.
+const (
+	ServiceToolAllow  = "allow"  // Used without asking.
+	ServiceToolFollow = "follow" // The permission mode of the Chat decides.
+	ServiceToolAsk    = "ask"    // Hearth asks each time, also with full access.
+	ServiceToolOff    = "off"    // No agent can use it.
+)
+
+// Groups of a plugin's tools.
+const (
+	ServiceToolsRead  = "read"  // Tools the service marks as changing nothing.
+	ServiceToolsWrite = "write" // All others.
+)
+
 // ServicePlugin is an online service that every local agent can use once the
 // user connects it: the official Skills for it, and its tools.
 type ServicePlugin struct {
@@ -39,7 +54,9 @@ type ServicePlugin struct {
 	Developer  string `json:"developer"`
 	License    string `json:"license"`
 	Repository string `json:"repository"`
-	State      string `json:"state"`
+	// Endpoint is the address of the service's MCP server.
+	Endpoint string `json:"endpoint"`
+	State    string `json:"state"`
 	// Failure is why the last attempt to connect did not finish.
 	Failure string `json:"failure,omitempty"`
 	Account string `json:"account,omitempty"`
@@ -53,6 +70,8 @@ type ServicePlugin struct {
 	// agent gets them until they are downloaded again.
 	Damaged bool                 `json:"damaged,omitempty"`
 	Skills  []ServicePluginSkill `json:"skills"`
+	// Tools are those the service offered when it was last asked.
+	Tools []ServicePluginTool `json:"tools,omitempty"`
 	// Own are the ways the agents reach the service without the plugin.
 	Own []ServiceDuplicate `json:"own,omitempty"`
 }
@@ -90,6 +109,32 @@ type ServicePluginSkill struct {
 	Shadowed []string `json:"shadowed,omitempty"`
 }
 
+// ServicePluginTool is a tool of the service, with what the user allows.
+type ServicePluginTool struct {
+	Name        string `json:"name"`
+	Title       string `json:"title,omitempty"`
+	Description string `json:"description,omitempty"`
+	Group       string `json:"group"`
+	Permission  string `json:"permission"`
+}
+
+// ServicePluginApproval is a call of a tool that waits for the user, from an
+// agent whose Chat cannot show the question, such as one in a Terminal.
+type ServicePluginApproval struct {
+	ID           string `json:"id"`
+	PluginID     string `json:"pluginId"`
+	PluginName   string `json:"pluginName"`
+	Tool         string `json:"tool"`
+	Arguments    string `json:"arguments,omitempty"`
+	ProviderName string `json:"providerName"`
+}
+
+// ServicePluginAnswer is the user's answer to a ServicePluginApproval.
+type ServicePluginAnswer struct {
+	ID    string `json:"id"`
+	Allow bool   `json:"allow"`
+}
+
 // ServiceDuplicate is a way an agent already reaches a plugin's service.
 type ServiceDuplicate struct {
 	Kind               string `json:"kind"`
@@ -114,4 +159,8 @@ type ServicePluginRequest struct {
 	Skill     string `json:"skill,omitempty"`
 	Enabled   bool   `json:"enabled,omitempty"`
 	Access    string `json:"access,omitempty"`
+	// Permission is for Tool, or for every tool of Group if that is empty.
+	Tool       string `json:"tool,omitempty"`
+	Group      string `json:"group,omitempty"`
+	Permission string `json:"permission,omitempty"`
 }

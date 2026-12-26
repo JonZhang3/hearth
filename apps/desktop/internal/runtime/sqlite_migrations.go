@@ -33,6 +33,14 @@ var sqliteMigrations = []sqliteMigration{
 	{version: 6, apply: migrateChatPastSessions},
 	{version: 7, apply: migrateTerminalRecoveryKinds},
 	{version: 8, apply: migrateServicePlugins},
+	{version: 9, apply: migrateServicePluginTools},
+}
+
+// migrateServicePluginTools adds the tools of a plugin's service, and what the
+// user allows the agents to do with them.
+func migrateServicePluginTools(ctx context.Context, s *SQLiteStorage) error {
+	_, err := s.conn.ExecContext(ctx, `ALTER TABLE service_plugins ADD COLUMN tools_json TEXT NOT NULL DEFAULT '{}'`)
+	return err
 }
 
 // migrateServicePlugins adds the accounts of online services that Hearth is

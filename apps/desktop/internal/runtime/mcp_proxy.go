@@ -46,6 +46,11 @@ type mcpProxyBinding struct {
 	cancel                    context.CancelFunc
 	upstreamSessions          map[string]bool
 	ordinary, control, stream int
+	// waiting ends the wait of each tool call that needs the user's answer, by
+	// the ID of its request.
+	waiting map[string]context.CancelFunc
+	// unprompted are the tools the agent was told not to ask about.
+	unprompted []string
 }
 
 type mcpSessionBinding struct {
@@ -88,10 +93,22 @@ func (p *mcpProxy) add(session, provider string, scope mcpLaunchScope, records [
 		ctx, cancel := context.WithCancel(context.Background())
 		enabled, _ := record.provider(provider)
 		p.routes[id] = &mcpProxyBinding{record: record, provider: provider, session: session, secret: secret, scope: scope, enabled: enabled,
-			env: maps.Clone(env), ctx: ctx, cancel: cancel, upstreamSessions: map[string]bool{}}
+			env: maps.Clone(env), ctx: ctx, cancel: cancel, upstreamSessions: map[string]bool{}, waiting: map[string]context.CancelFunc{}}
 		bindings[record.ID] = mcpSessionBinding{name: record.providerName(), preferred: record.alias(), address: "http://" + p.host + "/mcp/" + id, secret: secret}
 	}
 	return bindings, nil
+}
+
+// noteUnprompted records, for a launch that tells the agent not to ask about the
+// tools the user allowed, which those were.
+func (p *mcpProxy) noteUnprompted(session string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for _, binding := range p.routes {
+		if binding.session == session {
+			binding.unprompted = binding.record.Tools.unprompted()
+		}
+	}
 }
 
 func (p *mcpProxy) removeRecord(id string) {
@@ -207,7 +224,7 @@ func (p *mcpProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	var body []byte
 	releaseBuffer := func() {}
-	var initialize, toolCall bool
+	var initialize, toolCall, toolList bool
 	kind := "ordinary"
 	switch r.Method {
 	case http.MethodGet:
@@ -243,6 +260,8 @@ func (p *mcpProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(http.StatusRequestEntityTooLarge)
 			return
 		}
+		// The answer can take longer than the request may.
+		_ = http.NewResponseController(w).SetReadDeadline(time.Time{})
 
 		var message struct {
 			Method string
@@ -255,6 +274,27 @@ func (p *mcpProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			toolCall = message.Method == "tools/call"
 			if strings.HasPrefix(message.Method, "notifications/") || message.Method == "" && message.ID != nil && (message.Result != nil || message.Error != nil) {
 				kind = "control"
+			}
+		}
+		if binding.record.Plugin != "" {
+			plugin, err := parseMcpPluginMessage(body)
+			if name := r.Header.Get("Mcp-Name"); err != nil || plugin.method == "tools/call" && name != "" && name != plugin.tool {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			body = plugin.body
+			initialize, toolCall, toolList = plugin.method == "initialize", plugin.method == "tools/call", plugin.method == "tools/list"
+			if plugin.method == "notifications/cancelled" {
+				p.cancelWaiting(binding, plugin.canceled)
+			}
+			if toolCall {
+				// Before it takes a slot, as the user may be away.
+				if w = p.permitTool(ctx, w, binding, plugin); w == nil {
+					return
+				}
+				if waited, ok := w.(*mcpWaitingWriter); ok {
+					defer waited.finish()
+				}
 			}
 		}
 	}
@@ -364,6 +404,13 @@ func (p *mcpProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	w.WriteHeader(response.StatusCode)
 	controller := http.NewResponseController(w)
+	if toolList && response.StatusCode == http.StatusOK {
+		events := strings.HasPrefix(response.Header.Get("Content-Type"), "text/event-stream")
+		if copyMcpToolList(w, response.Body, events, p.owner.currentRecord(binding.record).permittedTools) != nil {
+			panic(http.ErrAbortHandler)
+		}
+		return
+	}
 	if strings.HasPrefix(response.Header.Get("Content-Type"), "text/event-stream") {
 		_ = controller.Flush()
 		copyMcpEvents(w, controller, response.Body)
@@ -515,11 +562,7 @@ func (s *McpSettings) upstreamAddress(record mcpManagedRecord) string {
 	if record.Plugin == "" {
 		return record.Config.URL
 	}
-	s.mu.Lock()
-	if current, ok := s.managed[record.ID]; ok {
-		record = current
-	}
-	s.mu.Unlock()
+	record = s.currentRecord(record)
 	return withMcpQuery(record.Config.URL, record.ReadOnly)
 }
 

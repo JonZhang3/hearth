@@ -22,6 +22,7 @@ import (
 
 	"github.com/JonZhang3/hearth/apps/desktop/internal/plugins"
 	c "github.com/JonZhang3/hearth/internal/contracts"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 // servicePluginFixture is a plugin whose repository and service are local, for
@@ -42,6 +43,8 @@ type servicePluginFixture struct {
 	browser func(address string) error
 	mu      sync.Mutex
 	queries []string // Of the requests that reached the service.
+	calls   []string // The tools the service ran.
+	events  bool     // The service answers with events, not plain JSON.
 	direct  int      // Counts requests that did not come through Hearth.
 }
 
@@ -71,8 +74,11 @@ func newServicePluginFixture(t *testing.T) *servicePluginFixture {
 		}
 		f.mu.Lock()
 		f.queries = append(f.queries, r.URL.RawQuery)
+		events := f.events
 		f.mu.Unlock()
-		_, _ = w.Write([]byte(`{"jsonrpc":"2.0","id":1,"result":{}}`))
+		w.Header().Del("Content-Type")
+		mcp.NewStreamableHTTPHandler(func(r *http.Request) *mcp.Server { return f.server(r.URL.Query().Has("read_only")) },
+			&mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: !events}).ServeHTTP(w, r)
 	})
 	f.origin = filepath.Join(f.home, "origin", "owner", "demo.git")
 	f.git, f.write, _ = skillUpdateOrigin(t, service, f.origin)
@@ -83,7 +89,7 @@ func newServicePluginFixture(t *testing.T) *servicePluginFixture {
 	f.git("add", ".")
 	f.git("commit", "-qm", "one")
 	f.service = plugins.Service{ID: "demo", Name: "Demo", Category: plugins.CategoryCloud, Repository: "owner/demo", Skills: []string{"demo-skill"},
-		Endpoint: oauth.URL + "/mcp", ReadOnlyQuery: url.Values{"read_only": {"true"}}, AccountURL: oauth.URL + "/organizations"}
+		Endpoint: oauth.URL + "/mcp", ReadOnlyQuery: url.Values{"read_only": {"true"}}, ReadOnlyTools: []string{"docs"}, AccountURL: oauth.URL + "/organizations"}
 	configs := []c.ProviderInstanceConfig{}
 	for _, kind := range []string{"claude", "codex", "opencode", "pi"} {
 		cfg := c.ProviderInstanceConfig{InstanceID: kind, Kind: kind, DisplayName: kind, Enabled: true, BinaryPath: filepath.Join(f.home, "missing"), LaunchArgs: []string{}, EnvironmentVariables: []c.ProviderEnvironmentVariable{}}
@@ -97,6 +103,29 @@ func newServicePluginFixture(t *testing.T) *servicePluginFixture {
 	}
 	f.start(configs)
 	return f
+}
+
+// server is the plugin's service. Like a real one it has a tool only for its own
+// interface, and offers and marks its tools by whether it may change something.
+func (f *servicePluginFixture) server(readOnly bool) *mcp.Server {
+	server := mcp.NewServer(&mcp.Implementation{Name: "demo", Version: "1"}, nil)
+	add := func(name string, reads bool, meta mcp.Meta) {
+		server.AddTool(&mcp.Tool{Name: name, Title: "Title of " + name, Description: "About " + name + "\n\nFor the model", Meta: meta, InputSchema: map[string]any{"type": "object"}, Annotations: &mcp.ToolAnnotations{ReadOnlyHint: reads}},
+			func(context.Context, *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+				f.mu.Lock()
+				defer f.mu.Unlock()
+				f.calls = append(f.calls, name)
+				return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: "ran " + name}}}, nil
+			})
+	}
+	add("list", true, nil)
+	add("docs", false, nil)
+	add("query", readOnly, nil)
+	add("panel", true, mcp.Meta{"ui": map[string]any{"visibility": []string{"app"}}})
+	if !readOnly {
+		add("change", false, nil)
+	}
+	return server
 }
 
 // start does what the Runtime does when it starts, on the same data.
@@ -121,7 +150,7 @@ func (f *servicePluginFixture) start(configs []c.ProviderInstanceConfig) {
 		}
 		return "", errors.New("unexpected vault request")
 	})
-	f.plugins, err = NewServicePlugins(f.t.Context(), []plugins.Service{f.service}, f.storage, f.skills, f.mcp, filepath.Join(f.home, "plugins"), func() {})
+	f.plugins, err = NewServicePlugins(f.t.Context(), []plugins.Service{f.service}, f.storage, f.skills, f.mcp, filepath.Join(f.home, "plugins"), func() {}, func() {})
 	if err != nil {
 		f.t.Fatal(err)
 	}
@@ -188,8 +217,15 @@ func (f *servicePluginFixture) offered() []string {
 	return names
 }
 
-// useTool sends a tool call the way an agent does.
+// useTool calls a tool the way an agent does.
 func (f *servicePluginFixture) useTool(launch mcpLaunch) int {
+	f.t.Helper()
+	status, _ := f.post(launch, `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"list","arguments":{}}}`)
+	return status
+}
+
+// post sends a message the way an agent does, and returns the whole answer.
+func (f *servicePluginFixture) post(launch mcpLaunch, body string) (int, string) {
 	f.t.Helper()
 	i := slices.Index(launch.arguments, "--mcp-config")
 	if i < 0 {
@@ -208,16 +244,20 @@ func (f *servicePluginFixture) useTool(launch mcpLaunch) int {
 		f.t.Fatal(err)
 	}
 	server := config.Servers["hearth_demo"]
-	request, _ := http.NewRequestWithContext(f.t.Context(), http.MethodPost, server.URL, strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/call"}`))
+	request, _ := http.NewRequestWithContext(f.t.Context(), http.MethodPost, server.URL, strings.NewReader(body))
+	request.Header.Set("Accept", "application/json, text/event-stream")
+	request.Header.Set("Content-Type", "application/json")
 	for name, value := range server.Headers {
 		request.Header.Set(name, value)
 	}
 	response, err := http.DefaultClient.Do(request)
 	if err != nil {
-		f.t.Fatal(err)
+		f.t.Error(err)
+		return 0, ""
 	}
-	_ = response.Body.Close()
-	return response.StatusCode
+	defer func() { _ = response.Body.Close() }()
+	answer, _ := io.ReadAll(response.Body)
+	return response.StatusCode, string(answer)
 }
 
 func (f *servicePluginFixture) launchClaude() mcpLaunch {
@@ -323,6 +363,193 @@ func TestServicePluginAccessFollowsTheUser(t *testing.T) {
 	var stored int
 	if err := f.storage.conn.QueryRowContext(t.Context(), "SELECT (SELECT count(*) FROM mcp_oauth_credentials)+(SELECT count(*) FROM connections)+(SELECT count(*) FROM service_plugins)").Scan(&stored); err != nil || stored != 0 {
 		t.Fatalf("a removed plugin left %d records: %v", stored, err)
+	}
+}
+
+// What the user allows a tool holds for every call, also from an agent that
+// started earlier, and nothing runs that waits for an answer or did not get one.
+func TestServicePluginToolPermissions(t *testing.T) {
+	t.Parallel()
+	for _, events := range []bool{false, true} {
+		t.Run(fmt.Sprintf("events=%t", events), func(t *testing.T) {
+			t.Parallel()
+			f := newServicePluginFixture(t)
+			f.events = events
+			f.connect()
+			tools := func(view c.ServicePlugin) string {
+				var lines []string
+				for _, tool := range view.Tools {
+					lines = append(lines, tool.Name+" "+tool.Group+" "+tool.Permission)
+				}
+				slices.Sort(lines)
+				return strings.Join(lines, ", ")
+			}
+			view := f.wait("listing its tools", func(view c.ServicePlugin) bool { return len(view.Tools) > 0 })
+			if got := tools(view); got != "docs read follow, list read follow, query read follow" || view.Tools[0].Title != "Title of docs" || view.Tools[0].Description != "About docs" {
+				t.Fatalf("a read-only connection has %s: %+v", got, view.Tools)
+			}
+			allow := func(tool, group, permission string) c.ServicePlugin {
+				t.Helper()
+				return f.call("setToolPermission", c.ServicePluginRequest{Tool: tool, Group: group, Permission: permission})
+			}
+			call := func(launch mcpLaunch, id int, tool string) string {
+				t.Helper()
+				status, answer := f.post(launch, fmt.Sprintf(`{"jsonrpc":"2.0","id":%d,"method":"tools/call","params":{"name":%q,"arguments":{"key":"value"}}}`, id, tool))
+				if status != http.StatusOK {
+					t.Errorf("calling %s: %d %s", tool, status, answer)
+				}
+				return answer
+			}
+			ran := func() string {
+				f.mu.Lock()
+				defer f.mu.Unlock()
+				calls := strings.Join(f.calls, " ")
+				f.calls = nil
+				return calls
+			}
+
+			launch := f.launchClaude()
+			allow("list", "", c.ServiceToolOff)
+			allow("query", "", c.ServiceToolAllow)
+			_, listed := f.post(launch, `{"jsonrpc":"2.0","id":7,"method":"tools/list"}`)
+			if strings.Contains(listed, `"list"`) || strings.Contains(listed, `"panel"`) || !strings.Contains(listed, `"query"`) || strings.Count(listed, `"readOnlyHint":true`) != 2 {
+				t.Fatalf("an agent is offered %s", listed)
+			}
+			if answer := call(launch, 1, "list"); !strings.Contains(answer, `"isError":true`) || !strings.Contains(answer, `"id":1`) || ran() != "" {
+				t.Fatalf("a tool that is off: %s", answer)
+			}
+			// Other ways to write the same call must not get past Hearth.
+			for _, body := range []string{
+				`[{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"list"}}]`,
+				`{"jsonrpc":"2.0","id":1,"method":"tools/call","Method":"ping","params":{"name":"list","Name":"query"}}`,
+				`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"query","name":"list"}}`,
+				`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"panel"}}`,
+			} {
+				if f.post(launch, body); ran() != "" {
+					t.Fatalf("%s got past the user's choice", body)
+				}
+			}
+
+			// A tool that could only read is not allowed to change things because
+			// of what the user chose before.
+			if got := tools(f.call("setAccess", c.ServicePluginRequest{Access: c.ServiceAccessWrite})); got != "change write follow, docs read follow, list read off, query write follow" {
+				t.Fatalf("a connection that can change things has %s", got)
+			}
+
+			view = allow("", c.ServiceToolsWrite, c.ServiceToolAsk)
+			if got := tools(view); got != "change write ask, docs read follow, list read off, query write ask" {
+				t.Fatalf("a group's choice gave %s", got)
+			}
+			// answered waits for the question about a call and decides it.
+			answered := func(decide func(c.ServicePluginApproval)) {
+				t.Helper()
+				for deadline := time.Now().Add(20 * time.Second); len(f.plugins.approvals()) == 0; time.Sleep(5 * time.Millisecond) {
+					if time.Now().After(deadline) {
+						t.Fatal("the user was never asked")
+					}
+				}
+				if calls := ran(); calls != "" {
+					t.Fatalf("%s ran before the user answered", calls)
+				}
+				decide(f.plugins.approvals()[0])
+			}
+			reply := func(allowed bool) func(c.ServicePluginApproval) {
+				return func(ask c.ServicePluginApproval) {
+					if ask.Tool != "Title of change" || !strings.Contains(ask.Arguments, `"key": "value"`) || ask.ProviderName != "claude" {
+						t.Errorf("the question: %+v", ask)
+					}
+					raw, _ := json.Marshal(c.ServicePluginAnswer{ID: ask.ID, Allow: allowed})
+					if _, err := f.plugins.Handle(t.Context(), c.Request{Method: "plugins.answer", Params: raw}); err != nil {
+						t.Error(err)
+					}
+				}
+			}
+			ask := func(launch mcpLaunch, decide func(c.ServicePluginApproval)) string {
+				t.Helper()
+				answer := make(chan string, 1)
+				go func() { answer <- call(launch, 3, "change") }()
+				answered(decide)
+				return <-answer
+			}
+			if answer := ask(launch, reply(false)); !strings.Contains(answer, "declined") || ran() != "" {
+				t.Fatalf("a declined call: %s", answer)
+			}
+			if answer := ask(launch, reply(true)); !strings.Contains(answer, "ran change") || !strings.Contains(answer, `"id":3`) || ran() != "change" {
+				t.Fatalf("an allowed call: %s", answer)
+			}
+			// The agent gives up, for example as the user stopped it.
+			if ask(launch, func(c.ServicePluginApproval) {
+				f.post(launch, `{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":3}}`)
+			}); ran() != "" || len(f.plugins.approvals()) != 0 {
+				t.Fatal("a call the agent gave up was still asked about or ran")
+			}
+
+			// Claude is told not to ask as well. Once the user takes that back,
+			// Hearth asks for an agent that still goes by it.
+			asking := f.launchClaude()
+			if arguments := strings.Join(asking.arguments, " "); !strings.Contains(arguments, `"allow":["mcp__hearth_demo__change","mcp__hearth_demo__query"]`) {
+				t.Fatalf("Claude would ask as well: %s", arguments)
+			}
+			allow("", c.ServiceToolsWrite, c.ServiceToolFollow)
+			if answer := ask(asking, reply(false)); ran() != "" {
+				t.Fatalf("a call nobody was asked about: %s", answer)
+			}
+			if answer := call(launch, 5, "change"); !strings.Contains(answer, "ran change") {
+				t.Fatalf("a call the agent asks about by itself: %s", answer)
+			}
+		})
+	}
+}
+
+// The question about a tool shows in the Chat that wants to use it. The card is
+// gone once the call is, and an answer then has no effect.
+func TestServicePluginToolQuestionInChat(t *testing.T) {
+	t.Parallel()
+	f := newServicePluginFixture(t)
+	seedSQLiteWorktrees(t, f.storage, "worktree")
+	seedSQLiteThread(t, f.storage, "worktree", "chat", map[string]any{"status": "running", "activeTurnId": "turn", "latestTurn": map[string]string{"turnId": "turn", "state": "running"}})
+	bus, err := NewRuntimeEventBus("plugins")
+	if err != nil {
+		t.Fatal(err)
+	}
+	chats := &ChatService{storage: f.storage, events: bus, live: map[string]*chatExecution{"chat": {logicalTurn: "turn", input: c.ChatSendInput{ThreadID: "chat"}, providerInstanceID: "opencode", done: make(chan struct{})}}}
+	f.skills.chats = chats
+	for name, scope := range map[string]mcpLaunchScope{"its own launch": {threadID: "chat"}, "a shared one": {sharedProvider: true}} {
+		question := mcpToolQuestion{record: mcpManagedRecord{Name: "Demo"}, provider: "opencode", scope: scope, tool: "change", arguments: json.RawMessage(`{"key":"value"}`)}
+		// ask starts a question and returns its card, and a way to answer it.
+		ask := func(ctx context.Context) (<-chan bool, func(string) error) {
+			result := make(chan bool, 1)
+			go func() { result <- f.plugins.ask(ctx, question) }()
+			snapshot := awaitChat(t, f.storage, "the question", func(snapshot *c.ChatThreadSnapshot) bool { return len(snapshot.PendingInteractions) == 1 })
+			card := snapshot.PendingInteractions[0]
+			if text := string(card.Interaction); !strings.Contains(text, "Demo: change") || !strings.Contains(text, "value") || len(f.plugins.approvals()) != 0 {
+				t.Fatalf("%s: the card shows %s", name, text)
+			}
+			return result, func(decision string) error {
+				params, _ := json.Marshal(map[string]any{"threadId": "chat", "requestId": card.RequestID, "decision": decision})
+				_, err := chats.respondInteraction(t.Context(), c.Request{Method: "chat.approval.respond", Params: params})
+				return err
+			}
+		}
+		for decision, want := range map[string]bool{"accept": true, "decline": false} {
+			result, answer := ask(t.Context())
+			if answer("acceptForSession") == nil {
+				t.Fatal("the card took an answer it does not offer")
+			}
+			if err := answer(decision); err != nil || <-result != want {
+				t.Fatalf("%s: %s did not count: %v", name, decision, err)
+			}
+		}
+		ctx, cancel := context.WithCancel(t.Context())
+		result, answer := ask(ctx)
+		cancel()
+		if <-result {
+			t.Fatalf("%s: a call that ended was allowed", name)
+		}
+		awaitChat(t, f.storage, "no question", func(snapshot *c.ChatThreadSnapshot) bool { return len(snapshot.PendingInteractions) == 0 })
+		if answer("accept") == nil {
+			t.Fatalf("%s: a call that ended took an answer", name)
+		}
 	}
 }
 

@@ -53,6 +53,10 @@ type ServicePlugins struct {
 	// found them and then by service.
 	found map[string]map[string][]c.ServiceDuplicate
 	scans sync.Mutex // Held during a scan.
+	// asks are the calls of tools that wait for the user outside a Chat, oldest
+	// first. asked tells that they changed.
+	asks  []*servicePluginAsk
+	asked func()
 }
 
 // servicePluginJob is a connection the user is making.
@@ -77,8 +81,8 @@ func servicePluginError(code, message string) error {
 
 // NewServicePlugins loads the plugins the user added and gives them to the
 // agents through skills and mcp.
-func NewServicePlugins(ctx context.Context, services []plugins.Service, storage *SQLiteStorage, skills *SkillCatalog, mcp *McpSettings, root string, changed func()) (*ServicePlugins, error) {
-	p := &ServicePlugins{services: services, storage: storage, skills: skills, mcp: mcp, root: root, changed: changed,
+func NewServicePlugins(ctx context.Context, services []plugins.Service, storage *SQLiteStorage, skills *SkillCatalog, mcp *McpSettings, root string, changed, asked func()) (*ServicePlugins, error) {
+	p := &ServicePlugins{services: services, storage: storage, skills: skills, mcp: mcp, root: root, changed: changed, asked: asked,
 		added: map[string]servicePluginRecord{}, jobs: map[string]*servicePluginJob{}, failures: map[string]string{}, checks: map[string]servicePluginCheck{}, damaged: map[string]bool{}, found: map[string]map[string][]c.ServiceDuplicate{}}
 	records, err := storage.ListServicePlugins(ctx)
 	if err != nil {
@@ -94,6 +98,7 @@ func NewServicePlugins(ctx context.Context, services []plugins.Service, storage 
 		connections = append(connections, connectionServer(service, record))
 	}
 	mcp.AttachConnections(connections)
+	mcp.askTool = p.ask
 	p.removeUnusedFolders()
 	skills.services = p
 	return p, nil
@@ -123,7 +128,7 @@ func (p *ServicePlugins) service(id string) (plugins.Service, bool) {
 
 // connectionServer is the MCP server of a plugin, with what the user allows.
 func connectionServer(service plugins.Service, record servicePluginRecord) mcpManagedRecord {
-	server := mcpManagedRecord{ID: record.connection.id, Name: service.Name, Plugin: service.ID, Service: service, Own: record.own,
+	server := mcpManagedRecord{ID: record.connection.id, Name: service.Name, Plugin: service.ID, Service: service, Own: record.own, Tools: record.tools,
 		Config: c.McpConfig{Type: "http", URL: service.Endpoint}}
 	if record.connection.access != c.ServiceAccessWrite {
 		server.ReadOnly = service.ReadOnlyQuery
@@ -135,6 +140,12 @@ func connectionServer(service plugins.Service, record servicePluginRecord) mcpMa
 func (p *ServicePlugins) Handle(ctx context.Context, request c.Request) (any, error) {
 	if p == nil {
 		return nil, servicePluginError("PLUGINS_UNAVAILABLE", "Plugins could not be loaded.")
+	}
+	switch request.Method {
+	case "plugins.approvals":
+		return p.approvals(), nil
+	case "plugins.answer":
+		return nil, p.answer(request.Params)
 	}
 	var in c.ServicePluginRequest
 	if err := json.Unmarshal(request.Params, &in); err != nil {
@@ -203,22 +214,17 @@ func (p *ServicePlugins) change(ctx context.Context, method string, service plug
 		}
 		return p.save(ctx, service, record)
 	case "plugins.setAccess":
-		if len(service.ReadOnlyQuery) == 0 || in.Access != c.ServiceAccessRead && in.Access != c.ServiceAccessWrite {
-			return servicePluginError("INVALID_REQUEST", "Unknown access.")
-		}
-		record.connection.access = in.Access
-		if err := p.save(ctx, service, record); err != nil {
+		return p.setAccess(ctx, service, record, in.Access)
+	case "plugins.setToolPermission":
+		tools, err := record.tools.withPermission(in.Tool, in.Group, in.Permission)
+		if err != nil {
 			return err
 		}
-		p.mcp.configureConnection(ctx, connectionServer(service, record))
-		return nil
+		record.tools = tools
+		return p.saveServer(ctx, service, record)
 	case "plugins.setOwn":
 		record.own = in.Own
-		if err := p.save(ctx, service, record); err != nil {
-			return err
-		}
-		p.mcp.configureConnection(ctx, connectionServer(service, record))
-		return nil
+		return p.saveServer(ctx, service, record)
 	case "plugins.disconnect":
 		return p.mcp.signOutConnection(ctx, record.connection.id)
 	case "plugins.remove":
@@ -438,8 +444,8 @@ func (p *ServicePlugins) restore(ctx context.Context, service plugins.Service, r
 	return nil
 }
 
-// CheckUpdates asks for the newest version of each plugin, at most every few
-// hours. It downloads no files.
+// CheckUpdates asks each service for its tools, and for the newest version of
+// its plugin at most every few hours. It downloads no files.
 func (p *ServicePlugins) CheckUpdates(ctx context.Context) {
 	if p == nil {
 		return
@@ -450,6 +456,7 @@ func (p *ServicePlugins) CheckUpdates(ctx context.Context) {
 		_, added := p.added[service.ID]
 		check := p.checks[service.ID]
 		p.mu.Unlock()
+		wg.Go(func() { p.refreshTools(ctx, service) })
 		lifetime := skillUpdateLifetime
 		if check.failed {
 			lifetime = skillUpdateRetry
@@ -541,7 +548,11 @@ func (p *ServicePlugins) AuthorizationChanged(state c.McpAuthorizationResult) {
 		}
 		p.workers.Go(func() {
 			if state.State == "authorized" {
-				p.refreshAccount(id)
+				service, _ := p.service(id)
+				ctx, cancel := context.WithTimeout(context.Background(), 2*servicePluginToolsTimeout)
+				defer cancel()
+				p.refreshAccount(ctx, service)
+				p.refreshTools(ctx, service)
 			}
 			p.changed()
 		})
@@ -550,16 +561,15 @@ func (p *ServicePlugins) AuthorizationChanged(state c.McpAuthorizationResult) {
 
 // refreshAccount asks the service whose sign-in it is. The plugin works without
 // the name, so a failure only leaves it out.
-func (p *ServicePlugins) refreshAccount(id string) {
-	service, _ := p.service(id)
+func (p *ServicePlugins) refreshAccount(ctx context.Context, service plugins.Service) {
 	if service.AccountURL == "" {
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
-	_, _ = p.writes.Run(id, func() (any, error) {
+	_, _ = p.writes.Run(service.ID, func() (any, error) {
 		p.mu.Lock()
-		record, added := p.added[id]
+		record, added := p.added[service.ID]
 		p.mu.Unlock()
 		if !added {
 			return nil, nil
@@ -628,7 +638,7 @@ func (p *ServicePlugins) view(ctx context.Context, service plugins.Service) c.Se
 	record, added := p.added[service.ID]
 	check := p.checks[service.ID]
 	view := c.ServicePlugin{ID: service.ID, Name: service.Name, Category: service.Category, Developer: service.Developer, License: service.License,
-		Repository: service.Repository, State: c.ServicePluginAvailable, Failure: p.failures[service.ID], ReadOnlyOption: len(service.ReadOnlyQuery) > 0, Own: p.ownServers(service.ID, record.own), Skills: []c.ServicePluginSkill{}}
+		Repository: service.Repository, Endpoint: service.Endpoint, State: c.ServicePluginAvailable, Failure: p.failures[service.ID], ReadOnlyOption: len(service.ReadOnlyQuery) > 0, Own: p.ownServers(service.ID, record.own), Skills: []c.ServicePluginSkill{}}
 	job := ""
 	if p.jobs[service.ID] != nil {
 		job = p.jobs[service.ID].state
@@ -640,6 +650,7 @@ func (p *ServicePlugins) view(ctx context.Context, service plugins.Service) c.Se
 		}
 	} else {
 		view.Account, view.Access = record.connection.accountName, record.connection.access
+		view.Tools = record.tools.views()
 		version := record.version.ServicePluginVersion
 		view.Version = &version
 		if record.previous != nil {
@@ -750,6 +761,9 @@ func (p *ServicePlugins) revision() string {
 		}
 		for _, entry := range record.own {
 			parts = append(parts, path.Join(id, "own", entry.ProviderInstanceID))
+		}
+		for _, tool := range record.tools.unprompted() {
+			parts = append(parts, path.Join(id, "unprompted", tool))
 		}
 	}
 	slices.Sort(parts)

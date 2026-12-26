@@ -42,6 +42,8 @@ type mcpManagedRecord struct {
 	// that the user kept.
 	Service plugins.Service
 	Own     []c.ServiceDuplicate
+	// Tools are those of the plugin, with what the user allows.
+	Tools servicePluginTools
 }
 
 // provider reports whether a Provider has the server, and has it turned on.

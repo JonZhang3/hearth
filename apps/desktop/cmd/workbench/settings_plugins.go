@@ -27,6 +27,8 @@ type pluginSettingsView struct {
 	filter         string // "all" or "added"
 	selected       string // The ID of the plugin whose page is open.
 	allSkills      bool   // The page lists every Skill.
+	toolGroups     map[string]*pluginToolGroup
+	copied         time.Time // The server's address was copied until then.
 	pending        map[string]bool
 	// scanning tells that Runtime is asking the agents for their own servers,
 	// which takes seconds.
@@ -177,7 +179,7 @@ func (s *pluginSettingsView) index(id string) int {
 // openPlugin shows a plugin's page.
 func (d *desktop) openPlugin(plugin c.ServicePlugin) {
 	s := &d.settings.plugins
-	s.selected, s.allSkills = plugin.ID, false
+	s.selected, s.allSkills, s.toolGroups = plugin.ID, false, nil
 	delete(d.settings.scroll, "plugins/"+plugin.ID)
 }
 

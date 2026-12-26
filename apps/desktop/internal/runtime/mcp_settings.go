@@ -45,6 +45,8 @@ type McpSettings struct {
 	// connections are those of the service plugins that readManaged has not
 	// loaded yet.
 	connections []mcpManagedRecord
+	// askTool lets the user decide about one call of a plugin's tool.
+	askTool func(context.Context, mcpToolQuestion) bool
 }
 
 type mcpEditor struct {

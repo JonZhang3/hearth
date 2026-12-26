@@ -36,6 +36,12 @@ func (service *ChatService) respondInteraction(ctx context.Context, request c.Re
 	session, reply := execution.session, execution.providerReply
 	stopped := !execution.stoppedAt.IsZero()
 	execution.mu.Unlock()
+	if question, ok := service.toolQuestions.Load(input.RequestID); ok {
+		// Hearth asked by itself, whatever the Provider.
+		reply = func(ctx context.Context, _, decision string, answers map[string][]string) error {
+			return question.(chatProviderReply)(ctx, decision, answers)
+		}
+	}
 	if session == nil && reply == nil || stopped {
 		return nil, errors.New("interaction is no longer actionable")
 	}

@@ -155,7 +155,7 @@ func runRuntime(ctx context.Context, options runtimeOptions) (err error) {
 	servicePlugins, err := r.NewServicePlugins(ctx, plugins.Services(), storage, skills, mcp, filepath.Join(options.root, "service-plugins"), func() {
 		publishChange("plugins.changed")
 		publishChange("provider.skills.changed")
-	})
+	}, func() { publishChange("plugins.approvals.changed") })
 	if err != nil {
 		log.Printf("Load plugins: %v", err) // Hearth works without them.
 	}

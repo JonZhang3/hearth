@@ -190,6 +190,7 @@ func (d *desktop) mountChat() {
 	d.chat.views = map[string]*chatView{}
 	d.loadChatCatalog()
 	d.chat.stop = d.subscribeWorkbenchEventBatches(isChatWindowEvent, d.applyChatEventBatch)
+	d.loadPluginApprovals()
 }
 
 // acceptChatUpdate applies the committed Thread state before the view reloads.

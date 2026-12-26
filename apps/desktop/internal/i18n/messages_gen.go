@@ -3940,6 +3940,9 @@ func (t Translator) PlanUiLabel() string {
 func (t Translator) PlanUiSkip() string {
 	return catalog.Format(t.Locale, "planUi.skip", map[string]any{})
 }
+func (t Translator) PluginApprovalTitle(agent string, plugin string) string {
+	return catalog.Format(t.Locale, "pluginApproval.title", map[string]any{"agent": agent, "plugin": plugin})
+}
 func (t Translator) ProjectAddActionAdding() string {
 	return catalog.Format(t.Locale, "projectAdd.actionAdding", map[string]any{})
 }
@@ -5491,12 +5494,6 @@ func (t Translator) SettingsNotificationsWhenUnfocused() string {
 func (t Translator) SettingsPluginsAbout() string {
 	return catalog.Format(t.Locale, "settings.plugins.about", map[string]any{})
 }
-func (t Translator) SettingsPluginsAccess() string {
-	return catalog.Format(t.Locale, "settings.plugins.access", map[string]any{})
-}
-func (t Translator) SettingsPluginsAccessAtSignIn() string {
-	return catalog.Format(t.Locale, "settings.plugins.accessAtSignIn", map[string]any{})
-}
 func (t Translator) SettingsPluginsAccessRead() string {
 	return catalog.Format(t.Locale, "settings.plugins.accessRead", map[string]any{})
 }
@@ -5508,6 +5505,9 @@ func (t Translator) SettingsPluginsAccount() string {
 }
 func (t Translator) SettingsPluginsAdded() string {
 	return catalog.Format(t.Locale, "settings.plugins.added", map[string]any{})
+}
+func (t Translator) SettingsPluginsAddress() string {
+	return catalog.Format(t.Locale, "settings.plugins.address", map[string]any{})
 }
 func (t Translator) SettingsPluginsAll() string {
 	return catalog.Format(t.Locale, "settings.plugins.all", map[string]any{})
@@ -5530,9 +5530,6 @@ func (t Translator) SettingsPluginsCategoriesCode() string {
 func (t Translator) SettingsPluginsConnect() string {
 	return catalog.Format(t.Locale, "settings.plugins.connect", map[string]any{})
 }
-func (t Translator) SettingsPluginsConnected() string {
-	return catalog.Format(t.Locale, "settings.plugins.connected", map[string]any{})
-}
 func (t Translator) SettingsPluginsDamaged() string {
 	return catalog.Format(t.Locale, "settings.plugins.damaged", map[string]any{})
 }
@@ -5542,17 +5539,11 @@ func (t Translator) SettingsPluginsDescription() string {
 func (t Translator) SettingsPluginsDisconnect() string {
 	return catalog.Format(t.Locale, "settings.plugins.disconnect", map[string]any{})
 }
-func (t Translator) SettingsPluginsDisconnected() string {
-	return catalog.Format(t.Locale, "settings.plugins.disconnected", map[string]any{})
-}
 func (t Translator) SettingsPluginsDownloadAgain() string {
 	return catalog.Format(t.Locale, "settings.plugins.downloadAgain", map[string]any{})
 }
 func (t Translator) SettingsPluginsDownloading() string {
 	return catalog.Format(t.Locale, "settings.plugins.downloading", map[string]any{})
-}
-func (t Translator) SettingsPluginsExamples() string {
-	return catalog.Format(t.Locale, "settings.plugins.examples", map[string]any{})
 }
 func (t Translator) SettingsPluginsFailuresSignIn() string {
 	return catalog.Format(t.Locale, "settings.plugins.failures.signIn", map[string]any{})
@@ -5577,9 +5568,6 @@ func (t Translator) SettingsPluginsOwnConnector(name string) string {
 }
 func (t Translator) SettingsPluginsOwnDefault() string {
 	return catalog.Format(t.Locale, "settings.plugins.own.default", map[string]any{})
-}
-func (t Translator) SettingsPluginsOwnDescription(name string) string {
-	return catalog.Format(t.Locale, "settings.plugins.own.description", map[string]any{"name": name})
 }
 func (t Translator) SettingsPluginsOwnFixed(connection string) string {
 	return catalog.Format(t.Locale, "settings.plugins.own.fixed", map[string]any{"connection": connection})
@@ -5629,6 +5617,12 @@ func (t Translator) SettingsPluginsOwnUsePluginDescription(account string, acces
 func (t Translator) SettingsPluginsProvided(developer string) string {
 	return catalog.Format(t.Locale, "settings.plugins.provided", map[string]any{"developer": developer})
 }
+func (t Translator) SettingsPluginsReadOnly() string {
+	return catalog.Format(t.Locale, "settings.plugins.readOnly", map[string]any{})
+}
+func (t Translator) SettingsPluginsReadOnlyDescription(name string) string {
+	return catalog.Format(t.Locale, "settings.plugins.readOnlyDescription", map[string]any{"name": name})
+}
 func (t Translator) SettingsPluginsReconnect() string {
 	return catalog.Format(t.Locale, "settings.plugins.reconnect", map[string]any{})
 }
@@ -5655,6 +5649,9 @@ func (t Translator) SettingsPluginsRetry() string {
 }
 func (t Translator) SettingsPluginsSearch() string {
 	return catalog.Format(t.Locale, "settings.plugins.search", map[string]any{})
+}
+func (t Translator) SettingsPluginsServer() string {
+	return catalog.Format(t.Locale, "settings.plugins.server", map[string]any{})
 }
 func (t Translator) SettingsPluginsServicesSupabaseAbout() string {
 	return catalog.Format(t.Locale, "settings.plugins.services.supabase.about", map[string]any{})
@@ -5691,6 +5688,45 @@ func (t Translator) SettingsPluginsSignInRequired() string {
 }
 func (t Translator) SettingsPluginsSigningIn() string {
 	return catalog.Format(t.Locale, "settings.plugins.signingIn", map[string]any{})
+}
+func (t Translator) SettingsPluginsToolsAllow() string {
+	return catalog.Format(t.Locale, "settings.plugins.tools.allow", map[string]any{})
+}
+func (t Translator) SettingsPluginsToolsAllowDescription() string {
+	return catalog.Format(t.Locale, "settings.plugins.tools.allowDescription", map[string]any{})
+}
+func (t Translator) SettingsPluginsToolsAsk() string {
+	return catalog.Format(t.Locale, "settings.plugins.tools.ask", map[string]any{})
+}
+func (t Translator) SettingsPluginsToolsAskDescription() string {
+	return catalog.Format(t.Locale, "settings.plugins.tools.askDescription", map[string]any{})
+}
+func (t Translator) SettingsPluginsToolsFollow() string {
+	return catalog.Format(t.Locale, "settings.plugins.tools.follow", map[string]any{})
+}
+func (t Translator) SettingsPluginsToolsFollowDescription() string {
+	return catalog.Format(t.Locale, "settings.plugins.tools.followDescription", map[string]any{})
+}
+func (t Translator) SettingsPluginsToolsMixed() string {
+	return catalog.Format(t.Locale, "settings.plugins.tools.mixed", map[string]any{})
+}
+func (t Translator) SettingsPluginsToolsOff() string {
+	return catalog.Format(t.Locale, "settings.plugins.tools.off", map[string]any{})
+}
+func (t Translator) SettingsPluginsToolsOffDescription() string {
+	return catalog.Format(t.Locale, "settings.plugins.tools.offDescription", map[string]any{})
+}
+func (t Translator) SettingsPluginsToolsPermission(tool string) string {
+	return catalog.Format(t.Locale, "settings.plugins.tools.permission", map[string]any{"tool": tool})
+}
+func (t Translator) SettingsPluginsToolsRead() string {
+	return catalog.Format(t.Locale, "settings.plugins.tools.read", map[string]any{})
+}
+func (t Translator) SettingsPluginsToolsTitle() string {
+	return catalog.Format(t.Locale, "settings.plugins.tools.title", map[string]any{})
+}
+func (t Translator) SettingsPluginsToolsWrite() string {
+	return catalog.Format(t.Locale, "settings.plugins.tools.write", map[string]any{})
 }
 func (t Translator) SettingsPluginsUpdate() string {
 	return catalog.Format(t.Locale, "settings.plugins.update", map[string]any{})

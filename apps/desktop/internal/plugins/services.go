@@ -32,6 +32,8 @@ type Service struct {
 	Endpoint string
 	// ReadOnlyQuery makes the service refuse every change.
 	ReadOnlyQuery url.Values
+	// ReadOnlyTools only read, although the service does not say so.
+	ReadOnlyTools []string
 	// AccountURL lists the organizations the user signed in to.
 	AccountURL string
 	// Programs are the names of the service's local MCP servers.

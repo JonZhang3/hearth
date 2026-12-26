@@ -71,6 +71,7 @@ type desktop struct {
 	appIcon                     applicationIcon
 	terminalClose               terminalCloseState
 	messageRewind               messageRewindState
+	pluginApprovals             pluginApprovalState
 	providerSwitch              providerSwitchState
 	terminalLink                *pendingTerminalLink
 	sidebarTerminal             *c.TerminalTarget
@@ -826,6 +827,7 @@ func (d *desktop) render(ctx *n.Context) {
 		d.providerSwitchDialog(ctx)
 		d.simulatorSaveCloseDialog(ctx)
 		d.sshAuthenticationDialog(ctx)
+		d.pluginApprovalDialog(ctx.Key("plugin-approval"))
 		d.updateFileAutoSave()
 		if workbenchVisible && !d.settings.open && d.settings.returnFocus {
 			d.settings.focus.Restore(ctx)

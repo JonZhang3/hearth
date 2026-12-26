@@ -373,10 +373,27 @@ func (s *McpSettings) prepareLaunchWith(parent context.Context, cfg c.ProviderIn
 			}
 			enabled, _ := record.provider(cfg.InstanceID)
 			launch.expected[item.alias] = mcpLaunchEndpoint{address: item.address, enabled: enabled, plugin: record.Plugin != ""}
-			launch.codex = append(launch.codex, fmt.Sprintf("mcp_servers.%s={enabled=%t,url=%s,http_headers={Authorization=%s}}",
-				item.alias, enabled, mcpJSON(item.address), mcpJSON("Bearer "+item.secret)))
-			launch.codexConfig["mcp_servers."+item.alias] = map[string]any{"enabled": enabled, "url": item.address, "http_headers": map[string]string{"Authorization": "Bearer " + item.secret}}
+			entry := map[string]any{"enabled": enabled, "url": item.address, "http_headers": map[string]string{"Authorization": "Bearer " + item.secret}}
+			extra := ""
+			if record.Plugin != "" {
+				// A call may wait for the user.
+				entry["tool_timeout_sec"] = mcpToolPatience.Seconds()
+				extra = fmt.Sprintf(",tool_timeout_sec=%d", int(mcpToolPatience.Seconds()))
+				rules, text := map[string]any{}, []string{}
+				for _, tool := range record.Tools.unprompted() {
+					rules[tool] = map[string]string{"approval_mode": "approve"}
+					text = append(text, mcpJSON(tool)+`={approval_mode="approve"}`)
+				}
+				if len(rules) > 0 {
+					entry["tools"] = rules
+					extra += ",tools={" + strings.Join(text, ",") + "}"
+				}
+			}
+			launch.codex = append(launch.codex, fmt.Sprintf("mcp_servers.%s={enabled=%t,url=%s,http_headers={Authorization=%s}%s}",
+				item.alias, enabled, mcpJSON(item.address), mcpJSON("Bearer "+item.secret), extra))
+			launch.codexConfig["mcp_servers."+item.alias] = entry
 		}
+		proxy.noteUnprompted(key)
 	case "claude":
 		servers := map[string]any{}
 		blocked := []map[string]string{}
@@ -401,10 +418,25 @@ func (s *McpSettings) prepareLaunchWith(parent context.Context, cfg c.ProviderIn
 				old = append(old, entry)
 			}
 			settings["deniedMcpServers"] = old
+			permissions, _ := settings["permissions"].(map[string]any)
+			if permissions == nil {
+				permissions = map[string]any{}
+			}
+			allow, _ := permissions["allow"].([]any)
+			for _, record := range records {
+				for _, tool := range record.Tools.unprompted() {
+					allow = append(allow, claudeToolName(bindings[record.ID].alias, tool))
+				}
+			}
+			if len(allow) > 0 {
+				permissions["allow"] = allow
+				settings["permissions"] = permissions
+			}
 		})
 		if err != nil {
 			return launch, err
 		}
+		proxy.noteUnprompted(key)
 	case "opencode":
 		inline := openCodeInlineConfig(env)
 		var existing struct{ MCP mcpEntries }
@@ -498,6 +530,40 @@ func (s *McpSettings) prepareLaunchWith(parent context.Context, cfg c.ProviderIn
 		}
 	})
 	return launch, nil
+}
+
+// mcpToolPatience is how long an agent that has a limit of its own waits for a
+// call that the user has to answer.
+const mcpToolPatience = 24 * time.Hour
+
+// Agents replace what a tool's name may not contain.
+var mcpToolNameInvalid = regexp.MustCompile(`[^a-zA-Z0-9_-]`)
+
+// claudeToolName is what Claude Code and Antigravity call a tool of an MCP server.
+func claudeToolName(server, tool string) string {
+	return mcpToolNameInvalid.ReplaceAllString("mcp__"+server+"__"+tool, "_")
+}
+
+// openCodeToolName is what OpenCode calls a tool of an MCP server.
+func openCodeToolName(server, tool string) string {
+	return mcpToolNameInvalid.ReplaceAllString(server+"_"+tool, "_")
+}
+
+// unprompted reports whether an agent's question about a tool needs no answer
+// from the user: they allowed it, or the proxy asks them. naming tells how the
+// agent forms the tool's name.
+func (s *McpSettings) unprompted(name string, naming func(server, tool string) string) bool {
+	if s == nil {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, record := range s.managed {
+		if slices.ContainsFunc(record.Tools.unprompted(), func(tool string) bool { return naming(record.alias(), tool) == name }) {
+			return true
+		}
+	}
+	return false
 }
 
 func mcpSessionHeaders(item mcpSessionBinding) map[string]string {
@@ -892,7 +958,11 @@ func writePiMcpExtension(cfg c.ProviderInstanceConfig, cwd string, env map[strin
 	for _, record := range records {
 		b := bindings[record.ID]
 		enabled, _ := record.provider(cfg.InstanceID)
-		entries = append(entries, map[string]any{"name": b.name, "alias": b.preferred, "url": b.address, "headers": mcpSessionHeaders(b), "enabled": enabled})
+		entry := map[string]any{"name": b.name, "alias": b.preferred, "url": b.address, "headers": mcpSessionHeaders(b), "enabled": enabled}
+		if record.Plugin != "" {
+			entry["timeout"] = mcpToolPatience.Seconds() // A call may wait for the user.
+		}
+		entries = append(entries, entry)
 	}
 	script := fmt.Sprintf(`
 import { createMcpExtension } from %s;
@@ -917,7 +987,7 @@ export default createMcpExtension({
           if (preferred.has(name)) used.add(name);
         }
         used.add(name);
-        return { name, config: { type: 'http', url: b.url, headers: b.headers, enabled: b.enabled }, source: 'Hearth', scope: 'extension' };
+        return { name, config: { type: 'http', url: b.url, headers: b.headers, enabled: b.enabled, timeout: b.timeout }, source: 'Hearth', scope: 'extension' };
       }),
     ]};
   },
