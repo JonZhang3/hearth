@@ -293,7 +293,8 @@ type pictureAgent struct {
 
 // agents shows which Agents work through Hearth on the person's project.
 func (i pictureInk) agents(clock float32, agents []pictureAgent) {
-	const tile, hearthX, hearthY, projectY = 64, 320, 424, 648
+	// The lines keep the same small gap to Hearthling's flame as to its feet.
+	const tile, hearthX, hearthY, feetY, projectY = 64, 320, 458, 567, 648
 	any := float32(0)
 	for k, agent := range agents {
 		any = max(any, agent.lit)
@@ -303,7 +304,9 @@ func (i pictureInk) agents(clock float32, agents []pictureAgent) {
 			across = 2*float32(k)/float32(len(agents)-1) - 1
 		}
 		x, y := hearthX+across*224, 190+62*across*across
-		curve := [4]n.Point{{X: x, Y: y + 40}, {X: x, Y: y + 135}, {X: hearthX + across*27, Y: 345}, {X: hearthX + across*27, Y: hearthY}}
+		// The flame rises to the right, and so do the ends of the lines.
+		end := n.Point{X: hearthX + across*16, Y: hearthY - across*8}
+		curve := [4]n.Point{{X: x, Y: y + 40}, {X: x, Y: y + 145}, {X: end.X, Y: 360}, end}
 		path := (&n.Path{}).MoveTo(curve[0].X, curve[0].Y).CubeTo(curve[1].X, curve[1].Y, curve[2].X, curve[2].Y, curve[3].X, curve[3].Y).Cap(n.RoundCap)
 		if agent.lit < 1 {
 			i.StrokePath(path.Dash(0, 3, 6), 1.5, i.line.Alpha(1-agent.lit))
@@ -329,7 +332,7 @@ func (i pictureInk) agents(clock float32, agents []pictureAgent) {
 		}
 		i.center(x, y-tile/2-17, n.Span{Text: agent.entry.Config.DisplayName, Size: 12, Color: i.muted})
 	}
-	lane := [4]n.Point{{X: hearthX, Y: 570}, {X: hearthX, Y: 596}, {X: hearthX, Y: 622}, {X: hearthX, Y: projectY}}
+	lane := [4]n.Point{{X: hearthX, Y: feetY}, {X: hearthX, Y: feetY + 27}, {X: hearthX, Y: projectY - 27}, {X: hearthX, Y: projectY}}
 	path := (&n.Path{}).MoveTo(hearthX, lane[0].Y).LineTo(hearthX, projectY).Cap(n.RoundCap)
 	if any < 1 {
 		i.StrokePath(path.Dash(0, 3, 6), 1.5, i.line.Alpha(1-any))
