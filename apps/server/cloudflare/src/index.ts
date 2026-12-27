@@ -19,7 +19,7 @@ const SIZE = "lite";
 const LOCATION: DurableObjectLocationHint = "apac-se";
 
 /** How long a container goes on running without a request. */
-const IDLE_MS = 2 * 60 * 60 * 1000;
+const IDLE_MS = 30 * 60 * 1000;
 
 /** How long a container may take until it answers. */
 const START_MS = 20_000;
