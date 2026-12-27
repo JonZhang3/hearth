@@ -171,6 +171,12 @@ func (r *ProviderAccountRuntime) Handle(request c.Request) (any, error) {
 			return nil, err
 		}
 		return r.arrange(*input)
+	case "provider.accounts.setProject":
+		input, err := c.ParseProviderAccountProjectInput(request.Params)
+		if err != nil {
+			return nil, err
+		}
+		return r.setProject(*input)
 	case "provider.accounts.cancelAdd", "provider.accounts.loginProgress":
 		input, err := c.ParseProviderAccountMutationInput(request.Params)
 		if err != nil {

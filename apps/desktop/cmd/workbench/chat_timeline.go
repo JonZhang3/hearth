@@ -27,6 +27,7 @@ type chatTimelineProjection struct {
 	footers     map[string]chatResponseFooter
 	anchors     []chatMinimapAnchor
 	window      *chatHistoryWindow
+	nextMessage string // Where the window ends; each newer page moves it.
 	historyPage *c.ChatPage
 	historyRows int
 	turns       map[string]*chatTimelineTurn
@@ -120,8 +121,9 @@ func (view *chatView) timelineProjection() *chatTimelineProjection {
 	history := &view.history
 	window := view.minimap.window
 	var live *c.ChatThreadSnapshot
+	nextMessage := ""
 	if window != nil {
-		history, snapshot = &window.history, window.snapshot
+		history, snapshot, nextMessage = &window.history, window.snapshot, window.nextMessage
 		if window.nextMessage == "" && view.snapshot != nil && view.snapshot.SnapshotSequence >= snapshot.SnapshotSequence {
 			live = view.snapshot
 		}
@@ -133,7 +135,7 @@ func (view *chatView) timelineProjection() *chatTimelineProjection {
 			historyRows = 1
 		}
 	}
-	if p.historyPage == history.page && p.window == window && p.stopping == stopping && p.historyRows == historyRows &&
+	if p.historyPage == history.page && p.window == window && p.nextMessage == nextMessage && p.stopping == stopping && p.historyRows == historyRows &&
 		sameChatTimelineInputs(p.snapshot, snapshot) && sameChatTimelineInputs(p.live, live) {
 		p.snapshot, p.live = snapshot, live
 		return p
@@ -143,7 +145,7 @@ func (view *chatView) timelineProjection() *chatTimelineProjection {
 		p.snapshot.Thread.ID == snapshot.Thread.ID && sameChatHistory(p.snapshot.Thread, snapshot.Thread) {
 		turns = p.turns
 	}
-	*p = chatTimelineProjection{snapshot: snapshot, live: live, historyPage: history.page, window: window, stopping: stopping, historyRows: historyRows}
+	*p = chatTimelineProjection{snapshot: snapshot, live: live, historyPage: history.page, window: window, nextMessage: nextMessage, stopping: stopping, historyRows: historyRows}
 	transcript := history.transcript(snapshot)
 	if window != nil {
 		if live != nil {
@@ -236,12 +238,6 @@ func (d *desktop) chatTimeline(ctx *n.Context, view *chatView, detailsWidth, com
 	before, activity := history.nextPage(projection.snapshot)
 	hasEarlier := before != nil || activity != nil
 	view.timeline.Reading = &view.reading
-	view.timeline.EndReached = nil
-	if window != nil {
-		view.timeline.EndReached = func(_ int) {
-			d.maybeLoadNewerChat(view, window, 1)
-		}
-	}
 	frame := ctx.Now()
 	view.markdownFrame = frame
 	viewport := n.Box(ctx).Key("timeline").Fill().MinHeight(0)
@@ -250,7 +246,6 @@ func (d *desktop) chatTimeline(ctx *n.Context, view *chatView, detailsWidth, com
 			view.clearChatMarkdown()
 			view.timeline.Key = nil // Release the row slice captured by ItemKey.
 			view.timeline.CopyText = nil
-			view.timeline.EndReached = nil
 			view.projection = chatTimelineProjection{}
 			view.scroll.layoutRows = nil
 			view.scroll.geometry = chatTimelineGeometry{}
@@ -295,29 +290,30 @@ func (d *desktop) chatTimeline(ctx *n.Context, view *chatView, detailsWidth, com
 		view.timelineTop = list.LayoutBounds().Y
 		scroll := &view.scroll
 		geometry := scroll.measure(ctx, &view.timeline, rows, historyRows, height, topPadding, bounds.W-detailsWidth, window, view.reading.EndSpace())
-		inputPending, direction := scroll.inputPending, scroll.direction
 		view.acceptTimelineMovement(ctx, geometry)
 		if _, _, inside := list.PointerPosition(); !inside {
 			scroll.pointerDown = false
-		}
-		if inputPending && geometry.ready {
-			d.maybeLoadNewerChat(view, window, direction)
 		}
 		view.updateTimelineFollow(ctx, list, geometry, projection)
 		view.markdownWarmup.update(geometry, rows, historyRows, scroll.layoutWidth, d.theme.UIFontSize)
 		list.ObserveInput(func(event n.InputEvent) {
 			switch event.Kind {
 			case n.InputPointerDown, n.InputPointerUp, n.InputKeyDown:
-				d.maybeLoadNewerChat(view, window, view.noteTimelineInput(event))
+				view.noteTimelineInput(event)
 			}
 		}).HandleInput(func(event n.InputEvent) bool {
 			if event.Kind == n.InputScroll {
-				d.maybeLoadNewerChat(view, window, view.noteTimelineInput(event))
+				view.noteTimelineInput(event)
 			}
 			return false
 		})
 		tailFade := d.theme.Tokens.Animation("motion-slow", "easing-standard")
 		tail, tailFading := view.sendTailRow(ctx, rows, tailFade)
+		hold := history.hold
+		history.hold.placed = true
+		if hold.placed {
+			history.hold = chatHistoryHold{}
+		}
 		list.Rows(func(row n.ListRow) {
 			ctx := row.Context
 			if row.Index < historyRows {
@@ -344,6 +340,9 @@ func (d *desktop) chatTimeline(ctx *n.Context, view *chatView, detailsWidth, com
 					surface.AnimatePose(n.Pose{Fade: 1}, tailFade)
 				}
 			}
+			if hold.placed && hold.row == item.id {
+				view.reading.Mark(surface, true)
+			}
 			surface.Children(func() {
 				view.markdownRow = row.Index + 1
 				d.renderChatTurnRow(ctx, view, item, footers)
@@ -364,12 +363,13 @@ func (d *desktop) chatTimeline(ctx *n.Context, view *chatView, detailsWidth, com
 		if !ctx.WindowHidden() {
 			d.prefetchChatImages(view, geometry, rows, historyRows, frame)
 		}
-		// Visible reflects the previous layout until the prepended rows are measured.
-		if history.restoring {
-			history.restoring = false
-			ctx.AnimationFrame()
-		} else if hasEarlier && (first <= 1 || geometry.nearStart()) && last >= first && !history.failed && (!view.timeline.AtEnd() || window != nil) {
+		// Both ends read on until enough is loaded around the reader. A page's
+		// rows count once they are laid out.
+		if hasEarlier && !history.failed && geometry.nearLoadedStart() {
 			d.loadEarlierChatPage(view, window)
+		}
+		if window != nil && !window.newerFailed && geometry.nearLoadedEnd() {
+			d.loadNewerChatPage(view, window)
 		}
 		chatTimelineFade(ctx, geometry, composerHeight, detailsWidth, gutter, t.Tokens.Color("background"))
 		d.chatTimelineMinimap(ctx, view, projection, geometry, list.LayoutBounds().W, detailsWidth)
@@ -388,16 +388,16 @@ func (d *desktop) chatTimeline(ctx *n.Context, view *chatView, detailsWidth, com
 				}
 			}
 			responding := window == nil && (view.sending || view.snapshot != nil && view.snapshot.Thread.Status == "running")
-			button := d.chatScrollButton(ctx.Key("scroll-to-bottom"), responding)
+			loading := window != nil && window.loadingNewer && last == rowCount-1
+			button := d.chatScrollButton(ctx.Key("scroll-to-bottom"), responding, loading)
 			// The button sits over the timeline but outside the List, so the
 			// wheel would stop at it; hand the List what is scrolled over it.
 			button.HandleInput(func(event n.InputEvent) bool {
 				if event.Kind != n.InputScroll || event.Mods&n.Shift != 0 || event.DY == 0 {
 					return false
 				}
-				direction := view.noteTimelineInput(event)
+				view.noteTimelineInput(event)
 				geometry.scrollTo(geometry.offset+float64(event.DY), true)
-				d.maybeLoadNewerChat(view, window, direction)
 				return true
 			})
 			if button.Clicked() {
@@ -411,7 +411,8 @@ func (d *desktop) chatTimeline(ctx *n.Context, view *chatView, detailsWidth, com
 // chatScrollButton returns to the end of the timeline. While the agent responds
 // it shows the Sidebar's working motion, telling a reader scrolled away that more
 // is coming below, and its arrow again once the pointer or keyboard reaches it.
-func (d *desktop) chatScrollButton(ctx *n.Context, responding bool) n.Element {
+// While the reader waits at the end for the next page, it shows a spinner.
+func (d *desktop) chatScrollButton(ctx *n.Context, responding, loading bool) n.Element {
 	t := d.theme
 	button := t.ButtonBase(ctx, false).Size(32, 32).Center().Radius(32 / 2.0).
 		Label(d.tr.ChatScrollToBottom()).
@@ -429,7 +430,9 @@ func (d *desktop) chatScrollButton(ctx *n.Context, responding bool) n.Element {
 	})
 	button.Children(func() {
 		value, content := "arrow", u.SwapContent{Icon: "ArrowDown01Icon"}
-		if responding && !button.Hovered() && !button.FocusVisible() {
+		if loading {
+			value, content = "loading", u.SwapContent{Render: func(ctx *n.Context) { t.Spinner(ctx, "") }}
+		} else if responding && !button.Hovered() && !button.FocusVisible() {
 			value, content = "working", u.SwapContent{Render: func(ctx *n.Context) {
 				sidebarRoutineActivity(ctx, d.agentActivityColor("working"))
 			}}
@@ -493,7 +496,6 @@ func (d *desktop) chatEarlierRow(ctx *n.Context, view *chatView, window *chatHis
 	n.Row(ctx).FillWidth().Height(height).Center().Gap(6).Children(func() {
 		if history.loading {
 			t.Spinner(ctx, tr.ChatLoadingEarlier())
-			n.Text(ctx, tr.ChatLoadingEarlier()).Role(n.RoleStatus)
 		} else if history.failed {
 			n.Text(ctx, tr.ChatLoadEarlierFailed()).Role(n.RoleStatus)
 			if t.Button(ctx, u.ButtonOptions{Label: tr.ChatRetryEarlier(), Variant: u.ButtonGhost, Size: "sm"}).Clicked() {

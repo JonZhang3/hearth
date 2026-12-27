@@ -125,9 +125,20 @@ func orderedChatTimelineRecords[T any](rows []T, ordinal func(T) int) []T {
 	if slices.IsSortedFunc(rows, order) {
 		return rows
 	}
-	// Prefetched history can be appended after the live page.
-	sorted := slices.Clone(rows)
-	slices.SortStableFunc(sorted, order)
+	// A detached window's newer pages come before the page it opened with.
+	// The rows are large, so sort their positions and move each row once.
+	type position struct{ ordinal, index int }
+	positions := make([]position, len(rows))
+	for i := range rows {
+		positions[i] = position{ordinal(rows[i]), i}
+	}
+	slices.SortFunc(positions, func(a, b position) int {
+		return cmp.Or(cmp.Compare(a.ordinal, b.ordinal), cmp.Compare(a.index, b.index))
+	})
+	sorted := make([]T, len(rows))
+	for i, p := range positions {
+		sorted[i] = rows[p.index]
+	}
 	return sorted
 }
 

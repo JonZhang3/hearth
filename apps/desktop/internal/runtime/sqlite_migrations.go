@@ -32,17 +32,18 @@ var sqliteMigrations = []sqliteMigration{
 	{version: 5, apply: migrateChatReplacedItems},
 	{version: 6, apply: migrateChatPastSessions},
 	{version: 7, apply: migrateTerminalRecoveryKinds},
-	{version: 8, apply: migrateServicePlugins},
-	{version: 9, apply: migrateServicePluginTools},
-	{version: 10, apply: migrateServiceAccounts},
-	{version: 11, apply: migrateChatPluginUses},
+	{version: 8, apply: migrateProjectProviderAccounts},
+	{version: 9, apply: migrateServicePlugins},
 }
 
-// migrateServiceAccounts lets a plugin have several accounts, which are the
-// connections of its service, each with the tools it offers. The service does
-// not always tell whose account it is, so that is no longer unique.
-func migrateServiceAccounts(ctx context.Context, s *SQLiteStorage) error {
-	_, err := s.conn.ExecContext(ctx, `CREATE TABLE connections_new (
+// migrateServicePlugins adds the plugins, the accounts of online services that
+// Hearth is signed in to for them, and which of those a Chat used. The sign-in
+// itself is sealed in mcp_oauth_credentials under the connection's id. A
+// service does not always tell whose account it is, so that is not unique. An
+// account the user removed leaves its uses, which nothing shows; they go with
+// the Chat.
+func migrateServicePlugins(ctx context.Context, s *SQLiteStorage) error {
+	_, err := s.conn.ExecContext(ctx, `CREATE TABLE connections (
   id TEXT PRIMARY KEY,
   service TEXT NOT NULL,
   host TEXT NOT NULL,
@@ -52,9 +53,7 @@ func migrateServiceAccounts(ctx context.Context, s *SQLiteStorage) error {
   tools_json TEXT NOT NULL DEFAULT '[]',
   created_at TEXT NOT NULL
 );
-INSERT INTO connections_new SELECT n.id, n.service, n.host, n.account_id, n.account_name, n.default_access,
-  COALESCE((SELECT json_extract(p.tools_json, '$.list') FROM service_plugins p WHERE p.connection_id = n.id), '[]'), n.created_at FROM connections n;
-CREATE TABLE service_plugins_new (
+CREATE TABLE service_plugins (
   id TEXT PRIMARY KEY,
   version_json TEXT NOT NULL,
   previous_json TEXT,
@@ -63,44 +62,26 @@ CREATE TABLE service_plugins_new (
   tools_json TEXT NOT NULL DEFAULT '{}',
   added_at TEXT NOT NULL
 );
-INSERT INTO service_plugins_new SELECT id, version_json, previous_json, disabled_skills_json, own_servers_json, tools_json, added_at FROM service_plugins;
-DROP TABLE service_plugins;
-DROP TABLE connections;
-ALTER TABLE connections_new RENAME TO connections;
-ALTER TABLE service_plugins_new RENAME TO service_plugins;`)
-	return err
-}
-
-// migrateServicePluginTools adds the tools of a plugin's service, and what the
-// user allows the agents to do with them.
-func migrateServicePluginTools(ctx context.Context, s *SQLiteStorage) error {
-	_, err := s.conn.ExecContext(ctx, `ALTER TABLE service_plugins ADD COLUMN tools_json TEXT NOT NULL DEFAULT '{}'`)
-	return err
-}
-
-// migrateServicePlugins adds the accounts of online services that Hearth is
-// signed in to, and the plugins that use them. The sign-in itself is sealed in
-// mcp_oauth_credentials under the connection's id.
-func migrateServicePlugins(ctx context.Context, s *SQLiteStorage) error {
-	_, err := s.conn.ExecContext(ctx, `CREATE TABLE connections (
-  id TEXT PRIMARY KEY,
-  service TEXT NOT NULL,
-  host TEXT NOT NULL,
-  account_id TEXT NOT NULL,
-  account_name TEXT NOT NULL,
-  default_access TEXT NOT NULL DEFAULT 'none' CHECK (default_access IN ('none', 'read', 'write')),
-  created_at TEXT NOT NULL,
-  UNIQUE(service, host, account_id)
-);
-CREATE TABLE service_plugins (
-  id TEXT PRIMARY KEY,
-  connection_id TEXT NOT NULL REFERENCES connections(id),
-  version_json TEXT NOT NULL,
-  previous_json TEXT,
-  disabled_skills_json TEXT NOT NULL,
-  own_servers_json TEXT NOT NULL,
-  added_at TEXT NOT NULL
+CREATE TABLE chat_plugin_uses (
+  thread_id TEXT NOT NULL REFERENCES chat_threads(thread_id) ON DELETE CASCADE,
+  connection_id TEXT NOT NULL,
+  used_at INTEGER NOT NULL,
+  PRIMARY KEY(thread_id, connection_id)
 );`)
+	return err
+}
+
+// migrateProjectProviderAccounts adds the account new work of a Project starts
+// on. A Project without a row follows the instance's default account; a row
+// without an account names the Provider's own sign-in.
+func migrateProjectProviderAccounts(ctx context.Context, s *SQLiteStorage) error {
+	_, err := s.conn.ExecContext(ctx, `CREATE TABLE project_provider_accounts (
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  provider_instance_id TEXT NOT NULL,
+  account_id TEXT REFERENCES provider_accounts(account_id) ON DELETE CASCADE,
+  PRIMARY KEY(project_id, provider_instance_id)
+);
+CREATE INDEX project_provider_accounts_account ON project_provider_accounts(account_id);`)
 	return err
 }
 

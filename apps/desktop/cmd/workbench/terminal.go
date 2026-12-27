@@ -1118,8 +1118,8 @@ func equalAccountID(a, b *string) bool {
 }
 
 // terminalAccountNotice tells that the agent in a Terminal runs on an account
-// other than its instance's default, or on one that reached its limit, and
-// offers to continue its session on the account new work would use.
+// other than the one new work here starts on, or on one that reached its limit,
+// and offers to continue its session on the account new work would use.
 func (d *desktop) terminalAccountNotice(ctx *n.Context, view *desktopTerminal) {
 	state, ok := d.terminalAccountState(view)
 	if !ok {
@@ -1128,10 +1128,20 @@ func (d *desktop) terminalAccountNotice(ctx *n.Context, view *desktopTerminal) {
 	var text []n.Span
 	notice, target, found := "", (*string)(nil), false
 	t := d.theme
-	if !equalAccountID(state.ActiveAccountID, view.agentAccount) && (state.ActiveAccountID != nil || !c.ProviderSharesLogin(state.Provider)) {
-		text = emphasizedSpans(func(names ...string) string { return d.tr.TerminalAccountChanged(names[0], names[1]) }, t.Tokens.Color("foreground"), d.providerAccountLabel(state, view.agentAccount), d.providerAccountLabel(state, state.ActiveAccountID))
-		notice = "default:" + accountKey(view.agentAccount) + ":" + accountKey(state.ActiveAccountID)
-		target, found = state.ActiveAccountID, true
+	project := d.accountProject(view.worktreeID)
+	_, projectSet := state.ProjectAccount(project)
+	current := state.NewWorkAccount(project)
+	// A Project keeps its account at its limit, so the notice does not send a
+	// session back to it until it works again.
+	waiting := projectSet && terminalAccountLimited(state, current, time.Now())
+	if !waiting && !equalAccountID(current, view.agentAccount) && (current != nil || !c.ProviderSharesLogin(state.Provider)) {
+		changed := d.tr.TerminalAccountChanged
+		if projectSet {
+			changed = d.tr.TerminalProjectAccountChanged
+		}
+		text = emphasizedSpans(func(names ...string) string { return changed(names[0], names[1]) }, t.Tokens.Color("foreground"), d.providerAccountLabel(state, view.agentAccount), d.providerAccountLabel(state, current))
+		notice = "default:" + accountKey(view.agentAccount) + ":" + accountKey(current)
+		target, found = current, true
 	} else if until, limited := terminalAccountCooldown(state, view.agentAccount, time.Now()); limited {
 		notice = "limit:" + accountKey(view.agentAccount) + ":" + until
 		target, found = terminalNextAccount(state, view.agentAccount, time.Now())
@@ -1203,7 +1213,7 @@ func (d *desktop) terminalDetailsAccount(ctx *n.Context, view *desktopTerminal) 
 	if busy {
 		reason = d.tr.TerminalContinueOnAccountBusy()
 	}
-	shown := d.detailsAccountChoice(ctx, state, view.agentAccount, busy || view.switchingAccount, reason, func(account *string) {
+	shown := d.detailsAccountChoice(ctx, state, view.worktreeID, view.agentAccount, busy || view.switchingAccount, reason, func(account *string) {
 		d.continueTerminalOnAccount(view, account)
 	})
 	if shown && view.accountError != nil {

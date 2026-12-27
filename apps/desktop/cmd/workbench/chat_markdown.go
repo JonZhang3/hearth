@@ -42,6 +42,7 @@ type chatMarkdownState struct {
 	disposed                 bool
 	media                    *chatMarkdownMedia
 	preview                  *u.ImageLightboxState // where images open; nil leaves them still
+	chat                     func() *chatView      // the Chat that takes an image from the menu
 	mediaFrame               uint64
 	blockFrame               time.Time
 	blockMounts              int
@@ -93,7 +94,7 @@ func (d *desktop) chatMarkdownPart(ctx *n.Context, view *chatView, message c.Cha
 	}
 	state := view.chatMarkdownState(cacheID, frame)
 	state.media = view.chatMedia()
-	state.preview = &view.attachmentPreview
+	state.preview, state.chat = &view.attachmentPreview, d.pictureChat(view)
 
 	state.reading, state.hold = &view.reading, view.holdChatReflow
 	state.compact = message.Role == "user"

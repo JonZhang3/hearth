@@ -365,6 +365,9 @@ func (d *desktop) pastedTextEditor(ctx *n.Context, tab *c.PastedTextTab) {
 	}
 	state.code.Font = n.Font{Family: d.theme.CodeFont, Size: d.theme.CodeFontSize}
 	state.code.Theme = d.fileEditorTheme()
+	if sent {
+		state.code.Theme = d.readOnlyEditorTheme()
+	}
 	title := d.pastedTextTitle()
 	state.code.Label = title
 	state.code.ReadOnly = sent || view.sending || view.composerHeld

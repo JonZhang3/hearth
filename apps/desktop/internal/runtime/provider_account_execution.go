@@ -10,6 +10,7 @@ import (
 
 type ProviderAccountExecutionStorage interface {
 	GetProviderAccount(string) (*StoredProviderAccount, error)
+	GetWorktreeAccount(instance, worktree string) (*string, bool, error)
 	sharedLoginStorage
 }
 type ProviderAccountExecution struct {

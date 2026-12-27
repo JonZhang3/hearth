@@ -369,7 +369,7 @@ func (d *desktop) renderChatQueueDetails(ctx *n.Context, state *chatQueueDetails
 			return
 		}
 		content.Font = n.Font{Family: t.UIFont, Size: t.UIFontSize}
-		content.Label, content.Theme = title, d.fileEditorTheme()
+		content.Label, content.Theme = title, d.readOnlyEditorTheme()
 		content.Theme.Background = t.Tokens.Color("popover")
 		_, windowHeight := ctx.Size()
 		lines := max(content.Buffer.LineCount(), len(state.item.Content)/72)

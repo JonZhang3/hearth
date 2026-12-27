@@ -12,19 +12,6 @@ import (
 // chatPluginLimit is how many of the plugins a Chat used are shown.
 const chatPluginLimit = 5
 
-// migrateChatPluginUses adds which accounts of the plugins a Chat used. An
-// account the user removed leaves its rows, which nothing shows; they go with
-// the Chat.
-func migrateChatPluginUses(ctx context.Context, s *SQLiteStorage) error {
-	_, err := s.conn.ExecContext(ctx, `CREATE TABLE chat_plugin_uses (
-  thread_id TEXT NOT NULL REFERENCES chat_threads(thread_id) ON DELETE CASCADE,
-  connection_id TEXT NOT NULL,
-  used_at INTEGER NOT NULL,
-  PRIMARY KEY(thread_id, connection_id)
-);`)
-	return err
-}
-
 // saveChatPluginUse notes that a Chat used an account of a plugin just now.
 func (s *SQLiteStorage) saveChatPluginUse(ctx context.Context, thread, connection string) error {
 	s.mu.Lock()

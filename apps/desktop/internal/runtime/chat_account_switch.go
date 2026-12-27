@@ -159,10 +159,21 @@ func (service *ChatService) accountLimitReached(execution *chatExecution, failur
 		}
 		return nil
 	}
-	if !limit.Switched && !limit.Exhausted {
+	if !limit.Switched && !limit.Exhausted || service.projectKeepsAccount(execution) {
 		return nil
 	}
 	return &chatAccountSwitch{limit: limit, previous: previous, instance: execution.providerInstanceID}
+}
+
+// projectKeepsAccount reports work of a Project that has an account of its own
+// for the Provider. It never moves to another account by itself: that could
+// send what belongs to one account, such as an employer's, through another.
+func (service *ChatService) projectKeepsAccount(execution *chatExecution) bool {
+	_, set, err := service.storage.GetWorktreeAccount(execution.providerInstanceID, execution.worktreeID)
+	if err != nil {
+		log.Printf("Project account was not read: %v", err)
+	}
+	return set || err != nil
 }
 
 // chatTurnBackend is the model provider of a Chat's running Turn, for

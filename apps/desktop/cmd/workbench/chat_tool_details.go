@@ -128,7 +128,7 @@ func (d *desktop) chatNonCommandDetails(ctx *n.Context, view *chatView, a c.Chat
 			}
 			st := &state.diff
 			st.Layout, st.FitContent, st.Wrap, st.LineSelection = editor.DiffUnified, true, true, true
-			st.Font, st.Theme = n.Font{Family: d.theme.CodeFont, Size: d.theme.CodeFontSize}, d.fileEditorTheme()
+			st.Font, st.Theme = n.Font{Family: d.theme.CodeFont, Size: d.theme.CodeFontSize}, d.readOnlyEditorTheme()
 			added, deleted := st.Stats()
 			n.Row(key).Gap(4).Children(func() { d.sourceDiffStatsText(key, c.SourceControlLineStats{Additions: added, Deletions: deleted}) })
 			n.Scroll(key).FillWidth().MaxHeight(384).Children(func() { editor.DiffView(key, st).FillWidth().MinWidth(0).Label(change.patch) })
@@ -442,14 +442,19 @@ func (d *desktop) chatViewedImageThumbnail(ctx *n.Context, view *chatView, activ
 		}
 		return nil, errors.New("recorded tool image is unavailable")
 	}
-	d.chatImagePreviewCard(ctx, view, c.ChatAttachment{Name: filepath.Base(path)}, false, load, nil, chatImageCardOptions{toolThumbnail: true, activate: activate})
+	picture := pictureSource{name: filepath.Base(path), load: load}
+	if ok && d.chatWorktreeIsLocal(worktree) && !networkOrDevicePath(target.full) {
+		// The agent may have changed the file since it looked at it.
+		picture.locate = func() (pictureFile, error) { return pictureFile{path: target.full, private: true}, nil }
+	}
+	d.chatImagePreviewCard(ctx, view, picture, "", false, nil, chatImageCardOptions{toolThumbnail: true, activate: activate})
 }
 
 func (d *desktop) chatToolResourceImage(ctx *n.Context, view *chatView, source string) {
 	box := n.Column(ctx).FillWidth()
 	state := n.Local(box, "tool-media", func() chatMarkdownState { return chatMarkdownState{} })
 	state.media = view.chatMedia()
-	state.preview = &view.attachmentPreview
+	state.preview, state.chat = &view.attachmentPreview, d.pictureChat(view)
 	state.worktree = view.worktreeID
 	state.worktreePath = d.chatWorktreePath(view.worktreeID)
 	state.width = box.LayoutBounds().W
@@ -494,7 +499,7 @@ func (d *desktop) chatToolResultBlocks(ctx *n.Context, view *chatView, a c.ChatA
 		case "image":
 			if block.Image != nil {
 				item, thread, worktree := *block.Image, a.ThreadID, view.worktreeID
-				d.chatImagePreviewCard(key, view, item, false, func() ([]byte, error) { return d.readChatAttachmentImage(worktree, thread, item) }, nil, chatImageCardOptions{hideTooltip: true, cache: chatAttachmentCacheKey(worktree, thread, item)})
+				d.chatImagePreviewCard(key, view, d.attachmentPicture(worktree, thread, item), item.ID, false, nil, chatImageCardOptions{hideTooltip: true, cache: chatAttachmentCacheKey(worktree, thread, item)})
 				continue
 			}
 			if strings.HasPrefix(block.URI, "https://") || strings.HasPrefix(block.URI, "http://") {
@@ -562,6 +567,9 @@ func (d *desktop) chatToolImage(ctx *n.Context, view *chatView, data string) {
 		ratio := min(1, limit/max(1, h), 1.5*limit/max(1, w))
 		button := d.theme.ButtonBase(ctx, false).Role(n.RoleButton).Label(d.tr.ChatResponsePreviewImage()).Expanded(state.expanded).Size(w*ratio, h*ratio)
 		button.Children(func() { n.Image(ctx, state.bitmap).Fill().Fit(n.ScaleDown) })
+		d.localPictureMenu(ctx, button, func() pictureSource {
+			return pictureSource{name: "image.png", chat: d.pictureChat(view), load: func() ([]byte, error) { return base64.StdEncoding.DecodeString(data) }}
+		})
 		if button.Clicked() {
 			view.holdChatTitle(button)
 			state.expanded = !state.expanded

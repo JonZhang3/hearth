@@ -118,13 +118,21 @@ func (d *desktop) browseComposerHistory(view *chatView, older bool) bool {
 	return true
 }
 
+// chatHistoryHold is the row at the top of the view when rows arrived right
+// above it. It stays in place while the partly visible ones settle their
+// height, until the reader scrolls.
+type chatHistoryHold struct {
+	row    string
+	placed bool // A build has placed it since the rows arrived.
+}
+
 type chatHistoryState struct {
 	recall          composerRecall
 	messages        []c.ChatMessage
 	activities      []c.ChatActivity
 	page            *c.ChatPage
 	loading, failed bool
-	restoring       bool
+	hold            chatHistoryHold
 	generation      uint64
 	loaded          map[[2]string]bool
 }
@@ -194,20 +202,22 @@ func (h *chatHistoryState) transcript(snapshot *c.ChatThreadSnapshot) *c.ChatThr
 	return &transcript
 }
 
+// mergeChatHistory puts older rows before current ones, whose copy of a shared
+// row wins. A long Chat holds tens of thousands of rows and each page merges
+// them again, so the result keeps their order and is allocated once.
 func mergeChatHistory[T any](older, current []T, identity func(T) string) []T {
-	result := slices.Clone(current)
-	seen := make(map[string]bool, len(current)+len(older))
+	seen := make(map[string]bool, len(older)+len(current))
 	for _, item := range current {
 		seen[identity(item)] = true
 	}
+	result := make([]T, 0, len(older)+len(current))
 	for _, item := range older {
-		id := identity(item)
-		if !seen[id] {
-			result = append(result, item)
+		if id := identity(item); !seen[id] {
 			seen[id] = true
+			result = append(result, item)
 		}
 	}
-	return result
+	return append(result, current...)
 }
 
 func (d *desktop) loadEarlierChat(view *chatView) {
@@ -245,17 +255,21 @@ func (d *desktop) loadEarlierChatPage(view *chatView, window *chatHistoryWindow)
 				// moved since the request started. Row zero is the pagination header.
 				var anchor string
 				var top float64
-				// The detached window has no pagination row in the list. Its
-				// first visible row is a stable key that MyGo can preserve
-				// without replacing a wheel event with PreserveRowTop.
-				if g := view.scroll.geometry; window == nil && view.minimap.window == nil && g.ready && !view.timeline.AtEnd() {
+				if g := view.scroll.geometry; view.minimap.window == window && g.ready && (window != nil || !view.timeline.AtEnd()) {
 					rows := view.scroll.layoutRows
 					index := max(0, g.first-view.scroll.layoutHeader)
 					// MyGo keeps any later row in place by its key, along with
 					// the scrolling under way. The first row also loses its
 					// top padding, and the pagination header has no fixed key.
 					if index < len(rows) && (index == 0 || g.first < view.scroll.layoutHeader) {
-						anchor = rows[index].id
+						history.hold = chatHistoryHold{row: rows[index].id}
+						// The detached window has no pagination row in the list.
+						// Its first visible row is a stable key that MyGo can
+						// preserve without replacing a wheel event with
+						// PreserveRowTop.
+						if window == nil {
+							anchor = rows[index].id
+						}
 						top = g.rowTop(index+view.scroll.layoutHeader) - g.offset + chatRowTopPadding(index)
 					}
 				}
@@ -274,7 +288,6 @@ func (d *desktop) loadEarlierChatPage(view *chatView, window *chatHistoryWindow)
 							index++
 						}
 						view.timeline.PreserveRowTop(index, top)
-						history.restoring = true
 					}
 				}
 			}
