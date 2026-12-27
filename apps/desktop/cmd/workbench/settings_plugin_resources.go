@@ -156,7 +156,7 @@ func (d *desktop) pluginResourceGroups(ctx *n.Context, list *pluginResourceList,
 	}
 	var rows []row
 	for _, group := range groups {
-		level := 2 // Below the account and the line with the count.
+		level := 1 // The first one stands below the title of the list.
 		found := group.Items
 		if query != "" {
 			found = slices.DeleteFunc(slices.Clone(found), func(item c.ServiceResource) bool {
@@ -182,7 +182,7 @@ func (d *desktop) pluginResourceGroups(ctx *n.Context, list *pluginResourceList,
 		}
 	}
 	if len(rows) == 0 {
-		n.Column(ctx).Padding(0, pluginResourceGutter, 0, pluginResourceGutter+2*pluginIndent).Gap(pluginRowGap).Children(func() {
+		n.Column(ctx).Padding(0, pluginResourceGutter, 0, pluginResourceGutter+pluginIndent).Gap(pluginRowGap).Children(func() {
 			t.Separator(ctx, false, true)
 			n.Text(ctx, tr.SettingsPluginsRepositoriesNoResults()).TextColor(t.Tokens.Color("muted-foreground"))
 		})
