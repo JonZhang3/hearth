@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/JonZhang3/hearth/apps/desktop/internal/realpath"
 	"github.com/JonZhang3/hearth/apps/desktop/internal/runtime/providers"
 	"github.com/JonZhang3/hearth/apps/desktop/internal/runtime/providers/codex"
 	c "github.com/JonZhang3/hearth/internal/contracts"
@@ -56,7 +57,7 @@ func scanSkillFiles(ctx context.Context, root skillRoot, includeRemoved bool) []
 		if depth > 10 || ctx.Err() != nil {
 			return
 		}
-		canonical, err := filepath.EvalSymlinks(path)
+		canonical, err := realpath.Resolve(path)
 		if err != nil || visited[canonical] {
 			return
 		}
@@ -84,7 +85,8 @@ func scanSkillFiles(ctx context.Context, root skillRoot, includeRemoved bool) []
 			if aside && !includeRemoved || entry.Name() == ".git" {
 				continue
 			}
-			if !entry.IsDir() && entry.Type()&os.ModeSymlink == 0 {
+			// Windows reports a directory junction as an irregular file.
+			if !entry.IsDir() && entry.Type()&(os.ModeSymlink|os.ModeIrregular) == 0 {
 				continue
 			}
 			if child := filepath.Join(canonical, entry.Name()); aside && !removed {
@@ -208,7 +210,7 @@ func discoverSkillsInEnvironment(ctx context.Context, cfg c.ProviderInstanceConf
 	for _, root := range roots {
 		skills := scanSkillRoot(ctx, root)
 		if root.scope == "personal" && (cfg.Kind == "claude" && root.path != shared.path || cfg.Kind == "opencode" && root.path == filepath.Join(userHome, ".claude", "skills")) {
-			if synced, err := filepath.EvalSymlinks(filepath.Join(root.path, "synced")); err == nil {
+			if synced, err := realpath.Resolve(filepath.Join(root.path, "synced")); err == nil {
 				for i := range skills {
 					if strings.HasPrefix(skills[i].path, synced+string(filepath.Separator)) {
 						skills[i].scope, skills[i].source = "builtin", "claude.ai"

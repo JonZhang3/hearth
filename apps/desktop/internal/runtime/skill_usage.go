@@ -19,6 +19,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/JonZhang3/hearth/apps/desktop/internal/realpath"
 	c "github.com/JonZhang3/hearth/internal/contracts"
 	"github.com/klauspost/compress/zstd"
 )
@@ -194,7 +195,7 @@ func (s *SkillCatalog) agentSessions(ctx context.Context) ([]skillSession, map[s
 	var sessions []skillSession
 	failed, seen := map[string]bool{}, map[string]bool{}
 	add := func(cfg c.ProviderInstanceConfig, root string) {
-		root, err := filepath.EvalSymlinks(root)
+		root, err := realpath.Resolve(root)
 		if err != nil || seen[root] {
 			return
 		}

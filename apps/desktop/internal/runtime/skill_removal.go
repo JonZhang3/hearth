@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/JonZhang3/hearth/apps/desktop/internal/realpath"
 	c "github.com/JonZhang3/hearth/internal/contracts"
 )
 
@@ -43,7 +44,7 @@ func (s *SkillCatalog) personalSkillRoots(configs []c.ProviderInstanceConfig, en
 	}
 	var roots []string
 	for _, path := range paths {
-		if resolved, err := filepath.EvalSymlinks(path); err == nil && filepath.IsAbs(resolved) && !slices.Contains(roots, resolved) {
+		if resolved, err := realpath.Resolve(path); err == nil && filepath.IsAbs(resolved) && !slices.Contains(roots, resolved) {
 			roots = append(roots, resolved)
 		}
 	}
@@ -249,7 +250,7 @@ type skillLink struct{ path, target string }
 func (s *SkillCatalog) skillLinks(roots []string) []skillLink {
 	roots = slices.Clone(roots)
 	add := func(path string) {
-		if resolved, err := filepath.EvalSymlinks(path); err == nil && !slices.Contains(roots, resolved) {
+		if resolved, err := realpath.Resolve(path); err == nil && !slices.Contains(roots, resolved) {
 			roots = append(roots, resolved)
 		}
 	}
@@ -306,7 +307,7 @@ func resolveExisting(path string) string {
 	path = filepath.Clean(path)
 	rest := ""
 	for dir := path; ; dir = filepath.Dir(dir) {
-		if resolved, err := filepath.EvalSymlinks(dir); err == nil {
+		if resolved, err := realpath.Resolve(dir); err == nil {
 			return filepath.Join(resolved, rest)
 		}
 		if dir == filepath.Dir(dir) {

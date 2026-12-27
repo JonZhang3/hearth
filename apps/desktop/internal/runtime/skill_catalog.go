@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/JonZhang3/hearth/apps/desktop/internal/realpath"
 	c "github.com/JonZhang3/hearth/internal/contracts"
 )
 
@@ -55,7 +56,7 @@ func skillPath(path string) string {
 	if !filepath.IsAbs(path) {
 		return ""
 	}
-	path, err := filepath.EvalSymlinks(path)
+	path, err := realpath.Resolve(path)
 	if err != nil || filepath.Base(path) != "SKILL.md" {
 		return ""
 	}
