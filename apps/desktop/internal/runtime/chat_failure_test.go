@@ -507,6 +507,60 @@ func TestChatMovesToTheNextAccountAtItsLimit(t *testing.T) {
 	}
 }
 
+// projectOf is the Project of the Worktree fixture Chats run in.
+func projectOf(t *testing.T, storage *SQLiteStorage) string {
+	t.Helper()
+	worktree, err := storage.GetWorktree("ws")
+	if err != nil || worktree == nil {
+		t.Fatal("the fixture has no Worktree", err)
+	}
+	return worktree.ProjectID
+}
+
+// A Chat of a Project with an account of its own stops at that account's limit,
+// even with automatic switching: nothing of the Project may run through
+// another account unless the person says so. New work elsewhere still leaves
+// the limited account, which was the default too.
+func TestProjectAccountStaysAtItsLimit(t *testing.T) {
+	t.Parallel()
+	for _, kind := range []string{"codex", "claude", "pi"} {
+		t.Run(kind, func(t *testing.T) {
+			t.Parallel()
+			service, storage, owner, _, root := accountLimitFixture(t, kind)
+			limited := limitedAccount
+			state, err := owner.setProject(c.ProviderAccountProjectInput{ProviderInstanceID: kind, ProjectID: projectOf(t, storage), AccountID: &limited})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if account, set := state.ProjectAccount(projectOf(t, storage)); !set || account == nil || *account != limited {
+				t.Fatalf("the accounts do not list the Project's: %+v", state.Projects)
+			}
+			sendFixtureMessage(t, service, "first")
+			if err := os.WriteFile(filepath.Join(root, "queued"), nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			done := awaitChat(t, storage, "the end of the Turn", func(snapshot *c.ChatThreadSnapshot) bool {
+				return snapshot.Thread.Status != "running" && snapshot.Thread.LastAcceptedAccountID != nil
+			})
+			if done.Thread.Status != "failed" || string(done.Thread.ProviderAccountID) != strconv.Quote(limited) {
+				t.Fatalf("the Chat ended as %s on account %s", done.Thread.Status, done.Thread.ProviderAccountID)
+			}
+			if slices.ContainsFunc(done.Activities, func(a c.ChatActivity) bool { return a.EventType == c.ChatAccountChanged }) {
+				t.Fatal("the Chat moved to another account")
+			}
+			if active, _ := owner.executions.ActiveAccountID(kind); active == nil || *active != nextAccount {
+				t.Fatal("other new work stays on the limited account", active)
+			}
+			raw, _ := os.ReadFile(filepath.Join(root, "launches"))
+			for _, home := range strings.Fields(string(raw)) {
+				if !strings.HasSuffix(home, filepath.Join(limited, "auth")) {
+					t.Fatalf("the Provider ran as another account: %q", home)
+				}
+			}
+		})
+	}
+}
+
 // An account chosen while a Turn runs is the next Turn's: the running one ends
 // on the account it started with, and the conversation then continues on the
 // chosen one.
@@ -668,7 +722,7 @@ func TestModelLimitIsNotTheAccounts(t *testing.T) {
 
 // A commit message is written as the instance's default account, which the
 // changes are sent through.
-func TestCommitMessageRunsOnTheDefaultAccount(t *testing.T) {
+func TestCommitMessageRunsOnTheAccountOfNewWork(t *testing.T) {
 	t.Parallel()
 	service, storage, owner, _, root := accountLimitFixture(t, "claude")
 	if err := os.WriteFile(filepath.Join(root, "queued"), nil, 0o600); err != nil {
@@ -691,9 +745,16 @@ func TestCommitMessageRunsOnTheDefaultAccount(t *testing.T) {
 	generation := &SourceCommitGeneration{Git: NewSourceControlService(files), Registry: service.registry, Accounts: owner.Executions()}
 	params, _ := json.Marshal(map[string]string{"worktreeId": "ws", "scope": "auto"})
 	// The fixture answers a Chat, not a single prompt: only who ran matters.
-	_, failure := generation.Handle(t.Context(), c.Request{Method: "provider.generateCommitMessage", Params: params})
-	launches, _ := os.ReadFile(filepath.Join(root, "launches"))
-	if homes := strings.Fields(string(launches)); len(homes) == 0 || !strings.HasSuffix(homes[len(homes)-1], filepath.Join(limitedAccount, "auth")) {
-		t.Fatalf("the commit message ran as %q: %v", homes, failure)
+	for _, expected := range []string{limitedAccount, nextAccount} {
+		if expected == nextAccount {
+			if _, err := owner.setProject(c.ProviderAccountProjectInput{ProviderInstanceID: "claude", ProjectID: worktree.ProjectID, AccountID: &expected}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		_, failure := generation.Handle(t.Context(), c.Request{Method: "provider.generateCommitMessage", Params: params})
+		launches, _ := os.ReadFile(filepath.Join(root, "launches"))
+		if homes := strings.Fields(string(launches)); len(homes) == 0 || !strings.HasSuffix(homes[len(homes)-1], filepath.Join(expected, "auth")) {
+			t.Fatalf("the commit message ran as %q, not %s: %v", homes, expected, failure)
+		}
 	}
 }

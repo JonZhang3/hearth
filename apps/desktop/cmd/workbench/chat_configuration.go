@@ -1653,12 +1653,12 @@ func (d *desktop) chatDetailsAccount(ctx *n.Context, view *chatView) bool {
 			value = &id
 		}
 	} else if len(input.ProviderAccountID) == 0 && !locked {
-		value = accounts.ActiveAccountID
+		value = accounts.NewWorkAccount(d.accountProject(thread.WorktreeID))
 	}
 	// A started Chat can move to another account of its instance: its next
 	// Turn continues there.
 	disabled := thread.ArchivedAt != nil || view.composerHeld
-	return d.detailsAccountChoice(ctx, accounts, value, disabled, "", func(next *string) {
+	return d.detailsAccountChoice(ctx, accounts, thread.WorktreeID, value, disabled, "", func(next *string) {
 		input := chatConfigurationInput(view)
 		if input.ProviderInstanceID != accounts.ProviderInstanceID {
 			return
@@ -1674,40 +1674,35 @@ func (d *desktop) chatDetailsAccount(ctx *n.Context, view *chatView) bool {
 // detailsAccountChoice is the details card's row for the account an agent
 // runs on, nil for the system's own sign-in, and the choice of another. It
 // shows only where the instance has accounts of Hearth's, or runs on one
-// that is gone, and not where all agents share one sign-in.
-func (d *desktop) detailsAccountChoice(ctx *n.Context, accounts c.ProviderAccountState, current *string, disabled bool, disabledReason string, choose func(*string)) bool {
-	const systemDefault = "system"
-	value := systemDefault
-	if current != nil {
-		value = *current
-	}
+// that is gone, and not where all agents share one sign-in. Its last item makes
+// the account the one new work of the Worktree's Project starts on, or undoes it.
+func (d *desktop) detailsAccountChoice(ctx *n.Context, accounts c.ProviderAccountState, worktree string, current *string, disabled bool, disabledReason string, choose func(*string)) bool {
+	// projectDefault is the value of the item that sets or clears the
+	// Project's account; accounts are UUIDs, so none can equal it.
+	const projectDefault = "project-default"
+	value := providerAccountOption(current)
 	missing := current != nil && !slices.ContainsFunc(accounts.Accounts, func(a c.ProviderManagedAccountSummary) bool { return a.AccountID == *current })
 	if len(accounts.Accounts) == 0 && !missing || c.ProviderSharesLogin(accounts.Provider) {
 		return false
 	}
 	t, tr := d.theme, d.tr
-	defaultLabel := tr.SettingsProviderAccountsSystemDefault()
-	// Accounts appear by worktree or organization name, never as email text.
-	options := []u.SelectOption{{Value: systemDefault, Label: defaultLabel}}
-	label := providerAccountName{label: defaultLabel, name: defaultLabel}
-	for i, name := range d.providerAccountNames(accounts.Accounts) {
-		account := accounts.Accounts[i]
-		detail := ""
-		if account.AuthStatus != "authenticated" {
-			detail = tr.ChatComposerAccountNeedsSignIn()
+	project := d.accountProject(worktree)
+	projectAccount, projectSet := accounts.ProjectAccount(project)
+	isProjectDefault := projectSet && equalAccountID(projectAccount, current)
+	options, names := d.providerAccountOptions(accounts, func(id *string) string {
+		if projectSet && equalAccountID(projectAccount, id) {
+			return tr.SettingsProviderAccountsProjectDefault()
 		}
-		options = append(options, u.SelectOption{Value: account.AccountID, Label: name.label, Description: detail, Render: func(c *n.Context, item n.Element) {
-			n.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-				providerAccountNameText(c, name).FillWidth()
-				if detail != "" {
-					n.Text(c, detail).FillWidth().FontSize(t.CaptionFontSize()).TextColor(t.Tokens.Color("muted-foreground"))
-				}
-			})
-		}})
-		if value == account.AccountID {
-			label = name
+		return ""
+	})
+	if project != "" && !missing {
+		label := tr.SettingsProviderAccountsSetProjectDefault()
+		if isProjectDefault {
+			label = tr.SettingsProviderAccountsClearProjectDefault()
 		}
+		options = append(options, u.SelectOption{Value: projectDefault, Label: label, SeparatorBefore: true})
 	}
+	label := names[value]
 	if missing {
 		label = providerAccountName{label: tr.ChatComposerAccountUnavailable(), name: tr.ChatComposerAccountUnavailable()}
 	}
@@ -1724,12 +1719,15 @@ func (d *desktop) detailsAccountChoice(ctx *n.Context, accounts c.ProviderAccoun
 			if len(next) != 1 || next[0] == value {
 				return
 			}
-			if next[0] == systemDefault {
-				choose(nil)
+			if next[0] == projectDefault {
+				input := c.ProviderAccountProjectInput{ProviderInstanceID: accounts.ProviderInstanceID, ProjectID: project, FollowDefault: isProjectDefault}
+				if !isProjectDefault {
+					input.AccountID = current
+				}
+				d.setProjectAccount(input)
 				return
 			}
-			id := next[0]
-			choose(&id)
+			choose(providerAccountFromOption(next[0]))
 		},
 	})
 	if disabled && disabledReason != "" {

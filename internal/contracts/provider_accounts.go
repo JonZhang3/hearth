@@ -83,6 +83,35 @@ type ProviderAccountState struct {
 	ActiveAccountID    *string                         `json:"activeAccountId"`
 	SystemDefault      ProviderSystemAccountSummary    `json:"systemDefault"`
 	Rotation           []ProviderAccountRotationEntry  `json:"rotation,omitempty"`
+	// Projects are those whose new work starts on an account of their own. A
+	// Project that is not listed follows ActiveAccountID.
+	Projects []ProviderAccountProject `json:"projects,omitempty"`
+}
+
+// ProviderAccountProject is the account new work of a Project starts on, nil
+// for the Provider's own sign-in.
+type ProviderAccountProject struct {
+	ProjectID string  `json:"projectId"`
+	AccountID *string `json:"accountId"`
+}
+
+// ProjectAccount is the account set for a Project, and whether one is set.
+func (s ProviderAccountState) ProjectAccount(project string) (*string, bool) {
+	for _, entry := range s.Projects {
+		if entry.ProjectID == project {
+			return entry.AccountID, true
+		}
+	}
+	return nil, false
+}
+
+// NewWorkAccount is the account new work of a Project starts on: the one set
+// for the Project, otherwise the instance's default.
+func (s ProviderAccountState) NewWorkAccount(project string) *string {
+	if account, set := s.ProjectAccount(project); set {
+		return account
+	}
+	return s.ActiveAccountID
 }
 
 var providerAccountEmail = regexp.MustCompile(`^[A-Za-z0-9_'+.\-]*[A-Za-z0-9_+\-]@([A-Za-z0-9][A-Za-z0-9\-]*\.)+[A-Za-z]{2,}$`)
@@ -154,6 +183,17 @@ func ParseProviderAccountState(data []byte) (*ProviderAccountState, error) {
 		}
 		o.acceptIndex("rotation", i, entry.err)
 		result.Rotation = append(result.Rotation, value)
+	}
+	o.defaultValue("projects", "[]")
+	for i, raw := range o.array("projects", 0, -1) {
+		entry := readSchemaObject(raw)
+		value := ProviderAccountProject{ProjectID: entry.text("projectId", 1, -1)}
+		if !entry.isNull("accountId") {
+			id := entry.uuid("accountId")
+			value.AccountID = &id
+		}
+		o.acceptIndex("projects", i, entry.err)
+		result.Projects = append(result.Projects, value)
 	}
 	return result, o.err
 }

@@ -84,7 +84,7 @@ func (s *SkillCatalog) composerResources(ctx context.Context, request c.Request,
 	}
 	var overrides map[string]*string
 	if accounts != nil {
-		owned, err := accounts.Resolve(cfg, requested)
+		owned, err := accounts.ResolveIn(worktree.ID, cfg, requested)
 		if err != nil {
 			return nil, err
 		}

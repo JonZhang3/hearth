@@ -20,6 +20,34 @@ func ParseProviderAccountSelectionInput(data []byte) (*ProviderAccountSelectionI
 	return value, o.err
 }
 
+// ProviderAccountProjectInput sets the account new work of a Project starts on:
+// nil is the Provider's own sign-in. FollowDefault clears it, so the Project
+// uses the instance's default account again.
+type ProviderAccountProjectInput struct {
+	ProviderInstanceID string  `json:"providerInstanceId"`
+	ProjectID          string  `json:"projectId"`
+	AccountID          *string `json:"accountId"`
+	FollowDefault      bool    `json:"followDefault"`
+}
+
+func ParseProviderAccountProjectInput(data []byte) (*ProviderAccountProjectInput, error) {
+	o := readSchemaObject(data)
+	for key := range o.fields {
+		if key != "providerInstanceId" && key != "projectId" && key != "accountId" && key != "followDefault" {
+			o.fail(key, "unknown field")
+		}
+	}
+	value := &ProviderAccountProjectInput{ProviderInstanceID: o.text("providerInstanceId", 1, -1), ProjectID: o.text("projectId", 1, -1), FollowDefault: o.boolean("followDefault")}
+	if !o.isNull("accountId") {
+		id := o.uuid("accountId")
+		value.AccountID = &id
+		if value.FollowDefault {
+			o.fail("accountId", "a Project that follows the default has no account")
+		}
+	}
+	return value, o.err
+}
+
 // ProviderAccountTargetInput requires an explicit managed identity for removal
 // and reauthentication; null is reserved for selection of the system default.
 type ProviderAccountTargetInput struct {

@@ -17,6 +17,7 @@ type ProviderAccountSnapshotStorage interface {
 	ListProviders() ([]c.ProviderInstanceConfig, error)
 	ListProviderAccounts(string) ([]StoredProviderAccount, error)
 	ListProviderAccountRotation(string) ([]providerAccountRotationRow, error)
+	ListProjectProviderAccounts(string) ([]c.ProviderAccountProject, error)
 }
 
 // ProviderAccountSnapshots projects account state without launching Provider
@@ -85,7 +86,11 @@ func (s *ProviderAccountSnapshots) Snapshot(config c.ProviderInstanceConfig) (*c
 	if err != nil {
 		return nil, err
 	}
-	state := c.ProviderAccountState{ProviderInstanceID: config.InstanceID, Provider: config.Kind, Accounts: accounts, ActiveAccountID: selected, SystemDefault: system, Rotation: rotation}
+	projects, err := s.storage.ListProjectProviderAccounts(config.InstanceID)
+	if err != nil {
+		return nil, err
+	}
+	state := c.ProviderAccountState{ProviderInstanceID: config.InstanceID, Provider: config.Kind, Accounts: accounts, ActiveAccountID: selected, SystemDefault: system, Rotation: rotation, Projects: projects}
 	raw, err := json.Marshal(state)
 	if err != nil {
 		return nil, err

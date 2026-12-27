@@ -350,9 +350,9 @@ func (s *TerminalService) attach(ctx context.Context, key terminalKey, in c.Term
 
 // attachPane attaches the view on stream, starting the pane when it has no
 // process. An agent pane starts on account when it is given; otherwise a
-// restored one on the account it ran on, and a new one on its instance's
-// default account. hosted describes a pane whose Tab another computer keeps;
-// without it the saved Tab does.
+// restored one on the account it ran on, and a new one on the account of its
+// Project, or its instance's default. hosted describes a pane whose Tab
+// another computer keeps; without it the saved Tab does.
 func (s *TerminalService) attachPane(ctx context.Context, key terminalKey, stream string, colors *c.TerminalColors, hosted *c.TerminalPaneConfig, account **string) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -511,7 +511,7 @@ func (s *TerminalService) launchProviderTerminal(ctx context.Context, key termin
 			return terminalRecoveryUnavailable()
 		}
 		if account == nil && s.accounts != nil {
-			// An account removed since leaves the session to the default one.
+			// An account removed since leaves the session to the one new work starts on.
 			previous := saved.metadata.ProviderAccountID
 			kept := previous == nil
 			if !kept {
@@ -545,7 +545,7 @@ func (s *TerminalService) launchProviderTerminal(ctx context.Context, key termin
 	scope := terminalRecoveryConfig(config, hookTarget(config.Kind, ownEnv, ownHome, options.Dir).Directory)
 	var overrides map[string]*string
 	if s.accounts != nil {
-		execution, err := s.accounts.Resolve(config, account)
+		execution, err := s.accounts.ResolveIn(key.worktree, config, account)
 		if err != nil {
 			return err
 		}

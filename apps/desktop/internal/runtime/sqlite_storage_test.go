@@ -1165,12 +1165,18 @@ func TestFirstChatTurnFreezesDefaultAccount(t *testing.T) {
 	if err := storage.UpsertProvider(config); err != nil {
 		t.Fatal(err)
 	}
-	account := "12345678-1234-4234-8234-123456789abc"
+	account, projectAccount := "12345678-1234-4234-8234-123456789abc", "22345678-1234-4234-8234-123456789abc"
 	now := chatNow()
-	if _, err := storage.SaveProviderAccount(StoredProviderAccount{AuthPath: home, Summary: c.ProviderManagedAccountSummary{
-		AccountID: account, ProviderInstanceID: config.InstanceID, Provider: config.Kind, Email: "test@example.com",
-		AuthStatus: "authenticated", CreatedAt: now, UpdatedAt: now, LastAuthenticatedAt: now,
-	}}); err != nil {
+	for i, id := range []string{account, projectAccount} {
+		if _, err := storage.SaveProviderAccount(StoredProviderAccount{AuthPath: filepath.Join(home, id), Summary: c.ProviderManagedAccountSummary{
+			AccountID: id, ProviderInstanceID: config.InstanceID, Provider: config.Kind, Email: fmt.Sprintf("test%d@example.com", i),
+			AuthStatus: "authenticated", CreatedAt: now, UpdatedAt: now, LastAuthenticatedAt: now,
+		}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	worktree, err := storage.GetWorktree("account-binding")
+	if err != nil {
 		t.Fatal(err)
 	}
 	if err := storage.SaveProviderAccountSelection(config.InstanceID, &account); err != nil {
@@ -1184,11 +1190,24 @@ func TestFirstChatTurnFreezesDefaultAccount(t *testing.T) {
 	for _, scenario := range []struct {
 		name, initial, expected string
 		hasMessages             bool
+		project                 *c.ProviderAccountProjectInput
 	}{
-		{"default", "", account, false},
-		{"system", "null", "", false},
-		{"existing", "", "", true},
+		{"default", "", account, false, nil},
+		{"system", "null", "", false, nil},
+		{"existing", "", "", true, nil},
+		// A Project's account comes before the default, and a choice made in
+		// the Chat before both.
+		{"project", "", projectAccount, false, &c.ProviderAccountProjectInput{AccountID: &projectAccount}},
+		{"chosen", `"` + account + `"`, account, false, &c.ProviderAccountProjectInput{AccountID: &projectAccount}},
+		{"project on the system account", "", "", false, &c.ProviderAccountProjectInput{}},
+		{"project follows the default", "", account, false, &c.ProviderAccountProjectInput{FollowDefault: true}},
 	} {
+		if input := scenario.project; input != nil {
+			input.ProjectID, input.ProviderInstanceID = worktree.ProjectID, config.InstanceID
+			if err := storage.SaveProjectProviderAccount(*input); err != nil {
+				t.Fatal(err)
+			}
+		}
 		id := sqliteCreateChat(t, service, sessions, "account-binding", scenario.name).Snapshot.Thread.ID
 		if err := storage.mutateChat(id, func(thread *c.ChatThread, _ *chatWrite) error {
 			model := "fixture"
@@ -1213,6 +1232,20 @@ func TestFirstChatTurnFreezesDefaultAccount(t *testing.T) {
 		if bound != scenario.expected {
 			t.Fatalf("%s bound an unexpected account: %q", scenario.name, bound)
 		}
+	}
+	// A removed account leaves its Projects on the default again, and one of
+	// another instance is refused.
+	if err := storage.SaveProjectProviderAccount(c.ProviderAccountProjectInput{ProviderInstanceID: "claude", ProjectID: worktree.ProjectID, AccountID: &account}); err == nil {
+		t.Fatal("a Project took the account of another instance")
+	}
+	if err := storage.SaveProjectProviderAccount(c.ProviderAccountProjectInput{ProviderInstanceID: config.InstanceID, ProjectID: worktree.ProjectID, AccountID: &projectAccount}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := storage.DeleteProviderAccount(projectAccount); err != nil {
+		t.Fatal(err)
+	}
+	if id, set, err := storage.GetWorktreeAccount(config.InstanceID, "account-binding"); err != nil || set {
+		t.Fatal("the Project keeps an account that is gone", id, err)
 	}
 }
 

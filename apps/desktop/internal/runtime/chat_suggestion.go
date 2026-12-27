@@ -286,7 +286,7 @@ func (service *ChatService) generateSuggestion(ctx context.Context, task *provid
 	if err != nil {
 		return "", err
 	}
-	request := providerTextRequest{name: "suggestion", system: suggestionInstructions, prompt: "Conversation:\n" + string(data), schema: suggestionSchema, shared: true}
+	request := providerTextRequest{name: "suggestion", worktree: thread.WorktreeID, system: suggestionInstructions, prompt: "Conversation:\n" + string(data), schema: suggestionSchema, shared: true}
 	if settings.PromptSuggestionModel != nil {
 		request.selection = *settings.PromptSuggestionModel
 	} else {

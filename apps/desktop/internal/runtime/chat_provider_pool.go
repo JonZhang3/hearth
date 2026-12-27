@@ -457,6 +457,12 @@ func (service *ChatService) prewarmChat(threadID string) {
 	if thread.WorktreeID == c.HomeWorktreeID || thread.Status == "running" || thread.ArchivedAt != nil || thread.ComposerBlock != "" {
 		return
 	}
+	if service.accounts != nil && thread.ProviderInstanceID != nil && thread.MessageCount == 0 && !thread.ConfigurationLocked && len(thread.ProviderAccountID) == 0 {
+		// Its first message binds this account, unless it changes until then.
+		if err := service.storage.previewDefaultChatAccount(&thread); err != nil {
+			return
+		}
+	}
 	target, err := service.resolveChatLaunch(thread)
 	if err != nil {
 		return
