@@ -293,8 +293,22 @@ func TestThePluginListHasPages(t *testing.T) {
 // The app asks in its language, and gets the service's own words where there is
 // no translation.
 func TestPluginsAnswerInTheLanguageOfTheApp(t *testing.T) {
-	s, file := newTestService(t), readTestCatalog(t)
-	s.importFile(file)
+	s := newTestService(t)
+	catalog, err := plugincatalog.Decode(strings.NewReader(readTestCatalog(t)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	translate := func(translations map[string]plugincatalog.Text) {
+		t.Helper()
+		i := slices.IndexFunc(catalog.Plugins, func(draft plugincatalog.Draft) bool { return draft.ID == "github" })
+		catalog.Plugins[i].Translations = translations
+		text, err := json.Marshal(catalog)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s.importFile(string(text))
+	}
+	translate(nil)
 	s.publish()
 	english := s.details("github", "")
 	response, _ := s.get("/v1/plugins/github?language=zh-CN", "")
@@ -302,7 +316,7 @@ func TestPluginsAnswerInTheLanguageOfTheApp(t *testing.T) {
 		t.Fatalf("got %q", language)
 	}
 
-	s.importFile(replaceOnce(t, file, `"id": "github",`, `"id": "github", "translations": {"zh-CN": {"tagline": "管理仓库", "about": "关于", "examples": ["列出仓库"]}},`))
+	translate(map[string]plugincatalog.Text{"zh-CN": {Tagline: "管理仓库", About: "关于", Examples: []string{"列出仓库"}}})
 	if out := s.publish(); out != "change github\nPublished plugins: 1\n" {
 		t.Fatalf("got: %s", out)
 	}
@@ -328,7 +342,7 @@ func TestPluginsAnswerInTheLanguageOfTheApp(t *testing.T) {
 	}
 
 	// A translation that is taken back is gone.
-	s.importFile(file)
+	translate(nil)
 	s.publish()
 	if got := s.details("github", "?language=zh-CN"); got.Tagline != english.Tagline || got.Revision != 3 {
 		t.Fatalf("got %+v", got)
@@ -345,8 +359,8 @@ func TestUnsafePluginsAreRefused(t *testing.T) {
 		"a category the app does not know": {`"category": "code"`, `"category": "other"`},
 		"a sign-in shared by all users":    {"X-MCP-Toolsets", "authorization"},
 		"a plugin without a text":          {`"about": "The`, `"about": "", "developer": "The`},
-		"an incomplete translation":        {`"id": "github",`, `"id": "github", "translations": {"ja": {"tagline": "a"}},`},
-		"a language the app does not have": {`"id": "github",`, `"id": "github", "translations": {"xx": {"tagline": "a", "about": "b", "examples": ["c"]}},`},
+		"an incomplete translation":        {`"ja": {`, `"ja": {}, "zh-CN": {`},
+		"a language the app does not have": {`"ja": {`, `"xx": {`},
 		"an icon that is not a picture":    {"<svg ", "<script "},
 		"a sign-in address without HTTPS":  {`"clientId"`, `"codeUrl": "http://github.com/a", "tokenUrl": "http://github.com/b", "clientId"`},
 		"a repository without HTTPS":       {`"https://github.com/cloudflare/skills"`, `"git@github.com:cloudflare/skills.git"`},
@@ -372,8 +386,8 @@ func TestUnsafePluginsAreRefused(t *testing.T) {
 		t.Fatal(errs)
 	}
 	var published int
-	if err := s.db.QueryRow(t.Context(), "SELECT count(*) FROM hearth.plugin_versions").Scan(&published); err != nil || published != 3 {
-		t.Fatalf("three plugins have %d versions: %v", published, err)
+	if err := s.db.QueryRow(t.Context(), "SELECT count(*) FROM hearth.plugin_versions").Scan(&published); err != nil || published != 3*5 {
+		t.Fatalf("three plugins in five languages have %d versions: %v", published, err)
 	}
 
 	if err := publishCatalog(t.Context(), s.db, io.Discard, testKey(t), false); err == nil {

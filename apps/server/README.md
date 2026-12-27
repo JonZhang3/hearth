@@ -52,7 +52,7 @@ go run ./apps/server catalog publish -key <folder>/plugin-catalog.key
 
 [testdata/catalog.json](testdata/catalog.json) holds the first three plugins, to fill a new database. [catalog.go](../../internal/plugincatalog/catalog.go) describes every field.
 
-- `tagline`, `about` and `examples` are the service's own words. `translations` may hold them in other languages. An icon is an SVG, and every address uses HTTPS. Import refuses the whole file otherwise.
+- `tagline`, `about` and `examples` are the service's own words. `translations` holds them in the other languages of the desktop, translated without adding anything; a missing one shows English. An icon is an SVG, and every address uses HTTPS. Import refuses the whole file otherwise.
 - Keep out what the app can read elsewhere. `source` names the public Git repository, on any host, from which it takes the Skills, their descriptions and the license; a service without Skills has none. Tools and most sign-in addresses come from the service itself.
 - A new group in the plugin list needs a new version of the desktop, which brings its name.
 - Data alone is enough for a service with an online MCP server and a sign-in in the browser, for which it registers clients by itself, or with a code. Anything else needs a new version of the desktop first; `minAppVersion` keeps the plugin from older ones.
