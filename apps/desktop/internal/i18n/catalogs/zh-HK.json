@@ -544,7 +544,7 @@
   "chatDetails.local": "本機",
   "chatDetails.openRepository": "在 GitHub 開啟儲存庫",
   "chatDetails.openTerminal": "在終端機中開啟",
-  "chatDetails.plugins": "最近使用的插件",
+  "chatDetails.plugins": "插件",
   "chatDetails.removed": "工作樹已刪除",
   "chatDetails.running": "執行中 {count}",
   "chatDetails.title": "摘要",

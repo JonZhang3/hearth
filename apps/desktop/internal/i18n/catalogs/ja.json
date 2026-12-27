@@ -544,7 +544,7 @@
   "chatDetails.local": "ローカル",
   "chatDetails.openRepository": "GitHub でリポジトリを開く",
   "chatDetails.openTerminal": "ターミナルで開く",
-  "chatDetails.plugins": "最近使ったプラグイン",
+  "chatDetails.plugins": "プラグイン",
   "chatDetails.removed": "ワークツリーは削除済みです",
   "chatDetails.running": "{count} 件実行中",
   "chatDetails.title": "概要",

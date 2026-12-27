@@ -544,7 +544,7 @@
   "chatDetails.local": "Local",
   "chatDetails.openRepository": "Open repository on GitHub",
   "chatDetails.openTerminal": "Open in Terminal",
-  "chatDetails.plugins": "Recently used plugins",
+  "chatDetails.plugins": "Plugins",
   "chatDetails.removed": "Worktree removed",
   "chatDetails.running": "{count} running",
   "chatDetails.title": "Summary",
