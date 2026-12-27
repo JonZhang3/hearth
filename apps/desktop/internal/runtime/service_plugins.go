@@ -128,7 +128,6 @@ func NewServicePlugins(ctx context.Context, server *plugins.Server, builtin func
 	}
 	mcp.AttachConnections(connections)
 	mcp.askTool, mcp.usedTool = p.ask, p.noteUse
-	p.moveOldFolders()
 	p.removeUnusedFolders()
 	skills.services = p
 	return p, nil
@@ -837,36 +836,6 @@ func (p *ServicePlugins) prepare(service plugins.Service, record servicePluginRe
 	return writePluginFolder(p.folder(service.ID), service, record.version.without(record.disabled), func(file servicePluginFile) ([]byte, error) {
 		return os.ReadFile(filepath.Join(source, filepath.FromSlash(file.Path)))
 	})
-}
-
-// moveOldFolders takes over the files from where test builds of Hearth kept
-// them. TODO: remove this before plugins are released, as no released version
-// used that place.
-func (p *ServicePlugins) moveOldFolders() {
-	old := filepath.Join(filepath.Dir(p.root), "service-plugins")
-	if _, err := os.Stat(old); err != nil {
-		return
-	}
-	for id, record := range p.added {
-		versions := []servicePluginVersion{record.version, record.version.without(record.disabled)}
-		if record.previous != nil {
-			versions = append(versions, *record.previous)
-		}
-		for _, version := range versions {
-			sum := pluginFileHash([]byte(mcpJSON([]any{version.Commit, version.Files})))
-			from, to := filepath.Join(old, id, sum[:24]), p.versionFolder(id, version)
-			if _, err := os.Stat(from); err != nil {
-				continue // It moved already, or the plugin page offers to download it.
-			}
-			if err := errors.Join(os.MkdirAll(p.folder(id), 0o700), os.Rename(from, to)); err != nil {
-				log.Printf("Move the Skills of a plugin: %v", err)
-				return
-			}
-		}
-	}
-	if err := os.RemoveAll(old); err != nil {
-		log.Printf("Remove the old plugin folder: %v", err)
-	}
 }
 
 // removeUnusedFolders deletes the versions nothing refers to. It runs before
