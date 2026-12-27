@@ -76,6 +76,8 @@ type ChatAttachmentState struct {
 	// Version changes with the contents of the person's own file. It is empty
 	// for a copy, which never changes.
 	Version string `json:"version,omitempty"`
+	// Path is the person's own file, or the copy the Chat keeps.
+	Path string `json:"path,omitempty"`
 }
 
 type ChatImageReadInput struct {

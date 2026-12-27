@@ -7,6 +7,7 @@ import (
 	"math"
 	"strings"
 
+	u "github.com/JonZhang3/hearth/apps/desktop/internal/ui"
 	"github.com/JonZhang3/hearth/internal/core"
 	"github.com/egoist/mygo"
 	n "github.com/egoist/mygo/ui"
@@ -17,6 +18,8 @@ type notebookOutputView struct {
 	text, label string
 	diagnostic  bool
 	image       n.ImageSource
+	data        []byte // of image
+	menu        u.ContextMenuState
 	html        *chatHTMLFragment
 }
 
@@ -71,7 +74,8 @@ func prepareNotebookOutputs(ctx context.Context, raw json.RawMessage) []notebook
 				}
 			case "image/svg+xml":
 				if len(s) <= 1<<20 {
-					v.image, _ = decodeChatMarkdownImage([]byte(s), maxSide)
+					v.data = []byte(s)
+					v.image, _ = decodeChatMarkdownImage(v.data, maxSide)
 				}
 			case "text/plain":
 				v.text = s
@@ -81,6 +85,7 @@ func prepareNotebookOutputs(ctx context.Context, raw json.RawMessage) []notebook
 				if len(s) <= base64.StdEncoding.EncodedLen(10<<20) {
 					data, e := base64.StdEncoding.DecodeString(s)
 					if e == nil {
+						v.data = data
 						v.image, _ = decodeChatMarkdownImage(data, maxSide)
 					}
 				}
@@ -163,7 +168,8 @@ func (d *desktop) notebookOutputs(ctx *n.Context, cell core.NotebookCell) {
 	}
 	t := d.theme
 	root.Padding(8, 12).Gap(6).Background(t.Tokens.Color("background")).BorderWidth(1, 0, 0, 0).BorderColor(t.Tokens.Color("edge")).Children(func() {
-		for _, output := range state.outputs {
+		for i := range state.outputs {
+			output := &state.outputs[i]
 			n.Row(ctx).FillWidth().MinWidth(0).AlignItems(n.Start).Gap(10).Children(func() {
 				if output.label != "" {
 					color := t.Tokens.Color("muted-foreground")
@@ -175,7 +181,10 @@ func (d *desktop) notebookOutputs(ctx *n.Context, cell core.NotebookCell) {
 				n.Column(ctx).Grow(1).MinWidth(0).Children(func() {
 					if output.image != nil {
 						w, h := n.ImageSize(output.image)
-						n.Image(ctx, output.image).Width(min(w, 680)).Height(min(h, 400)).Fit(n.Contain)
+						picture := n.Image(ctx, output.image).Width(min(w, 680)).Height(min(h, 400)).Fit(n.Contain)
+						d.pictureMenu(ctx, &output.menu, picture, func() pictureSource {
+							return pictureSource{name: "output", chat: d.captureChat, load: func() ([]byte, error) { return output.data, nil }}
+						})
 					} else if output.html != nil {
 						d.chatHTML(ctx, nil, chatMarkdownPart{}, output.html, false)
 					} else {

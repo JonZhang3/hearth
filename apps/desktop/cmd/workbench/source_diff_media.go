@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"image"
 	"math"
+	"path"
 	"slices"
 	"strings"
 	"time"
@@ -62,6 +63,7 @@ type diffMediaSide struct {
 	// played is whether it played in the last build, to see it start.
 	played  bool
 	ticking bool
+	menu    u.ContextMenuState // of a picture
 }
 
 // diffSound adapts a decoded sound to the shared controls.
@@ -388,12 +390,10 @@ func decodeDiffPicture(mimeType string, data []byte) (n.ImageSource, *n.VideoPla
 		}
 	case "image/x-icon", "image/vnd.microsoft.icon":
 		var largest n.ImageSource
-		var width float32
+		var width int
 		for _, entry := range iconImages(data) {
-			if source := decodeIconImage(entry); source != nil {
-				if w, _ := n.ImageSize(source); w > width {
-					largest, width = source, w
-				}
+			if icon := decodeIcon(entry); icon != nil && icon.Bounds().Dx() > width {
+				largest, width = n.NewBitmap(icon), icon.Bounds().Dx()
 			}
 		}
 		return still(largest)
@@ -445,12 +445,23 @@ func gifPixels(data []byte) int {
 	return pixels
 }
 
-// decodeIconImage decodes one picture of an ICO file: a PNG, or a BMP without
+// decodeIcon decodes one picture of an ICO file: a PNG, or a BMP without
 // its file header, whose height counts a mask below the picture.
-func decodeIconImage(data []byte) n.ImageSource {
+func decodeIcon(data []byte) image.Image {
 	const infoHeader = 40
+	decode := func(data []byte) image.Image {
+		size, _, err := image.DecodeConfig(bytes.NewReader(data))
+		if err != nil || size.Height <= 0 || size.Width <= 0 || size.Width > 24_000_000/size.Height {
+			return nil
+		}
+		picture, _, err := image.Decode(bytes.NewReader(data))
+		if err != nil {
+			return nil
+		}
+		return picture
+	}
 	if len(data) < infoHeader || binary.LittleEndian.Uint32(data) != infoHeader {
-		return decodePreviewBitmap(data)
+		return decode(data)
 	}
 	width, height := int(binary.LittleEndian.Uint32(data[4:])), int(binary.LittleEndian.Uint32(data[8:]))/2
 	if width <= 0 || height <= 0 || width > 256 || height > 256 {
@@ -469,7 +480,7 @@ func decodeIconImage(data []byte) n.ImageSource {
 				to[0], to[1], to[2], to[3] = from[2], from[1], from[0], from[3]
 			}
 		}
-		return n.NewBitmap(picture)
+		return picture
 	}
 	colors := int(binary.LittleEndian.Uint32(data[32:]))
 	if colors == 0 && bits <= 8 {
@@ -485,7 +496,7 @@ func decodeIconImage(data []byte) n.ImageSource {
 	binary.LittleEndian.PutUint32(file[10:], uint32(fileHeader+infoHeader+4*colors))
 	file = append(file, data...)
 	binary.LittleEndian.PutUint32(file[fileHeader+8:], uint32(height))
-	return decodePreviewBitmap(file)
+	return decode(file)
 }
 
 // sourceDiffContent shows a change that is not shown as text.
@@ -504,13 +515,7 @@ func (d *desktop) sourceDiffContent(ctx *n.Context, v *sourceDiffView, src c.Git
 	media := result.State == "binary" || m.picture
 	if media {
 		for _, i := range shown {
-			path := src.Path
-			if i == 0 && result.PreviousPath != "" {
-				path = result.PreviousPath
-			} else if i == 0 && src.PreviousPath != nil && *src.PreviousPath != "" {
-				path = *src.PreviousPath
-			}
-			d.loadDiffMedia(v.tab.WorktreeID, path, &m.sides[i])
+			d.loadDiffMedia(v.tab.WorktreeID, sourceDiffSidePath(src, result, i), &m.sides[i])
 		}
 		d.diffMedia.show(m)
 	}
@@ -531,11 +536,37 @@ func (d *desktop) sourceDiffContent(ctx *n.Context, v *sourceDiffView, src c.Git
 			column.Children(func() {
 				d.sourceDiffSideHeading(ctx, side, i, len(shown) > 1)
 				if media {
-					d.sourceDiffMediaSide(ctx, column, m, i, scale)
+					d.sourceDiffMediaSide(ctx, column, m, i, scale, v.tab.WorktreeID, sourceDiffSidePath(src, result, i))
 				}
 			})
 		}
 	})
+}
+
+// sourceDiffSidePath is the path a version of the file has or had.
+func sourceDiffSidePath(src c.GitDiffSource, result *c.SourceControlDiff, i int) string {
+	switch {
+	case i == 1:
+	case result.PreviousPath != "":
+		return result.PreviousPath
+	case src.PreviousPath != nil && *src.PreviousPath != "":
+		return *src.PreviousPath
+	}
+	return src.Path
+}
+
+// sourceDiffPictureSource is one version of a picture. Only the Worktree's has a
+// file of its own.
+func (d *desktop) sourceDiffPictureSource(worktree, file, object string) pictureSource {
+	source := pictureSource{name: path.Base(file), chat: d.captureChat, load: func() ([]byte, error) {
+		ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+		defer cancel()
+		return d.readPreview(ctx, c.FileRequest{WorktreeID: worktree, RelativePath: file, Object: object}, "image/", diffPreviewLimit)
+	}}
+	if object == "" {
+		source.locate = d.worktreePicture(worktree, file)
+	}
+	return source
 }
 
 // shownSides lists the versions to show: one when the other does not exist or
@@ -609,7 +640,7 @@ func (d *desktop) sourceDiffSideProblem(s *diffMediaSide) string {
 	return ""
 }
 
-func (d *desktop) sourceDiffMediaSide(ctx *n.Context, column n.Element, m *diffMedia, i int, scale float32) {
+func (d *desktop) sourceDiffMediaSide(ctx *n.Context, column n.Element, m *diffMedia, i int, scale float32, worktree, path string) {
 	t, s := d.theme, &m.sides[i]
 	if problem := d.sourceDiffSideProblem(s); problem != "" {
 		n.Text(ctx, problem).TextAlign(n.Center).TextColor(t.Tokens.Color("muted-foreground"))
@@ -619,6 +650,9 @@ func (d *desktop) sourceDiffMediaSide(ctx *n.Context, column n.Element, m *diffM
 	frame := func(children func()) {
 		box := n.Box(ctx).Radius(u.RadiusLG).BorderWidth(1).BorderColor(t.Tokens.Color("edge")).Shrink(0)
 		box.Children(children)
+		if s.kind() == "image" {
+			d.pictureMenu(ctx, &s.menu, box, func() pictureSource { return d.sourceDiffPictureSource(worktree, path, s.source.Object) })
+		}
 	}
 	switch s.kind() {
 	case "image", "video":

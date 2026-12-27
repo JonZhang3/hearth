@@ -1,13 +1,9 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"encoding/base64"
 	"errors"
-	"image"
-	"image/png"
-	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -17,7 +13,6 @@ import (
 	u "github.com/JonZhang3/hearth/apps/desktop/internal/ui"
 	c "github.com/JonZhang3/hearth/internal/contracts"
 	"github.com/egoist/mygo"
-	"github.com/egoist/mygo/transfer"
 	n "github.com/egoist/mygo/ui"
 )
 
@@ -39,49 +34,60 @@ type chatGeneratedImageState struct {
 	menu                u.ContextMenuState
 }
 
-// chatGeneratedImageSource returns the attachment an image generation ended in
-// and how to read it, or no reader when it has no image.
-func (d *desktop) chatGeneratedImageSource(view *chatView, a c.ChatActivity) (item c.ChatAttachment, load func() ([]byte, error), cache any) {
+// chatGeneratedImageSource returns the picture an image generation ended in,
+// whose load is nil when it has no image, and the key of its decoded bitmap.
+func (d *desktop) chatGeneratedImageSource(view *chatView, a c.ChatActivity, state *chatGeneratedImageState) (source pictureSource, cache any) {
 	if a.Tool == nil {
-		return item, nil, nil
+		return source, nil
 	}
 	worktree, saved := view.worktreeID, toolText(chatToolPayload(a)["savedPath"])
+	defer func() {
+		source.chat = d.pictureChat(view)
+		if state.onDisk {
+			source.locate = func() (pictureFile, error) { return pictureFile{path: saved}, nil }
+		}
+	}()
 	for _, block := range a.Tool.Results {
 		switch {
 		case block.Kind == "image" && block.Image != nil:
-			item = *block.Image
-			key := chatAttachmentCacheKey(worktree, a.ThreadID, item)
+			key := chatAttachmentCacheKey(worktree, a.ThreadID, *block.Image)
 			if id, ok := key.(chatAttachmentImageKey); ok {
 				id.large = true
 				key = id
 			}
-			return item, func() ([]byte, error) { return d.readChatAttachmentImage(worktree, a.ThreadID, item) }, key
+			return d.attachmentPicture(worktree, a.ThreadID, *block.Image), key
 		case block.Kind == "image" && block.URI != "":
-			item.Name = "image.png"
+			source.name = "image.png"
 			if saved != "" {
-				item.Name = filepath.Base(saved)
+				source.name = filepath.Base(saved)
 			}
-			return item, func() ([]byte, error) {
+			source.load = func() ([]byte, error) {
 				data := block.URI
 				if strings.HasPrefix(data, "data:") {
 					_, data, _ = strings.Cut(data, ",")
 				}
 				return base64.StdEncoding.DecodeString(data)
-			}, nil
+			}
+			return source, nil
 		case block.Kind == "image-file" && block.URI != "":
-			item.Name = filepath.Base(block.URI)
+			source.name = filepath.Base(block.URI)
 			target, ok := resolveChatPath(block.URI, d.chatWorktreePath(worktree), false)
-			return item, func() ([]byte, error) {
-				if !ok || !target.inside {
+			ok = ok && target.inside
+			if ok {
+				source.locate = d.worktreePicture(worktree, target.relative)
+			}
+			source.load = func() ([]byte, error) {
+				if !ok {
 					return nil, errors.New("generated image is outside the Worktree")
 				}
 				ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 				defer cancel()
 				return d.readMarkdownWorktreeImage(ctx, worktree, target.relative)
-			}, nil
+			}
+			return source, nil
 		}
 	}
-	return item, nil, nil
+	return source, nil
 }
 
 // chatGeneratedImage shows a generated image as part of the reply: a
@@ -95,7 +101,8 @@ func (d *desktop) chatGeneratedImage(ctx *n.Context, view *chatView, a c.ChatAct
 	}
 	payload := chatToolPayload(a)
 	saved := toolText(payload["savedPath"])
-	item, load, cache := d.chatGeneratedImageSource(view, a)
+	source, cache := d.chatGeneratedImageSource(view, a, state)
+	load := source.load
 	running := load == nil && (status == "running" || status == "pending")
 	if running {
 		state.witnessed = true
@@ -158,8 +165,8 @@ func (d *desktop) chatGeneratedImage(ctx *n.Context, view *chatView, a c.ChatAct
 					}
 				}
 				if picture != nil {
-					d.chatGeneratedImageButton(ctx.Key("image"), &view.attachmentPreview, state, item, load, saved, toolText(payload["revisedPrompt"], tr.ToolGeneratedImage()), settled, func() {
-						d.openImageLightbox(&view.attachmentPreview, u.ImageLightboxItem{Key: state, Title: item.Name, Thumbnail: picture, Load: load, Save: func() { go d.saveChatAttachmentImage(item, load) }}, false)
+					d.chatGeneratedImageButton(ctx.Key("image"), &view.attachmentPreview, state, source, toolText(payload["revisedPrompt"], tr.ToolGeneratedImage()), settled, func() {
+						d.openImageLightbox(&view.attachmentPreview, d.pictureLightboxItem(state, source.name, picture, source), false)
 					})
 				}
 			})
@@ -261,8 +268,8 @@ func (d *desktop) loadChatGeneratedImage(state *chatGeneratedImageState, load fu
 	}()
 }
 
-func (d *desktop) chatGeneratedImageButton(ctx *n.Context, preview *u.ImageLightboxState, state *chatGeneratedImageState, item c.ChatAttachment, load func() ([]byte, error), saved, label string, shown float32, open func()) {
-	t, tr := d.theme, d.tr
+func (d *desktop) chatGeneratedImageButton(ctx *n.Context, preview *u.ImageLightboxState, state *chatGeneratedImageState, source pictureSource, label string, shown float32, open func()) {
+	t := d.theme
 	button := t.ButtonBase(ctx, false).Role(n.RoleButton).Label(label).Absolute().Top(0).Right(0).Bottom(0).Left(0).Radius(u.RadiusLG).Clip()
 	button.Children(func() {
 		picture := n.Image(ctx, state.image).Fill().Fit(n.Contain).AccessHidden(true)
@@ -277,43 +284,5 @@ func (d *desktop) chatGeneratedImageButton(ctx *n.Context, preview *u.ImageLight
 	if button.Clicked() {
 		open()
 	}
-	switch t.SecondaryContextMenuDynamic(ctx, &state.menu, button, func(bool) []u.ContextMenuAction {
-		actions := []u.ContextMenuAction{
-			{ID: "copy", Label: tr.ToolCopyImage(), Icon: "Copy01Icon"},
-			{ID: "download", Label: tr.ChatImagePreviewDownload(), Icon: "Download01Icon"},
-		}
-		if state.onDisk {
-			actions = append(actions, u.ContextMenuAction{ID: "reveal", Label: revealFileLabel(tr), Icon: "FolderViewIcon"})
-		}
-		return actions
-	}) {
-	case "copy":
-		go d.copyChatImage(load)
-	case "download":
-		go d.saveChatAttachmentImage(item, load)
-	case "reveal":
-		mygo.Shell.ShowItemInFolder(saved)
-	}
-}
-
-// copyChatImage puts the full image on the clipboard as PNG, which every
-// application that pastes images reads.
-func (d *desktop) copyChatImage(load func() ([]byte, error)) {
-	data, err := load()
-	if err == nil && http.DetectContentType(data) != "image/png" {
-		var decoded image.Image
-		if decoded, _, err = image.Decode(bytes.NewReader(data)); err == nil {
-			var out bytes.Buffer
-			err = png.Encode(&out, decoded)
-			data = out.Bytes()
-		}
-	}
-	mygo.RunOnMain(func() {
-		if err == nil {
-			err = mygo.Clipboard.Write(transfer.New(transfer.NewItem(transfer.Bytes(transfer.PNG, data))))
-		}
-		if err != nil {
-			d.toastError(d.tr.ErrorTitlesCopy(), err, "userErrors.attachment")
-		}
-	})
+	d.pictureMenu(ctx, &state.menu, button, func() pictureSource { return source })
 }

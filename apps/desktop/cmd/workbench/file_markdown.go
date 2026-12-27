@@ -46,6 +46,7 @@ type fileMarkdownState struct {
 	scroll             n.ScrollState
 	options            *md.Options
 	imagePath          string
+	pictures           map[string]*fileMarkdownPicture // by destination
 	input              markdownInput
 	requested, running bool
 	cancel             context.CancelFunc
@@ -274,10 +275,12 @@ func (d *desktop) fileMarkdownPreview(ctx *n.Context, tab *c.FileTab, v *fileVie
 	if m.options == nil || m.imagePath != tab.RelativePath {
 		file := *tab
 		m.options = &md.Options{Extensions: fileMarkdownExtensions,
-			LoadImage: func(dest string) (n.ImageSource, error) { return d.fileMarkdownImage(&file, dest) },
-			OnLink:    func(dest string) { d.fileMarkdownLink(&file, m, dest) },
+			Block: func(ctx *n.Context, doc *parser.Document, block int) bool {
+				return d.fileMarkdownImages(ctx, &file, m, m.options.Theme, doc, block)
+			},
+			OnLink: func(dest string) { d.fileMarkdownLink(&file, m, dest) },
 		}
-		m.imagePath = file.RelativePath
+		m.imagePath, m.pictures = file.RelativePath, map[string]*fileMarkdownPicture{}
 		m.anchor = ""
 	}
 	opts := m.options

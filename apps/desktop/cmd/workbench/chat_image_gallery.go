@@ -47,9 +47,9 @@ func (d *desktop) chatGeneratedImages(ctx *n.Context, view *chatView, rows []cha
 		if !row.toolLive && picture.status == "running" {
 			picture.status = "unknown"
 		}
-		_, load, _ := d.chatGeneratedImageSource(view, a)
-		picture.pending = load == nil && (picture.status == "running" || picture.status == "pending")
-		if picture.pending || load != nil && !picture.state.failed {
+		generated, _ := d.chatGeneratedImageSource(view, a, picture.state)
+		picture.pending = generated.load == nil && (picture.status == "running" || picture.status == "pending")
+		if picture.pending || generated.load != nil && !picture.state.failed {
 			pictures = append(pictures, picture)
 		} else {
 			failures = append(failures, picture)
@@ -80,8 +80,8 @@ func (d *desktop) chatImageGallery(ctx *n.Context, view *chatView, root n.Elemen
 		item := &pictures[i]
 		id := item.activity.ID
 		if left < scroll.X+2*available {
-			if _, load, cache := d.chatGeneratedImageSource(view, item.activity); load != nil {
-				d.loadChatGeneratedImage(item.state, load, cache)
+			if source, cache := d.chatGeneratedImageSource(view, item.activity, item.state); source.load != nil {
+				d.loadChatGeneratedImage(item.state, source.load, cache)
 			}
 		}
 		if item.state.image != nil {
@@ -100,18 +100,18 @@ func (d *desktop) chatImageGallery(ctx *n.Context, view *chatView, root n.Elemen
 		var items []u.ImageLightboxItem
 		index := 0
 		for _, item := range pictures {
-			attachment, load, _ := d.chatGeneratedImageSource(view, item.activity)
-			if load == nil {
+			source, _ := d.chatGeneratedImageSource(view, item.activity, item.state)
+			if source.load == nil {
 				continue
 			}
 			if item.activity.ID == shown {
 				index = len(items)
 			}
-			preview := u.ImageLightboxItem{Key: item.state, Title: attachment.Name, Load: load, Save: func() { go d.saveChatAttachmentImage(attachment, load) }}
+			var thumbnail n.ImageSource
 			if item.state.image != nil {
-				preview.Thumbnail = item.state.image
+				thumbnail = item.state.image
 			}
-			items = append(items, preview)
+			items = append(items, d.pictureLightboxItem(item.state, source.name, thumbnail, source))
 		}
 		view.attachmentPreview.OpenGallery(items, index, func() {
 			if d.window != nil {
@@ -181,9 +181,9 @@ func (d *desktop) chatGalleryTile(ctx *n.Context, view *chatView, item chatGalle
 			t.ImageGenerationPlaceholder(ctx.Key("placeholder")).Absolute().Top(0).Right(0).Bottom(0).Left(0).Opacity(1 - shown)
 		}
 		if state.image != nil {
-			attachment, load, _ := d.chatGeneratedImageSource(view, item.activity)
+			source, _ := d.chatGeneratedImageSource(view, item.activity, state)
 			label := toolText(payload["revisedPrompt"], tr.ToolGeneratedImage())
-			d.chatGeneratedImageButton(ctx.Key("image"), &view.attachmentPreview, state, attachment, load, saved, label, shown, open)
+			d.chatGeneratedImageButton(ctx.Key("image"), &view.attachmentPreview, state, source, label, shown, open)
 		}
 	})
 }

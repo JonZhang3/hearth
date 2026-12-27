@@ -856,12 +856,13 @@ func (service *ChatService) chatAttachmentState(threadID string, item c.ChatAtta
 		return c.ChatAttachmentState{}
 	}
 	defer func() { _ = file.Close() }()
-	state := c.ChatAttachmentState{Available: true}
+	state := c.ChatAttachmentState{Available: true, Path: filepath.Join(service.chatAttachmentDirectory(threadID), item.ID, item.Name)}
 	if source, err := chatAttachmentReference(root, item.ID); err == nil && source != "" {
 		info, err := file.Stat()
 		if err != nil {
 			return c.ChatAttachmentState{}
 		}
+		state.Path = source
 		state.Version = strconv.FormatInt(info.ModTime().UnixNano(), 10) + ":" + strconv.FormatInt(info.Size(), 10)
 	}
 	return state

@@ -21,7 +21,11 @@ type ImageLightboxState struct {
 	dialog DialogState
 	title  string
 	save   func()
-	image  n.ImageSource
+	// actions and act are the image's context menu.
+	actions func() []ContextMenuAction
+	act     func(id string) bool
+	menu    ContextMenuState
+	image   n.ImageSource
 	// video plays the video opened, which image stands for until its
 	// first picture comes; videoErr is what stopped it from opening.
 	video    *n.VideoPlayer
@@ -57,6 +61,10 @@ type ImageLightboxItem struct {
 	Thumbnail n.ImageSource
 	Load      func() ([]byte, error)
 	Save      func()
+	// Actions builds the image's context menu as it opens; nil leaves it out.
+	// OnAction runs the chosen one and reports whether the preview closes.
+	Actions  func() []ContextMenuAction
+	OnAction func(id string) bool
 }
 
 type ImageLightboxOptions struct {
@@ -104,6 +112,7 @@ func (p *ImageLightboxState) show(item ImageLightboxItem, fill bool, changed fun
 	p.closeVideo()
 	load := item.Load
 	p.open, p.title, p.image, p.save, p.fill = true, item.Title, item.Thumbnail, item.Save, fill
+	p.actions, p.act, p.menu = item.Actions, item.OnAction, ContextMenuState{}
 	p.items, p.index, p.changed = nil, 0, nil
 	p.naturalW, p.naturalH, p.failed = 0, 0, false
 	p.zoom, p.x, p.y = 1, 0, 0
@@ -134,7 +143,7 @@ func (p *ImageLightboxState) show(item ImageLightboxItem, fill bool, changed fun
 			return
 		}
 		// DecodeBitmap shows a photo upright, as its EXIF orientation says.
-		if exifOrientation(data) >= 5 {
+		if ExifOrientation(data) >= 5 {
 			size.Width, size.Height = size.Height, size.Width
 		}
 		// The header gives the size the preview takes, long before the
@@ -318,6 +327,11 @@ func (t *Theme) ImageLightbox(ctx *n.Context, p *ImageLightboxState, o ImageLigh
 			if p.zoom > 1 {
 				picture.Cursor(n.CursorGrab)
 			}
+			if p.actions != nil {
+				if action := t.SecondaryContextMenuDynamic(ctx, &p.menu, picture, func(bool) []ContextMenuAction { return p.actions() }); action != "" && p.act(action) {
+					p.open = false
+				}
+			}
 		})
 		controls := p.flight.controls()
 		iconButton := func(label, icon string, disabled bool) n.Element {
@@ -392,10 +406,10 @@ func (t *Theme) lightboxSurface(ctx *n.Context, p *ImageLightboxState, overlay, 
 // Showing reports whether the preview covers the window, also as it closes.
 func (p *ImageLightboxState) Showing() bool { return p.flight.present }
 
-// exifOrientation returns the orientation of a JPEG's EXIF data, 1 to 8,
+// ExifOrientation returns the orientation of a JPEG's EXIF data, 1 to 8,
 // or 0 without one. It reads as MyGo's DecodeBitmap does, which keeps its
 // reader private.
-func exifOrientation(jpg []byte) int {
+func ExifOrientation(jpg []byte) int {
 	if len(jpg) < 4 || jpg[0] != 0xff || jpg[1] != 0xd8 {
 		return 0
 	}

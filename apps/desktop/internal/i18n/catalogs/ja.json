@@ -564,6 +564,7 @@
   "chatImagePreview.download": "画像をダウンロード",
   "chatImagePreview.next": "次の画像",
   "chatImagePreview.previous": "前の画像",
+  "chatImagePreview.quickLook": "クイックルック",
   "mediaPreview.pause": "一時停止",
   "mediaPreview.play": "再生",
   "mediaPreview.position": "再生位置",

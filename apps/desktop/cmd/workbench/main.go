@@ -40,6 +40,7 @@ type desktop struct {
 	preferenceReload            preferenceReloadState
 	mcpVault                    func(string, string) (string, error)
 	historyPreviewDirs          []string
+	pictureCopies               []string // folders of pictures handed to other applications
 	visiblePDFs, visibleVideos  []*fileView
 	videoStreams                videoStreams
 	diffMedia                   diffMediaStore
@@ -312,7 +313,7 @@ func main() {
 	})
 	defer d.toasts.Close()
 	defer func() {
-		for _, dir := range d.historyPreviewDirs {
+		for _, dir := range append(d.historyPreviewDirs, d.pictureCopies...) {
 			_ = os.RemoveAll(dir)
 		}
 	}()
