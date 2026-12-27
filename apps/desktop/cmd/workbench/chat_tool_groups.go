@@ -2,11 +2,13 @@ package main
 
 import (
 	"encoding/json"
+	"regexp"
 	"slices"
 	"strings"
 	"unicode"
 
 	"github.com/JonZhang3/hearth/apps/desktop/internal/i18n"
+	"github.com/JonZhang3/hearth/apps/desktop/internal/plugins"
 	c "github.com/JonZhang3/hearth/internal/contracts"
 )
 
@@ -48,6 +50,9 @@ func chatToolIdentityFor(a c.ChatActivity) chatToolIdentity {
 	}
 	// OpenCode exposes the worktree-level server and tool names as one field.
 	if integration == "" {
+		if server, tool := splitPluginTool(name); tool != "" {
+			integration, name = server, tool
+		}
 		if qualified, ok := strings.CutPrefix(name, "hearth_agents_"); ok {
 			if id, tool, ok := strings.Cut(qualified, "_"); ok && id != "" && tool != "" {
 				integration, name = "hearth_agents_"+id, tool
@@ -100,7 +105,7 @@ func (tool chatToolIdentity) label(tr i18n.Translator) string {
 		}
 		return toolText(tool.title, tr.ChatResponseComputerUse())
 	}
-	return readableChatToolName(tool.name)
+	return readableChatToolName(strings.TrimPrefix(tool.name, managedServerPrefix))
 }
 
 func chatToolArguments(item, payload map[string]any) map[string]any {
@@ -175,7 +180,80 @@ func chatIntegrationLabel(name string) string {
 	if strings.HasPrefix(name, "hearth_agents_") {
 		return "Hearth Agents"
 	}
+	if label := chatServerLabel(name); label != name {
+		return label
+	}
 	return readableChatToolName(name)
+}
+
+const (
+	// pluginServerPrefix and the plugin's ID begin the name that agents know a
+	// plugin's MCP server by. It keeps the server apart from the user's own.
+	pluginServerPrefix = "hearth_"
+	// managedServerPrefix does the same for the servers of the MCP settings.
+	managedServerPrefix = "hearth_managed_"
+)
+
+var (
+	// managedServerHash ends the name of such a server if the user's name for it
+	// has characters that agents do not allow.
+	managedServerHash = regexp.MustCompile(`_[0-9a-f]{8}$`)
+	// servedName is a name that starts with Hearth's prefix, within a text.
+	servedName = regexp.MustCompile(`\b(?:mcp__)?hearth_[A-Za-z0-9_-]+`)
+)
+
+// chatServerLabel is what the user knows an MCP server by. name is the one the
+// agent uses, and stays for a server that is not from Hearth.
+func chatServerLabel(name string) string {
+	if managed, ok := strings.CutPrefix(name, managedServerPrefix); ok && managed != "" {
+		return managedServerHash.ReplaceAllString(managed, "")
+	}
+	for _, service := range plugins.Services() {
+		account, ok := strings.CutPrefix(name, pluginServerPrefix+service.ID)
+		if ok && account == "" {
+			return service.Name
+		}
+		if ok && account[0] == '_' {
+			return service.Name + " (" + strings.ReplaceAll(account[1:], "_", " ") + ")"
+		}
+	}
+	return name
+}
+
+// splitPluginTool splits the name of a plugin's tool where an agent joins it to
+// the server's with a single "_". An account in it stays with the tool.
+func splitPluginTool(name string) (server, tool string) {
+	for _, service := range plugins.Services() {
+		server := pluginServerPrefix + service.ID
+		if tool, ok := strings.CutPrefix(name, server+"_"); ok {
+			return server, tool
+		}
+	}
+	return "", ""
+}
+
+// chatApprovalToolLabel names the tool on the first line of an approval, as in
+// "GitHub: get_me". Everything else, such as a command, stays as it is.
+func chatApprovalToolLabel(details string) string {
+	name, rest, _ := strings.Cut(details, "\n")
+	if servedName.FindString(name) != name || name == "" {
+		return details
+	}
+	server, tool, ok := strings.Cut(strings.TrimPrefix(name, "mcp__"), "__")
+	if !ok {
+		server, tool = splitPluginTool(name)
+	}
+	label := chatServerLabel(server)
+	if tool == "" || label == server {
+		return details
+	}
+	return strings.TrimSpace(label + ": " + tool + "\n" + rest)
+}
+
+// chatApprovalRequestLabel names the server that an agent's question is about.
+func chatApprovalRequestLabel(request string) string {
+	name := servedName.FindString(request)
+	return strings.Replace(request, name, chatServerLabel(name), 1)
 }
 
 func readableChatToolName(name string) string {

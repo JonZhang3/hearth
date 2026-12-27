@@ -75,3 +75,29 @@ func TestPastedChatReferencesFollowWhatTheAgentCanRead(t *testing.T) {
 		}
 	}
 }
+
+// Agents know the servers from Hearth by names of their own. The user sees the
+// plugin instead, but an approval must show a command exactly as it would run.
+func TestToolNamesOfPluginsInAChat(t *testing.T) {
+	for name, want := range map[string]string{
+		"hearth_github":               "GitHub",
+		"hearth_supabase_acme_studio": "Supabase (acme studio)",
+		"hearth_managed_docs":         "docs",
+		"hearth_agents":               "hearth_agents",
+		"hearth_supabaseish":          "hearth_supabaseish", // The user's own.
+	} {
+		if got := chatServerLabel(name); got != want {
+			t.Errorf("%s is shown as %q, want %q", name, got, want)
+		}
+	}
+	for details, want := range map[string]string{
+		"mcp__hearth_github__get_me":       "GitHub: get_me",
+		"hearth_supabase_list_tables\n*":   "Supabase: list_tables\n*",
+		"rm -rf hearth_github":             "rm -rf hearth_github",
+		"hearth_github_get_me --yes\nmore": "hearth_github_get_me --yes\nmore",
+	} {
+		if got := chatApprovalToolLabel(details); got != want {
+			t.Errorf("an approval of %q shows %q, want %q", details, got, want)
+		}
+	}
+}

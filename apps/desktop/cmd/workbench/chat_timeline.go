@@ -653,8 +653,12 @@ func (d *desktop) chatActivity(ctx *n.Context, view *chatView, activity c.ChatAc
 	if activity.Kind == "approval" {
 		// The composer owns actionable requests. A transcript entry only
 		// records the scope and the decision that was actually delivered.
-		var presentation struct{ Description string }
+		var presentation struct{ Description, Request string }
 		_ = json.Unmarshal(activity.Interaction, &presentation)
+		description := chatApprovalToolLabel(presentation.Description)
+		if description == presentation.Request && activity.Payload["provider"] != "opencode" {
+			description = chatApprovalRequestLabel(description)
+		}
 		label := tr.ChatResponseApproval()
 		if activity.Payload["expired"] == true {
 			label += " · " + tr.ChatResponseRequestExpired()
@@ -662,7 +666,7 @@ func (d *desktop) chatActivity(ctx *n.Context, view *chatView, activity c.ChatAc
 		if decision := toolText(activity.Payload["decision"]); decision != "" {
 			label += " · " + d.chatApprovalLabel(decision)
 		}
-		d.chatProcessDisclosure(ctx, view, activity.ID, label, "", presentation.Description != "", func() { n.Text(ctx, presentation.Description).FillWidth().Wrap().Selectable().FontSize(t.UIFontSize) })
+		d.chatProcessDisclosure(ctx, view, activity.ID, label, "", description != "", func() { n.Text(ctx, description).FillWidth().Wrap().Selectable().FontSize(t.UIFontSize) })
 		return
 	}
 	if activity.Kind == "notice" || activity.Kind == "provider-status" {
