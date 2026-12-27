@@ -919,7 +919,7 @@ for line in sys.stdin:
         out(type='stream_event', event={'type':'message_start','message':{'id':'reply'}})
         out(type='stream_event', event={'type':'content_block_start','index':0,'content_block':{'type':'text'}})
         stream(50)
-        servers = json.loads(sys.argv[len(sys.argv) - 1 - sys.argv[::-1].index('--mcp-config') + 1])['mcpServers']
+        servers = json.load(open(sys.argv[len(sys.argv) - 1 - sys.argv[::-1].index('--mcp-config') + 1]))['mcpServers']
         reader = next(name for name in servers if name.startswith('hearth_agents_'))
         out(type='control_request', request_id='read', request={'subtype':'can_use_tool','tool_name':'mcp__' + reader + '__read_thread','tool_use_id':'read','input':{'threadId':'other'}})
     elif event['type'] == 'control_response' and event['response']['request_id'] == 'read':
