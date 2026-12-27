@@ -275,6 +275,18 @@ h1 {
 a.btn.dark {
   padding: 0 22px;
 }
+/* About as wide as the button that names the visitor's system, so that the link next to it keeps its place. */
+.actions a.btn.dark {
+  min-width: 222px;
+}
+@media (min-width: 761px) {
+  .actions a.btn.dark:lang(en) {
+    min-width: 268px;
+  }
+  .actions a.btn.dark:lang(ja) {
+    min-width: 296px;
+  }
+}
 .btn.dark svg {
   width: 21px;
   height: 21px;

@@ -1,4 +1,15 @@
-/** The companion. scenes/hearthling.ts draws and moves it, so React must not change it after the first render. */
+import { restingOutline } from "../scenes/hearthling-poses";
+
+const [start, ...curves] = restingOutline;
+const outline = `M${start} C${curves.join(" ")}Z`;
+/** Parts that only some poses show. */
+const hidden = { display: "none" };
+
+/**
+ * The companion, at rest. The hero shows this figure on its key until
+ * scenes/hearthling.ts draws and moves it, so React must not change it after the
+ * first render.
+ */
 export function Hearthling() {
   return (
     <svg id="hearthling" className="art" fill="none" aria-hidden="true">
@@ -28,15 +39,16 @@ export function Hearthling() {
       <g id="traveler">
         <ellipse id="landing" rx="200" ry="22" fill="#6e2819" opacity=".13" />
         <g id="key">
-          <path id="haunch" fill="url(#paw)" />
-          <path id="body" fill="url(#ember)" />
-          <g id="face" color="#fef3ea" fill="currentColor">
+          <path id="haunch" style={hidden} fill="url(#paw)" />
+          <path id="body" d={outline} fill="url(#ember)" />
+          <g id="face" transform="translate(-18.6 -307.7)" color="#fef3ea" fill="currentColor">
             <g id="eyes">
-              <ellipse rx="19" ry="30" />
-              <ellipse rx="19" ry="30" />
+              <ellipse rx="19" ry="30" transform="translate(-55 0)" />
+              <ellipse rx="19" ry="30" transform="translate(55 0)" />
             </g>
             <path
               id="symbols"
+              style={hidden}
               d="M-78 5q22-34 44 0m68 0q22-34 44 0"
               stroke="currentColor"
               strokeWidth="16"
@@ -45,7 +57,7 @@ export function Hearthling() {
             />
           </g>
           {/* The keyboard and lid use the native desk drawing's 309 × 208 coordinates. */}
-          <g id="desk">
+          <g id="desk" style={hidden}>
             <path d="M-1-26V-15Q0-2 17-2L172 0 205-30 180-60Z" fill="#677daf" />
             <path d="M8-35Q-7-22 14-21L170-20Q178-20 182-30L200-79H86Q79-79 72-75Z" fill="#dfe8f7" />
             <path
@@ -67,15 +79,15 @@ export function Hearthling() {
               fill="url(#laptop)"
             />
           </g>
-          <g id="arms" fill="url(#paw)" stroke="#e67563" strokeWidth="4">
+          <g id="arms" style={hidden} fill="url(#paw)" stroke="#e67563" strokeWidth="4">
             <path />
             <path />
           </g>
-          <g id="paws">
+          <g id="paws" style={hidden}>
             <use href="#sleeve" />
             <use href="#sleeve" />
           </g>
-          <g id="lens">
+          <g id="lens" style={hidden}>
             <path d="M165-172 270-268" stroke="#373534" strokeWidth="44" strokeLinecap="round" />
             <circle
               cx="315"
@@ -89,16 +101,23 @@ export function Hearthling() {
             <path d="M253-331q8-44 51-51" stroke="white" strokeWidth="13" strokeLinecap="round" />
             <use href="#sleeve" x="169" y="-166" />
           </g>
-          <g id="stamp">
+          <g id="stamp" style={hidden}>
             <path d="M-63-45V-94Q-63-121-89-138A47 47 0 1 1-14-138Q-40-121-40-94V-45Z" fill="#ff9850" />
             <rect x="-142" y="-52" width="182" height="52" rx="16" fill="#433835" />
             <use href="#sleeve" x="-46" y="-92" />
           </g>
-          <g id="check-mark" stroke="#20935b" strokeWidth="16" strokeLinejoin="round" strokeLinecap="round">
+          <g
+            id="check-mark"
+            style={hidden}
+            stroke="#20935b"
+            strokeWidth="16"
+            strokeLinejoin="round"
+            strokeLinecap="round"
+          >
             <circle r="82" fill="#effdf3" />
             <path d="M-35 1-8 27 38-27" />
           </g>
-          <g id="sleep" fill="#82786d" fontFamily="ui-monospace,monospace">
+          <g id="sleep" style={hidden} fill="#82786d" fontFamily="ui-monospace,monospace">
             <text fontSize="98">z</text>
             <text x="63" y="-68" fontSize="134">
               Z

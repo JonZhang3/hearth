@@ -20,6 +20,12 @@
   scale: var(--zoom, 1);
   transform-origin: top center;
 }
+/* The scale at the top of the page, until the script sets it. See scenes/scroll.ts. */
+@media (min-width: 761px) and (prefers-reduced-motion: no-preference) {
+  .demo-player:not(:fullscreen, .enlarged) {
+    scale: var(--zoom, 0.855);
+  }
+}
 .wrap {
   --space: clamp(95px, 9vw, 145px);
 }
@@ -1568,11 +1574,16 @@
   height: 100%;
   z-index: 2;
   pointer-events: none;
-  animation: none;
+  /* Until the script moves the companion, the hero shows it on its key. */
+  visibility: hidden;
+  /* It fades in together with the key. */
+  animation: appear 1s cubic-bezier(0.18, 0.8, 0.22, 1) backwards;
   overflow: hidden;
 }
-.still-pet {
-  display: none;
+@keyframes appear {
+  from {
+    opacity: 0;
+  }
 }
 .question-mark {
   opacity: 0;
@@ -1590,12 +1601,6 @@
   opacity: 0;
 }
 @media (prefers-reduced-motion: reduce) {
-  #hearthling {
-    visibility: hidden;
-  }
-  .still-pet {
-    display: inline;
-  }
   .question-mark {
     opacity: 1;
   }

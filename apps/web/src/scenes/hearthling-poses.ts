@@ -70,6 +70,12 @@ export const hearthlingStance: [x: number, y: number, sway?: number][] = [
   [137, 600],
 ];
 
+/** The outline of the resting figure, with its feet at the origin. It is 660 units high. */
+export const restingOutline = hearthlingStance.map(([x, y]) => [
+  ((x - 385.5) * 660) / 887,
+  ((y - 963) * 660) / 887,
+]);
+
 // Native action keys from hearthling_keys.go. Feet are at (0,0), with a 660-unit standing height.
 // Outline starts at the left cheek. Eyes use (x, y, slant) and arms use closed smooth contours.
 export type ActionPose = Record<"outline" | "arms" | "eyes", number[]> & { back?: number[]; paws?: number[] };

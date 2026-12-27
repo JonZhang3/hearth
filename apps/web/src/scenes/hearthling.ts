@@ -1,5 +1,5 @@
 import { reducedMotion } from "../lib/motion";
-import { type ActionPose, hearthlingPoses, hearthlingStance } from "./hearthling-poses";
+import { type ActionPose, hearthlingPoses, hearthlingStance, restingOutline } from "./hearthling-poses";
 
 /** Where the feet stand, in the window. */
 type Point = { x: number; y: number };
@@ -39,6 +39,7 @@ export function startHearthling(signal: AbortSignal) {
   const stage = $(".stage");
   const cap = $("#cap");
   const contact = $("#contact");
+  const still = $<SVGElement>(".still-pet");
   const homeArt = stage.querySelector(".art")!;
   const shellElement = $(".shell");
   const workflowSheet = $(".flow-sheet");
@@ -92,6 +93,8 @@ export function startHearthling(signal: AbortSignal) {
   let previous: Seat | undefined;
   let from: (Pose & { scroll: number }) | undefined;
   let position: Pose | undefined;
+  // The figure in the page's HTML rests. Motion starts from the same pose.
+  const born = performance.now();
   let started = 0,
     duration = 0,
     lastFrame = 0,
@@ -405,9 +408,7 @@ export function startHearthling(signal: AbortSignal) {
   const blend = (a: number[], b: number[], t: number) => a.map((v, i) => mix(v, b[i], t));
   const eyes = [...art.eyes.children] as SVGElement[],
     paws = [...art.paws.children] as SVGElement[];
-  const standingOutline = hearthlingStance
-    .slice(1)
-    .flatMap(([x, y]) => [((x - 385.5) * 660) / 887, ((y - 963) * 660) / 887]);
+  const standingOutline = restingOutline.slice(1).flat();
   function actionPose(a: ActionPose, b: ActionPose, t: number, typing: boolean, weight: number) {
     const native = blend(a.outline, b.outline, t);
     const outline = weight === 1 ? native : blend(standingOutline, native, weight);
@@ -520,7 +521,7 @@ export function startHearthling(signal: AbortSignal) {
   function pose(p: Pose, now: number, arrival: number) {
     const name = p.name,
       at = (state: string) => name === state && arrival > 0.65;
-    const t = now / 1000;
+    const t = Math.max(0, now - born) / 1000;
     const age = Math.max(0, now - started - duration);
     const sway = Math.sin(t * 2.4);
     const typing = at("run"),
@@ -727,7 +728,8 @@ export function startHearthling(signal: AbortSignal) {
       layer.style.visibility = "hidden";
       return;
     }
-    layer.style.removeProperty("visibility");
+    layer.style.visibility = "visible";
+    show(still, false);
     const to = visibleSeat(now);
     if (previous?.id !== to.id) changeSeat(to, now);
     const arrival = duration ? clamp((now - started) / duration) : 1;
@@ -742,6 +744,8 @@ export function startHearthling(signal: AbortSignal) {
     previous = from = position = undefined;
     lastFrame = -100;
     if (reduced.matches) {
+      layer.style.removeProperty("visibility");
+      show(still, true);
       cap.removeAttribute("transform");
       contact.style.opacity = "1";
       logo.style.removeProperty("scale");

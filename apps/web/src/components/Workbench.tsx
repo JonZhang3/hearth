@@ -449,7 +449,7 @@ export function Workbench() {
               <span>{sampleUsage[view === "diff" ? "diff" : tool]}</span>
             </div>
             {/* The walkthrough shows and moves the pointer itself, at every frame. */}
-            <div ref={pointer} className="ws-pointer" aria-hidden="true">
+            <div ref={pointer} className="ws-pointer" hidden aria-hidden="true">
               <PointerArrow />
             </div>
           </div>
