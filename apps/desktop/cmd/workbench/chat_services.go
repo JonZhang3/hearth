@@ -23,11 +23,21 @@ type chatServicesWatch struct {
 	target   c.ChatResourcesRequest
 	services []c.ChatService
 	plugins  []c.ChatPlugin
-	readAt   time.Time
+	// pluginsRead is set once plugins were read for target. pluginsAppear is
+	// set when the first plugin was used after that, so that its group opens
+	// with an animation, unlike the one that is there as the card opens.
+	pluginsRead, pluginsAppear bool
+	readAt                     time.Time
 	// stopping holds the services being stopped and those that have stopped.
 	stopping map[string]bool
 	fetching bool
 	timer    *time.Timer
+}
+
+// show follows another Chat, of which nothing is known yet.
+func (w *chatServicesWatch) show(target c.ChatResourcesRequest) {
+	w.target, w.services, w.plugins = target, nil, nil
+	w.pluginsRead, w.pluginsAppear = false, false
 }
 
 func sameChat(a, b c.ChatResourcesRequest) bool {
@@ -61,7 +71,7 @@ func (d *desktop) followChatServices() {
 		return
 	}
 	if !sameChat(w.target, target) {
-		w.target, w.services, w.plugins = target, nil, nil
+		w.show(target)
 		if w.timer != nil {
 			w.timer.Stop()
 			w.timer = nil
@@ -96,9 +106,13 @@ func (d *desktop) followChatServices() {
 					d.window.Invalidate()
 				}
 			}
-			if usedErr == nil && !slices.Equal(w.plugins, used) {
-				w.plugins = used
-				d.window.Invalidate()
+			if usedErr == nil {
+				if !slices.Equal(w.plugins, used) {
+					w.pluginsAppear = w.pluginsRead && len(w.plugins) == 0
+					w.plugins = used
+					d.window.Invalidate()
+				}
+				w.pluginsRead = true
 			}
 			var timer *time.Timer
 			timer = time.AfterFunc(chatServicesInterval, func() {
@@ -109,7 +123,7 @@ func (d *desktop) followChatServices() {
 					w.timer = nil
 					if _, ok := d.chatServicesDemand(); !ok {
 						// Shown again later, the card waits for a fresh list.
-						w.target, w.services, w.plugins = c.ChatResourcesRequest{}, nil, nil
+						w.show(c.ChatResourcesRequest{})
 						return
 					}
 					d.followChatServices()
