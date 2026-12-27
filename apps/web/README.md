@@ -25,7 +25,7 @@ The site's address is `siteURL` in `src/lib/site.ts`. Search engines and link pr
 | `src/i18n` | The languages and their texts |
 | `src/components` | The sections of the page |
 | `src/scenes` | Motion outside React: the demo window's tour, the companion, scrolling, flames |
-| `src/lib` | Installers, theme, agents and the demo window's example data |
+| `src/lib` | Installers, theme and agents |
 | `src/styles` | `base.css` with the colors, `workbench.css` for the demo window, `sections.css` for the rest |
 
 ## Change the texts

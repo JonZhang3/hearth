@@ -1,81 +1,52 @@
 import { type MouseEvent, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { fill, fillNodes, useMessages } from "../i18n";
-import { patches, sampleUsage, testCommand, testResults } from "../lib/sample-project";
-import {
-  type Walkthrough,
-  type WalkthroughState,
-  initialState,
-  startWalkthrough,
-} from "../scenes/walkthrough";
+import { fillNodes, useMessages } from "../i18n";
+import { type Walkthrough, initialState, startWalkthrough } from "../scenes/walkthrough";
 import { Icon, PointerArrow } from "./Icon";
 
 /** The icons of the chapters, whose titles are in the messages. */
-const chapterIcons = ["chat", "branch", "terminal"];
+const chapterIcons = ["chat", "ws-File01", "ws-PencilEdit02"];
 
-function chapterOf({ view, tool, focus }: WalkthroughState) {
-  if (tool === "terminal") return 2;
-  return view === "diff" || (tool === "changes" && focus === "tool") ? 1 : 0;
-}
+/** How many comments of the example name each topic of the report. */
+const mentions = [41, 33, 27];
 
-/** Patch numbers the lines of a small TypeScript diff and colors its strings and keywords. */
-function Patch({ id, lines, hidden }: { id: string; lines: string[]; hidden: boolean }) {
-  let before = 0;
-  let after = 0;
-  return (
-    <div className="patch" id={id} hidden={hidden}>
-      {lines.map((line, index) => {
-        const mark = line[0];
-        if (mark !== "+") before++;
-        if (mark !== "-") after++;
-        const tokens = line
-          .slice(1)
-          .split(/("[^"]*"|\b(?:import|from|export|function|const|let|if|return|instanceof|new|class)\b)/);
-        return (
-          <div key={index} className={mark === "-" ? "removed" : mark === "+" ? "added" : undefined}>
-            <span>{mark === "-" ? before : after}</span>
-            {/* The split leaves its matches at the odd places. */}
-            {tokens.map((token, place) => {
-              if (place % 2 === 0) return token;
-              return token[0] === '"' ? <u key={place}>{token}</u> : <b key={place}>{token}</b>;
-            })}
-          </div>
-        );
-      })}
-    </div>
-  );
-}
+/** What the status bar shows with each tool open. */
+const sampleUsage = {
+  none: "3.2% · 286.4 MiB",
+  files: "2.8% · 288.1 MiB",
+  report: "3.6% · 291.5 MiB",
+};
 
-/** Hearth's window with local example data. No command is ever sent to a shell. */
+/** Hearth's window with local example data. Nothing is ever sent to an agent. */
 export function Workbench() {
   const messages = useMessages().workbench;
-  const { reply } = messages;
+  const { reply, followUp, report } = messages;
   const player = useRef<HTMLDivElement>(null);
   const bench = useRef<HTMLDivElement>(null);
   const pointer = useRef<HTMLDivElement>(null);
-  const diff = useRef<HTMLDivElement>(null);
+  const transcript = useRef<HTMLDivElement>(null);
   const walkthrough = useRef<Walkthrough>(null);
   const [state, setState] = useState(initialState);
-  const { view, tool, focus, playing, conversation, open, review } = state;
+  const { tool, focus, playing, conversation, draft } = state;
+  // The follow-up leaves the composer when it is sent, and then changes the report.
+  const sent = conversation > 3;
+  const revised = conversation > 5;
   useEffect(() => {
     const controller = new AbortController();
     walkthrough.current = startWalkthrough(
       bench.current!,
       pointer.current!,
-      reply,
+      { reply, followUp },
       setState,
       controller.signal,
     );
     return () => controller.abort();
-  }, [reply]);
+  }, [reply, followUp]);
 
-  // Opening a file from the list of changes scrolls to its part of the diff.
+  // The follow-up and what comes after it scroll into view, as in the app.
   useLayoutEffect(() => {
-    const pane = diff.current!;
-    pane.scrollTop = 0;
-    if (!review?.file) return;
-    const target = pane.querySelector(`[data-patch="${review.file}"]`)!;
-    pane.scrollTop = target.getBoundingClientRect().top - pane.getBoundingClientRect().top;
-  }, [review]);
+    const pane = transcript.current!;
+    pane.scrollTop = sent ? pane.scrollHeight : 0;
+  }, [sent, conversation, focus]);
 
   const [fullscreen, setFullscreen] = useState(false);
   // Where a browser has no full screen for elements, the player fills the page instead.
@@ -111,20 +82,10 @@ export function Workbench() {
 
   /** Looking around by hand pauses the tour. Each button says what it opens in a data attribute. */
   function inspect(event: MouseEvent) {
-    const tour = walkthrough.current!;
-    const button = (event.target as Element).closest("button");
-    if (!button) return tour.pause();
-    const { action, file, patch } = button.dataset;
-    if (patch) tour.toggleFile(Number(patch));
-    else if (file) tour.review(Number(file));
-    else if (action) tour.show(action);
+    const action = (event.target as Element).closest("button")?.dataset.action;
+    if (action) walkthrough.current?.show(action);
+    else walkthrough.current?.pause();
   }
-
-  const runLabel = fill(messages.run, { command: testCommand });
-  const chapter = chapterOf(state);
-  const finished = state.results === testResults.length;
-  /** The attributes of a tab in the window's header. */
-  const tab = (name: string) => ({ "data-action": name, "aria-pressed": name === view || name === tool });
 
   return (
     <section id="workspace" className="wrap" aria-label={messages.label}>
@@ -135,7 +96,6 @@ export function Workbench() {
             aria-label={messages.window}
             ref={bench}
             className="workbench"
-            data-view={view}
             data-tool={tool}
             data-focus={focus}
             onClick={inspect}
@@ -166,7 +126,7 @@ export function Workbench() {
               </div>
               <div className="ws-row">
                 <Icon name="ws-FolderOpen" />
-                Atlas
+                {messages.workFolder}
               </div>
               <div className="ws-row history current">
                 <Icon name="codex" />
@@ -175,26 +135,21 @@ export function Workbench() {
               </div>
               <div className="ws-row history">
                 <Icon name="ws-Chat01" />
-                {messages.otherChat}
-                <small className="end">12m</small>
-              </div>
-              <div className="ws-row sub">
-                <Icon name="ws-FolderOpen" />
-                {messages.workFolder}
-              </div>
-              <div className="ws-row history">
-                <Icon name="ws-Chat01" />
                 {messages.workChats[0]}
-                <small className="end">45m</small>
+                <small className="end">12m</small>
               </div>
               <div className="ws-row history">
                 <Icon name="ws-Chat01" />
                 {messages.workChats[1]}
                 <small className="end">2h</small>
               </div>
+              <div className="ws-row sub">
+                <Icon name="ws-FolderOpen" />
+                Atlas
+              </div>
               <div className="ws-row history">
                 <Icon name="ws-Chat01" />
-                {messages.workChats[2]}
+                {messages.otherChat}
                 <small className="end">5h</small>
               </div>
               <div className="ws-row settings">
@@ -204,132 +159,97 @@ export function Workbench() {
             </aside>
             <div className="ws-body">
               <div className="ws-head ws-main-tabs">
-                <button {...tab("chat")}>
+                <button data-action="chat" aria-pressed="true">
                   <Icon name="codex" />
                   <span>{messages.chat}</span>
-                </button>
-                <button {...tab("diff")} hidden={!state.diffTab}>
-                  <Icon name="ws-GitMerge" />
-                  {messages.uncommitted}
                 </button>
                 <span className="end">
                   <Icon name="ws-Play" />
                 </span>
               </div>
               <div className="ws-head ws-tools">
-                <button {...tab("files")}>
+                <button data-action="files" aria-pressed={tool === "files"}>
                   <Icon name="ws-Folders" />
                   {messages.files}
                 </button>
-                <button {...tab("changes")}>
-                  <Icon name="ws-GitMerge" />
-                  {messages.sourceControl}
-                </button>
-                <button {...tab("terminal")}>
-                  <Icon name="ws-ComputerTerminal01" />
-                  {messages.terminal}
+                <button data-action="report" aria-pressed={tool === "report"} hidden={!state.reportTab}>
+                  <i>MD</i>
+                  <span>{report.file}</span>
                 </button>
                 <span className="end">
                   ＋ <Icon name="ws-SquareArrowExpand01" />
                   <Icon name="ws-PanelRightClose" />
                 </span>
               </div>
-              <div className="ws-pane ws-chat" hidden={view !== "chat"}>
-                <div className="ws-transcript">
+              <div className="ws-pane ws-chat">
+                <div ref={transcript} className="ws-transcript">
                   <p className="ws-bubble">{messages.request}</p>
                   <p className="ws-author">
                     <Icon name="codex" />
                     Codex
                   </p>
-                  <p className="ws-reply" data-typing={state.typed < reply.length ? "" : undefined}>
+                  <p data-typing={state.typed < reply.length ? "" : undefined} className="ws-reply">
                     {reply.slice(0, state.typed)}
                   </p>
                   <div className="ws-activity sub" hidden={conversation < 1}>
                     <div>{messages.read}</div>
                     <div hidden={conversation < 2}>
-                      {messages.changed}　<ins>+32</ins> <del>−2</del>
+                      {messages.created}　<ins>+17</ins>
                     </div>
                   </div>
                   <p className="ws-summary" hidden={conversation < 3}>
                     {fillNodes(messages.summary, {
                       file: (
-                        <button data-file="0">
-                          <i>TS</i>src/shortcuts.ts
+                        <button data-action="report">
+                          <i>MD</i>
+                          {report.file}
                         </button>
                       ),
                     })}
                   </p>
-                  <p className="ws-tests" hidden={conversation < 4}>
-                    {messages.tests}
+                  <p className="ws-bubble" hidden={!sent}>
+                    {followUp}
                   </p>
-                  <div className="ws-snippet" hidden={conversation < 4}>
-                    <div className="ws-row">
-                      <Icon name="ws-SourceCode" />
-                      Shell
-                      <button className="end" data-action="run" aria-label={runLabel} title={runLabel}>
-                        <Icon name="ws-Play" />
-                      </button>
+                  <p className="ws-author" hidden={conversation < 5}>
+                    <Icon name="codex" />
+                    Codex
+                  </p>
+                  <p className="ws-reply" hidden={conversation < 5}>
+                    {messages.followUpReply}
+                  </p>
+                  <div className="ws-activity sub" hidden={!revised}>
+                    <div>
+                      {messages.changed}　<ins>+4</ins>
                     </div>
-                    <code>{testCommand}</code>
                   </div>
+                  <p className="ws-summary" hidden={conversation < 7}>
+                    {messages.followUpDone}
+                  </p>
                 </div>
                 <div className="ws-entry">
-                  ＋ <span>{messages.placeholder}</span>
+                  ＋{" "}
+                  {draft > 0 && !sent ? (
+                    <span className="ws-draft" data-typing="">
+                      {followUp.slice(0, draft)}
+                    </span>
+                  ) : (
+                    <span>{messages.placeholder}</span>
+                  )}
                   <span className="end">↵</span>
                 </div>
                 <div className="ws-row ws-context">
                   <span>
-                    <Icon name="ws-Folder01" /> Atlas <Icon name="ws-ArrowDown01" className="ws-chevron" />
-                  </span>
-                  <span>
-                    <Icon name="ws-GitMerge" /> feat/shortcuts
+                    <Icon name="ws-Folder01" /> {messages.workFolder}{" "}
+                    <Icon name="ws-ArrowDown01" className="ws-chevron" />
                   </span>
                   <span className="end">
                     gpt-5.4 <Icon name="ws-ArrowDown01" className="ws-chevron" />
                   </span>
                 </div>
               </div>
-              <div ref={diff} className="ws-pane ws-diff" hidden={view !== "diff"}>
-                <div className="ws-row ws-divider">
-                  {messages.uncommitted}　2 <ins>+32</ins>
-                  <del>−2</del>
-                  <span className="end">
-                    <Icon name="ws-Search01" />
-                    <Icon name="ws-Refresh01" />
-                    <Icon name="ws-SidebarRight" />
-                  </span>
-                </div>
-                <button
-                  className="ws-row ws-divider"
-                  data-patch="0"
-                  aria-controls="patch-0"
-                  aria-expanded={open[0]}
-                >
-                  <Icon name="ws-ArrowRight01" />
-                  <i>TS</i>src/shortcuts.ts
-                  <span className="end">
-                    <ins>+9</ins>
-                    <del>−2</del>
-                  </span>
-                </button>
-                <Patch id="patch-0" lines={patches[0]} hidden={!open[0]} />
-                <button
-                  className="ws-row ws-divider"
-                  data-patch="1"
-                  aria-controls="patch-1"
-                  aria-expanded={open[1]}
-                >
-                  <Icon name="ws-ArrowRight01" />
-                  <i>TS</i>tests/shortcuts.test.ts
-                  <span className="end">
-                    <ins>+23</ins>
-                  </span>
-                </button>
-                <Patch id="patch-1" lines={patches[1]} hidden={!open[1]} />
-              </div>
               <div className="ws-pane ws-files" hidden={tool !== "files"}>
                 <div className="ws-row ws-divider">
-                  Atlas
+                  {messages.workFolder}
                   <span className="end">
                     <Icon name="ws-FileAdd" />
                     <Icon name="ws-FolderAdd" />
@@ -339,114 +259,65 @@ export function Workbench() {
                 <div className="ws-row">
                   <Icon name="ws-ArrowDown01" />
                   <Icon name="ws-FolderOpen" />
-                  src<span className="end">M</span>
+                  {messages.folder}
                 </div>
-                <div className="ws-row leaf">
-                  <i>TS</i>index.ts
-                </div>
-                <div className="ws-row leaf">
-                  <i>TS</i>palette.ts
-                </div>
-                <button data-file="0" className="ws-row leaf">
-                  <i>TS</i>shortcuts.ts<span className="end">M</span>
+                {messages.sources.map((file) => (
+                  <div key={file} className="ws-row leaf">
+                    <i>{file.endsWith(".md") ? "MD" : "CSV"}</i>
+                    {file}
+                  </div>
+                ))}
+                <button data-action="report" className="ws-row">
+                  <i>MD</i>
+                  {report.file}
                 </button>
-                <div className="ws-row">
-                  <Icon name="ws-ArrowDown01" />
-                  <Icon name="ws-FolderOpen" />
-                  tests<span className="end">M</span>
-                </div>
-                <button data-file="1" className="ws-row leaf">
-                  <i>TS</i>shortcuts.test.ts<span className="end">M</span>
-                </button>
-                <div className="ws-row">
-                  <Icon name="ws-FileCode" /> package.json
-                </div>
-                <div className="ws-row">
-                  <Icon name="ws-FileCode" /> README.md
-                </div>
               </div>
-              <div className="ws-pane ws-changes" hidden={tool !== "changes"}>
+              <div className="ws-pane ws-report" hidden={tool !== "report"}>
                 <div className="ws-row ws-divider">
-                  <Icon name="ws-GitMerge" />
-                  feat/shortcuts
-                </div>
-                <div className="ws-row">
-                  <Icon name="ws-ArrowDown01" />
-                  {messages.changes} 2{" "}
+                  <span className="sub">
+                    {messages.workFolder}/{report.file}
+                  </span>
                   <span className="end">
-                    <ins>+32</ins>
-                    <del>−2</del> •••
+                    <Icon name="ws-SourceCode" />
+                    <Icon name="ws-View" />
                   </span>
                 </div>
-                <div className="ws-commit">{messages.message}</div>
-                <div className="ws-stage">＋ {messages.stageAll}</div>
-                <div className="ws-row sub">
-                  <Icon name="ws-ArrowDown01" />
-                  {messages.unstaged} 2
-                </div>
-                <div className="ws-row group">
-                  <Icon name="ws-ArrowDown01" />
-                  <Icon name="ws-FolderOpen" />
-                  src
-                </div>
-                <button data-file="0" className="ws-row leaf">
-                  <i>TS</i>shortcuts.ts
-                  <span className="end">
-                    <ins>+9</ins>
-                    <del>−2</del> M
-                  </span>
-                </button>
-                <div className="ws-row group">
-                  <Icon name="ws-ArrowDown01" />
-                  <Icon name="ws-FolderOpen" />
-                  tests
-                </div>
-                <button data-file="1" className="ws-row leaf">
-                  <i>TS</i>shortcuts.test.ts
-                  <span className="end">
-                    <ins>+23</ins> M
-                  </span>
-                </button>
-                <div className="ws-bottom">
-                  <div className="ws-row">
-                    <Icon name="ws-ArrowRight01" />
-                    {messages.commits} 1
+                <article>
+                  <p className="title">{report.title}</p>
+                  <div className="summary" hidden={!revised}>
+                    <p className="heading">{report.summaryTitle}</p>
+                    <p>{report.summary}</p>
                   </div>
-                  <div className="ws-row">
-                    <Icon name="ws-ArrowRight01" />
-                    {messages.branches} 1
-                  </div>
-                  <div className="ws-row">
-                    <Icon name="ws-ArrowRight01" />
-                    {messages.remotes} 0
-                  </div>
-                </div>
-              </div>
-              <div className="ws-pane ws-terminal" hidden={tool !== "terminal"}>
-                <div>
-                  <span>Atlas</span> › <code>{testCommand.slice(0, state.command)}</code>
-                  <b className="caret" hidden={state.results > 0} />
-                </div>
-                <pre>
-                  {/* The totals after the five tests are blue. */}
-                  {testResults
-                    .slice(0, state.results)
-                    .map((line, index) =>
-                      index < 5 ? <div key={line}>{line}</div> : <span key={line}>{line}</span>,
-                    )}
-                </pre>
-                <div hidden={!finished}>
-                  <span>Atlas</span> › <b className="caret" />
-                </div>
-                <button data-action="run" hidden={!finished}>
-                  <Icon name="ws-Refresh01" />
-                  {messages.replay}
-                </button>
+                  <p>{report.intro}</p>
+                  <p className="heading">{report.topicsTitle}</p>
+                  <table>
+                    <thead>
+                      <tr>
+                        <th>{report.topic}</th>
+                        <th>{report.count}</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {report.topics.map((topic, index) => (
+                        <tr key={topic}>
+                          <td>{topic}</td>
+                          <td>{mentions[index]}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                  <p className="heading">{report.adviceTitle}</p>
+                  <ol>
+                    {report.advice.map((advice) => (
+                      <li key={advice}>{advice}</li>
+                    ))}
+                  </ol>
+                </article>
               </div>
             </div>
             <div className="status" role="group" aria-label={messages.usage} title={messages.usage}>
               <Icon name="ws-CpuIcon" />
-              <span>{sampleUsage[view === "diff" ? "diff" : tool]}</span>
+              <span>{sampleUsage[tool]}</span>
             </div>
             {/* The walkthrough shows and moves the pointer itself, at every frame. */}
             <div ref={pointer} className="ws-pointer" hidden aria-hidden="true">
@@ -469,7 +340,7 @@ export function Workbench() {
             {messages.chapters.map((title, index) => (
               <button
                 key={title}
-                aria-current={index === chapter ? "step" : undefined}
+                aria-current={index === state.chapter ? "step" : undefined}
                 onClick={() => walkthrough.current?.chapter(index)}
               >
                 <Icon name={chapterIcons[index]} />
