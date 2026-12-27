@@ -52,7 +52,7 @@ func (d *desktop) chatApprovalCard(ctx *n.Context, panel n.Element, activity c.C
 	if details == "" && request == "" && activity.Title != "approval" {
 		request = activity.Title
 	}
-	details = chatApprovalToolLabel(details)
+	details = chatNamedToolLabel(details)
 	if activity.Payload["provider"] != "opencode" { // There it can be a command.
 		request = chatApprovalRequestLabel(request)
 	}

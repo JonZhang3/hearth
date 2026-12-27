@@ -574,7 +574,7 @@ func (d *desktop) chatNestedToolResults(ctx *n.Context, a c.ChatActivity) {
 	nested, _ := a.Payload["nestedTools"].(map[string]any)
 	for _, id := range slices.Sorted(maps.Keys(nested)) {
 		row, _ := nested[id].(map[string]any)
-		label := toolText(row["name"])
+		label := chatNamedToolLabel(toolText(row["name"]))
 		if status := toolText(row["status"]); status == "failed" {
 			label += " · " + d.tr.ChatResponseFailed()
 		}

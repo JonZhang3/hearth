@@ -655,7 +655,7 @@ func (d *desktop) chatActivity(ctx *n.Context, view *chatView, activity c.ChatAc
 		// records the scope and the decision that was actually delivered.
 		var presentation struct{ Description, Request string }
 		_ = json.Unmarshal(activity.Interaction, &presentation)
-		description := chatApprovalToolLabel(presentation.Description)
+		description := chatNamedToolLabel(presentation.Description)
 		if description == presentation.Request && activity.Payload["provider"] != "opencode" {
 			description = chatApprovalRequestLabel(description)
 		}

@@ -59,6 +59,9 @@ func chatToolIdentityFor(a c.ChatActivity) chatToolIdentity {
 			}
 		}
 	}
+	if name == "codemode" && integration == "" {
+		integration = chatScriptServer(a.Payload)
+	}
 	if integration == "cua_repl" {
 		// Computer-use steps belong to the surrounding work, not to an MCP group.
 		var title string
@@ -75,6 +78,22 @@ func chatToolIdentityFor(a c.ChatActivity) chatToolIdentity {
 		return chatToolIdentity{name: name, computerUse: true, title: title}
 	}
 	return chatToolIdentity{integration: chatToolIntegration{name: integration}, name: name}
+}
+
+// chatScriptServer is the MCP server from Hearth that a script of Pi's calls. It
+// is empty if the script also uses another one.
+func chatScriptServer(payload map[string]any) string {
+	nested, _ := payload["nestedTools"].(map[string]any)
+	var found string
+	for _, value := range nested {
+		call, _ := value.(map[string]any)
+		server, _, _ := strings.Cut(strings.TrimPrefix(toolText(call["name"]), "mcp__"), "__")
+		if chatServerLabel(server) == server || found != "" && found != server {
+			return ""
+		}
+		found = server
+	}
+	return found
 }
 
 // chatAgentToolNames are the tools a Chat uses to run its Agents.
@@ -232,9 +251,9 @@ func splitPluginTool(name string) (server, tool string) {
 	return "", ""
 }
 
-// chatApprovalToolLabel names the tool on the first line of an approval, as in
+// chatNamedToolLabel names the tool on the first line of a text, as in
 // "GitHub: get_me". Everything else, such as a command, stays as it is.
-func chatApprovalToolLabel(details string) string {
+func chatNamedToolLabel(details string) string {
 	name, rest, _ := strings.Cut(details, "\n")
 	if servedName.FindString(name) != name || name == "" {
 		return details

@@ -96,8 +96,16 @@ func TestToolNamesOfPluginsInAChat(t *testing.T) {
 		"rm -rf hearth_github":             "rm -rf hearth_github",
 		"hearth_github_get_me --yes\nmore": "hearth_github_get_me --yes\nmore",
 	} {
-		if got := chatApprovalToolLabel(details); got != want {
+		if got := chatNamedToolLabel(details); got != want {
 			t.Errorf("an approval of %q shows %q, want %q", details, got, want)
+		}
+	}
+	for request, want := range map[string]string{
+		`Allow the hearth_github MCP server to run tool "get_me"?`: `Allow the GitHub MCP server to run tool "get_me"?`, // Codex
+		`hearth_supabase: list_tables {}`:                          `Supabase: list_tables {}`,                          // Antigravity
+	} {
+		if got := chatApprovalRequestLabel(request); got != want {
+			t.Errorf("a request of %q shows %q, want %q", request, got, want)
 		}
 	}
 }
