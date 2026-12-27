@@ -1,0 +1,37 @@
+# The server with a PostgreSQL of its own, for development and for one machine.
+# To use a database elsewhere, run only the server and set HEARTH_DATABASE_URL.
+name: hearth
+
+services:
+  db:
+    image: postgres:18
+    environment:
+      POSTGRES_USER: hearth
+      POSTGRES_PASSWORD: ${HEARTH_DB_PASSWORD:?Set HEARTH_DB_PASSWORD}
+    volumes:
+      - db:/var/lib/postgresql
+    ports:
+      # For the catalog commands and the tests, which run outside the containers.
+      - "127.0.0.1:7481:5432"
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "hearth"]
+      interval: 5s
+    restart: unless-stopped
+
+  server:
+    build:
+      context: ../..
+      dockerfile: apps/server/Dockerfile
+    environment:
+      # The password goes into an address: use letters and digits only.
+      HEARTH_DATABASE_URL: postgres://hearth:${HEARTH_DB_PASSWORD:?}@db:5432/hearth
+    ports:
+      # Only this machine reaches it. Put a reverse proxy with HTTPS in front.
+      - "127.0.0.1:7480:7480"
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  db:

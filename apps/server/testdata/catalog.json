@@ -1,0 +1,435 @@
+{
+  "categories": [
+    {
+      "id": "code",
+      "position": 1,
+      "names": {
+        "en": "Code collaboration",
+        "ja": "コードの共同作業",
+        "zh-CN": "代码协作",
+        "zh-HK": "程式碼協作",
+        "zh-TW": "程式碼協作"
+      }
+    },
+    {
+      "id": "cloud",
+      "position": 2,
+      "names": {
+        "en": "Cloud & databases",
+        "ja": "クラウドとデータベース",
+        "zh-CN": "云服务与数据库",
+        "zh-HK": "雲端服務與資料庫",
+        "zh-TW": "雲端服務與資料庫"
+      }
+    }
+  ],
+  "plugins": [
+    {
+      "id": "cloudflare",
+      "name": "Cloudflare",
+      "category": "cloud",
+      "developer": "Cloudflare",
+      "license": "Apache-2.0",
+      "minAppVersion": "0.10.0",
+      "icon": {
+        "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"currentColor\"><path d=\"M16.5088 16.8447c.1475-.5068.0908-.9707-.1553-1.3154-.2246-.3164-.6045-.499-1.0615-.5205l-8.6592-.1123a.1559.1559 0 0 1-.1333-.0713c-.0283-.042-.0351-.0986-.021-.1553.0278-.084.1123-.1484.2036-.1562l8.7359-.1123c1.0351-.0489 2.1601-.8868 2.5537-1.9136l.499-1.3013c.0215-.0561.0293-.1128.0147-.168-.5625-2.5463-2.835-4.4453-5.5499-4.4453-2.5039 0-4.6284 1.6177-5.3876 3.8614-.4927-.3658-1.1187-.5625-1.794-.499-1.2026.119-2.1665 1.083-2.2861 2.2856-.0283.31-.0069.6128.0635.894C1.5683 13.171 0 14.7754 0 16.752c0 .1748.0142.3515.0352.5273.0141.083.0844.1475.1689.1475h15.9814c.0909 0 .1758-.0645.2032-.1553l.12-.4268zm2.7568-5.5634c-.0771 0-.1611 0-.2383.0112-.0566 0-.1054.0415-.127.0976l-.3378 1.1744c-.1475.5068-.0918.9707.1543 1.3164.2256.3164.6055.498 1.0625.5195l1.8437.1133c.0557 0 .1055.0263.1329.0703.0283.043.0351.1074.0214.1562-.0283.084-.1132.1485-.204.1553l-1.921.1123c-1.041.0488-2.1582.8867-2.5527 1.914l-.1406.3585c-.0283.0713.0215.1416.0986.1416h6.5977c.0771 0 .1474-.0489.169-.126.1122-.4082.1757-.837.1757-1.2803 0-2.6025-2.125-4.727-4.7344-4.727\"/></svg>",
+        "color": "#f6821f"
+      },
+      "texts": {
+        "en": {
+          "tagline": "Deploy apps, manage domains, storage and databases",
+          "about": "Cloudflare is a platform for running websites and apps, with DNS, security, storage and databases. Once connected, agents can use the whole Cloudflare API and its documentation, and build by Cloudflare’s own guidance. You choose the permissions when you sign in.",
+          "examples": [
+            "Deploy this project to Workers",
+            "List the DNS records of my domain",
+            "Find out why a Worker reports errors"
+          ],
+          "skills": {
+            "agents-sdk": "Build agents with the Agents SDK",
+            "artifacts": "Store versioned files with Artifacts",
+            "basin": "Collect and query analytics data with Basin",
+            "cf-cli": "Manage Cloudflare with the cf command",
+            "cloudflare": "Choose the right Cloudflare products",
+            "cloudflare-app-bootstrap": "Get a Workers app running locally",
+            "cloudflare-email-service": "Send and route email",
+            "cloudflare-one": "Set up Zero Trust access and networks",
+            "cloudflare-one-migrations": "Move from another VPN or gateway to Cloudflare One",
+            "durable-objects": "Keep state and coordinate with Durable Objects",
+            "flagship": "Release features step by step with Flagship",
+            "frameworks-on-cloudflare": "Run Astro, SvelteKit, Nuxt and other frameworks on Workers",
+            "gateway-workers": "Process Gateway traffic with a Worker",
+            "k2": "Write and read event streams with K2",
+            "nextjs-on-cloudflare": "Run Next.js on Workers",
+            "programmable-flow-protection": "Write your own DDoS rules for UDP",
+            "sandbox-migrate-to-next": "Move a Sandbox app to the 1.0 preview",
+            "sandbox-next": "Develop with the Sandbox 1.0 preview",
+            "sandbox-stable": "Develop with the stable Sandbox",
+            "turnstile-spin": "Add Turnstile bot checks to a site",
+            "web-perf": "Find and fix slow pages",
+            "workers-best-practices": "Write and review Workers for production",
+            "workers-development": "Run and debug Workers locally",
+            "workers-profiling": "Reduce the CPU time and memory of Workers",
+            "wrangler": "Use Wrangler in existing projects"
+          }
+        },
+        "ja": {
+          "tagline": "アプリの公開、ドメイン・ストレージ・データベースの管理",
+          "about": "Cloudflare は、サイトやアプリの公開、DNS、セキュリティ、ストレージ、データベースを提供するプラットフォームです。接続すると、エージェントが Cloudflare API 全体とドキュメントを利用し、公式のガイドに沿って開発できます。権限はログイン時に選びます。",
+          "examples": [
+            "このプロジェクトを Workers にデプロイ",
+            "ドメインの DNS レコードを一覧表示",
+            "Worker のエラーの原因を調査"
+          ],
+          "skills": {
+            "agents-sdk": "Agents SDK でエージェントを開発",
+            "artifacts": "Artifacts でファイルをバージョン管理",
+            "basin": "Basin で分析データを収集・照会",
+            "cf-cli": "cf コマンドで Cloudflare を管理",
+            "cloudflare": "適切な Cloudflare 製品を選択",
+            "cloudflare-app-bootstrap": "Workers アプリをローカルで動かす",
+            "cloudflare-email-service": "メールの送信とルーティング",
+            "cloudflare-one": "Zero Trust のアクセスとネットワークを設定",
+            "cloudflare-one-migrations": "他の VPN やゲートウェイから Cloudflare One へ移行",
+            "durable-objects": "Durable Objects で状態の保持と調整",
+            "flagship": "Flagship で機能を段階的に公開",
+            "frameworks-on-cloudflare": "Astro、SvelteKit、Nuxt などを Workers で実行",
+            "gateway-workers": "Gateway の通信を Worker で処理",
+            "k2": "K2 でイベントストリームを読み書き",
+            "nextjs-on-cloudflare": "Next.js を Workers で実行",
+            "programmable-flow-protection": "UDP 向けの DDoS 対策プログラムを作成",
+            "sandbox-migrate-to-next": "Sandbox アプリを 1.0 プレビューへ移行",
+            "sandbox-next": "Sandbox 1.0 プレビューで開発",
+            "sandbox-stable": "Sandbox の安定版で開発",
+            "turnstile-spin": "サイトに Turnstile のボット対策を追加",
+            "web-perf": "ページが遅い原因を特定して改善",
+            "workers-best-practices": "本番向けの Workers の作成とレビュー",
+            "workers-development": "Workers をローカルで実行・デバッグ",
+            "workers-profiling": "Workers の CPU とメモリの使用量を削減",
+            "wrangler": "既存プロジェクトで Wrangler を使用"
+          }
+        },
+        "zh-CN": {
+          "tagline": "部署应用，管理域名、存储和数据库",
+          "about": "Cloudflare 提供网站和应用的部署、域名解析、安全防护、存储与数据库。连接后，智能体可以调用全部 Cloudflare API、搜索文档，并按官方的指南开发。权限在登录时选择。",
+          "examples": [
+            "把这个项目部署到 Workers",
+            "列出我的域名的 DNS 记录",
+            "排查 Worker 报错的原因"
+          ],
+          "skills": {
+            "agents-sdk": "用 Agents SDK 开发智能体",
+            "artifacts": "用 Artifacts 存储带版本的文件",
+            "basin": "用 Basin 收集和查询分析数据",
+            "cf-cli": "用 cf 命令管理 Cloudflare",
+            "cloudflare": "选择合适的 Cloudflare 产品",
+            "cloudflare-app-bootstrap": "让 Workers 应用在本机跑起来",
+            "cloudflare-email-service": "发送和转发邮件",
+            "cloudflare-one": "配置 Zero Trust 访问和网络",
+            "cloudflare-one-migrations": "从其他 VPN 或网关迁移到 Cloudflare One",
+            "durable-objects": "用 Durable Objects 保存状态和协调请求",
+            "flagship": "用 Flagship 控制功能的发布范围",
+            "frameworks-on-cloudflare": "在 Workers 上运行 Astro、SvelteKit、Nuxt 等框架",
+            "gateway-workers": "用 Worker 处理 Gateway 的流量",
+            "k2": "用 K2 写入和读取事件流",
+            "nextjs-on-cloudflare": "在 Workers 上运行 Next.js",
+            "programmable-flow-protection": "为 UDP 编写自己的 DDoS 防护程序",
+            "sandbox-migrate-to-next": "把 Sandbox 应用迁移到 1.0 预览版",
+            "sandbox-next": "使用 Sandbox 1.0 预览版开发",
+            "sandbox-stable": "使用 Sandbox 稳定版开发",
+            "turnstile-spin": "为网站添加 Turnstile 人机验证",
+            "web-perf": "找出并解决网页变慢的原因",
+            "workers-best-practices": "按生产要求编写和检查 Workers",
+            "workers-development": "在本机运行和调试 Workers",
+            "workers-profiling": "减少 Workers 的 CPU 和内存占用",
+            "wrangler": "在已有项目中使用 Wrangler"
+          }
+        },
+        "zh-HK": {
+          "tagline": "部署應用程式，管理網域、儲存和資料庫",
+          "about": "Cloudflare 提供網站和應用程式的部署、網域解析、安全防護、儲存與資料庫。連接後，智能體可以呼叫全部 Cloudflare API、搜尋文件，並依官方的指南開發。權限在登入時選擇。",
+          "examples": [
+            "把這個專案部署到 Workers",
+            "列出我的網域的 DNS 記錄",
+            "排查 Worker 報錯的原因"
+          ],
+          "skills": {
+            "agents-sdk": "用 Agents SDK 開發智能體",
+            "artifacts": "用 Artifacts 儲存帶版本的檔案",
+            "basin": "用 Basin 收集和查詢分析資料",
+            "cf-cli": "用 cf 命令管理 Cloudflare",
+            "cloudflare": "選擇合適的 Cloudflare 產品",
+            "cloudflare-app-bootstrap": "讓 Workers 應用程式在本機執行起來",
+            "cloudflare-email-service": "傳送和轉寄郵件",
+            "cloudflare-one": "設定 Zero Trust 存取和網路",
+            "cloudflare-one-migrations": "從其他 VPN 或閘道遷移到 Cloudflare One",
+            "durable-objects": "用 Durable Objects 儲存狀態和協調請求",
+            "flagship": "用 Flagship 控制功能的發佈範圍",
+            "frameworks-on-cloudflare": "在 Workers 上執行 Astro、SvelteKit、Nuxt 等框架",
+            "gateway-workers": "用 Worker 處理 Gateway 的流量",
+            "k2": "用 K2 寫入和讀取事件流",
+            "nextjs-on-cloudflare": "在 Workers 上執行 Next.js",
+            "programmable-flow-protection": "為 UDP 撰寫自己的 DDoS 防護程式",
+            "sandbox-migrate-to-next": "把 Sandbox 應用程式遷移到 1.0 預覽版",
+            "sandbox-next": "使用 Sandbox 1.0 預覽版開發",
+            "sandbox-stable": "使用 Sandbox 穩定版開發",
+            "turnstile-spin": "為網站加入 Turnstile 人機驗證",
+            "web-perf": "找出並解決網頁變慢的原因",
+            "workers-best-practices": "依正式環境要求撰寫和檢查 Workers",
+            "workers-development": "在本機執行和偵錯 Workers",
+            "workers-profiling": "減少 Workers 的 CPU 和記憶體用量",
+            "wrangler": "在既有專案中使用 Wrangler"
+          }
+        },
+        "zh-TW": {
+          "tagline": "部署應用程式，管理網域、儲存和資料庫",
+          "about": "Cloudflare 提供網站和應用程式的部署、網域解析、安全防護、儲存與資料庫。連接後，智能體可以呼叫全部 Cloudflare API、搜尋文件，並依官方的指南開發。權限在登入時選擇。",
+          "examples": [
+            "把這個專案部署到 Workers",
+            "列出我的網域的 DNS 記錄",
+            "排查 Worker 報錯的原因"
+          ],
+          "skills": {
+            "agents-sdk": "用 Agents SDK 開發智能體",
+            "artifacts": "用 Artifacts 儲存帶版本的檔案",
+            "basin": "用 Basin 收集和查詢分析資料",
+            "cf-cli": "用 cf 命令管理 Cloudflare",
+            "cloudflare": "選擇合適的 Cloudflare 產品",
+            "cloudflare-app-bootstrap": "讓 Workers 應用程式在本機執行起來",
+            "cloudflare-email-service": "傳送和轉寄郵件",
+            "cloudflare-one": "設定 Zero Trust 存取和網路",
+            "cloudflare-one-migrations": "從其他 VPN 或閘道遷移到 Cloudflare One",
+            "durable-objects": "用 Durable Objects 儲存狀態和協調請求",
+            "flagship": "用 Flagship 控制功能的發佈範圍",
+            "frameworks-on-cloudflare": "在 Workers 上執行 Astro、SvelteKit、Nuxt 等框架",
+            "gateway-workers": "用 Worker 處理 Gateway 的流量",
+            "k2": "用 K2 寫入和讀取事件流",
+            "nextjs-on-cloudflare": "在 Workers 上執行 Next.js",
+            "programmable-flow-protection": "為 UDP 撰寫自己的 DDoS 防護程式",
+            "sandbox-migrate-to-next": "把 Sandbox 應用程式遷移到 1.0 預覽版",
+            "sandbox-next": "使用 Sandbox 1.0 預覽版開發",
+            "sandbox-stable": "使用 Sandbox 穩定版開發",
+            "turnstile-spin": "為網站加入 Turnstile 人機驗證",
+            "web-perf": "找出並解決網頁變慢的原因",
+            "workers-best-practices": "依正式環境要求撰寫和檢查 Workers",
+            "workers-development": "在本機執行和偵錯 Workers",
+            "workers-profiling": "減少 Workers 的 CPU 和記憶體用量",
+            "wrangler": "在既有專案中使用 Wrangler"
+          }
+        }
+      },
+      "repository": "cloudflare/skills",
+      "skills": [
+        "agents-sdk",
+        "artifacts",
+        "basin",
+        "cf-cli",
+        "cloudflare",
+        "cloudflare-app-bootstrap",
+        "cloudflare-email-service",
+        "cloudflare-one",
+        "cloudflare-one-migrations",
+        "durable-objects",
+        "flagship",
+        "frameworks-on-cloudflare",
+        "gateway-workers",
+        "k2",
+        "nextjs-on-cloudflare",
+        "programmable-flow-protection",
+        "sandbox-migrate-to-next",
+        "sandbox-next",
+        "sandbox-stable",
+        "turnstile-spin",
+        "web-perf",
+        "workers-best-practices",
+        "workers-development",
+        "workers-profiling",
+        "wrangler"
+      ],
+      "endpoint": "https://mcp.cloudflare.com/mcp",
+      "readOnlyTools": [
+        "docs",
+        "search",
+        "whoami"
+      ],
+      "accountTool": "whoami",
+      "revokeUrl": "https://mcp.cloudflare.com/token"
+    },
+    {
+      "id": "github",
+      "name": "GitHub",
+      "category": "code",
+      "developer": "GitHub",
+      "minAppVersion": "0.10.0",
+      "icon": {
+        "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"currentColor\"><path d=\"M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12\"/></svg>"
+      },
+      "texts": {
+        "en": {
+          "tagline": "Read code, handle issues and pull requests, check CI",
+          "about": "GitHub hosts code and everything around it. Once connected, agents can read code, issues and pull requests, see the runs and logs of Actions, and make changes in the repositories you choose. Read only at first.",
+          "examples": [
+            "Summarize the pull requests waiting for my review",
+            "Find out why CI failed",
+            "Sort the open issues by priority"
+          ]
+        },
+        "ja": {
+          "tagline": "コードの確認、Issue と PR の対応、CI の確認",
+          "about": "GitHub は、コードの管理と共同開発のためのサービスです。接続すると、エージェントがコード、Issue、PR、Actions の実行結果とログを確認し、選択したリポジトリを変更できます。最初は読み取り専用です。",
+          "examples": [
+            "レビュー待ちの PR を要約",
+            "CI が失敗した原因を調査",
+            "未解決の Issue を優先度順に整理"
+          ]
+        },
+        "zh-CN": {
+          "tagline": "查看代码，处理 Issue 和 PR，检查 CI",
+          "about": "GitHub 用于托管代码和协作开发。连接后，智能体可以查看代码、Issue 和 PR，读取 Actions 的运行结果与日志，并在你选择的仓库中提交更改。默认只读。",
+          "examples": [
+            "总结等待我审查的 PR",
+            "排查 CI 失败的原因",
+            "按优先级整理未关闭的 Issue"
+          ]
+        },
+        "zh-HK": {
+          "tagline": "檢視程式碼，處理 Issue 和 PR，檢查 CI",
+          "about": "GitHub 用於託管程式碼和協作開發。連接後，智能體可以檢視程式碼、Issue 和 PR，讀取 Actions 的執行結果與日誌，並在你選擇的儲存庫中提交變更。預設唯讀。",
+          "examples": [
+            "總結等待我審查的 PR",
+            "排查 CI 失敗的原因",
+            "依優先順序整理未關閉的 Issue"
+          ]
+        },
+        "zh-TW": {
+          "tagline": "檢視程式碼，處理 Issue 和 PR，檢查 CI",
+          "about": "GitHub 用於託管程式碼和協作開發。連接後，智能體可以檢視程式碼、Issue 和 PR，讀取 Actions 的執行結果與日誌，並在你選擇的儲存庫中提交變更。預設唯讀。",
+          "examples": [
+            "總結等待我審查的 PR",
+            "排查 CI 失敗的原因",
+            "依優先順序整理未關閉的 Issue"
+          ]
+        }
+      },
+      "endpoint": "https://api.githubcopilot.com/mcp/",
+      "headers": {
+        "X-MCP-Toolsets": "default,actions"
+      },
+      "readOnlyHeaders": {
+        "X-MCP-Readonly": "true"
+      },
+      "code": {
+        "clientId": "Iv23li3TnCmQKJD89tim",
+        "codeUrl": "https://github.com/login/device/code",
+        "tokenUrl": "https://github.com/login/oauth/access_token",
+        "installUrl": "https://github.com/apps/hearth-desktop/installations/new",
+        "installationsUrl": "https://api.github.com/user/installations?per_page=1"
+      },
+      "accountUrl": "https://api.github.com/user",
+      "revokeUrl": "https://api.github.com/credentials/revoke",
+      "revokeList": true,
+      "programs": [
+        "github-mcp-server",
+        "@modelcontextprotocol/server-github"
+      ],
+      "codexApps": [
+        "connector_76869538009648d5b282a4bb21c3d157"
+      ]
+    },
+    {
+      "id": "supabase",
+      "name": "Supabase",
+      "category": "cloud",
+      "developer": "Supabase",
+      "license": "MIT",
+      "minAppVersion": "0.10.0",
+      "icon": {
+        "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"currentColor\"><path d=\"M11.9 1.036c-.015-.986-1.26-1.41-1.874-.637L.764 12.05C-.33 13.427.65 15.455 2.409 15.455h9.579l.113 7.51c.014.985 1.259 1.408 1.873.636l9.262-11.653c1.093-1.375.113-3.403-1.645-3.403h-9.642z\"/></svg>",
+        "color": "#2eb67d"
+      },
+      "texts": {
+        "en": {
+          "tagline": "Query databases and logs, manage branches",
+          "about": "Supabase is a backend platform built on Postgres. Once connected, agents can look at tables and logs, run SQL, manage Edge Functions and branches, and design databases by Supabase’s own best practices. Read only by default.",
+          "examples": [
+            "List the tables and how they relate",
+            "Look through the error logs of the last hour",
+            "Check the database’s security settings"
+          ],
+          "skills": {
+            "supabase": "Develop with Supabase and use its tools",
+            "supabase-postgres-best-practices": "Write fast queries and design tables"
+          }
+        },
+        "ja": {
+          "tagline": "データベースとログの照会、関数とブランチの管理",
+          "about": "Supabase は Postgres を基盤とするバックエンドプラットフォームです。接続すると、エージェントがテーブルやログの確認、SQL の実行、Edge Functions とブランチの管理、公式のベストプラクティスに沿ったデータベース設計を行えます。初期設定は読み取り専用です。",
+          "examples": [
+            "テーブルとその関係を一覧表示",
+            "直近 1 時間のエラーログを確認",
+            "データベースのセキュリティ設定を確認"
+          ],
+          "skills": {
+            "supabase": "Supabase を使った開発と操作",
+            "supabase-postgres-best-practices": "効率的なクエリとテーブル設計"
+          }
+        },
+        "zh-CN": {
+          "tagline": "查询数据库和日志，管理函数和分支",
+          "about": "Supabase 是基于 Postgres 的后端平台。连接后，智能体可以查看数据表和日志、运行 SQL、管理 Edge Functions 与分支，并按官方的最佳实践设计数据库。默认只读。",
+          "examples": [
+            "列出数据表和它们的关系",
+            "查看最近一小时的错误日志",
+            "检查数据库的安全设置"
+          ],
+          "skills": {
+            "supabase": "使用 Supabase 开发和操作",
+            "supabase-postgres-best-practices": "编写高效的查询和表结构"
+          }
+        },
+        "zh-HK": {
+          "tagline": "查詢資料庫和記錄，管理函式和分支",
+          "about": "Supabase 是以 Postgres 為基礎的後端平台。連接後，智能體可以查看資料表和記錄、執行 SQL、管理 Edge Functions 與分支，並依官方的最佳實務設計資料庫。預設唯讀。",
+          "examples": [
+            "列出資料表和它們的關係",
+            "查看最近一小時的錯誤記錄",
+            "檢查資料庫的安全設定"
+          ],
+          "skills": {
+            "supabase": "使用 Supabase 開發和操作",
+            "supabase-postgres-best-practices": "撰寫高效的查詢和資料表結構"
+          }
+        },
+        "zh-TW": {
+          "tagline": "查詢資料庫和記錄，管理函式和分支",
+          "about": "Supabase 是以 Postgres 為基礎的後端平台。連接後，智能體可以查看資料表和記錄、執行 SQL、管理 Edge Functions 與分支，並依官方的最佳實務設計資料庫。預設唯讀。",
+          "examples": [
+            "列出資料表和它們的關係",
+            "查看最近一小時的錯誤記錄",
+            "檢查資料庫的安全設定"
+          ],
+          "skills": {
+            "supabase": "使用 Supabase 開發和操作",
+            "supabase-postgres-best-practices": "撰寫高效的查詢和資料表結構"
+          }
+        }
+      },
+      "repository": "supabase-community/supabase-plugin",
+      "skills": [
+        "supabase",
+        "supabase-postgres-best-practices"
+      ],
+      "endpoint": "https://mcp.supabase.com/mcp",
+      "readOnlyQuery": {
+        "read_only": "true"
+      },
+      "accountUrl": "https://api.supabase.com/v1/organizations",
+      "programs": [
+        "@supabase/mcp-server-supabase",
+        "mcp-server-supabase"
+      ],
+      "codexApps": [
+        "asdk_app_69d3e5ee6a708191baa733f7b8931995"
+      ]
+    }
+  ]
+}

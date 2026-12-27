@@ -1,0 +1,22 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "hearth-server",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-27",
+  // Answers from Cloudflare's cache as long as the Cache-Control of the Go server
+  // allows it. Most readers of the plugin catalog then never reach a container.
+  "cache": { "enabled": true },
+  "secrets": { "required": ["HEARTH_DATABASE_URL"] },
+  "containers": [
+    {
+      "class_name": "Server",
+      "scheduling_policy": "durable_object",
+      // The same image as everywhere else, built from the root of the repository.
+      "images": { "server": { "dockerfile": "../Dockerfile", "build_context": "../../.." } },
+      "observability": { "enabled": true }
+    }
+  ],
+  "durable_objects": { "bindings": [{ "name": "SERVER", "class_name": "Server" }] },
+  "exports": { "Server": { "type": "durable-object", "storage": "sqlite" } },
+  "observability": { "enabled": true, "traces": { "enabled": true } }
+}

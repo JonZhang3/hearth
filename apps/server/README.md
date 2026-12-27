@@ -1,0 +1,84 @@
+# Hearth server
+
+Hearth's backend service. It hands out the plugin catalog, the list and the details of every plugin the desktop offers, and is where team collaboration will keep its shared data. The desktop does not read it yet.
+
+It is one Go program with a PostgreSQL database. It keeps nothing on disk or in memory between requests, so it can be restarted, replaced or run several times over one database.
+
+## Run it on this machine
+
+```sh
+export HEARTH_DB_PASSWORD=localtest   # Letters and digits only.
+docker compose -f apps/server/compose.yaml up -d --build --wait
+curl localhost:7480/healthz
+```
+
+Only this machine can reach the server and its database. To offer it to others, put a reverse proxy with HTTPS in front.
+
+To use a database elsewhere, run only the image, with `HEARTH_DATABASE_URL`:
+
+```sh
+docker build -f apps/server/Dockerfile -t hearth-server .
+docker run -p 127.0.0.1:7480:7480 -e HEARTH_DATABASE_URL=… hearth-server
+```
+
+The server creates and updates its tables when it starts, in the schema `hearth`.
+
+| Path | Answer |
+| ---- | ------ |
+| `GET /v1/plugin-catalog` | The published catalog and its signature, without a sign-in. The `ETag` is the revision |
+| `GET /healthz` | 200 while the database can be reached |
+
+## Change the plugins
+
+Plugins are rows in the database. They are edited first and published afterwards, so nobody sees a half-finished change. There is no web address for either: the commands connect to the database directly.
+
+```sh
+export HEARTH_DATABASE_URL=postgres://hearth:localtest@127.0.0.1:7481/hearth
+go run ./apps/server catalog export > catalog.json
+# Edit catalog.json. It may be cut down to the plugins that change.
+go run ./apps/server catalog import < catalog.json
+go run ./apps/server catalog publish -key <folder>/plugin-catalog.key -dry-run
+go run ./apps/server catalog publish -key <folder>/plugin-catalog.key
+```
+
+[testdata/catalog.json](testdata/catalog.json) holds the first three plugins, to fill a new database. [catalog.go](../../internal/plugincatalog/catalog.go) describes every field.
+
+- A plugin needs its texts in all five languages, an SVG icon and HTTPS addresses. Import refuses the whole file otherwise.
+- Data alone is enough for a service with an online MCP server and a sign-in in the browser, for which it registers clients by itself, or with a code. Anything else needs a new version of the desktop first; `minAppVersion` keeps the plugin from older ones.
+- To take a plugin back, set `"withdrawn": true`. It disappears for new users and goes on working for those who have it. Publishing refuses a catalog from which a plugin is missing.
+- When the address of a service changes, its users have to sign in again.
+
+### The signing key
+
+A catalog decides where a user's sign-ins go. It is therefore signed on the computer of the person who publishes, and the desktop accepts only what that key signed: somebody who gets into the server or its database cannot pass off a catalog of their own.
+
+```sh
+go run ./apps/server catalog keygen -o <folder outside the repository>
+```
+
+`plugin-catalog.key` never belongs on the server, in the repository or in CI. Keep a backup: without it nothing can be published until a new version of the desktop brings another public key. `plugin-catalog.pub` is built into the desktop.
+
+## Run it on Cloudflare
+
+[cloudflare](cloudflare) runs the same image in Cloudflare Containers. It is a Wrangler configuration and a Worker that starts the container and passes requests on; the rules of the service stay in Go, which uses nothing of Cloudflare's. Cloudflare's cache answers most requests for the catalog, as `Cache-Control` allows it, so a new revision can take a few minutes to arrive.
+
+```sh
+cd apps/server/cloudflare
+npm ci
+npm run check
+npx wrangler secret put HEARTH_DATABASE_URL
+npm run deploy   # Needs Docker and a Workers Paid plan.
+```
+
+To try it locally, write `HEARTH_DATABASE_URL=…` to `.dev.vars`, with an address that a container can reach, and run `npm run dev`. The cache only works once deployed.
+
+- Cloudflare does not add containers under load by itself. `INSTANCES` and `SIZE` in [index.ts](cloudflare/src/index.ts) set how many share the requests and how large they are. Each opens up to four connections to the database, or as many as `pool_max_conns` in its address says.
+- With Supabase, use the address of the session pooler (port 5432) and add `?sslmode=require`. The direct address needs IPv6, and the shared transaction pooler (port 6543) does not support prepared statements.
+
+## Tests
+
+The tests need a PostgreSQL server where they can create databases, such as the one above, and are skipped without:
+
+```sh
+HEARTH_TEST_DATABASE_URL=$HEARTH_DATABASE_URL go test ./apps/server ./internal/plugincatalog
+```
