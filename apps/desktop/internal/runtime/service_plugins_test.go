@@ -751,7 +751,7 @@ func TestServicePluginSignInWithCode(t *testing.T) {
 	t.Parallel()
 	f := newServicePluginFixture(t)
 	var mu sync.Mutex
-	approval, installed := "authorization_pending", 0 // What the user did in the browser.
+	approval, installed := "authorization_pending", false // What the user did in the browser.
 	var renewed, revoked []string
 	remote := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
@@ -791,8 +791,26 @@ func TestServicePluginSignInWithCode(t *testing.T) {
 		switch r.URL.Path {
 		case "/user":
 			_, _ = io.WriteString(w, `{"id":583231,"login":"octocat","name":null}`)
-		case "/installations":
-			_, _ = fmt.Fprintf(w, `{"total_count":%d,"installations":[]}`, installed)
+		case "/user/installations":
+			if !installed {
+				_, _ = io.WriteString(w, `{"total_count":0,"installations":[]}`)
+				return
+			}
+			_, _ = io.WriteString(w, `{"total_count":3,"installations":[
+				{"id":1,"account":{"login":"acme","type":"Organization"},"repository_selection":"all","suspended_at":null},
+				{"id":2,"account":{"login":"beta","type":"Organization"},"repository_selection":"all","suspended_at":"2026-01-01T00:00:00Z"},
+				{"id":3,"account":{"login":"octocat","type":"User"},"repository_selection":"selected","suspended_at":null}]}`)
+		case "/user/installations/1/repositories": // More than one answer holds.
+			var names []string
+			for i := range 100 {
+				names = append(names, fmt.Sprintf(`{"name":"repo-%03d","private":true,"html_url":"https://github.com/acme/repo"}`, i))
+			}
+			if r.URL.Query().Get("page") == "2" {
+				names = []string{`{"name":"Alpha","html_url":"javascript:alert(1)"}`}
+			}
+			_, _ = fmt.Fprintf(w, `{"total_count":101,"repositories":[%s]}`, strings.Join(names, ","))
+		case "/user/installations/3/repositories":
+			_, _ = io.WriteString(w, `{"total_count":1,"repositories":[{"name":"hello","html_url":"https://github.com/octocat/hello"}]}`)
 		case "/mcp":
 			if r.Header.Get("X-Toolsets") != "all" {
 				t.Errorf("a request without the service's header: %v", r.Header)
@@ -804,12 +822,13 @@ func TestServicePluginSignInWithCode(t *testing.T) {
 	t.Cleanup(remote.Close)
 	f.plugins.services[0] = plugins.Service{ID: "demo", Name: "Demo", Category: plugins.CategoryCode, Endpoint: remote.URL + "/mcp",
 		Headers: map[string]string{"X-Toolsets": "all"}, ReadOnlyHeaders: map[string]string{"X-Readonly": "true"},
-		Code:       &plugins.CodeSignIn{ClientID: "public-id", CodeURL: remote.URL + "/code", TokenURL: remote.URL + "/token", InstallURL: "https://example.com/install", InstallationsURL: remote.URL + "/installations"},
+		Code:       &plugins.CodeSignIn{ClientID: "public-id", CodeURL: remote.URL + "/code", TokenURL: remote.URL + "/token"},
+		Resources:  &plugins.Resources{Type: plugins.GitHubRepositories, ManageURL: "https://example.com/install"},
 		AccountURL: remote.URL + "/user", RevokeURL: remote.URL + "/credentials/revoke", RevokeList: true}
-	browser := func(approved string, count int) {
+	browser := func(approved string, chosen bool) {
 		mu.Lock()
 		defer mu.Unlock()
-		approval, installed = approved, count
+		approval, installed = approved, chosen
 	}
 	showsCode := func(view c.ServicePlugin) bool { return view.Code != nil }
 
@@ -817,12 +836,12 @@ func TestServicePluginSignInWithCode(t *testing.T) {
 	if view := f.wait("showing a code", showsCode); view.Code.Code != "WDJB-MJHT" || view.Code.URL != remote.URL+"/device" || view.State != c.ServicePluginSigningIn {
 		t.Fatalf("signing in: %+v", view)
 	}
-	browser("access_denied", 0)
+	browser("access_denied", false)
 	if view := f.wait("told about the refusal", func(view c.ServicePlugin) bool { return view.Failure != "" }); view.Failure != c.ServicePluginSignInFailed || view.Added() || view.Code != nil {
 		t.Fatalf("refused: %+v", view)
 	}
 
-	browser("", 0)
+	browser("", false)
 	f.call("connect", c.ServicePluginRequest{})
 	view := f.wait("without repositories", func(view c.ServicePlugin) bool {
 		return len(view.Accounts) == 1 && view.Accounts[0].State == c.ServicePluginNoRepositories
@@ -830,10 +849,21 @@ func TestServicePluginSignInWithCode(t *testing.T) {
 	if view.State != c.ServicePluginConnected || view.Accounts[0].Name != "octocat" || view.Accounts[0].Access != c.ServiceAccessRead || view.Version != nil || view.Damaged || len(view.Skills) > 0 || view.Code != nil {
 		t.Fatalf("connected: %+v", view)
 	}
-	browser("", 1)
-	f.call("checkUpdates", c.ServicePluginRequest{})
-	if view := f.view(); view.Accounts[0].State != c.ServicePluginConnected {
-		t.Fatalf("with repositories: %+v", view.Accounts)
+	browser("", true)
+	f.call("checkResources", c.ServicePluginRequest{})
+	account := f.view().Accounts[0]
+	if account.State != c.ServicePluginConnected || account.Resources == nil || len(account.Resources.Groups) != 3 {
+		t.Fatalf("with repositories: %+v", account)
+	}
+	groups := account.Resources.Groups
+	if own := groups[0]; own.Owner != "octocat" || own.All || !slices.Equal(own.Items, []c.ServiceResource{{Name: "hello", URL: "https://github.com/octocat/hello"}}) {
+		t.Fatalf("the user's own repositories: %+v", own)
+	}
+	if all := groups[1]; all.Owner != "acme" || !all.All || all.Total != 101 || len(all.Items) != 101 || all.Items[0] != (c.ServiceResource{Name: "Alpha"}) || !all.Items[1].Private {
+		t.Fatalf("an organization's repositories: %+v", all)
+	}
+	if paused := groups[2]; !paused.Suspended || len(paused.Items) > 0 {
+		t.Fatalf("a suspended installation: %+v", paused)
 	}
 
 	launch := f.launchClaude()

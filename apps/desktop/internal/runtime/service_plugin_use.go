@@ -89,7 +89,7 @@ func (p *ServicePlugins) used(ctx context.Context, params json.RawMessage) ([]c.
 func (p *ServicePlugins) usedAccount(ctx context.Context, id string) (plugin c.ChatPlugin, ok bool) {
 	for _, service := range p.services {
 		p.mu.Lock()
-		record, uninstalled := p.added[service.ID], p.uninstalled[id]
+		record, resources := p.added[service.ID], p.resources[id]
 		job := p.jobs[service.ID]
 		signingIn := job != nil && job.account == id
 		p.mu.Unlock()
@@ -98,7 +98,7 @@ func (p *ServicePlugins) usedAccount(ctx context.Context, id string) (plugin c.C
 				continue
 			}
 			plugin = c.ChatPlugin{ID: service.ID, Name: service.Name}
-			plugin.Account, _ = p.account(ctx, connection, signingIn, uninstalled)
+			plugin.Account, _ = p.account(ctx, connection, signingIn, resources)
 			if len(record.connections) > 1 {
 				plugin.Number = i + 1
 			}

@@ -37,8 +37,10 @@ type pluginSettingsView struct {
 	menu     u.ContextMenuState
 	// accountMenus are the menus of the accounts, by their ID.
 	accountMenus map[string]*u.ContextMenuState
-	dialog       pluginDialog
-	reader       pluginSkillReader
+	// resources are the lists of what the accounts can reach, by their ID.
+	resources map[string]*pluginResourceList
+	dialog    pluginDialog
+	reader    pluginSkillReader
 }
 
 // enterPlugins refreshes the page when it opens. Runtime decides whether the
@@ -59,12 +61,18 @@ func (d *desktop) enterPlugins() {
 // as choosing repositories, while its state is on screen.
 func (d *desktop) recheckPlugins() {
 	waiting := d.settings.open && d.settings.section == "plugins" && slices.ContainsFunc(d.settings.plugins.entries, func(plugin c.ServicePlugin) bool {
-		return slices.ContainsFunc(plugin.Accounts, func(account c.ServicePluginAccount) bool { return account.State == c.ServicePluginNoRepositories })
+		return plugin.ResourcesURL != "" && plugin.Added()
 	})
 	waiting = waiting || slices.ContainsFunc(d.chatServices.plugins, func(plugin c.ChatPlugin) bool { return plugin.Account.State == c.ServicePluginNoRepositories })
 	if waiting {
-		go func() { _ = d.client.Request(context.Background(), "plugins.checkUpdates", map[string]any{}, nil) }()
+		d.checkPluginResources()
 	}
+}
+
+// checkPluginResources reads again what the accounts can reach. News arrive as
+// plugins.changed.
+func (d *desktop) checkPluginResources() {
+	go func() { _ = d.client.Request(context.Background(), "plugins.checkResources", map[string]any{}, nil) }()
 }
 
 // scanPlugins looks for the servers the agents have of their own. What each

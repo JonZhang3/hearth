@@ -80,8 +80,9 @@ type ServicePlugin struct {
 	AddingAccount bool `json:"addingAccount,omitempty"`
 	// Code is what the user has to type to finish signing in.
 	Code *ServicePluginCode `json:"code,omitempty"`
-	// InstallURL is where the user chooses the repositories agents can reach.
-	InstallURL string `json:"installUrl,omitempty"`
+	// ResourcesURL is where the user chooses what agents can reach, such as
+	// repositories. It is empty if the service has no such choice.
+	ResourcesURL string `json:"resourcesUrl,omitempty"`
 	// ReadOnlyOption tells that the service itself can refuse every change.
 	ReadOnlyOption bool `json:"readOnlyOption,omitempty"`
 	// Revokes tells that signing out also withdraws the authorization at the
@@ -124,6 +125,36 @@ type ServicePluginAccount struct {
 	Name   string `json:"name,omitempty"` // Empty if the service did not tell.
 	State  string `json:"state"`
 	Access string `json:"access"`
+	// Resources is what the account can reach. It is nil until that was read, for
+	// a service without such a choice, and in a ChatPlugin.
+	Resources *ServiceResources `json:"resources,omitempty"`
+}
+
+// ServiceResources is what an account can reach at the service, by owner.
+type ServiceResources struct {
+	// Failed tells that nothing could be read yet.
+	Failed bool                   `json:"failed,omitempty"`
+	Groups []ServiceResourceGroup `json:"groups,omitempty"`
+}
+
+// ServiceResourceGroup is what a user or an organization of the service lets the
+// account reach.
+type ServiceResourceGroup struct {
+	Owner string `json:"owner"`
+	// All tells that new ones are included as well.
+	All bool `json:"all,omitempty"`
+	// Suspended tells that the owner paused the access.
+	Suspended bool `json:"suspended,omitempty"`
+	// Total can be more than the number of Items, of which only so many are read.
+	Total int               `json:"total"`
+	Items []ServiceResource `json:"items,omitempty"`
+}
+
+// ServiceResource is, for example, one repository.
+type ServiceResource struct {
+	Name    string `json:"name"`
+	URL     string `json:"url,omitempty"`
+	Private bool   `json:"private,omitempty"`
 }
 
 // ChatPluginsRequest names the Chat whose plugins to list.

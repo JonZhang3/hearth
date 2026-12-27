@@ -5770,11 +5770,41 @@ func (t Translator) SettingsPluginsRemoveTitle(name string) string {
 func (t Translator) SettingsPluginsRemoveToolsDescription() string {
 	return catalog.Format(t.Locale, "settings.plugins.removeToolsDescription", map[string]any{})
 }
+func (t Translator) SettingsPluginsRepositoriesAll(count int) string {
+	return catalog.Format(t.Locale, "settings.plugins.repositories.all", map[string]any{"count": count})
+}
 func (t Translator) SettingsPluginsRepositoriesChoose() string {
 	return catalog.Format(t.Locale, "settings.plugins.repositories.choose", map[string]any{})
 }
+func (t Translator) SettingsPluginsRepositoriesCount(count int) string {
+	return catalog.Format(t.Locale, "settings.plugins.repositories.count", map[string]any{"count": count})
+}
+func (t Translator) SettingsPluginsRepositoriesFailed() string {
+	return catalog.Format(t.Locale, "settings.plugins.repositories.failed", map[string]any{})
+}
+func (t Translator) SettingsPluginsRepositoriesLoading() string {
+	return catalog.Format(t.Locale, "settings.plugins.repositories.loading", map[string]any{})
+}
+func (t Translator) SettingsPluginsRepositoriesNoResults() string {
+	return catalog.Format(t.Locale, "settings.plugins.repositories.noResults", map[string]any{})
+}
 func (t Translator) SettingsPluginsRepositoriesNone() string {
 	return catalog.Format(t.Locale, "settings.plugins.repositories.none", map[string]any{})
+}
+func (t Translator) SettingsPluginsRepositoriesPrivate() string {
+	return catalog.Format(t.Locale, "settings.plugins.repositories.private", map[string]any{})
+}
+func (t Translator) SettingsPluginsRepositoriesSearch() string {
+	return catalog.Format(t.Locale, "settings.plugins.repositories.search", map[string]any{})
+}
+func (t Translator) SettingsPluginsRepositoriesSuspended() string {
+	return catalog.Format(t.Locale, "settings.plugins.repositories.suspended", map[string]any{})
+}
+func (t Translator) SettingsPluginsRepositoriesTitle() string {
+	return catalog.Format(t.Locale, "settings.plugins.repositories.title", map[string]any{})
+}
+func (t Translator) SettingsPluginsRepositoriesUnlisted(count int) string {
+	return catalog.Format(t.Locale, "settings.plugins.repositories.unlisted", map[string]any{"count": count})
 }
 func (t Translator) SettingsPluginsRepository() string {
 	return catalog.Format(t.Locale, "settings.plugins.repository", map[string]any{})

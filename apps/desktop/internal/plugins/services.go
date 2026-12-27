@@ -40,6 +40,8 @@ type Service struct {
 	ReadOnlyTools []string
 	// Code signs in to a service that does not register its clients by itself.
 	Code *CodeSignIn
+	// Resources tells what each account can reach, if the user chooses that.
+	Resources *Resources
 	// AccountURL describes the user who signed in, or lists the organizations
 	// they signed in to.
 	AccountURL string
@@ -67,10 +69,18 @@ type CodeSignIn struct {
 	ClientID string // Of the app that Hearth registered with the service.
 	CodeURL  string
 	TokenURL string
-	// InstallURL is where the user chooses the repositories Hearth's app can
-	// reach, and InstallationsURL counts the accounts they did that for.
-	InstallURL       string
-	InstallationsURL string
+}
+
+// GitHubRepositories are the repositories the user chose for Hearth's GitHub App.
+const GitHubRepositories = "github-repositories"
+
+// Resources is what an account can reach at the service.
+type Resources struct {
+	// Type names the reader built into Hearth. The data of a plugin cannot tell
+	// how to read, as those requests carry the user's sign-in.
+	Type string
+	// ManageURL is the service's page where the user changes the choice.
+	ManageURL string
 }
 
 // ReadOnlyOption reports whether the service itself can refuse every change.
@@ -151,8 +161,8 @@ var services = []Service{{
 	Code: &CodeSignIn{
 		ClientID: githubClientID,
 		CodeURL:  "https://github.com/login/device/code", TokenURL: "https://github.com/login/oauth/access_token",
-		InstallURL: "https://github.com/apps/" + githubApp + "/installations/new", InstallationsURL: "https://api.github.com/user/installations?per_page=1",
 	},
+	Resources:  &Resources{Type: GitHubRepositories, ManageURL: "https://github.com/apps/" + githubApp + "/installations/new"},
 	AccountURL: "https://api.github.com/user",
 	RevokeURL:  "https://api.github.com/credentials/revoke",
 	RevokeList: true,

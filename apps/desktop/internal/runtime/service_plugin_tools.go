@@ -274,7 +274,7 @@ func (p *ServicePlugins) refreshTools(ctx context.Context, service plugins.Servi
 		log.Printf("Read the tools of %s: %v", service.Name, mcpSafeError(err))
 		return
 	}
-	p.checkRepositories(ctx, service, id)
+	p.refreshResources(ctx, service, id)
 	_, err = p.writes.Run(service.ID, func() (any, error) {
 		p.mu.Lock()
 		record := p.added[service.ID]

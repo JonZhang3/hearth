@@ -374,7 +374,7 @@ func (d *desktop) pluginAccount(ctx *n.Context, plugin c.ServicePlugin, i int) {
 			d.pluginState(ctx, mark, state, color)
 			run := func(action string) {
 				if action == "install" {
-					_ = mygo.Shell.OpenExternal(plugin.InstallURL)
+					_ = mygo.Shell.OpenExternal(plugin.ResourcesURL)
 					return
 				}
 				change(action)
@@ -385,9 +385,6 @@ func (d *desktop) pluginAccount(ctx *n.Context, plugin c.ServicePlugin, i int) {
 			var actions []u.ContextMenuAction
 			switch account.State {
 			case c.ServicePluginConnected:
-				if plugin.InstallURL != "" {
-					actions = append(actions, u.ContextMenuAction{ID: "install", Label: tr.SettingsPluginsRepositoriesChoose(), Icon: "ArrowUpRight01Icon"})
-				}
 				actions = append(actions, u.ContextMenuAction{ID: "connect", Label: tr.SettingsPluginsReconnect(), Icon: "RefreshIcon"})
 			case c.ServicePluginLimited, c.ServicePluginNoRepositories:
 				actions = append(actions, u.ContextMenuAction{ID: "disconnect", Label: tr.SettingsPluginsDisconnect(), Icon: "LinkOffIcon"})
@@ -411,7 +408,7 @@ func (d *desktop) pluginAccount(ctx *n.Context, plugin c.ServicePlugin, i int) {
 				action = d.pluginMoreMenu(ctx, menu, "icon-sm", actions, busy)
 			})
 			switch action {
-			case "connect", "disconnect", "install":
+			case "connect", "disconnect":
 				run(action)
 			case "removeAccount":
 				s.dialog.show("removeAccount", plugin)
@@ -419,6 +416,7 @@ func (d *desktop) pluginAccount(ctx *n.Context, plugin c.ServicePlugin, i int) {
 			}
 		})
 	})
+	d.pluginResources(ctx, plugin, account)
 	if !plugin.ReadOnlyOption {
 		return
 	}

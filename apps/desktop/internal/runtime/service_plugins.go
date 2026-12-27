@@ -53,9 +53,8 @@ type ServicePlugins struct {
 	failures map[string]string
 	checks   map[string]servicePluginCheck
 	damaged  map[string]bool
-	// uninstalled are the accounts for which the user has not chosen any
-	// repository yet.
-	uninstalled map[string]bool
+	// resources are what the accounts can reach, as last read.
+	resources map[string]*c.ServiceResources
 	// found are the user's own servers for the services, by where the last scan
 	// found them and then by service.
 	found map[string]map[string][]c.ServiceDuplicate
@@ -93,7 +92,7 @@ func servicePluginError(code, message string) error {
 // agents through skills and mcp.
 func NewServicePlugins(ctx context.Context, services []plugins.Service, storage *SQLiteStorage, skills *SkillCatalog, mcp *McpSettings, root string, changed, asked func()) (*ServicePlugins, error) {
 	p := &ServicePlugins{services: services, storage: storage, skills: skills, mcp: mcp, root: root, changed: changed, asked: asked,
-		added: map[string]servicePluginRecord{}, jobs: map[string]*servicePluginJob{}, failures: map[string]string{}, checks: map[string]servicePluginCheck{}, damaged: map[string]bool{}, uninstalled: map[string]bool{}, found: map[string]map[string][]c.ServiceDuplicate{}}
+		added: map[string]servicePluginRecord{}, jobs: map[string]*servicePluginJob{}, failures: map[string]string{}, checks: map[string]servicePluginCheck{}, damaged: map[string]bool{}, resources: map[string]*c.ServiceResources{}, found: map[string]map[string][]c.ServiceDuplicate{}}
 	records, err := storage.ListServicePlugins(ctx)
 	if err != nil {
 		return nil, err
@@ -205,6 +204,10 @@ func (p *ServicePlugins) Handle(ctx context.Context, request c.Request) (any, er
 	}
 	if request.Method == "plugins.checkUpdates" {
 		p.CheckUpdates(ctx)
+		return p.List(ctx), nil
+	}
+	if request.Method == "plugins.checkResources" {
+		p.checkResources(ctx)
 		return p.List(ctx), nil
 	}
 	if request.Method == "plugins.scan" {
@@ -918,11 +921,11 @@ func (p *ServicePlugins) view(ctx context.Context, service plugins.Service) c.Se
 	if running := p.jobs[service.ID]; running != nil {
 		job = *running
 	}
-	uninstalled := maps.Clone(p.uninstalled)
+	resources := maps.Clone(p.resources)
 	p.mu.Unlock()
 	view.Code = job.code
-	if service.Code != nil {
-		view.InstallURL = service.Code.InstallURL
+	if service.Resources != nil {
+		view.ResourcesURL = service.Resources.ManageURL
 	}
 	if !added {
 		view.State = mcpFirst(job.state, view.State)
@@ -947,7 +950,10 @@ func (p *ServicePlugins) view(ctx context.Context, service plugins.Service) c.Se
 		// One connected account is enough to use the plugin.
 		view.State = c.ServicePluginDisconnected
 		for _, connection := range record.connections {
-			account, signIn := p.account(ctx, connection, job.account == connection.id, uninstalled[connection.id])
+			account, signIn := p.account(ctx, connection, job.account == connection.id, resources[connection.id])
+			if signIn == c.ServicePluginConnected {
+				account.Resources = resources[connection.id]
+			}
 			if signIn == c.ServicePluginConnected || signIn == c.ServicePluginSignInRequired && view.State != c.ServicePluginConnected {
 				view.State = signIn
 			}
@@ -961,7 +967,7 @@ func (p *ServicePlugins) view(ctx context.Context, service plugins.Service) c.Se
 
 // account describes one account. signIn is whether its sign-in holds, which its
 // state does not tell while the user signs in again or has more to do.
-func (p *ServicePlugins) account(ctx context.Context, connection serviceConnection, signingIn, uninstalled bool) (account c.ServicePluginAccount, signIn string) {
+func (p *ServicePlugins) account(ctx context.Context, connection serviceConnection, signingIn bool, resources *c.ServiceResources) (account c.ServicePluginAccount, signIn string) {
 	server, state := p.mcp.connection(ctx, connection.id)
 	signIn = c.ServicePluginSignInRequired
 	if state == "unauthorized" {
@@ -975,7 +981,7 @@ func (p *ServicePlugins) account(ctx context.Context, connection serviceConnecti
 		account.State = c.ServicePluginSigningIn
 	case signIn == c.ServicePluginConnected && server.needsPermission():
 		account.State = c.ServicePluginLimited
-	case signIn == c.ServicePluginConnected && uninstalled:
+	case signIn == c.ServicePluginConnected && nothingChosen(resources):
 		account.State = c.ServicePluginNoRepositories
 	}
 	return account, signIn
