@@ -144,7 +144,9 @@ func (d *desktop) pluginHeader(ctx *n.Context, plugin c.ServicePlugin) {
 				case c.ServicePluginDownloading:
 					status = tr.SettingsPluginsDownloading()
 				case c.ServicePluginSigningIn:
-					status = tr.SettingsPluginsSigningIn()
+					if plugin.Code == nil { // Otherwise it stands with the code.
+						status = tr.SettingsPluginsSigningIn()
+					}
 				}
 				if status != "" {
 					t.Spinner(ctx, status).Size(14, 14).AccessHidden(true)
@@ -171,7 +173,7 @@ func (d *desktop) pluginActions(ctx *n.Context, plugin c.ServicePlugin) {
 	busy := s.pending[plugin.ID] || pluginSigningIn(plugin)
 	change := func(method string) { d.changePlugin(method, c.ServicePluginRequest{ID: plugin.ID}, nil) }
 	if plugin.State == c.ServicePluginDownloading || plugin.State == c.ServicePluginSigningIn {
-		if d.pluginButton(ctx, tr.CommonCancel(), "Cancel01Icon", u.ButtonOutline, busy) {
+		if plugin.Code == nil && d.pluginButton(ctx, tr.CommonCancel(), "Cancel01Icon", u.ButtonOutline, busy) {
 			change("cancel")
 		}
 		return
@@ -290,20 +292,30 @@ func (d *desktop) pluginAccountRow(ctx *n.Context, label string, content func())
 	})
 }
 
-// pluginCode shows the code the user has to type on the service's page, and
-// takes them there with the code in the clipboard.
+// pluginCode is everything about a sign-in with a code: it shows the code the
+// user has to type on the service's page, takes them there with the code in the
+// clipboard, and waits until they are done or cancel.
 func (d *desktop) pluginCode(ctx *n.Context, plugin c.ServicePlugin) {
 	t, tr := d.theme, d.tr
 	n.Row(ctx).FillWidth().MinWidth(0).GapX(16).GapY(12).Wrap().AlignItems(n.Center).Children(func() {
 		n.Column(ctx).Grow(1).Basis(0).MinWidth(180).Gap(4).Children(func() {
-			n.Text(ctx, tr.SettingsPluginsCodeTitle(plugin.Name)).FillWidth().Wrap().TextColor(t.Tokens.Color("muted-foreground"))
+			title := tr.SettingsPluginsCodeTitle(plugin.Name)
+			n.Row(ctx).FillWidth().MinWidth(0).Gap(8).AlignItems(n.Center).Children(func() {
+				t.Spinner(ctx, title).Size(14, 14).Shrink(0).AccessHidden(true)
+				n.Text(ctx, title).Role(n.RoleStatus).Grow(1).Basis(0).MinWidth(0).Wrap().TextColor(t.Tokens.Color("muted-foreground"))
+			})
 			size := t.UIFontSize * 1.6
 			n.Text(ctx, plugin.Code.Code).SingleLine().Selectable().FontSize(size).FixedLineHeight(size * 1.25).FontWeight(600).FontFeatures("tnum").LetterSpacing(.06 * size)
 		})
-		if d.pluginButton(ctx, tr.SettingsPluginsCodeOpen(plugin.Name), "Copy01Icon", u.ButtonDefault, false) {
-			mygo.Clipboard.WriteText(plugin.Code.Code)
-			_ = mygo.Shell.OpenExternal(plugin.Code.URL)
-		}
+		n.Row(ctx).Shrink(0).Gap(8).AlignItems(n.Center).Children(func() {
+			if d.pluginButton(ctx, tr.CommonCancel(), "Cancel01Icon", u.ButtonGhost, d.settings.plugins.pending[plugin.ID]) {
+				d.changePlugin("cancel", c.ServicePluginRequest{ID: plugin.ID}, nil)
+			}
+			if d.pluginButton(ctx, tr.SettingsPluginsCodeOpen(plugin.Name), "Copy01Icon", u.ButtonDefault, false) {
+				mygo.Clipboard.WriteText(plugin.Code.Code)
+				_ = mygo.Shell.OpenExternal(plugin.Code.URL)
+			}
+		})
 	})
 }
 
@@ -339,6 +351,10 @@ func (d *desktop) pluginServer(ctx *n.Context, plugin c.ServicePlugin) {
 		n.Column(ctx.Key(account.ID)).FillWidth().Gap(pluginRowGap).Children(func() { d.pluginAccount(ctx, plugin, i) })
 	}
 	t.Separator(ctx.Key("line"), false, true)
+	if plugin.AddingAccount && plugin.Code != nil {
+		d.pluginCode(ctx, plugin)
+		return
+	}
 	n.Row(ctx.Key("add")).FillWidth().MinWidth(0).Gap(12).AlignItems(n.Center).Children(func() {
 		if plugin.AddingAccount {
 			d.pluginBrowserWait(ctx, plugin.ID)
@@ -348,10 +364,6 @@ func (d *desktop) pluginServer(ctx *n.Context, plugin c.ServicePlugin) {
 			d.changePlugin("connect", c.ServicePluginRequest{ID: plugin.ID}, nil)
 		}
 	})
-	if plugin.Code != nil {
-		t.Separator(ctx.Key("line-code"), false, true)
-		d.pluginCode(ctx, plugin)
-	}
 	d.pluginFailure(ctx, plugin)
 }
 
@@ -374,7 +386,9 @@ func (d *desktop) pluginAccount(ctx *n.Context, plugin c.ServicePlugin, i int) {
 			label, icon, action := tr.SettingsPluginsReconnect(), "Link01Icon", "connect"
 			switch account.State {
 			case c.ServicePluginSigningIn:
-				d.pluginBrowserWait(ctx, plugin.ID)
+				if plugin.Code == nil { // Otherwise it stands below the name.
+					d.pluginBrowserWait(ctx, plugin.ID)
+				}
 				return
 			case c.ServicePluginConnected:
 				label, icon, action = tr.SettingsPluginsDisconnect(), "LinkOffIcon", "disconnect"
@@ -429,6 +443,9 @@ func (d *desktop) pluginAccount(ctx *n.Context, plugin c.ServicePlugin, i int) {
 			}
 		})
 	})
+	if account.State == c.ServicePluginSigningIn && plugin.Code != nil {
+		n.Row(ctx.Key("code")).FillWidth().PaddingStart(pluginIndent).Children(func() { d.pluginCode(ctx, plugin) })
+	}
 	if plugin.ReadOnlyOption {
 		d.pluginReadOnly(ctx, plugin, i)
 	}
