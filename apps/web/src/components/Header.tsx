@@ -2,42 +2,17 @@ import { useParams } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
 import logo from "../assets/logo.svg";
 import { useMessages } from "../i18n";
-import { localeCookie, locales } from "../i18n/locales";
+import { type Locale, localeCookie, locales } from "../i18n/locales";
+import { useDismiss } from "../lib/dismiss";
 import { repository } from "../lib/site";
 import { type Theme, themes, useTheme } from "../lib/theme";
 import { Icon } from "./Icon";
+import { Picker } from "./Picker";
 
 const themeIcons: Record<Theme, string> = { system: "computer", light: "sun", dark: "moon" };
 
-/** An icon with the system's own list of choices, which also works well on phones. */
-function Picker(props: {
-  icon: string;
-  label: string;
-  value: string;
-  options: [value: string, name: string][];
-  onChange(value: string): void;
-}) {
-  return (
-    <span className="picker">
-      <Icon name={props.icon} />
-      <select
-        aria-label={props.label}
-        title={props.label}
-        value={props.value}
-        onChange={(event) => props.onChange(event.target.value)}
-      >
-        {props.options.map(([value, name]) => (
-          <option key={value} value={value}>
-            {name}
-          </option>
-        ))}
-      </select>
-    </span>
-  );
-}
-
 /** openLocale leads to the page in another language, which the root address remembers for a year. */
-function openLocale(locale: string) {
+function openLocale(locale: Locale) {
   document.cookie = `${localeCookie}=${locale}; path=/; max-age=31536000; samesite=lax`;
   location.assign(`/${locale}`);
 }
@@ -54,34 +29,13 @@ export function Header() {
     addEventListener("scroll", update, { passive: true });
     return () => removeEventListener("scroll", update);
   }, []);
+  const bar = useRef<HTMLDivElement>(null);
   const menu = useRef<HTMLButtonElement>(null);
-  // Any click elsewhere closes the menu of a narrow screen, including one on its links.
-  useEffect(() => {
-    if (!open) return;
-    const controller = new AbortController();
-    const { signal } = controller;
-    document.addEventListener(
-      "click",
-      (event) => {
-        if (!menu.current?.contains(event.target as Node)) setOpen(false);
-      },
-      { signal },
-    );
-    document.addEventListener(
-      "keydown",
-      (event) => {
-        if (event.key !== "Escape") return;
-        setOpen(false);
-        menu.current?.focus();
-      },
-      { signal },
-    );
-    return () => controller.abort();
-  }, [open]);
+  useDismiss(open, () => setOpen(false), bar, menu);
 
   return (
     <header className={scrolled ? "scrolled" : undefined}>
-      <div className={open ? "wrap bar open" : "wrap bar"}>
+      <div ref={bar} className={open ? "wrap bar open" : "wrap bar"}>
         <a className="brand" href="#top">
           <img alt="" src={logo} />
           Hearth
@@ -99,16 +53,16 @@ export function Header() {
           <Picker
             icon="ws-Globe02"
             label={header.language}
-            value={locale}
-            options={Object.entries(locales)}
+            value={locale as Locale}
+            options={(Object.keys(locales) as Locale[]).map((value) => ({ value, name: locales[value] }))}
             onChange={openLocale}
           />
           <Picker
             icon={themeIcons[theme]}
             label={header.theme}
             value={theme}
-            options={themes.map((name) => [name, header.themes[name]])}
-            onChange={(name) => setTheme(name as Theme)}
+            options={themes.map((value) => ({ value, name: header.themes[value], icon: themeIcons[value] }))}
+            onChange={setTheme}
           />
           <a href="#download" className="small dark">
             {header.download}

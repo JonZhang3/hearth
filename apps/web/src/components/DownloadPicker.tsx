@@ -1,5 +1,6 @@
-import { Fragment, useEffect, useId, useRef, useState } from "react";
+import { Fragment, useId, useRef, useState } from "react";
 import { fill, useMessages } from "../i18n";
+import { useDismiss } from "../lib/dismiss";
 import type { Installers } from "../lib/installers";
 import { Icon } from "./Icon";
 
@@ -27,27 +28,7 @@ export function DownloadPicker({ installers }: { installers: Installers }) {
     setOpen(true);
   }
 
-  useEffect(() => {
-    if (!open) return;
-    const controller = new AbortController();
-    const { signal } = controller;
-    // A click on an installer closes the menu too, as the download has started.
-    const closeOnClick = (event: Event) => {
-      if (!toggle.current?.contains(event.target as Node)) setOpen(false);
-    };
-    const closeOnFocus = (event: Event) => {
-      if (!picker.current?.contains(event.target as Node)) setOpen(false);
-    };
-    const closeOnEscape = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      setOpen(false);
-      toggle.current?.focus();
-    };
-    document.addEventListener("click", closeOnClick, { signal });
-    document.addEventListener("focusin", closeOnFocus, { signal });
-    document.addEventListener("keydown", closeOnEscape, { signal });
-    return () => controller.abort();
-  }, [open]);
+  useDismiss(open, () => setOpen(false), picker, toggle);
 
   const title = (
     <>

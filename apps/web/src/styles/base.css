@@ -198,30 +198,61 @@ nav svg:not(.art) {
 .menu {
   display: none;
 }
-/* The list of choices is the system's own: it lies invisibly over the icon. */
 .picker {
   position: relative;
+}
+.picker-toggle {
   display: grid;
   place-items: center;
   width: 36px;
   height: 36px;
   border-radius: 50%;
   color: light-dark(#454542, #c4c3be);
+  transition: background 0.2s;
 }
-.picker:hover {
-  background: light-dark(#0000000a, #ffffff14);
+.picker-toggle:is(:hover, [aria-expanded="true"]) {
+  background: light-dark(#0000000d, #ffffff17);
 }
-.picker:has(:focus-visible) {
-  outline: 3px solid var(--accent);
-}
-.picker select {
+.picker-menu {
   position: absolute;
-  inset: 0;
+  display: grid;
+  top: calc(100% + 8px);
+  right: 0;
+  min-width: 168px;
+  padding: 5px;
+  border-radius: 14px;
+  background: light-dark(#fff, #232220);
+  box-shadow:
+    0 0 0 1px var(--card-edge),
+    0 16px 36px -14px var(--card-shadow);
+  transform-origin: top right;
+  animation: menu-in 0.16s cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+@keyframes menu-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.97);
+  }
+}
+.picker-menu button {
   width: 100%;
-  opacity: 0;
-  cursor: pointer;
-  /* Phones zoom in on a control with smaller letters. */
-  font-size: 16px;
+  justify-content: flex-start;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 9px;
+  font-size: 14px;
+  color: var(--text);
+  white-space: nowrap;
+}
+.picker-menu button:is(:hover, :focus-visible, [aria-checked="true"]) {
+  color: var(--fg);
+}
+.picker-menu button:is(:hover, :focus-visible) {
+  background: light-dark(#0000000a, #ffffff12);
+  outline: none;
+}
+.picker-menu .picker-check {
+  margin-left: auto;
 }
 .hero {
   overflow: clip visible;
@@ -891,6 +922,13 @@ details a {
   .small {
     font-size: 13px;
     padding: 5px 13px;
+  }
+  /* The menus of both pickers end at the edge of the page. */
+  .controls {
+    position: relative;
+  }
+  .picker {
+    position: static;
   }
   .menu {
     display: flex;
