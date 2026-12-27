@@ -40,7 +40,7 @@ const en = {
     {
       title: "This website",
       items: [
-        "Cloudflare delivers this website. To do so and to fend off attacks, it processes your IP address and the details of each request, and it gives us statistics. We keep no visitor log of our own. See the privacy policy of {cloudflare}.",
+        "Cloudflare delivers this website. To do so and to fend off attacks, it processes your IP address and the details of each request, and it shows us totals, such as the number of requests. We keep no visitor log of our own. See the privacy policy of {cloudflare}.",
         "The home page asks GitHub for the latest version, and downloads come from GitHub, so GitHub sees your IP address. See the privacy statement of {github}.",
         "If you choose a language, a cookie remembers it for a year. If you choose a theme, your browser stores it. We set no other cookies.",
         "Your browser works out which installer fits your system. We do not receive the result.",
