@@ -796,12 +796,17 @@ func (d *desktop) pluginExamples(ctx *n.Context, plugin c.ServicePlugin, example
 		n.Row(ctx).FillWidth().Gap(8).Wrap().Children(func() {
 			for _, example := range examples {
 				fill := t.Tokens.Color("raised")
-				body := func() { n.Text(ctx, example).MinWidth(0).SingleLine() }
+				body := func() {
+					if usable { // The icon tells that a click starts a Chat.
+						n.Icon(ctx, icons.Get("Chat01Icon", false)).Size(14, 14).Shrink(0).TextColor(t.Tokens.Color("muted-foreground")).AccessHidden(true)
+					}
+					n.Text(ctx, example).MinWidth(0).SingleLine()
+				}
 				if !usable {
 					n.Row(ctx.Key(example)).MaxWidthPercent(100).Padding(6, 14).Radius(16).Background(fill).Children(body)
 					continue
 				}
-				badge := t.ButtonBase(ctx.Key(example), false).Row().MaxWidthPercent(100).Padding(6, 14).Radius(16).Label(example)
+				badge := t.ButtonBase(ctx.Key(example), false).Row().AlignItems(n.Center).Gap(6).MaxWidthPercent(100).Padding(6, 14).Radius(16).Label(example)
 				if badge.Hovered() {
 					// It has to differ from the block, which can have the color of "raised-hover".
 					fill = t.Tokens.Color("state-active").Over(fill)
