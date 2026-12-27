@@ -1853,7 +1853,7 @@
   "settings.plugins.repositories.suspended": "已在 GitHub 上暫停",
   "settings.plugins.repositories.title": "儲存庫",
   "settings.plugins.repositories.unlisted": "還有 {count} 個未列出",
-  "settings.plugins.repository": "GitHub 儲存庫",
+  "settings.plugins.repository": "程式碼儲存庫",
   "settings.plugins.restore": "恢復上一個版本",
   "settings.plugins.retry": "重試",
   "settings.plugins.search": "搜尋外掛程式",
@@ -3203,5 +3203,10 @@
   "errorTitles.commit": "提交失敗",
   "errorTitles.commitPush": "已提交，但推送失敗",
   "errorTitles.git": "Git 操作失敗",
-  "errorTitles.exportPatch": "未能複製 patch 指令"
+  "errorTitles.exportPatch": "未能複製 patch 指令",
+  "settings.plugins.categories.other": "其他",
+  "settings.plugins.serverUnreachable": "無法連線到外掛程式服務（{address}），目前顯示已儲存的內容。",
+  "settings.plugins.serverUntrusted": "外掛程式服務（{address}）的部分內容簽章無效，未使用。",
+  "settings.plugins.skillsFailed": "無法讀取 Skills。",
+  "settings.plugins.skillsReading": "正在讀取 Skills…"
 }

@@ -115,7 +115,7 @@ func (p *ServicePlugins) findServers(ctx context.Context, native mcpNativeConfig
 		}
 	}
 	var found []foundServer
-	for _, service := range p.services {
+	for _, service := range p.offered() {
 		for _, record := range records {
 			if record.Providers[native.config.InstanceID] && service.Serves(record.Config.URL, nil) {
 				found = append(found, foundServer{service.ID, c.ServiceDuplicateHearth, record.Name})
@@ -138,7 +138,7 @@ func (p *ServicePlugins) findServers(ctx context.Context, native mcpNativeConfig
 func (p *ServicePlugins) findConnectors(ctx context.Context, native mcpNativeConfig) ([]foundServer, error) {
 	connectors, err := p.mcp.claudeAccountConnectors(ctx, native)
 	var found []foundServer
-	for _, service := range p.services {
+	for _, service := range p.offered() {
 		for _, connector := range connectors {
 			if strings.EqualFold(connector.Name, service.Name) && connector.Status != "disabled" {
 				found = append(found, foundServer{service.ID, c.ServiceDuplicateConnector, connector.Name})
@@ -168,7 +168,7 @@ func (p *ServicePlugins) findCodexApps(ctx context.Context, native mcpNativeConf
 		return nil, err
 	}
 	var found []foundServer
-	for _, service := range p.services {
+	for _, service := range p.offered() {
 		ids := codexServiceApps(codexHome(native.env, native.home), service)
 		for _, app := range installed.Apps {
 			if app.Callable && slices.Contains(ids, app.ID) {

@@ -14,14 +14,25 @@ import (
 // signInWithCode asks the service for a code, shows it to the user, and waits
 // until they typed it on the service's page.
 func (p *ServicePlugins) signInWithCode(ctx context.Context, job *servicePluginJob, service plugins.Service) (*mcpOAuthSession, error) {
-	target, err := url.Parse(service.Code.TokenURL)
+	endpoint := oauth2.Endpoint{DeviceAuthURL: service.Code.CodeURL, TokenURL: service.Code.TokenURL, AuthStyle: oauth2.AuthStyleInParams}
+	if endpoint.TokenURL == "" {
+		authorization, err := readServiceAuthorization(ctx, service)
+		if err != nil {
+			return nil, err
+		}
+		endpoint.DeviceAuthURL, endpoint.TokenURL = authorization.Code, authorization.Token
+	}
+	if endpoint.DeviceAuthURL == "" || endpoint.TokenURL == "" {
+		return nil, errors.New("the service offers no sign-in with a code")
+	}
+	target, err := url.Parse(endpoint.TokenURL)
 	if err != nil {
 		return nil, err
 	}
 	client := mcpOAuthHTTPClient(mcpIsLoopback(target.Hostname()))
 	defer client.CloseIdleConnections()
 	ctx = context.WithValue(ctx, oauth2.HTTPClient, client)
-	config := oauth2.Config{ClientID: service.Code.ClientID, Endpoint: oauth2.Endpoint{DeviceAuthURL: service.Code.CodeURL, TokenURL: service.Code.TokenURL, AuthStyle: oauth2.AuthStyleInParams}}
+	config := oauth2.Config{ClientID: service.Code.ClientID, Endpoint: endpoint}
 	code, err := config.DeviceAuth(ctx)
 	if err != nil {
 		return nil, err

@@ -12,7 +12,6 @@ import (
 
 	"github.com/JonZhang3/hearth/apps/desktop/internal/assets"
 	"github.com/JonZhang3/hearth/apps/desktop/internal/icons"
-	"github.com/JonZhang3/hearth/apps/desktop/internal/plugins"
 	u "github.com/JonZhang3/hearth/apps/desktop/internal/ui"
 	c "github.com/JonZhang3/hearth/internal/contracts"
 	"github.com/egoist/mygo"
@@ -76,9 +75,8 @@ func (d *desktop) pluginPage(ctx *n.Context, plugin c.ServicePlugin, width float
 			d.pluginProblem(ctx, plugin)
 		})
 		d.pluginBlock(ctx, "about", tr.SettingsPluginsAbout(), func() {
-			text := plugins.TextOf(plugin.ID, tr.Locale)
-			n.Text(ctx, text.About).FillWidth().Wrap().FixedLineHeight(t.UIFontSize * 1.7)
-			d.pluginExamples(ctx, plugin, text.Examples)
+			n.Text(ctx, plugin.About).FillWidth().Wrap().FixedLineHeight(t.UIFontSize * 1.7)
+			d.pluginExamples(ctx, plugin, plugin.Examples)
 		})
 		d.pluginBlock(ctx, "server", tr.SettingsPluginsServer(), func() { d.pluginServer(ctx, plugin) })
 		if len(plugin.Tools) > 0 {
@@ -104,9 +102,11 @@ func (d *desktop) pluginPage(ctx *n.Context, plugin c.ServicePlugin, width float
 					n.Text(ctx, "·").AccessHidden(true)
 				}
 			}
-			n.Text(ctx, plugin.License).SingleLine()
-			n.Text(ctx, "·").AccessHidden(true)
-			d.pluginLink(ctx, tr.SettingsPluginsRepository(), "https://github.com/"+plugin.Repository)
+			if plugin.License != "" {
+				n.Text(ctx, plugin.License).SingleLine()
+				n.Text(ctx, "·").AccessHidden(true)
+			}
+			d.pluginLink(ctx, tr.SettingsPluginsRepository(), plugin.Repository)
 		})
 	})
 }
@@ -159,7 +159,9 @@ func (d *desktop) pluginHeader(ctx *n.Context, plugin c.ServicePlugin) {
 						n.Text(ctx, "·").AccessHidden(true)
 						n.Text(ctx, tr.SettingsPluginsUpdateFrom(intl.FormatDate(tr.Locale, date, intl.DateOptions{Skeleton: "MMMd"}))).SingleLine()
 					}
-					d.pluginLink(ctx, tr.SettingsPluginsViewChanges(), "https://github.com/"+plugin.Repository+"/compare/"+plugin.Version.Commit+"..."+plugin.Update.Commit)
+					if strings.HasPrefix(plugin.Repository, "https://github.com/") {
+						d.pluginLink(ctx, tr.SettingsPluginsViewChanges(), strings.TrimSuffix(plugin.Repository, ".git")+"/compare/"+plugin.Version.Commit+"..."+plugin.Update.Commit)
+					}
 				}
 			})
 		})
@@ -841,6 +843,9 @@ func (d *desktop) pluginSkills(ctx *n.Context, plugin c.ServicePlugin) {
 	}
 	n.Column(ctx.Key("skills-part")).FillWidth().Gap(8).Children(func() {
 		d.pluginBlock(ctx, "skills", tr.SettingsSectionsSkills(), func() {
+			if len(skills) == 0 {
+				d.pluginSkillsMissing(ctx, plugin)
+			}
 			d.pluginRows(ctx, len(skills), func(i int) {
 				d.pluginSkill(ctx, plugin, skills[i])
 			})
@@ -855,6 +860,25 @@ func (d *desktop) pluginSkills(ctx *n.Context, plugin c.ServicePlugin) {
 		}}).AlignSelf(n.End).Clicked() {
 			s.allSkills = true
 		}
+	})
+}
+
+// pluginSkillsMissing stands for the Skills of a plugin that is not added while
+// Runtime reads them, or tells that it could not.
+func (d *desktop) pluginSkillsMissing(ctx *n.Context, plugin c.ServicePlugin) {
+	s, t, tr := &d.settings.plugins, d.theme, d.tr
+	muted := t.Tokens.Color("muted-foreground")
+	n.Row(ctx).FillWidth().MinWidth(0).Gap(8).AlignItems(n.Center).Children(func() {
+		if s.readFailed {
+			n.Text(ctx, tr.SettingsPluginsSkillsFailed()).Role(n.RoleStatus).Grow(1).Basis(0).MinWidth(0).Wrap().TextColor(muted)
+			if d.pluginAccountButton(ctx, tr.SettingsPluginsRetry(), "RefreshIcon", false) {
+				d.readPlugin(plugin.ID)
+			}
+			return
+		}
+		status := tr.SettingsPluginsSkillsReading()
+		t.Spinner(ctx, status).Size(14, 14).Shrink(0).AccessHidden(true)
+		n.Text(ctx, status).Role(n.RoleStatus).MinWidth(0).SingleLine().TextColor(muted)
 	})
 }
 

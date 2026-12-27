@@ -262,9 +262,12 @@ func main() {
 	var readyBrowserHost atomic.Pointer[desktop]
 	defer readyBrowserHost.Store(nil)
 	vault := platform.NewMcpVault(*root, mygo.Shell.OpenExternal)
-	arguments := []string{"--data-root", *root, "--work-root", *workRoot, "--desktop-pid", fmt.Sprint(os.Getpid())}
+	arguments := []string{"--data-root", *root, "--work-root", *workRoot, "--desktop-pid", fmt.Sprint(os.Getpid()), "--app-version", mygo.App.Version()}
 	if firstLaunch {
 		arguments = append(arguments, "--await-opening")
+	}
+	if developmentBuild == "1" {
+		arguments = append(arguments, "--development")
 	}
 	client, err := runtimeclient.StartSupervisedWithHosts(*runtimePath, vault, func(ctx context.Context, request c.BrowserAgentRequest) c.BrowserAgentResult {
 		if d := readyBrowserHost.Load(); d != nil {

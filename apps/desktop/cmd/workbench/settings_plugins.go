@@ -9,9 +9,9 @@ import (
 
 	"github.com/JonZhang3/hearth/apps/desktop/internal/assets"
 	"github.com/JonZhang3/hearth/apps/desktop/internal/icons"
-	"github.com/JonZhang3/hearth/apps/desktop/internal/plugins"
 	u "github.com/JonZhang3/hearth/apps/desktop/internal/ui"
 	c "github.com/JonZhang3/hearth/internal/contracts"
+	"github.com/JonZhang3/hearth/internal/plugincatalog"
 	"github.com/egoist/mygo"
 	n "github.com/egoist/mygo/ui"
 )
@@ -19,6 +19,9 @@ import (
 // pluginSettingsView is the plugin list and, while one is selected, its page.
 type pluginSettingsView struct {
 	entries []c.ServicePlugin
+	// failure is why the server's plugins could not be read, and server its address.
+	failure, server string
+	refreshing      bool // The user asked for another attempt.
 	// stale asks for another read after the one that is loading.
 	loading, stale bool
 	err            error
@@ -29,8 +32,12 @@ type pluginSettingsView struct {
 	allSkills      bool            // The page lists every Skill.
 	openSkills     map[string]bool // The unfolded ones, by name.
 	toolGroups     map[string]*pluginToolGroup
-	copied         time.Time // The server's address was copied until then.
-	pending        map[string]bool
+	// reading is the plugin whose Skills and license Runtime reads, and
+	// readFailed tells that it could not.
+	reading    string
+	readFailed bool
+	copied     time.Time // The server's address was copied until then.
+	pending    map[string]bool
 	// scanning tells that Runtime is asking the agents for their own servers,
 	// which takes seconds.
 	scanning bool
@@ -50,9 +57,10 @@ func (d *desktop) enterPlugins() {
 	if d.client == nil {
 		return
 	}
+	request := d.pluginListRequest()
 	go func() {
 		// Finding one publishes plugins.changed. No answer changes nothing here.
-		_ = d.client.Request(context.Background(), "plugins.checkUpdates", map[string]any{}, nil)
+		_ = d.client.Request(context.Background(), "plugins.checkUpdates", request, nil)
 	}()
 	d.scanPlugins()
 }
@@ -60,13 +68,48 @@ func (d *desktop) enterPlugins() {
 // recheckPlugins follows what the user did on a service's page meanwhile, such
 // as choosing repositories, while its state is on screen.
 func (d *desktop) recheckPlugins() {
-	waiting := d.settings.open && d.settings.section == "plugins" && slices.ContainsFunc(d.settings.plugins.entries, func(plugin c.ServicePlugin) bool {
+	shown := d.settings.open && d.settings.section == "plugins"
+	if shown {
+		d.refreshPlugins()
+	}
+	waiting := shown && slices.ContainsFunc(d.settings.plugins.entries, func(plugin c.ServicePlugin) bool {
 		return plugin.ResourcesURL != "" && plugin.Added()
 	})
 	waiting = waiting || slices.ContainsFunc(d.chatServices.plugins, func(plugin c.ChatPlugin) bool { return plugin.Account.State == c.ServicePluginNoRepositories })
 	if waiting {
 		d.checkPluginResources()
 	}
+}
+
+// pluginListRequest asks for the plugins in the user's language.
+func (d *desktop) pluginListRequest() c.ServicePluginRequest {
+	return c.ServicePluginRequest{Language: d.tr.Locale}
+}
+
+// refreshPlugins asks the server for its plugins again. Runtime decides whether
+// the last answer is recent enough.
+func (d *desktop) refreshPlugins() {
+	s := &d.settings.plugins
+	if s.refreshing || d.client == nil {
+		return
+	}
+	s.refreshing = true
+	request := d.pluginListRequest()
+	go func() {
+		var list c.ServicePluginList
+		err := d.client.Request(context.Background(), "plugins.refresh", request, &list)
+		mygo.RunOnMain(func() {
+			s.refreshing = false
+			if err == nil {
+				s.show(list)
+			}
+			d.window.Invalidate()
+		})
+	}()
+}
+
+func (s *pluginSettingsView) show(list c.ServicePluginList) {
+	s.entries, s.failure, s.server = list.Plugins, list.Failure, list.Server
 }
 
 // checkPluginResources reads again what the accounts can reach. News arrive as
@@ -84,12 +127,12 @@ func (d *desktop) scanPlugins() {
 	}
 	s.scanning = true
 	go func() {
-		var entries []c.ServicePlugin
-		err := d.client.Request(context.Background(), "plugins.scan", map[string]any{}, &entries)
+		var list c.ServicePluginList
+		err := d.client.Request(context.Background(), "plugins.scan", map[string]any{}, &list)
 		mygo.RunOnMain(func() {
 			s.scanning = false
 			if err == nil {
-				s.entries = entries
+				s.show(list)
 			}
 			d.window.Invalidate()
 		})
@@ -118,13 +161,14 @@ func (d *desktop) loadPlugins() {
 		return
 	}
 	s.loading, s.stale = true, false
+	request := d.pluginListRequest()
 	go func() {
-		var entries []c.ServicePlugin
-		err := d.client.Request(context.Background(), "plugins.list", map[string]any{}, &entries)
+		var list c.ServicePluginList
+		err := d.client.Request(context.Background(), "plugins.list", request, &list)
 		mygo.RunOnMain(func() {
 			s.loading, s.err = false, err
 			if err == nil {
-				s.entries = entries
+				s.show(list)
 			}
 			if s.stale {
 				d.loadPlugins()
@@ -185,6 +229,25 @@ func (d *desktop) openPlugin(plugin c.ServicePlugin) {
 	s := &d.settings.plugins
 	s.selected, s.allSkills, s.openSkills, s.toolGroups = plugin.ID, false, nil, nil
 	delete(d.settings.scroll, "plugins/"+plugin.ID)
+	d.readPlugin(plugin.ID)
+}
+
+// readPlugin has Runtime read what a plugin's page shows from its repository.
+func (d *desktop) readPlugin(id string) {
+	s := &d.settings.plugins
+	if d.client == nil {
+		return
+	}
+	s.reading, s.readFailed = id, false
+	go func() {
+		err := d.client.Request(context.Background(), "plugins.open", c.ServicePluginRequest{ID: id}, nil)
+		mygo.RunOnMain(func() {
+			if s.reading == id { // Otherwise the user opened another one.
+				s.reading, s.readFailed = "", err != nil
+			}
+			d.loadPlugins()
+		})
+	}()
 }
 
 // showPlugin opens the settings at a plugin's page.
@@ -201,18 +264,18 @@ func (d *desktop) reconnectPlugin(ctx *n.Context, plugin, account string) {
 }
 
 func (d *desktop) pluginCategoryLabel(category string) string {
-	if category == plugins.CategoryCode {
+	switch category {
+	case "code":
 		return d.tr.SettingsPluginsCategoriesCode()
+	case "cloud":
+		return d.tr.SettingsPluginsCategoriesCloud()
 	}
-	return d.tr.SettingsPluginsCategoriesCloud()
+	return d.tr.SettingsPluginsCategoriesOther()
 }
 
 // pluginIcon is a service's own mark, or a puzzle piece for one without.
 func (d *desktop) pluginIcon(ctx *n.Context, id string, size float32) {
-	mark, color := assets.ServiceIcon(id, d.theme.Tokens.Color("foreground"))
-	if mark == nil {
-		mark, color = icons.Get("PuzzleIcon", false), d.theme.Tokens.Color("icon")
-	}
+	mark, color := d.pluginGlyph(id, d.theme.Tokens.Color("foreground"))
 	n.Icon(ctx, mark).Size(size, size).Shrink(0).TextColor(color).AccessHidden(true)
 }
 
@@ -346,7 +409,26 @@ func (d *desktop) settingsPluginsPage(ctx *n.Context, width float32) {
 				})
 			})
 		default:
+			d.pluginServerNotice(ctx)
 			d.pluginGroups(ctx, width)
+		}
+	})
+}
+
+// pluginServerNotice tells that the plugins may not be current.
+func (d *desktop) pluginServerNotice(ctx *n.Context) {
+	s, t, tr := &d.settings.plugins, d.theme, d.tr
+	if s.failure == "" {
+		return
+	}
+	text := tr.SettingsPluginsServerUnreachable(s.server)
+	if s.failure == c.PluginServerUntrusted {
+		text = tr.SettingsPluginsServerUntrusted(s.server)
+	}
+	n.Row(ctx.Key("server-failure")).FillWidth().MinWidth(0).Gap(12).AlignItems(n.Center).Children(func() {
+		n.Column(ctx).Grow(1).Basis(0).MinWidth(0).Children(func() { t.Notice(ctx, u.NoticeOptions{Text: text, Neutral: true}) })
+		if d.pluginAccountButton(ctx, tr.SettingsPluginsRetry(), "RefreshIcon", s.refreshing) {
+			d.refreshPlugins()
 		}
 	})
 }
@@ -357,12 +439,16 @@ func (d *desktop) pluginGroups(ctx *n.Context, width float32) {
 	s, t, tr := &d.settings.plugins, d.theme, d.tr
 	query := normalizeSearch(s.query)
 	found := false
-	for _, category := range plugins.Categories {
+	for _, category := range append(slices.Clone(plugincatalog.Categories), "") {
 		label := d.pluginCategoryLabel(category)
 		var group []c.ServicePlugin
 		for _, plugin := range s.entries {
-			text := normalizeSearch(plugin.Name + " " + plugins.TextOf(plugin.ID, d.tr.Locale).Tagline + " " + label)
-			if plugin.Category == category && (s.filter == "all" || plugin.Added()) && strings.Contains(text, query) {
+			text := normalizeSearch(plugin.Name + " " + plugin.Tagline + " " + label)
+			known := plugin.Category
+			if !slices.Contains(plugincatalog.Categories, known) {
+				known = "" // A group of a newer version.
+			}
+			if known == category && (s.filter == "all" || plugin.Added()) && strings.Contains(text, query) {
 				group = append(group, plugin)
 			}
 		}
@@ -411,9 +497,8 @@ func (d *desktop) pluginRow(ctx *n.Context, plugin c.ServicePlugin, width float3
 					n.Text(ctx, tr.SettingsPluginsUpdateAvailable()).SingleLine().Shrink(0).FontSize(t.CaptionFontSize()).TextColor(t.Tokens.Color("primary-text"))
 				}
 			})
-			line := plugins.TextOf(plugin.ID, tr.Locale).Tagline
-			tagline := n.Text(ctx, line).FillWidth().Wrap().MaxLines(2).Ellipsis("…").TextColor(t.Tokens.Color("muted-foreground"))
-			t.TooltipIfTruncated(ctx, tagline, tagline, line)
+			tagline := n.Text(ctx, plugin.Tagline).FillWidth().Wrap().MaxLines(2).Ellipsis("…").TextColor(t.Tokens.Color("muted-foreground"))
+			t.TooltipIfTruncated(ctx, tagline, tagline, plugin.Tagline)
 		})
 		d.pluginStatus(ctx, plugin)
 	})

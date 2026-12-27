@@ -153,7 +153,7 @@ func (s testService) details(id, query string) plugincatalog.Plugin {
 }
 
 func readTestCatalog(t *testing.T) string {
-	file, err := os.ReadFile("testdata/catalog.json")
+	file, err := os.ReadFile("../desktop/internal/plugins/catalog.json")
 	if err != nil {
 		t.Fatal(err)
 	}

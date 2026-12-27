@@ -104,6 +104,7 @@ func (s *McpSettings) configureConnections(ctx context.Context, servers []mcpMan
 		if record, ok := s.managed[server.ID]; ok {
 			record.Name, record.Account, record.Alias = server.Name, server.Account, server.Alias
 			record.ReadOnly, record.Own, record.Tools = server.ReadOnly, server.Own, server.Tools
+			record.Service, record.Config.URL = server.Service, server.Config.URL
 			s.managed[server.ID] = record
 		}
 	}

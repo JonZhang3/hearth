@@ -1,86 +1,55 @@
 package plugins
 
 import (
+	"bytes"
+	_ "embed"
 	"maps"
 	"net/url"
 	"slices"
 	"strings"
+	"sync"
+
+	"github.com/JonZhang3/hearth/internal/plugincatalog"
 )
 
-// Groups of the plugin list, in the order it shows them.
-const (
-	CategoryCode  = "code"
-	CategoryCloud = "cloud"
-)
+// Service is a plugin for an online service, as the server describes it.
+type Service struct{ plugincatalog.Plugin }
 
-// Categories lists the groups.
-var Categories = []string{CategoryCode, CategoryCloud}
+// catalogJSON has the plugins that the app offers until it has read the server's
+// list for the first time. Import the same file to fill a new server.
+//
+//go:embed catalog.json
+var catalogJSON []byte
 
-// Service is a plugin for an online service: the official Skills in its
-// repository, and the MCP server its tools come from.
-type Service struct {
-	ID        string
-	Name      string
-	Category  string
-	Developer string
-	License   string
-	// Repository is the GitHub repository whose "skills" folder is downloaded.
-	Repository string
-	// Skills are shown before the plugin is downloaded.
-	Skills []Skill
-	// Endpoint is the address of the MCP server. It stays the same, as the
-	// sign-in belongs to it: limits are added when a request is forwarded.
-	Endpoint string
-	// Headers are sent with every request.
-	Headers map[string]string
-	// ReadOnlyQuery or ReadOnlyHeaders make the service refuse every change.
-	ReadOnlyQuery   url.Values
-	ReadOnlyHeaders map[string]string
-	// ReadOnlyTools only read, although the service does not say so.
-	ReadOnlyTools []string
-	// Code signs in to a service that does not register its clients by itself.
-	Code *CodeSignIn
-	// Resources tells what each account can reach, if the user chooses that.
-	Resources *Resources
-	// AccountURL describes the user who signed in, or lists the organizations
-	// they signed in to.
-	AccountURL string
-	// AccountTool tells who signed in, for a service whose sign-in is only good
-	// for its MCP server.
-	AccountTool string
-	// RevokeURL withdraws a sign-in (RFC 7009). Without one the user does that in
-	// the service's own settings. RevokeList tells that it takes a list of tokens
-	// as JSON instead, from anyone who has them.
-	RevokeURL  string
-	RevokeList bool
-	// Programs are the names of the service's local MCP servers.
-	Programs []string
-	// CodexApps are the IDs of the service's apps in ChatGPT. Codex loads an app
-	// the user connected there, whether or not a Codex plugin brings it.
-	CodexApps []string
+var builtin = sync.OnceValue(func() []plugincatalog.Draft {
+	catalog, err := plugincatalog.Decode(bytes.NewReader(catalogJSON))
+	if err != nil {
+		panic(err) // The file is part of the app.
+	}
+	return catalog.Plugins
+})
+
+// Builtin returns the plugins that are part of the app, in a language of it.
+func Builtin(language string) []Service {
+	var services []Service
+	for _, draft := range builtin() {
+		versions := draft.Versions()
+		plugin, ok := versions[language]
+		if !ok {
+			plugin = versions[plugincatalog.DefaultLanguage]
+		}
+		services = append(services, Service{plugin})
+	}
+	return services
 }
 
-// Skill is one of a service's Skills, with the description of its SKILL.md.
-type Skill struct{ Name, Description string }
-
-// CodeSignIn is a sign-in for which the user types a code on the service's page
-// (RFC 8628). It needs no secret, which Hearth could not keep.
-type CodeSignIn struct {
-	ClientID string // Of the app that Hearth registered with the service.
-	CodeURL  string
-	TokenURL string
-}
-
-// GitHubRepositories are the repositories the user chose for Hearth's GitHub App.
-const GitHubRepositories = "github-repositories"
-
-// Resources is what an account can reach at the service.
-type Resources struct {
-	// Type names the reader built into Hearth. The data of a plugin cannot tell
-	// how to read, as those requests carry the user's sign-in.
-	Type string
-	// ManageURL is the service's page where the user changes the choice.
-	ManageURL string
+// Repository is the Git repository with the Skills, or empty for a service
+// without any.
+func (s Service) Repository() string {
+	if s.Source == nil {
+		return ""
+	}
+	return s.Source.Repository
 }
 
 // ReadOnlyOption reports whether the service itself can refuse every change.
@@ -101,20 +70,28 @@ func (s Service) Request(readOnly bool) (string, map[string]string) {
 		return s.Endpoint, headers
 	}
 	query := address.Query()
-	maps.Copy(query, s.ReadOnlyQuery)
+	for name, value := range s.ReadOnlyQuery {
+		query.Set(name, value)
+	}
 	address.RawQuery = query.Encode()
 	return address.String(), headers
 }
 
 // Host is the service's address in a connection.
 func (s Service) Host() string {
-	address, _ := url.Parse(s.Endpoint)
+	address, err := url.Parse(s.Endpoint)
+	if err != nil {
+		return ""
+	}
 	return address.Hostname()
 }
 
 // Origin is the scheme and host of the MCP server.
 func (s Service) Origin() string {
-	address, _ := url.Parse(s.Endpoint)
+	address, err := url.Parse(s.Endpoint)
+	if err != nil {
+		return ""
+	}
 	return address.Scheme + "://" + address.Host
 }
 
@@ -131,51 +108,3 @@ func (s Service) Serves(address string, command []string) bool {
 		})
 	})
 }
-
-var services = []Service{{
-	ID: "supabase", Name: "Supabase", Category: CategoryCloud, Developer: "Supabase", License: "MIT",
-	Repository:    "supabase-community/supabase-plugin",
-	Skills:        supabaseSkills,
-	Endpoint:      "https://mcp.supabase.com/mcp",
-	ReadOnlyQuery: url.Values{"read_only": {"true"}},
-	AccountURL:    "https://api.supabase.com/v1/organizations",
-	Programs:      []string{"@supabase/mcp-server-supabase", "mcp-server-supabase"},
-	CodexApps:     []string{"asdk_app_69d3e5ee6a708191baa733f7b8931995"},
-}, {
-	ID: "cloudflare", Name: "Cloudflare", Category: CategoryCloud, Developer: "Cloudflare", License: "Apache-2.0",
-	Repository: "cloudflare/skills",
-	Skills:     cloudflareSkills,
-	// What it may do depends on what the user grants while signing in, and the
-	// service asks for more when a call needs it.
-	Endpoint:      "https://mcp.cloudflare.com/mcp",
-	ReadOnlyTools: []string{"docs", "search", "whoami"},
-	AccountTool:   "whoami",
-	RevokeURL:     "https://mcp.cloudflare.com/token",
-}, {
-	// GitHub publishes no Skills for it.
-	ID: "github", Name: "GitHub", Category: CategoryCode, Developer: "GitHub",
-	Endpoint: "https://api.githubcopilot.com/mcp/",
-	// The usual tools, and those for the runs and logs of Actions.
-	Headers:         map[string]string{"X-MCP-Toolsets": "default,actions"},
-	ReadOnlyHeaders: map[string]string{"X-MCP-Readonly": "true"},
-	Code: &CodeSignIn{
-		ClientID: githubClientID,
-		CodeURL:  "https://github.com/login/device/code", TokenURL: "https://github.com/login/oauth/access_token",
-	},
-	Resources:  &Resources{Type: GitHubRepositories, ManageURL: "https://github.com/apps/" + githubApp + "/installations/new"},
-	AccountURL: "https://api.github.com/user",
-	RevokeURL:  "https://api.github.com/credentials/revoke",
-	RevokeList: true,
-	Programs:   []string{"github-mcp-server", "@modelcontextprotocol/server-github"},
-	CodexApps:  []string{"connector_76869538009648d5b282a4bb21c3d157"},
-}}
-
-// The GitHub App that Hearth signs in with: its public client ID, and its name
-// in addresses.
-const (
-	githubClientID = "Iv23li3TnCmQKJD89tim"
-	githubApp      = "hearth-desktop"
-)
-
-// Services returns the plugins Hearth offers.
-func Services() []Service { return slices.Clone(services) }

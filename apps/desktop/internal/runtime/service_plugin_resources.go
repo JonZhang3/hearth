@@ -17,6 +17,7 @@ import (
 
 	"github.com/JonZhang3/hearth/apps/desktop/internal/plugins"
 	c "github.com/JonZhang3/hearth/internal/contracts"
+	"github.com/JonZhang3/hearth/internal/plugincatalog"
 )
 
 // serviceResourceLimit is how many resources are read for one account. Their
@@ -27,7 +28,7 @@ const serviceResourceLimit = 1000
 // changes on the service's own page.
 func (p *ServicePlugins) checkResources(ctx context.Context) {
 	var wg sync.WaitGroup
-	for _, service := range p.services {
+	for _, service := range p.offered() {
 		p.mu.Lock()
 		record := p.added[service.ID]
 		p.mu.Unlock()
@@ -78,7 +79,7 @@ func nothingChosen(resources *c.ServiceResources) bool {
 // readServiceResources reads what the owner of token can reach with it.
 func readServiceResources(ctx context.Context, service plugins.Service, token string) ([]c.ServiceResourceGroup, error) {
 	switch service.Resources.Type {
-	case plugins.GitHubRepositories:
+	case plugincatalog.GitHubRepositories:
 		return readGitHubRepositories(ctx, service.AccountURL, token)
 	}
 	return nil, errors.New("unknown type of resources: " + service.Resources.Type)

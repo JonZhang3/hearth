@@ -1853,7 +1853,7 @@
   "settings.plugins.repositories.suspended": "已在 GitHub 上暂停",
   "settings.plugins.repositories.title": "仓库",
   "settings.plugins.repositories.unlisted": "还有 {count} 个未列出",
-  "settings.plugins.repository": "GitHub 仓库",
+  "settings.plugins.repository": "代码仓库",
   "settings.plugins.restore": "恢复上一个版本",
   "settings.plugins.retry": "重试",
   "settings.plugins.search": "搜索插件",
@@ -3203,5 +3203,10 @@
   "errorTitles.commit": "提交失败",
   "errorTitles.commitPush": "已提交，但推送失败",
   "errorTitles.git": "Git 操作失败",
-  "errorTitles.exportPatch": "未能复制 patch 命令"
+  "errorTitles.exportPatch": "未能复制 patch 命令",
+  "settings.plugins.categories.other": "其他",
+  "settings.plugins.serverUnreachable": "无法连接插件服务（{address}），当前显示已保存的内容。",
+  "settings.plugins.serverUntrusted": "插件服务（{address}）的部分内容签名无效，未使用。",
+  "settings.plugins.skillsFailed": "未能读取 Skills。",
+  "settings.plugins.skillsReading": "正在读取 Skills…"
 }

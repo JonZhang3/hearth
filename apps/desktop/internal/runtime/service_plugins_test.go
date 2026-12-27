@@ -3,6 +3,7 @@ package runtime
 import (
 	"bytes"
 	"context"
+	"crypto/ed25519"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -25,6 +26,7 @@ import (
 
 	"github.com/JonZhang3/hearth/apps/desktop/internal/plugins"
 	c "github.com/JonZhang3/hearth/internal/contracts"
+	"github.com/JonZhang3/hearth/internal/plugincatalog"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"golang.org/x/oauth2"
 )
@@ -38,6 +40,8 @@ type servicePluginFixture struct {
 	skills  *SkillCatalog
 	storage *SQLiteStorage
 	service plugins.Service
+	view    func() c.ServicePlugin // Of the plugin.
+	catalog *plugins.Server        // Of the plugins, if the test has one.
 	env     map[string]string
 	home    string
 	origin  string
@@ -73,6 +77,7 @@ func newServicePluginFixture(t *testing.T) *servicePluginFixture {
 	oauth := newMcpOAuthFixture(t, mcpOAuthFixtureOptions{})
 	t.Cleanup(oauth.Close)
 	f := &servicePluginFixture{t: t, skills: service.skills, storage: storage, env: env, home: env["HOME"], browser: oauth.openBrowser, account: "Acme", refused: map[string]bool{}}
+	f.view = func() c.ServicePlugin { return f.plugins.List(t.Context()).Plugins[0] }
 	next := oauth.Config.Handler
 	oauth.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/token" {
@@ -154,10 +159,11 @@ func newServicePluginFixture(t *testing.T) *servicePluginFixture {
 	f.write(filepath.Join(f.origin, "skills", "demo-other", "SKILL.md"), "---\nname: demo-other\ndescription: another\n---\n")
 	f.write(filepath.Join(f.origin, "LICENSE"), "MIT")
 	f.write(filepath.Join(f.origin, "hooks", "hooks.json"), "{}")
+	f.write(filepath.Join(f.origin, ".claude-plugin", "plugin.json"), `{"license":"MIT"}`)
 	f.git("add", ".")
 	f.git("commit", "-qm", "one")
-	f.service = plugins.Service{ID: "demo", Name: "Demo", Category: plugins.CategoryCloud, Repository: "owner/demo", Skills: []plugins.Skill{{Name: "demo-skill"}},
-		Endpoint: oauth.URL + "/mcp", ReadOnlyQuery: url.Values{"read_only": {"true"}}, ReadOnlyTools: []string{"docs"}, AccountURL: oauth.URL + "/organizations"}
+	f.service = plugins.Service{Plugin: plugincatalog.Plugin{Summary: plugincatalog.Summary{ID: "demo", Name: "Demo", Category: "cloud"}, Source: &plugincatalog.Source{Repository: "owner/demo", Skills: "skills", Manifest: ".claude-plugin/plugin.json"},
+		Endpoint: oauth.URL + "/mcp", ReadOnlyQuery: map[string]string{"read_only": "true"}, ReadOnlyTools: []string{"docs"}, AccountURL: oauth.URL + "/organizations"}}
 	configs := []c.ProviderInstanceConfig{}
 	for _, kind := range []string{"claude", "codex", "opencode", "pi"} {
 		cfg := c.ProviderInstanceConfig{InstanceID: kind, Kind: kind, DisplayName: kind, Enabled: true, BinaryPath: filepath.Join(f.home, "missing"), LaunchArgs: []string{}, EnvironmentVariables: []c.ProviderEnvironmentVariable{}}
@@ -186,7 +192,7 @@ func (f *servicePluginFixture) server(readOnly bool) *mcp.Server {
 				return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: "ran " + name}}}, nil
 			})
 	}
-	if tool := f.plugins.services[0].AccountTool; tool != "" {
+	if tool := f.plugins.offered()[0].AccountTool; tool != "" {
 		server.AddTool(&mcp.Tool{Name: tool, InputSchema: map[string]any{"type": "object"}}, func(_ context.Context, request *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 			account := strings.TrimPrefix(request.Extra.Header.Get("Authorization"), "Bearer fixture-token-")
 			return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: fmt.Sprintf(`{"id":"user:%s","email":"%s@example.com"}`, account, account)}}}, nil
@@ -224,7 +230,7 @@ func (f *servicePluginFixture) start(configs []c.ProviderInstanceConfig) {
 		}
 		return "", errors.New("unexpected vault request")
 	})
-	f.plugins, err = NewServicePlugins(f.t.Context(), []plugins.Service{f.service}, f.storage, f.skills, f.mcp, filepath.Join(f.home, "plugins"), func() {}, func() {})
+	f.plugins, err = NewServicePlugins(f.t.Context(), f.catalog, func(string) []plugins.Service { return []plugins.Service{f.service} }, f.storage, f.skills, f.mcp, filepath.Join(f.home, "plugins"), func() {}, func() {})
 	if err != nil {
 		f.t.Fatal(err)
 	}
@@ -252,8 +258,6 @@ func (f *servicePluginFixture) request(method string, in c.ServicePluginRequest)
 	view, _ := value.(c.ServicePlugin)
 	return view, err
 }
-
-func (f *servicePluginFixture) view() c.ServicePlugin { return f.plugins.List(f.t.Context())[0] }
 
 // wait polls until the plugin is as described.
 func (f *servicePluginFixture) wait(what string, done func(c.ServicePlugin) bool) c.ServicePlugin {
@@ -774,7 +778,10 @@ func TestServicePluginAccountFromToolAndRevocation(t *testing.T) {
 	f := newServicePluginFixture(t)
 	f.secret = "fixture-secret"
 	service := &f.plugins.services[0]
-	service.AccountURL, service.AccountTool, service.RevokeURL = "", "whoami", strings.TrimSuffix(service.Endpoint, "/mcp")+"/revoke"
+	service.AccountURL, service.AccountTool = "", "whoami"
+	if view := f.call("open", c.ServicePluginRequest{}); !view.Revokes || view.License != "MIT" || len(view.Skills) != 2 || view.Skills[1].Description != "how to use the demo" {
+		t.Fatalf("before it is added: %+v", view)
+	}
 	if view := f.connect(); !view.Revokes || view.Accounts[0].Name != "Acme@example.com" {
 		t.Fatalf("connected as %+v", view.Accounts)
 	}
@@ -813,6 +820,15 @@ func TestServicePluginSignInWithCode(t *testing.T) {
 			body, _ := io.ReadAll(r.Body)
 			revoked = append(revoked, r.Header.Get("Authorization")+string(body))
 			w.WriteHeader(http.StatusAccepted)
+			return
+		}
+		switch r.URL.Path {
+		case "/.well-known/oauth-protected-resource/mcp":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = fmt.Fprintf(w, `{"resource":"http://%[1]s/mcp","authorization_servers":["http://%[1]s/login"]}`, r.Host)
+			return
+		case "/.well-known/oauth-authorization-server/login":
+			_, _ = fmt.Fprintf(w, `{"issuer":"http://%[1]s/login","token_endpoint":"http://%[1]s/token","device_authorization_endpoint":"http://%[1]s/code"}`, r.Host)
 			return
 		}
 		if r.URL.Path == "/code" || r.URL.Path == "/token" {
@@ -873,11 +889,11 @@ func TestServicePluginSignInWithCode(t *testing.T) {
 		}
 	}))
 	t.Cleanup(remote.Close)
-	f.plugins.services[0] = plugins.Service{ID: "demo", Name: "Demo", Category: plugins.CategoryCode, Endpoint: remote.URL + "/mcp",
+	f.plugins.services[0] = plugins.Service{Plugin: plugincatalog.Plugin{Summary: plugincatalog.Summary{ID: "demo", Name: "Demo", Category: "code"}, Endpoint: remote.URL + "/mcp",
 		Headers: map[string]string{"X-Toolsets": "all"}, ReadOnlyHeaders: map[string]string{"X-Readonly": "true"},
-		Code:       &plugins.CodeSignIn{ClientID: "public-id", CodeURL: remote.URL + "/code", TokenURL: remote.URL + "/token"},
-		Resources:  &plugins.Resources{Type: plugins.GitHubRepositories, ManageURL: "https://example.com/install"},
-		AccountURL: remote.URL + "/user", RevokeURL: remote.URL + "/credentials/revoke", RevokeList: true}
+		Code:       &plugincatalog.CodeSignIn{ClientID: "public-id"}, // Its addresses are in the service's metadata.
+		Resources:  &plugincatalog.Resources{Type: plugincatalog.GitHubRepositories, ManageURL: "https://example.com/install"},
+		AccountURL: remote.URL + "/user", RevokeURL: remote.URL + "/credentials/revoke", RevokeList: true}}
 	browser := func(approved string, chosen bool) {
 		mu.Lock()
 		defer mu.Unlock()
@@ -1347,11 +1363,165 @@ esac
 	}
 }
 
+// The plugins come from the server, but only those that Hearth signed. What was
+// read stays usable without the server, and for those who added a plugin also
+// after it was withdrawn. A sign-in never moves to another address.
+func TestServicePluginsFromTheServer(t *testing.T) {
+	t.Parallel()
+	f := newServicePluginFixture(t)
+	public, private, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var mu sync.Mutex
+	published, listed, down := map[string]plugincatalog.Plugin{}, []string{}, false
+	key := private
+	remote := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		if down {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		if id := strings.TrimPrefix(r.URL.Path, "/v1/plugins/"); id != r.URL.Path {
+			plugin, ok := published[id]
+			if !ok {
+				http.NotFound(w, r)
+				return
+			}
+			plugin.Tagline = r.URL.Query().Get("language")
+			data, _ := json.Marshal(plugin)
+			w.Header().Set(plugincatalog.SignatureHeader, base64.StdEncoding.EncodeToString(ed25519.Sign(key, append([]byte("hearth-plugin-v1\n"), data...))))
+			_, _ = w.Write(data)
+			return
+		}
+		// One plugin on each page.
+		i := slices.Index(listed, r.URL.Query().Get("after")) + 1
+		page := plugincatalog.Page{Plugins: []plugincatalog.Summary{}}
+		if i < len(listed) {
+			page.Plugins = append(page.Plugins, published[listed[i]].Summary)
+		}
+		if i+1 < len(listed) {
+			page.Next = listed[i]
+		}
+		_ = json.NewEncoder(w).Encode(page)
+	}))
+	t.Cleanup(remote.Close)
+	publish := func(id string, change func(*plugincatalog.Plugin)) {
+		mu.Lock()
+		defer mu.Unlock()
+		plugin, ok := published[id]
+		if !ok {
+			plugin = f.service.Plugin
+			plugin.ID, plugin.MinAppVersion = id, "1.2.0"
+			listed = append(listed, id)
+		}
+		plugin.Revision++
+		change(&plugin)
+		published[id] = plugin
+	}
+	// refresh reads the server as if the last time was long ago, and describes
+	// what is offered.
+	refresh := func() (failure, offered string) {
+		t.Helper()
+		f.plugins.mu.Lock()
+		f.plugins.catalogAt = time.Time{}
+		f.plugins.mu.Unlock()
+		f.plugins.refreshCatalog(t.Context())
+		list := f.plugins.List(t.Context())
+		var plugins []string
+		for _, plugin := range list.Plugins {
+			plugins = append(plugins, plugin.ID+" "+plugin.Name+" "+plugin.Tagline)
+		}
+		return list.Failure, strings.Join(plugins, ", ")
+	}
+	expect := func(what, failure, offered string) {
+		t.Helper()
+		if gotFailure, got := refresh(); gotFailure != failure || got != offered {
+			t.Fatalf("%s: failure %q, offered %q", what, gotFailure, got)
+		}
+	}
+	restart := func() {
+		t.Helper()
+		f.plugins.Close()
+		f.mcp.Close()
+		f.start(nil)
+	}
+
+	f.catalog = &plugins.Server{Address: remote.URL, Keys: []ed25519.PublicKey{public}, AppVersion: "1.2.0"}
+	down = true
+	restart()
+	expect("before the first answer", c.PluginServerUnreachable, "demo Demo ")
+	down = false
+	publish("demo", func(plugin *plugincatalog.Plugin) { plugin.Name = "Served" })
+	publish("newer", func(plugin *plugincatalog.Plugin) { plugin.MinAppVersion = "1.10.0" })
+	publish("second", func(plugin *plugincatalog.Plugin) {})
+	expect("read", "", "demo Served en, second Demo en")
+	f.connect()
+	f.plugins.setLanguage("ja")
+	expect("another language", "", "demo Served ja, second Demo ja")
+
+	// Neither another key nor an older revision replaces what is known.
+	_, stranger, _ := ed25519.GenerateKey(nil)
+	key = stranger
+	publish("demo", func(plugin *plugincatalog.Plugin) { plugin.Name, plugin.Endpoint = "Forged", "https://example.com/mcp" })
+	expect("signed by someone else", c.PluginServerUntrusted, "demo Served ja, second Demo ja")
+	key = private
+	publish("demo", func(plugin *plugincatalog.Plugin) {
+		plugin.Name, plugin.Endpoint, plugin.Revision = "Old", f.service.Endpoint, 0
+	})
+	expect("an older revision", "", "demo Served ja, second Demo ja")
+
+	// The file from before works offline, and is not trusted either.
+	down = true
+	restart()
+	expect("offline", c.PluginServerUnreachable, "demo Served ja, second Demo ja")
+	file := filepath.Join(f.home, "plugins", "catalog.json")
+	saved, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var edited savedPluginCatalog
+	if err := json.Unmarshal(saved, &edited); err != nil {
+		t.Fatal(err)
+	}
+	edited.Plugins[1].Data = bytes.Replace(edited.Plugins[1].Data, []byte("Demo"), []byte("Evil"), 1)
+	f.write(file, mcpJSON(edited))
+	restart()
+	expect("an edited file", c.PluginServerUnreachable, "demo Served ja")
+	down = false
+
+	// Withdrawn, it stays for the user who added it, who still gets changes.
+	mu.Lock()
+	listed = []string{"second"}
+	mu.Unlock()
+	publish("demo", func(plugin *plugincatalog.Plugin) { plugin.Name, plugin.Revision = "Withdrawn", 5 })
+	expect("withdrawn", "", "second Demo ja, demo Withdrawn ja")
+	f.view = func() c.ServicePlugin { return f.plugins.List(t.Context()).Plugins[1] }
+	if view := f.view(); view.State != c.ServicePluginConnected || view.Damaged {
+		t.Fatalf("a withdrawn plugin: %+v", view)
+	}
+
+	// Another address asks for a new sign-in and never sees the old one.
+	account := f.view().Accounts[0].ID
+	publish("demo", func(plugin *plugincatalog.Plugin) { plugin.Endpoint = f.service.Endpoint + "?moved" })
+	expect("moved", "", "second Demo ja, demo Withdrawn ja")
+	f.plugins.workers.Wait()
+	server, _ := f.mcp.connection(t.Context(), account)
+	if view := f.view(); view.State != c.ServicePluginDisconnected || server.OAuth != nil || server.Config.URL != f.service.Endpoint+"?moved" || len(f.revoked) != 1 {
+		t.Fatalf("after the move: %+v, revoked %v", view, f.revoked)
+	}
+
+	// Once removed, nobody has it any more.
+	f.call("remove", c.ServicePluginRequest{})
+	expect("removed", "", "second Demo ja")
+}
+
 // attachPluginSkill gives the catalog a plugin with one Skill, already added.
 func attachPluginSkill(t *testing.T, skills *SkillCatalog, name string) {
 	t.Helper()
 	content := []byte("---\nname: " + name + "\ndescription: from a plugin\n---\n")
-	service := plugins.Service{ID: "demo", Name: "Demo"}
+	service := plugins.Service{Plugin: plugincatalog.Plugin{Summary: plugincatalog.Summary{ID: "demo", Name: "Demo"}}}
 	version := servicePluginVersion{ServicePluginVersion: c.ServicePluginVersion{Commit: "0123456789abcdef"},
 		Files: []servicePluginFile{{Path: pluginSkillsFolder + "/" + name + "/SKILL.md", SHA256: pluginFileHash(content)}}}
 	p := &ServicePlugins{services: []plugins.Service{service}, storage: skills.storage, skills: skills, root: filepath.Join(skills.home, "plugins"), changed: func() {},

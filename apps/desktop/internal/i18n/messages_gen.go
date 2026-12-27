@@ -5644,6 +5644,9 @@ func (t Translator) SettingsPluginsCategoriesCloud() string {
 func (t Translator) SettingsPluginsCategoriesCode() string {
 	return catalog.Format(t.Locale, "settings.plugins.categories.code", map[string]any{})
 }
+func (t Translator) SettingsPluginsCategoriesOther() string {
+	return catalog.Format(t.Locale, "settings.plugins.categories.other", map[string]any{})
+}
 func (t Translator) SettingsPluginsCodeOpen(name string) string {
 	return catalog.Format(t.Locale, "settings.plugins.code.open", map[string]any{"name": name})
 }
@@ -5836,6 +5839,12 @@ func (t Translator) SettingsPluginsSearch() string {
 func (t Translator) SettingsPluginsServer() string {
 	return catalog.Format(t.Locale, "settings.plugins.server", map[string]any{})
 }
+func (t Translator) SettingsPluginsServerUnreachable(address string) string {
+	return catalog.Format(t.Locale, "settings.plugins.serverUnreachable", map[string]any{"address": address})
+}
+func (t Translator) SettingsPluginsServerUntrusted(address string) string {
+	return catalog.Format(t.Locale, "settings.plugins.serverUntrusted", map[string]any{"address": address})
+}
 func (t Translator) SettingsPluginsShadowed() string {
 	return catalog.Format(t.Locale, "settings.plugins.shadowed", map[string]any{})
 }
@@ -5853,6 +5862,12 @@ func (t Translator) SettingsPluginsSigningIn() string {
 }
 func (t Translator) SettingsPluginsSkillFile() string {
 	return catalog.Format(t.Locale, "settings.plugins.skillFile", map[string]any{})
+}
+func (t Translator) SettingsPluginsSkillsFailed() string {
+	return catalog.Format(t.Locale, "settings.plugins.skillsFailed", map[string]any{})
+}
+func (t Translator) SettingsPluginsSkillsReading() string {
+	return catalog.Format(t.Locale, "settings.plugins.skillsReading", map[string]any{})
 }
 func (t Translator) SettingsPluginsToolsAllow() string {
 	return catalog.Format(t.Locale, "settings.plugins.tools.allow", map[string]any{})

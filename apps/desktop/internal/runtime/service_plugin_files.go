@@ -17,7 +17,7 @@ import (
 	"go.yaml.in/yaml/v3"
 )
 
-// pluginSkillsFolder holds the Skills, in a plugin's repository and on disk.
+// pluginSkillsFolder holds the Skills on disk.
 const pluginSkillsFolder = "skills"
 
 // errPluginFilesChanged reports files on disk that are not the ones downloaded.
@@ -27,7 +27,7 @@ var errPluginFilesChanged = errors.New("the plugin's files changed")
 // hashes tell whether the files on disk are still the ones downloaded.
 type servicePluginVersion struct {
 	c.ServicePluginVersion
-	Tree  string              `json:"tree"` // The Git tree of the "skills" folder.
+	Tree  string              `json:"tree"` // The Git tree of the folder with the Skills.
 	Files []servicePluginFile `json:"files"`
 	// partial tells that the files of the Skills turned off were left out.
 	partial bool
@@ -191,15 +191,15 @@ func (s *SkillCatalog) downloadPlugin(ctx context.Context, service plugins.Servi
 	ctx, cancel := context.WithTimeout(ctx, skillUpdateTimeout)
 	defer cancel()
 	var version servicePluginVersion
-	repo, err := s.openSkillRepository(ctx, skillLockEntry{Source: service.Repository, Ref: ref})
+	repo, err := s.openSkillRepository(ctx, skillLockEntry{Source: service.Repository(), Ref: ref})
 	if err != nil {
 		return version, err
 	}
 	defer repo.close()
-	if version, err = repo.pluginVersion(ctx); err != nil {
+	if version, err = repo.pluginVersion(ctx, pluginSourceFolder(service)); err != nil {
 		return version, err
 	}
-	files, _, err := repo.files(ctx, repo.commit, pluginSkillsFolder)
+	files, _, err := repo.files(ctx, repo.commit, pluginSourceFolder(service))
 	if err != nil {
 		return version, err
 	}
@@ -232,24 +232,25 @@ func (s *SkillCatalog) downloadPlugin(ctx context.Context, service plugins.Servi
 	return version, writePluginFolder(parent, service, version, func(file servicePluginFile) ([]byte, error) { return blobs[file.Path], nil })
 }
 
-// pluginVersion describes the commit without downloading its files.
-func (repo *skillRepositoryClone) pluginVersion(ctx context.Context) (servicePluginVersion, error) {
+// pluginSourceFolder holds the Skills in the plugin's repository.
+func pluginSourceFolder(service plugins.Service) string {
+	if service.Source == nil || service.Source.Skills == "." {
+		return ""
+	}
+	return service.Source.Skills
+}
+
+// pluginVersion describes the commit and the Skills in folder without
+// downloading their files.
+func (repo *skillRepositoryClone) pluginVersion(ctx context.Context, folder string) (servicePluginVersion, error) {
 	version := servicePluginVersion{ServicePluginVersion: c.ServicePluginVersion{Commit: repo.commit}}
 	date, err := repo.git(ctx, nil, "show", "-s", "--format=%cI", repo.commit)
 	if err != nil {
 		return version, err
 	}
 	version.Date = strings.TrimSpace(string(date))
-	entries, err := repo.list(ctx, repo.commit+":", false)
-	if err != nil {
-		return version, err
-	}
-	i := slices.IndexFunc(entries, func(entry skillTreeFile) bool { return entry.path == pluginSkillsFolder && entry.mode == "040000" })
-	if i < 0 {
-		return version, skillUpdateError(skillRemotePathMissing)
-	}
-	version.Tree = entries[i].id
-	return version, nil
+	version.Tree, err = repo.tree(ctx, folder)
+	return version, err
 }
 
 // pluginScriptTypes are the kinds of files an agent can run.

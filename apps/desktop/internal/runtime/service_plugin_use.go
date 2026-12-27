@@ -82,7 +82,7 @@ func (p *ServicePlugins) usable(ctx context.Context, params json.RawMessage) ([]
 		return nil, servicePluginError("INVALID_REQUEST", "Invalid plugin request.")
 	}
 	result := []c.ChatPlugin{}
-	for _, service := range p.services {
+	for _, service := range p.offered() {
 		p.mu.Lock()
 		record := p.added[service.ID]
 		p.mu.Unlock()
@@ -101,7 +101,7 @@ func (p *ServicePlugins) usable(ctx context.Context, params json.RawMessage) ([]
 
 // usedAccount finds an account by its ID. ok is false once it was removed.
 func (p *ServicePlugins) usedAccount(ctx context.Context, id string) (plugin c.ChatPlugin, ok bool) {
-	for _, service := range p.services {
+	for _, service := range p.offered() {
 		p.mu.Lock()
 		record, resources := p.added[service.ID], p.resources[id]
 		job := p.jobs[service.ID]

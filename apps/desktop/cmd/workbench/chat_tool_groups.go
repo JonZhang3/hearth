@@ -8,7 +8,6 @@ import (
 	"unicode"
 
 	"github.com/JonZhang3/hearth/apps/desktop/internal/i18n"
-	"github.com/JonZhang3/hearth/apps/desktop/internal/plugins"
 	c "github.com/JonZhang3/hearth/internal/contracts"
 )
 
@@ -227,7 +226,7 @@ func chatServerLabel(name string) string {
 	if managed, ok := strings.CutPrefix(name, managedServerPrefix); ok && managed != "" {
 		return managedServerHash.ReplaceAllString(managed, "")
 	}
-	for _, service := range plugins.Services() {
+	for _, service := range pluginMarks() {
 		account, ok := strings.CutPrefix(name, pluginServerPrefix+service.ID)
 		if ok && account == "" {
 			return service.Name
@@ -242,7 +241,7 @@ func chatServerLabel(name string) string {
 // splitPluginTool splits the name of a plugin's tool where an agent joins it to
 // the server's with a single "_". An account in it stays with the tool.
 func splitPluginTool(name string) (server, tool string) {
-	for _, service := range plugins.Services() {
+	for _, service := range pluginMarks() {
 		server := pluginServerPrefix + service.ID
 		if tool, ok := strings.CutPrefix(name, server+"_"); ok {
 			return server, tool

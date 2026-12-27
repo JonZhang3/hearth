@@ -18,7 +18,8 @@ import (
 type runtimeOptions struct {
 	root, workRoot, relayAssets, mcpHostPipe, browserHostPipe string
 	desktopPID                                                int
-	awaitOpening                                              bool
+	awaitOpening, development                                 bool
+	appVersion                                                string
 }
 
 func main() {
@@ -68,6 +69,8 @@ func run() error {
 	flag.StringVar(&options.browserHostPipe, "browser-host", "", "inherited browser host pipe handles")
 	flag.IntVar(&options.desktopPID, "desktop-pid", 0, "PID of the supervising desktop")
 	flag.BoolVar(&options.awaitOpening, "await-opening", false, "start no program until the desktop's opening animation has ended")
+	flag.BoolVar(&options.development, "development", false, "read the plugins from the server on this computer instead of Hearth's own")
+	flag.StringVar(&options.appVersion, "app-version", "", "version of the desktop")
 	flag.Parse()
 	if !filepath.IsAbs(options.root) {
 		return errors.New("absolute --data-root is required")

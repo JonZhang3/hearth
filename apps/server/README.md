@@ -1,6 +1,6 @@
 # Hearth server
 
-Hearth's backend service. It hands out the list and the details of the plugins that the desktop offers, and is where team collaboration will keep its shared data. The desktop does not read it yet.
+Hearth's backend service. It hands out the list and the details of the plugins that the desktop offers, and is where team collaboration will keep its shared data. Released versions of the desktop read https://api.ifhearth.dev, development builds the server on the same computer ([plugins.md](../../docs/plugins.md)).
 
 It is one Go program with a PostgreSQL database. It keeps nothing on disk or in memory between requests, so it can be restarted, replaced or run several times over one database.
 
@@ -50,7 +50,7 @@ go run ./apps/server catalog publish -key <folder>/plugin-catalog.key -dry-run
 go run ./apps/server catalog publish -key <folder>/plugin-catalog.key
 ```
 
-[testdata/catalog.json](testdata/catalog.json) holds the first three plugins, to fill a new database. [catalog.go](../../internal/plugincatalog/catalog.go) describes every field.
+[catalog.json](../desktop/internal/plugins/catalog.json) holds the first three plugins, to fill a new database. It is also what the desktop offers before it has reached a server. [catalog.go](../../internal/plugincatalog/catalog.go) describes every field.
 
 - `tagline`, `about` and `examples` are the service's own words. `translations` holds them in the other languages of the desktop, translated without adding anything; a missing one shows English. An icon is an SVG, and every address uses HTTPS. Import refuses the whole file otherwise.
 - Keep out what the app can read elsewhere. `source` names the public Git repository, on any host, from which it takes the Skills, their descriptions and the license; a service without Skills has none. Tools and most sign-in addresses come from the service itself.
@@ -68,7 +68,9 @@ The details of a plugin decide where a user's sign-ins go. They are therefore si
 go run ./apps/server catalog keygen -o <folder outside the repository>
 ```
 
-`plugin-catalog.key` never belongs on the server, in the repository or in CI. Keep a backup: without it nothing can be published until a new version of the desktop brings another public key. `plugin-catalog.pub` is built into the desktop.
+`plugin-catalog.key` never belongs on the server, in the repository or in CI. Keep a backup: without it nothing can be published until a new version of the desktop brings another public key. `plugin-catalog.pub` is built into the desktop, in [server.go](../desktop/internal/plugins/server.go).
+
+For the server on your computer, create another key with `-o ~/.hearth-server-dev-key`. Development builds accept what it signed, and nobody else's app does.
 
 ## Run it on Cloudflare
 

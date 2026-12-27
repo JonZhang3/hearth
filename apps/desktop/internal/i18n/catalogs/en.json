@@ -1853,7 +1853,7 @@
   "settings.plugins.repositories.suspended": "Suspended on GitHub",
   "settings.plugins.repositories.title": "Repositories",
   "settings.plugins.repositories.unlisted": "{count} more not listed",
-  "settings.plugins.repository": "GitHub repository",
+  "settings.plugins.repository": "Source repository",
   "settings.plugins.restore": "Restore previous version",
   "settings.plugins.retry": "Try again",
   "settings.plugins.search": "Search plugins",
@@ -3203,5 +3203,10 @@
   "errorTitles.commit": "Commit failed",
   "errorTitles.commitPush": "Committed, but the push failed",
   "errorTitles.git": "The Git action failed",
-  "errorTitles.exportPatch": "Couldn’t copy the patch command"
+  "errorTitles.exportPatch": "Couldn’t copy the patch command",
+  "settings.plugins.categories.other": "Other",
+  "settings.plugins.serverUnreachable": "Can’t reach the plugin service ({address}). Showing the saved content.",
+  "settings.plugins.serverUntrusted": "Some content from the plugin service ({address}) has an invalid signature and wasn’t used.",
+  "settings.plugins.skillsFailed": "Couldn’t read the Skills.",
+  "settings.plugins.skillsReading": "Reading Skills…"
 }

@@ -16,6 +16,12 @@ const (
 	ServicePluginNoRepositories = "no_repositories"
 )
 
+// Why the list of plugins could not be read from the server.
+const (
+	PluginServerUnreachable = "unreachable"
+	PluginServerUntrusted   = "untrusted" // A plugin was not signed by Hearth.
+)
+
 // What the agents may do with a connected service.
 const (
 	ServiceAccessRead  = "read"
@@ -58,6 +64,23 @@ const (
 	ServiceToolsWrite = "write" // All others.
 )
 
+// ServicePluginList are the plugins that Hearth offers.
+type ServicePluginList struct {
+	Plugins []ServicePlugin `json:"plugins"`
+	// Failure is why they could not be read again. They are then those that were
+	// read before, or the ones that are part of the app.
+	Failure string `json:"failure,omitempty"`
+	Server  string `json:"server,omitempty"` // The address they come from.
+}
+
+// ServicePluginMark is how the interface shows a plugin next to other things.
+type ServicePluginMark struct {
+	ID    string `json:"id"`
+	Name  string `json:"name"`
+	Icon  string `json:"icon"`            // As SVG.
+	Color string `json:"color,omitempty"` // As #rrggbb, or empty for one in the color of the text.
+}
+
 // ServicePlugin is an online service that every local agent can use once the
 // user connects it: the official Skills for it, and its tools.
 type ServicePlugin struct {
@@ -65,8 +88,14 @@ type ServicePlugin struct {
 	Name      string `json:"name"`
 	Category  string `json:"category"`
 	Developer string `json:"developer"`
-	License   string `json:"license,omitempty"`
-	// Repository holds the Skills. It is empty for a service without any.
+	// Tagline, About and Examples are in the user's language.
+	Tagline  string   `json:"tagline"`
+	About    string   `json:"about"`
+	Examples []string `json:"examples,omitempty"`
+	// License and, before the plugin is added, Skills are empty until
+	// "plugins.open" read them.
+	License string `json:"license,omitempty"`
+	// Repository is the address of the Git repository with the Skills. It is empty for a service without any.
 	Repository string `json:"repository,omitempty"`
 	// Endpoint is the address of the service's MCP server.
 	Endpoint string `json:"endpoint"`
@@ -246,6 +275,8 @@ type ServiceDuplicate struct {
 // ServicePluginRequest is the input of every "plugins." method.
 type ServicePluginRequest struct {
 	ID string `json:"pluginId"`
+	// Language is that of the user, for the texts of the plugins.
+	Language string `json:"language,omitempty"`
 	// Account is the ID of the account to change. Connecting without one adds
 	// an account.
 	Account string `json:"accountId,omitempty"`

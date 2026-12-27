@@ -171,7 +171,7 @@ func runRuntime(ctx context.Context, options runtimeOptions) (err error) {
 	skills := r.NewSkillCatalog(storage, home, environment, pluginCatalog, pluginSettings.Policy(), func() { publishChange("provider.skills.changed") })
 	skills.TrackUsage(ctx, filepath.Join(options.root, "caches", "skill-usage.json"))
 	mcp := r.NewMcpSettings(registry, storage, home, environment, func() { publishChange("provider.mcp.changed") })
-	servicePlugins, err := r.NewServicePlugins(ctx, plugins.Services(), storage, skills, mcp, filepath.Join(options.root, "plugins"), func() {
+	servicePlugins, err := r.NewServicePlugins(ctx, plugins.NewServer(options.development, options.appVersion, home), plugins.Builtin, storage, skills, mcp, filepath.Join(options.root, "plugins"), func() {
 		publishChange("plugins.changed")
 		publishChange("provider.skills.changed")
 	}, func() { publishChange("plugins.approvals.changed") })

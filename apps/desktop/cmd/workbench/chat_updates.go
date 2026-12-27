@@ -103,6 +103,9 @@ func (d *desktop) applyChatWindowEvent(event c.RuntimeEvent) bool {
 		d.loadPluginApprovals()
 		return false
 	case "provider.skills.changed", "plugins.changed", "provider.changed":
+		if event.Type == "plugins.changed" {
+			d.loadPluginMarks()
+		}
 		changed := false
 		for _, view := range d.chat.views {
 			if provider := event.ProviderChanged; provider != nil && provider.ProviderInstanceID != view.composerMenu.resourceKey.provider {

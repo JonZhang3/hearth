@@ -3,8 +3,6 @@ package main
 import (
 	"strconv"
 
-	"github.com/JonZhang3/hearth/apps/desktop/internal/assets"
-	"github.com/JonZhang3/hearth/apps/desktop/internal/icons"
 	u "github.com/JonZhang3/hearth/apps/desktop/internal/ui"
 	c "github.com/JonZhang3/hearth/internal/contracts"
 	n "github.com/egoist/mygo/ui"
@@ -88,15 +86,6 @@ func (d *desktop) chatPluginLabel(plugin c.ChatPlugin) (label, account string) {
 		account = d.tr.SettingsPluginsAccountsUnnamed(strconv.Itoa(plugin.Number))
 	}
 	return plugin.Name + " (" + account + ")", account
-}
-
-// pluginGlyph is a plugin's mark and its color, or a general one. text is the
-// color of a mark that has none of its own.
-func (d *desktop) pluginGlyph(plugin string, text n.Color) (*n.SVG, n.Color) {
-	if mark, brand := assets.ServiceIcon(plugin, text); mark != nil {
-		return mark, brand
-	}
-	return icons.Get("PuzzleIcon", false), d.theme.Tokens.Color("icon")
 }
 
 // pluginAccountState tells how an account of a plugin is doing: an icon, a word
