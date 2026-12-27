@@ -4,9 +4,13 @@ import (
 	"context"
 	"embed"
 	"fmt"
+	"log/slog"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -17,15 +21,12 @@ var migrations embed.FS
 // schema. The number only has to differ from other locks in the database.
 const migrationLock = 7480
 
-// The network may drop an idle connection without telling either side, and a hosted
-// database that goes to sleep closes them. A request that gets such a connection
-// would wait for an answer that never comes, so the pool closes connections early
-// and gives up quickly on one that does not answer.
 const (
-	// idleTime is how long a connection may be unused. The pool looks once a minute.
-	idleTime = time.Minute
-	// pingTime is how long a connection may take to prove that it still works. The
-	// database should be near enough to answer in a small part of it.
+	// connectTime is how long each address of the database may take to let the server
+	// in. Without a limit, one that never answers takes 20 seconds or more.
+	connectTime = 3 * time.Second
+	// pingTime is how long a connection may take to prove that it still works before
+	// another replaces it, as the network may drop an idle one without a word.
 	pingTime = 500 * time.Millisecond
 )
 
@@ -35,7 +36,23 @@ func openDatabase(ctx context.Context, address string) (*pgxpool.Pool, error) {
 	if err != nil {
 		return nil, err
 	}
-	config.MaxConnIdleTime, config.PingTimeout = idleTime, pingTime
+	config.ConnConfig.ConnectTimeout, config.PingTimeout = connectTime, pingTime
+	lookup := config.ConnConfig.LookupFunc
+	config.ConnConfig.LookupFunc = func(ctx context.Context, host string) ([]string, error) {
+		// IPv4 first: the addresses are tried in turn, and a container may have IPv6
+		// addresses to choose from but no way to reach them. Only those contain colons.
+		addresses, err := lookup(ctx, host)
+		slices.SortStableFunc(addresses, func(a, b string) int { return strings.Count(a, ":") - strings.Count(b, ":") })
+		return addresses, err
+	}
+	config.BeforeConnect = func(_ context.Context, connection *pgx.ConnConfig) error {
+		started := time.Now()
+		connection.AfterConnect = func(_ context.Context, conn *pgconn.PgConn) error {
+			slog.Info("connected to the database", "address", conn.Conn().RemoteAddr().String(), "took", time.Since(started).Round(time.Millisecond).String())
+			return nil
+		}
+		return nil
+	}
 	config.BeforeClose = func(conn *pgx.Conn) {
 		// A connection that did not answer keeps its place in the pool until it said
 		// goodbye to the database, for up to 15 seconds. Hang up instead.
