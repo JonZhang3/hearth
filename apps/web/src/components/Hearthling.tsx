@@ -33,6 +33,9 @@ export function Hearthling() {
           <stop offset=".32" stopColor="#ff7822" />
           <stop offset="1" stopColor="#ff7025" stopOpacity="0" />
         </radialGradient>
+        {/* The script fills in the stops, see meld() there. */}
+        <linearGradient id="ink-0" gradientUnits="userSpaceOnUse" />
+        <linearGradient id="ink-1" gradientUnits="userSpaceOnUse" />
       </defs>
       <path id="tether" fill="none" stroke="#ff8a55" strokeLinecap="round" strokeWidth="1.6" />
       <path id="trail" stroke="#ff905b" strokeWidth="1.5" strokeDasharray="2 6" strokeLinecap="round" />
@@ -41,6 +44,10 @@ export function Hearthling() {
         <g id="key">
           <path id="haunch" style={hidden} fill="url(#paw)" />
           <path id="body" d={outline} fill="url(#ember)" />
+          <g id="flames" style={hidden}>
+            <path fill="url(#ink-1)" />
+            <path fill="url(#ink-0)" />
+          </g>
           <g id="face" transform="translate(-18.6 -307.7)" color="#fef3ea" fill="currentColor">
             <g id="eyes">
               <ellipse rx="19" ry="30" transform="translate(-55 0)" />

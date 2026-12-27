@@ -1,5 +1,11 @@
 import { reducedMotion } from "../lib/motion";
-import { type ActionPose, hearthlingPoses, hearthlingStance, restingOutline } from "./hearthling-poses";
+import {
+  type ActionPose,
+  hearthlingPoses,
+  hearthlingStance,
+  logoFlames,
+  restingOutline,
+} from "./hearthling-poses";
 
 /** Where the feet stand, in the window. */
 type Point = { x: number; y: number };
@@ -23,6 +29,8 @@ type Pose = Seat & {
   press: number;
   grip?: number;
   stride?: number;
+  /** How far the companion has turned into the logo, from 0 to 1. */
+  meld?: number;
 };
 
 /**
@@ -67,6 +75,10 @@ export function startHearthling(signal: AbortSignal) {
   const tourScale = 1.2;
   const branchHeight = 77 * tourScale;
   const keyHeight = 660 * 0.45; // Match the reduced-motion figure on the key.
+  /** Where the flames of the logo end, as a share of the height of its picture. */
+  const logoFoot = (769 + 40) / 844.5;
+  /** When the companion has arrived at the logo: the wave, the change into the logo, and the end, in ms. */
+  const farewell = { wave: 1000, meld: 1050, melded: 1800, end: 1960 };
   const clamp = (n: number) => Math.max(0, Math.min(1, n));
   const mix = (a: number, b: number, t: number) => a + (b - a) * t;
   const smooth = (t: number) => clamp(t) ** 2 * (3 - 2 * clamp(t));
@@ -126,8 +138,9 @@ export function startHearthling(signal: AbortSignal) {
     const line = vh * 0.58;
     const end = rect(logo);
     const bottom = document.documentElement.scrollHeight - vh - scrollY;
-    if (end.top < line || bottom < 75) {
-      return seat("farewell", anchors(logo, 0.5, 1), end.height * tourScale);
+    // The logo's place stays empty until the companion fills it, so it sets off early.
+    if (end.bottom < vh * (previous?.name === "farewell" ? 0.9 : 0.82) || bottom < 75) {
+      return seat("farewell", anchors(logo, 0.5, logoFoot), end.height * tourScale);
     }
     const faqTop = rect(questions).top;
     if (faqTop < line) {
@@ -250,7 +263,7 @@ export function startHearthling(signal: AbortSignal) {
     if ((a === "mac" && b === "server") || (a === "server" && b === "mac")) return 1370;
     if (b === "keys" && a === "keys") return 380;
     if (a === "pull" || b === "pull") return 710;
-    if (b === "farewell") return 920;
+    if (a === "farewell" || b === "farewell") return 860;
     return 520;
   }
   function changeSeat(to: Seat, now: number) {
@@ -356,9 +369,12 @@ export function startHearthling(signal: AbortSignal) {
         p.y -= p.air * (old === "keys" ? 40 : 25);
         p.angle = 7 * Math.sin(t * 2 * Math.PI);
       } else if (name === "farewell" || old === "farewell") {
-        p.x += Math.sin(t * Math.PI * 2) * 24;
-        p.y -= lift(t) * 56;
-        p.angle = 10 * Math.sin(t * Math.PI * 2);
+        // One leap. On the way back, the logo turns into the companion as it takes off.
+        p.air = lift(u);
+        p.y -= p.air * Math.min(110, innerHeight * 0.13);
+        p.angle = Math.sign(to.x - from.x) * 9 * Math.sin(u * Math.PI * 2);
+        p.sy += p.air * 0.08;
+        p.meld = (from.meld ?? 0) * (1 - smooth(t / 0.55));
       } else {
         p.y -= 18 * lift(t);
         p.angle = 5 * Math.sin(t * Math.PI * 2);
@@ -378,14 +394,16 @@ export function startHearthling(signal: AbortSignal) {
       contact.style.opacity = String(1 - Math.max(p.air, name === "home" ? 1 - smooth(t) : smooth(t)));
       if (name === "home" || t < 0.3) p.y += press;
     } else contact.style.opacity = String(name === "think" ? smooth(t) : 0);
-    if (name === "farewell") {
-      const meld = smooth((elapsed - duration - 1080) / 720);
-      p.x -= (1 - meld) * smooth(t) * to.h * 1.22;
-      p.alpha *= 1 - meld;
-      p.sy += 0.32 * lift(meld);
-      p.y -= lift(meld) * to.h * 0.25;
-      logo.style.scale = String(1 + 0.13 * lift(meld));
-    } else logo.style.removeProperty("scale");
+    if (name === "farewell" && t === 1) {
+      const age = elapsed - duration;
+      p.meld = smooth((age - farewell.meld) / (farewell.melded - farewell.meld));
+      // Give way on landing, crouch before the change, and flare up with it.
+      p.sy +=
+        0.1 * lift((age - farewell.meld - 60) / 690) - 0.12 * (lift(age / 240) + lift((age - 890) / 260));
+      // The picture takes over from the same shape, below it.
+      p.alpha = 1 - smooth((age - farewell.melded) / (farewell.end - farewell.melded));
+    }
+    logo.style.opacity = name === "farewell" && t === 1 && elapsed - duration >= farewell.melded ? "1" : "0";
     // Limit even the apex of an interrupted jump, not only its two landing points.
     const edge = p.h * 0.45;
     p.x = Math.max(edge, Math.min(innerWidth - edge, p.x));
@@ -437,6 +455,104 @@ export function startHearthling(signal: AbortSignal) {
     });
   }
 
+  type Curve = number[][];
+  /** Spreads points evenly along a curve of cubic control points, so that two curves can be blended. */
+  function trace(curve: Curve, count = 64): Curve {
+    const dense: { point: number[]; at: number }[] = [{ point: curve[0], at: 0 }];
+    for (let i = 0; i + 3 < curve.length; i += 3) {
+      const [a, b, c, d] = curve.slice(i, i + 4);
+      for (let step = 1; step <= 6; step++) {
+        const t = step / 6,
+          s = 1 - t;
+        const point = [0, 1].map(
+          (k) => s ** 3 * a[k] + 3 * s * s * t * b[k] + 3 * s * t * t * c[k] + t ** 3 * d[k],
+        );
+        const last = dense[dense.length - 1];
+        dense.push({ point, at: last.at + Math.hypot(point[0] - last.point[0], point[1] - last.point[1]) });
+      }
+    }
+    const length = dense[dense.length - 1].at;
+    let next = 1;
+    return Array.from({ length: count + 1 }, (_, i) => {
+      const at = (length * i) / count;
+      while (next < dense.length - 1 && dense[next].at < at) next++;
+      const a = dense[next - 1],
+        b = dense[next];
+      return blend(a.point, b.point, clamp((at - a.at) / (b.at - a.at || 1)));
+    });
+  }
+
+  // The logo in the units of the body, standing on the same point.
+  const logoScale = 660 / (844.5 * tourScale);
+  const inLogo = ([x, y]: number[]) => [(x - 307.5) * logoScale, (y - 769) * logoScale];
+  const [large, small] = logoFlames.map(({ left, right }) => ({
+    left: left.map(inLogo),
+    right: right.map(inLogo),
+  }));
+  // The right side of both flames as one: past the two tips, and closed at the foot.
+  const joined = trace([
+    ...[
+      [321, 3],
+      [345, -2],
+      [395, 80],
+      [420, 140],
+      [440, 185],
+      [478, 205],
+      [494, 245],
+    ].map(inLogo),
+    ...small.right.slice(1),
+    ...[
+      [360, 792],
+      [295, 792],
+      [237, 770],
+    ].map(inLogo),
+  ]);
+  const largeLeft = trace(large.left),
+    largeRight = trace(large.right);
+  art.flames.children[0].setAttribute(
+    "d",
+    "M" + [...trace(small.left), ...trace(small.right).reverse()].join("L") + "Z",
+  );
+  // The gradients of the logo, from its tip to its foot.
+  const inks = [
+    [317.5, 3, 200, 771],
+    [522, 245, 431, 764.5],
+  ].map(([x1, y1, x2, y2], i) => {
+    const gradient = art["ink-" + i];
+    const stops = [...$("#ember").children].map((stop) => {
+      const own = stop.cloneNode() as SVGStopElement;
+      const from = own.getAttribute("stop-color")!;
+      const to = `color-mix(in srgb, #ef4444 ${Number(own.getAttribute("offset")) * 100}%, #fdba74)`;
+      return { own, from, to };
+    });
+    gradient.replaceChildren(...stops.map(({ own }) => own));
+    return { gradient, stops, line: [...inLogo([x1, y1]), ...inLogo([x2, y2])] };
+  });
+
+  /**
+   * meld draws the companion on its way into the logo. Its body becomes one large
+   * flame. Then the right side of that flame draws back, and leaves the small one
+   * that was behind it.
+   */
+  function meld(outline: Curve, t: number) {
+    // The outline from the tip of the crest (9) to between the feet (48), on both sides.
+    const right = trace(outline.slice(9, 49));
+    const left = trace([...outline.slice(48), ...outline.slice(1, 10)].reverse());
+    const join = smooth(t / 0.62),
+      split = smooth((t - 0.42) / 0.58);
+    const outer = left.map((point, i) => blend(point, largeLeft[i], join));
+    const inner = right.map((point, i) => blend(blend(point, joined[i], join), largeRight[i], split));
+    art.flames.children[1].setAttribute("d", "M" + [...outer, ...inner.reverse()].join("L") + "Z");
+    show(art.flames.children[0] as SVGElement, split);
+    for (const { gradient, stops, line } of inks) {
+      blend([0, -660, 0, 0], line, t).forEach((value, i) =>
+        gradient.setAttribute(["x1", "y1", "x2", "y2"][i], String(value)),
+      );
+      for (const { own, from, to } of stops)
+        own.style.stopColor = `color-mix(in srgb, ${to} ${t * 100}%, ${from})`;
+    }
+  }
+
   function resetFork() {
     for (const path of fork) path.setAttribute("d", originalFork);
     for (const node of nodes) node.removeAttribute("transform");
@@ -478,6 +594,7 @@ export function startHearthling(signal: AbortSignal) {
     curl: number,
     seated: number,
     force?: number[],
+    melded = 0,
   ) {
     const swish = 28 * Math.sin(t * 3.25) + 10 * Math.sin(t * 5.25);
     const handWeights = [0, 0.24, 0.99, 1, 1, 0.83];
@@ -513,6 +630,7 @@ export function startHearthling(signal: AbortSignal) {
     });
     if (force) pullLines(points, force);
     art.body.setAttribute("d", "M" + points[0] + " C" + points.slice(1).join(" ") + "Z");
+    if (melded) meld(points, melded);
     eyes.forEach((el, i) => move(el, `translate(${i === 0 ? -55 : 55} 0)`));
   }
 
@@ -537,7 +655,7 @@ export function startHearthling(signal: AbortSignal) {
     const inspect = at("annotate") || at("browse"),
       review = at("review");
     const hide = at("hide");
-    const smiling = p.air > 0.4 || waving || (rest && nap < 0.2) || (review && stamped);
+    const smiling = (p.air > 0.4 && !p.meld) || waving || (rest && nap < 0.2) || (review && stamped);
     let lean = sway * 8 + p.air * 24,
       rise = 13 * sway - 30 * p.press + 24 * p.air;
     let left = 10 * sway + 115 * p.air,
@@ -592,9 +710,10 @@ export function startHearthling(signal: AbortSignal) {
       lookY = 35 - 25 * effort;
     } else leadBranch = undefined;
     if (waving) {
-      right = 190 + 32 * Math.sin(age * 0.016);
-      spread = 65 + 38 * Math.cos(age * 0.016);
-      p.angle = -6;
+      const wave = smooth(age / 260) * smooth((farewell.wave - age) / 240);
+      right = mix(right, 190 + 30 * Math.sin(age * 0.014), wave);
+      spread = mix(spread, 65 + 34 * Math.cos(age * 0.014), wave);
+      p.angle = -6 * wave;
     }
     if (inspect) {
       lean = 28;
@@ -666,6 +785,9 @@ export function startHearthling(signal: AbortSignal) {
     for (const prop of [art.arms, art.haunch, art.desk, art.paws]) prop.style.opacity = String(weight);
     show(art.eyes, !smiling);
     show(art.symbols, smiling);
+    show(art.flames, p.meld);
+    show(art.body, !p.meld);
+    art.face.style.opacity = String(1 - smooth((p.meld ?? 0) / 0.3));
     if (typing || watch || peek) {
       const { brace, peer, raise, strike, rebound } = hearthlingPoses;
       if (typing) {
@@ -692,6 +814,7 @@ export function startHearthling(signal: AbortSignal) {
         thinking ? smooth(age / 700) * (0.84 + 0.16 * sway) : 0,
         rest ? 1 : 0,
         force,
+        p.meld,
       );
       move(art.face, `translate(${(lean + lookX - 9) * 0.745} ${(-408 - rise + lookY) * 0.745})`);
     }
@@ -719,7 +842,11 @@ export function startHearthling(signal: AbortSignal) {
     if (now - lastFrame < 30 && lastScroll === scrollY && now - started > duration) return;
     lastFrame = now;
     // No more painting after the farewell until the visitor moves again.
-    if (previous?.name === "farewell" && now - started > duration + 1850 && scrollY === lastScroll) {
+    if (
+      previous?.name === "farewell" &&
+      now - started > duration + farewell.end + 50 &&
+      scrollY === lastScroll
+    ) {
       cancelAnimationFrame(frame);
       frame = 0;
       return;
@@ -748,7 +875,7 @@ export function startHearthling(signal: AbortSignal) {
       show(still, true);
       cap.removeAttribute("transform");
       contact.style.opacity = "1";
-      logo.style.removeProperty("scale");
+      logo.style.removeProperty("opacity");
       resetFork();
       // Show the connected state without playing the transfer.
       remote.classList.add("online");
