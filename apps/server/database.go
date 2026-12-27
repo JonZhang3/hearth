@@ -4,6 +4,7 @@ import (
 	"context"
 	"embed"
 	"fmt"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -16,9 +17,33 @@ var migrations embed.FS
 // schema. The number only has to differ from other locks in the database.
 const migrationLock = 7480
 
+// The network may drop an idle connection without telling either side, and a hosted
+// database that goes to sleep closes them. A request that gets such a connection
+// would wait for an answer that never comes, so the pool closes connections early
+// and gives up quickly on one that does not answer.
+const (
+	// idleTime is how long a connection may be unused. The pool looks once a minute.
+	idleTime = time.Minute
+	// pingTime is how long a connection may take to prove that it still works. The
+	// database should be near enough to answer in a small part of it.
+	pingTime = 500 * time.Millisecond
+)
+
 // openDatabase connects and brings the schema up to date.
 func openDatabase(ctx context.Context, address string) (*pgxpool.Pool, error) {
-	pool, err := pgxpool.New(ctx, address)
+	config, err := pgxpool.ParseConfig(address)
+	if err != nil {
+		return nil, err
+	}
+	config.MaxConnIdleTime, config.PingTimeout = idleTime, pingTime
+	config.BeforeClose = func(conn *pgx.Conn) {
+		// A connection that did not answer keeps its place in the pool until it said
+		// goodbye to the database, for up to 15 seconds. Hang up instead.
+		if conn.IsClosed() {
+			_ = conn.PgConn().Conn().Close()
+		}
+	}
+	pool, err := pgxpool.NewWithConfig(ctx, config)
 	if err != nil {
 		return nil, err
 	}

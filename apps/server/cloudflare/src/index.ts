@@ -75,11 +75,12 @@ export class Server extends DurableObject<Env> {
 		}
 		await this.container.setInactivityTimeout(IDLE_MS);
 
-		// It listens once it reached the database, and exits if it cannot.
+		// It listens once it reached the database, and exits if it cannot. So any answer
+		// will do, also a 404: /healthz would ask the database again, which takes time.
 		const deadline = Date.now() + START_MS;
 		for (;;) {
 			try {
-				const response = await this.container.getTcpPort(PORT).fetch("http://server/healthz", { signal: AbortSignal.timeout(1000) });
+				const response = await this.container.getTcpPort(PORT).fetch("http://server/", { signal: AbortSignal.timeout(1000) });
 				await response.body?.cancel();
 				this.ready = true;
 				return;
