@@ -10,7 +10,6 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -45,18 +44,10 @@ func NewFileService(storage *SQLiteStorage, resources *WorktreeResources) *FileS
 	return &FileService{watchContext: ctx, cancelWatches: cancel, watches: map[string]*fileWatchState{}, resources: resources, storage: storage, queue: &KeyedOperationQueue{}, previews: map[string]*filePreview{}, previewReads: map[string]*previewReadSlots{}}
 }
 
-var fileDrivePrefix = regexp.MustCompile(`^[A-Za-z]:`)
-
+// safeFileRelative reports whether this computer's files may be reached by a path.
+// A volume name exists only on Windows, where "C:notes.txt" leaves the Worktree.
 func safeFileRelative(p string) bool {
-	if len(utf16.Encode([]rune(p))) > 4096 || strings.ContainsRune(p, 0) || strings.HasPrefix(p, "/") || strings.HasPrefix(p, `\`) || fileDrivePrefix.MatchString(p) {
-		return false
-	}
-	for _, part := range strings.FieldsFunc(p, func(r rune) bool { return r == '/' || r == '\\' }) {
-		if part == ".." {
-			return false
-		}
-	}
-	return true
+	return len(utf16.Encode([]rune(p))) <= 4096 && c.ValidFileRelativePath(p) && filepath.VolumeName(p) == ""
 }
 func normalizedFilePath(p string) string {
 	p = path.Clean(strings.ReplaceAll(p, `\`, "/"))

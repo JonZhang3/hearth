@@ -57,8 +57,10 @@ func ParseGitChangedEvent(raw []byte) (*GitChangedEvent, error) {
 
 // ValidFileRelativePath admits transport paths only; the runtime must still
 // resolve them against the durable Worktree owner before filesystem access.
+// Drive letters are left to that runtime: only it knows whether its system has
+// them, and elsewhere "Q:A.md" is an ordinary file name.
 func ValidFileRelativePath(p string) bool {
-	if strings.HasPrefix(p, "/") || strings.HasPrefix(p, `\`) || strings.ContainsRune(p, 0) || len(p) >= 2 && ((p[0] >= 'A' && p[0] <= 'Z') || (p[0] >= 'a' && p[0] <= 'z')) && p[1] == ':' {
+	if strings.HasPrefix(p, "/") || strings.HasPrefix(p, `\`) || strings.ContainsRune(p, 0) {
 		return false
 	}
 	for _, s := range strings.FieldsFunc(p, func(r rune) bool { return r == '/' || r == '\\' }) {
