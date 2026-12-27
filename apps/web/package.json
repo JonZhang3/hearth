@@ -2,6 +2,7 @@
   "name": "hearth-web",
   "private": true,
   "type": "module",
+  "packageManager": "pnpm@12.31.0",
   "scripts": {
     "dev": "vite dev",
     "build": "vite build",

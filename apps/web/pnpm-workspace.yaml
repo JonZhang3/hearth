@@ -1,0 +1,9 @@
+# Both ship their programs as packages, so their install scripts are not needed.
+allowBuilds:
+  esbuild: false
+  workerd: false
+permissions:
+  '@tanstack/react-router':
+    skills: false
+  '@tanstack/react-start':
+    skills: false
