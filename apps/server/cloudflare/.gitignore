@@ -1,0 +1,6 @@
+node_modules
+.wrangler
+# The database address for wrangler dev.
+.dev.vars
+# Written by wrangler types.
+worker-configuration.d.ts

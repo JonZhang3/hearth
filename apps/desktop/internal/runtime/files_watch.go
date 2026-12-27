@@ -179,18 +179,14 @@ func (f *FileService) readWatch(ctx context.Context, state *fileWatchState, watc
 		}
 		now := time.Now().UTC().Format(time.RFC3339Nano)
 		if state.git {
-			_, err = f.fileEvents.Publish(c.RuntimeEvent{Type: "git.changed", GitChanged: &c.GitChangedEvent{Type: "git.changed", EventID: uuid.NewString(), CreatedAt: now, WorktreeID: state.worktree, Origin: "watch"}})
+			_, _ = f.fileEvents.Publish(c.RuntimeEvent{Type: "git.changed", GitChanged: &c.GitChangedEvent{Type: "git.changed", EventID: uuid.NewString(), CreatedAt: now, WorktreeID: state.worktree, Origin: "watch"}})
 		} else {
 			changes, overflow := worktreeWatchChanges(watcher.Root(), batch)
 			if !overflow && len(changes) == 0 {
 				continue
 			}
 			origin := "watch"
-			_, err = f.fileEvents.Publish(c.RuntimeEvent{Type: "files.changed", FilesChanged: &c.FileChangedEvent{Type: "files.changed", EventID: uuid.NewString(), CreatedAt: now, WorktreeID: state.worktree, Origin: &origin, Overflow: overflow, Changes: changes}})
-		}
-		if err != nil {
-			log.Printf("Worktree file event: %v", err)
-			return
+			_, _ = f.fileEvents.Publish(c.RuntimeEvent{Type: "files.changed", FilesChanged: &c.FileChangedEvent{Type: "files.changed", EventID: uuid.NewString(), CreatedAt: now, WorktreeID: state.worktree, Origin: &origin, Overflow: overflow, Changes: changes}})
 		}
 	}
 }
@@ -249,6 +245,11 @@ func worktreeWatchChanges(rootPath string, batch []mygo.FileEvent) ([]c.FileChan
 		if len(changes) > 5000 {
 			return []c.FileChange{}, true
 		}
+	}
+	// Hearth cannot address every name, such as one that starts with a backslash.
+	// One of them asks for a full refresh, so the other changes still arrive.
+	if slices.ContainsFunc(changes, func(change c.FileChange) bool { return !safeFileRelative(change.RelativePath) }) {
+		return []c.FileChange{}, true
 	}
 	return changes, false
 }

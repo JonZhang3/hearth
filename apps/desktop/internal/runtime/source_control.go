@@ -39,7 +39,7 @@ func sourceGit(ctx context.Context, root string, args ...string) (string, error)
 }
 
 func sourcePath(path string) bool {
-	return path != "" && len(path) <= 4096 && c.ValidFileRelativePath(path) && !strings.Contains(path, "\\") &&
+	return path != "" && len(path) <= 4096 && safeFileRelative(path) && !strings.Contains(path, "\\") &&
 		filepath.ToSlash(filepath.Clean(path)) == path && path != "." &&
 		!slices.Contains(strings.Split(strings.ToLower(path), "/"), ".git")
 }

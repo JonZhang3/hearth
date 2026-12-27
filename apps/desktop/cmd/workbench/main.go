@@ -843,6 +843,7 @@ func (d *desktop) render(ctx *n.Context) {
 			d.chatEndingDialogs(ctx)
 			d.sidebarChatDepartureLayer(ctx)
 			d.sourceCommitDialog(ctx.Key("source-commit"))
+			d.sourceBranchDialogs(ctx.Key("source-branch"))
 			d.renderProviderHistoryDialog(ctx.Key("provider-history"))
 			d.chatContextDialog(ctx.Key("chat-context"))
 			d.captureTray(ctx.Key("capture-tray"))

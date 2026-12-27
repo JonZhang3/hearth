@@ -163,7 +163,8 @@ type SourceControlPatch struct {
 }
 
 // SourceControlChatSwitch is the git.branch action that switches a Worktree
-// for the first message of ThreadID, which names Paths. Branch is a full ref.
+// only while no Chat works in it, and loses no change. Branch is a full ref.
+// ThreadID, whose first message asks for it and names Paths, may be empty.
 const SourceControlChatSwitch = "switch-for-chat"
 
 // SourceControlChatPaths is the git.branch action that changes nothing and

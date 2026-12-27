@@ -1621,6 +1621,9 @@ func (t Translator) ChatComposerVariant() string {
 func (t Translator) ChatComposerWebAnnotations(count int) string {
 	return catalog.Format(t.Locale, "chatComposer.webAnnotations", map[string]any{"count": count})
 }
+func (t Translator) ChatDetailsAgentWorking() string {
+	return catalog.Format(t.Locale, "chatDetails.agentWorking", map[string]any{})
+}
 func (t Translator) ChatDetailsAvailable() string {
 	return catalog.Format(t.Locale, "chatDetails.available", map[string]any{})
 }
@@ -1630,8 +1633,14 @@ func (t Translator) ChatDetailsBackgroundTasks() string {
 func (t Translator) ChatDetailsChanges() string {
 	return catalog.Format(t.Locale, "chatDetails.changes", map[string]any{})
 }
+func (t Translator) ChatDetailsCopyBranch() string {
+	return catalog.Format(t.Locale, "chatDetails.copyBranch", map[string]any{})
+}
 func (t Translator) ChatDetailsLocal() string {
 	return catalog.Format(t.Locale, "chatDetails.local", map[string]any{})
+}
+func (t Translator) ChatDetailsNewBranch() string {
+	return catalog.Format(t.Locale, "chatDetails.newBranch", map[string]any{})
 }
 func (t Translator) ChatDetailsOpenRepository() string {
 	return catalog.Format(t.Locale, "chatDetails.openRepository", map[string]any{})
@@ -1647,6 +1656,9 @@ func (t Translator) ChatDetailsRemoved() string {
 }
 func (t Translator) ChatDetailsRunning(count int) string {
 	return catalog.Format(t.Locale, "chatDetails.running", map[string]any{"count": count})
+}
+func (t Translator) ChatDetailsSwitchBranch() string {
+	return catalog.Format(t.Locale, "chatDetails.switchBranch", map[string]any{})
 }
 func (t Translator) ChatDetailsTitle() string {
 	return catalog.Format(t.Locale, "chatDetails.title", map[string]any{})
@@ -7726,9 +7738,6 @@ func (t Translator) SourceControlCommitMessageCopied() string {
 func (t Translator) SourceControlCommitMessageOptional() string {
 	return catalog.Format(t.Locale, "sourceControl.commitMessageOptional", map[string]any{})
 }
-func (t Translator) SourceControlCommitOrPush() string {
-	return catalog.Format(t.Locale, "sourceControl.commitOrPush", map[string]any{})
-}
 func (t Translator) SourceControlCommitPlaceholder() string {
 	return catalog.Format(t.Locale, "sourceControl.commitPlaceholder", map[string]any{})
 }
@@ -8304,6 +8313,18 @@ func (t Translator) SourceControlStageChanges() string {
 }
 func (t Translator) SourceControlSwitch() string {
 	return catalog.Format(t.Locale, "sourceControl.switch", map[string]any{})
+}
+func (t Translator) SourceControlSwitchBranchTitle() string {
+	return catalog.Format(t.Locale, "sourceControl.switchBranchTitle", map[string]any{})
+}
+func (t Translator) SourceControlSwitchChatRunning() string {
+	return catalog.Format(t.Locale, "sourceControl.switchChatRunning", map[string]any{})
+}
+func (t Translator) SourceControlSwitchConflict() string {
+	return catalog.Format(t.Locale, "sourceControl.switchConflict", map[string]any{})
+}
+func (t Translator) SourceControlSwitchDetached() string {
+	return catalog.Format(t.Locale, "sourceControl.switchDetached", map[string]any{})
 }
 func (t Translator) SourceControlSync() string {
 	return catalog.Format(t.Locale, "sourceControl.sync", map[string]any{})

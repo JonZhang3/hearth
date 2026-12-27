@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log"
 	"slices"
 	"sync"
 
@@ -56,14 +57,16 @@ func (b *RuntimeEventBus) Publish(event c.RuntimeEvent) (c.RuntimeEventEnvelope,
 
 // queue reserves event order without calling listeners. The elected caller must
 // drain after releasing its domain lock; other publishers join the same queue.
+// A refused event is logged here, because most publishers cannot act on it and
+// it would otherwise vanish without a trace.
 func (b *RuntimeEventBus) queue(event c.RuntimeEvent) (c.RuntimeEventEnvelope, func(), error) {
-	origin := event.Origin
+	origin, kind := event.Origin, event.Type
 	raw, err := json.Marshal(event)
-	if err != nil {
-		return c.RuntimeEventEnvelope{}, nil, err
+	if err == nil {
+		event, err = c.ParseRuntimeEvent(raw)
 	}
-	event, err = c.ParseRuntimeEvent(raw)
 	if err != nil {
+		log.Printf("Runtime event %s was refused: %v", kind, err)
 		return c.RuntimeEventEnvelope{}, nil, err
 	}
 	event.Origin = origin

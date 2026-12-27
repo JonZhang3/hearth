@@ -1356,6 +1356,32 @@ func TestCodexLimitUpdatesKeepWhatTheyLeaveOut(t *testing.T) {
 	}
 }
 
+// The desktop learns of a background read only from its event. Every Provider whose
+// usage Hearth reads must get through, or the status bar shows none or an old one.
+func TestBackgroundUsageReachesTheDesktop(t *testing.T) {
+	t.Parallel()
+	bus, err := NewRuntimeEventBus("usage")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(bus.Close)
+	usage := NewProviderUsage(t.Context(), nil, nil, bus, nil)
+	t.Cleanup(usage.Close)
+	events := bus.Subscribe()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	for _, kind := range c.ProviderKinds {
+		if !c.ProviderReportsUsage(kind) {
+			continue
+		}
+		usage.publish(c.ProviderAccountUsage{ProviderInstanceID: kind, Provider: kind, Status: "ok", UpdatedAt: time.Now().UTC(), Weekly: &c.ProviderUsageWindow{UsedPercent: 20}})
+		event, err := events.Next(ctx)
+		if err != nil || event.Event.ProviderUsage == nil || event.Event.ProviderUsage.Provider != kind || event.Event.ProviderUsage.Weekly == nil {
+			t.Fatalf("the usage of %s did not reach the desktop: %+v, %v", kind, event.Event.ProviderUsage, err)
+		}
+	}
+}
+
 // A timed-out redemption already sent to Codex may have succeeded. Retrying
 // after a Runtime restart must replay its ID, including repeated confirmation.
 func TestCodexQuotaResetReplaysUncertainRequestAfterRestart(t *testing.T) {

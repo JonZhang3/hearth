@@ -2925,6 +2925,11 @@ func TestChatSwitchesItsWorktreeOnlyWhenNothingIsLost(t *testing.T) {
 	}
 	status("running")
 	refused("GIT_SWITCH_CHAT_RUNNING", string(base))
+	// A switch of the Worktree itself, for no Chat, waits for all of them.
+	params, _ := json.Marshal(c.SourceControlRequest{WorktreeID: main, Action: c.SourceControlChatSwitch, Branch: "refs/heads/feature"})
+	if _, err := source.Handle(t.Context(), c.Request{Method: "git.branch", Params: params}); !errors.As(err, &failure) || failure.Code != "GIT_SWITCH_CHAT_RUNNING" || git("branch", "--show-current") != "main" {
+		t.Fatalf("the branch was switched under a working Chat: %v", err)
+	}
 	status("idle")
 	release, err := storage.holdChats(t.Context(), main, id)
 	if err != nil {
@@ -5538,6 +5543,36 @@ func TestExplorerFileOperationsPreserveWorktreeOwnershipAndExistingData(t *testi
 	if _, err := files.List(ctx, id, "../"); err == nil {
 		t.Fatal("parent traversal accepted")
 	}
+	// A letter and a colon name a drive on Windows and an ordinary file elsewhere.
+	// The check of a listing refuses all of it when it refuses one name.
+	if runtime.GOOS == "windows" {
+		if _, err := files.Read(id, "C:notes.txt"); err == nil || err.Error() != "Invalid file path" {
+			t.Fatal("drive path accepted", err)
+		}
+		if sourcePath("C:notes.txt") {
+			t.Fatal("drive path accepted for Git")
+		}
+	} else {
+		if err := os.WriteFile(filepath.Join(root, "Q:A.md"), []byte("answer"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		request, _ := json.Marshal(c.FileRequest{WorktreeID: id, RelativePath: "Q:A.md"})
+		value, err := files.Handle(ctx, c.Request{Method: "files.read", Params: request})
+		if err != nil || value.(*c.FileReadResult).Content != "answer" {
+			t.Fatal("file with a colon in its name cannot be read", err)
+		}
+		if !sourcePath("Q:A.md") {
+			t.Fatal("file with a colon in its name is refused for Git")
+		}
+		list, err := files.List(ctx, id, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, _ := json.Marshal(list)
+		if _, err := c.ParseFileResult("files.listDirectory", raw); err != nil {
+			t.Fatal("listing refused", err)
+		}
+	}
 	if err := os.Symlink("original.txt", filepath.Join(root, "folder", "link")); err == nil {
 		result, err := files.Copy(ctx, id, "folder", "")
 		if err != nil {
@@ -6424,6 +6459,45 @@ func TestCodexNetworkRuleChoicesRetainActionHostAndDecisionIndex(t *testing.T) {
 	}
 	if len(got.Options) != 2 || got.Options[0].ID != "option:0" || got.Options[0].Label != "allowNetwork" || got.Options[0].Host != "alpha.example" || got.Options[1].ID != "option:2" || got.Options[1].Label != "denyNetwork" || got.Options[1].Host != "alpha.example" {
 		t.Fatalf("scope or decision changed: %s", raw)
+	}
+}
+
+// Open files and Git status follow a Worktree only through its watch. A name
+// Hearth cannot address must not end it for every other file.
+func TestWorktreeWatchOutlivesUnusualNames(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows does not allow these names")
+	}
+	t.Parallel()
+	storage, root, added := sqliteFolderProject(t)
+	files := NewFileService(storage, NewWorktreeResources())
+	defer files.Close()
+	bus, _ := NewRuntimeEventBus("watch")
+	defer bus.Close()
+	files.AttachFileEvents(bus)
+	events := bus.Subscribe()
+	if err := files.Watch(t.Context(), added.Project.Worktrees[0].ID, false); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	for _, scenario := range []struct {
+		name    string
+		refresh bool // Everything is read again, as the event cannot name the file.
+	}{{"Q:A.md", false}, {`\notes.txt`, true}, {"later.txt", false}} {
+		if err := os.WriteFile(filepath.Join(root, scenario.name), nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+		for {
+			envelope, err := events.Next(ctx)
+			if err != nil {
+				t.Fatalf("no event for %q: %v", scenario.name, err)
+			}
+			changed := envelope.Event.FilesChanged
+			if scenario.refresh && changed.Overflow || slices.ContainsFunc(changed.Changes, func(change c.FileChange) bool { return change.RelativePath == scenario.name }) {
+				break
+			}
+		}
 	}
 }
 

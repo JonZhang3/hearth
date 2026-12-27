@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"fmt"
-	"net/url"
 	"strings"
 	"time"
 
@@ -242,7 +241,7 @@ func (d *desktop) sourceChatDetails(ctx *n.Context, worktree string, p chatDetai
 		s = d.sourceWorktreeFor(worktree)
 		d.loadSourceRemotes(s)
 		repository = sourceGitHubRepositoryURL(s.refs.remotes)
-		// Reveal Git rows together while the PR action is still being resolved.
+		// Reveal Git rows together while the branch's next step is being resolved.
 		// Refreshes keep showing the last results for this worktree.
 		if s.status == nil {
 			loadingGit = s.statusFailure.Text == ""
@@ -251,16 +250,6 @@ func (d *desktop) sourceChatDetails(ctx *n.Context, worktree string, p chatDetai
 		}
 	}
 	d.chatDetailsProjectMenu(ctx, *project, selected, repository, remote)
-	if loadingGit {
-		d.chatDetailsSkeletonRow(ctx.Key("pr-loading"), 98, "")
-	} else if repository != "" && s != nil && s.status != nil && s.status.Branch != nil {
-		if t.Button(ctx, u.ButtonOptions{Label: tr.GithubCreatePR(), Variant: u.ButtonGhost, Children: func() {
-			n.Icon(ctx, icons.Get("GithubIcon", false)).Size(16, 16)
-			n.Text(ctx, tr.GithubCreatePR())
-		}}).FillWidth().Height(chatDetailsRowHeight).Radius(u.RadiusLG).Justify(n.Start).FontWeight(400).Clicked() {
-			d.openChatDetailURL(repository + "/compare/" + url.PathEscape(*s.status.Branch) + "?expand=1")
-		}
-	}
 	tab, main := d.mainChatDetails()
 	local := !remote && tab != nil && main != nil && main.snapshot != nil
 	if local {
@@ -271,7 +260,7 @@ func (d *desktop) sourceChatDetails(ctx *n.Context, worktree string, p chatDetai
 		}
 	}
 	if s != nil {
-		d.chatDetailsGitRows(ctx, worktree, p, s, loadingGit)
+		d.chatDetailsGitRows(ctx, worktree, p, s, repository, loadingGit)
 	}
 	if !remote && p.chat != nil {
 		d.sideChatDetails(ctx.Key("side-chats"), worktree, p.chat)
@@ -291,11 +280,12 @@ func (d *desktop) sourceChatDetails(ctx *n.Context, worktree string, p chatDetai
 	}
 }
 
-func (d *desktop) chatDetailsGitRows(ctx *n.Context, worktree string, p chatDetailsPanel, s *sourceWorktree, loadingGit bool) {
+// chatDetailsGitRows shows the branch and the changes, each with the one Git
+// action that is its next step.
+func (d *desktop) chatDetailsGitRows(ctx *n.Context, worktree string, p chatDetailsPanel, s *sourceWorktree, repository string, loadingGit bool) {
 	t, tr := d.theme, d.tr
 	if loadingGit {
 		d.chatDetailsSkeletonRow(ctx.Key("branch-loading"), 70, tr.DiffViewerLoading())
-		d.chatDetailsSkeletonRow(ctx.Key("commit-loading"), 104, "")
 		d.chatDetailsSkeletonRow(ctx.Key("changes-loading"), 82, "")
 		return
 	}
@@ -306,90 +296,39 @@ func (d *desktop) chatDetailsGitRows(ctx *n.Context, worktree string, p chatDeta
 		}
 		return
 	}
-	open := func() {
-		if d.data.Session == nil || d.data.Session.WorktreeID != worktree {
-			return
-		}
-		d.openViewTool(worktree, "source-control")
-	}
-	branch := tr.SourceControlDetachedHead()
-	if s.status.Branch != nil {
-		branch = *s.status.Branch
-	} else if s.status.Head != nil {
-		branch = (*s.status.Head)[:min(8, len(*s.status.Head))]
-	}
-	row := func(label, accessible, icon, help string, disabled, busy bool, children func(), action func()) {
-		button := t.Button(ctx, u.ButtonOptions{Label: accessible, Variant: u.ButtonGhost, Disabled: disabled, Children: func() {
-			if busy {
-				t.Spinner(ctx, label).Size(16, 16)
-			} else {
-				n.Icon(ctx, icons.Get(icon, false)).Size(16, 16)
-			}
-			n.Text(ctx, label).SingleLine().Grow(1).MinWidth(0)
-			if children != nil {
-				children()
-			}
-		}}).FillWidth().Height(chatDetailsRowHeight).Radius(u.RadiusLG).Justify(n.Start).FontWeight(400)
-		if help != "" {
-			t.Tooltip(ctx, button, help)
-		}
-		if button.Clicked() {
-			action()
-		}
-	}
-	upstream := ""
-	if s.status.Upstream != nil {
-		upstream = *s.status.Upstream
-	}
-	divergence := d.sourceDivergence(s.status.Ahead, s.status.Behind, upstream)
-	branchLabel := branch
-	for _, item := range divergence {
-		branchLabel += ", " + item.label
-	}
-	row(branch, branchLabel, "GitBranchIcon", "", false, false, func() {
-		for _, item := range divergence {
-			d.sourceDivergenceCount(ctx, item)
-		}
-	}, open)
+	d.chatDetailsBranchRow(ctx, p, s, repository)
 	count, added, deleted := sourceChangeTotals(s.status)
-	push, disabled := s.statusPrimary(count)
-	// The commit dialog offers Commit and Push only with an upstream.
-	label, icon := tr.SourceControlCommit(), "GitCommitHorizontalIcon"
-	if s.status.Upstream != nil {
-		label = tr.SourceControlCommitOrPush()
-	}
-	if push {
-		label, icon = tr.SourceControlPush(), "CloudUploadIcon"
-	}
-	button := func() {
-		if p.floating {
-			p.close()
-		}
-		if push {
-			d.sourceAction(s, "git.remote", c.SourceControlRequest{Action: "push"})
-		} else {
-			s.openCommitDialog()
-		}
-	}
-	help := ""
-	if s.status.Operation != "none" {
-		help = tr.SourceControlOperationActive(s.status.Operation)
-	}
-	row(label, label, icon, help, disabled, s.busy || s.generating, nil, button)
-	label = tr.ChatDetailsChanges()
-	if count > 0 {
-		label += fmt.Sprintf(" %d", count)
-	}
+	label := tr.ChatDetailsChanges()
 	accessible := label
 	if count > 0 {
-		accessible += fmt.Sprintf(" +%d −%d", added, deleted)
+		label += fmt.Sprintf(" %d", count)
+		accessible = label + fmt.Sprintf(" +%d −%d", added, deleted)
 	}
-	row(label, accessible, "PlusMinusSquare01Icon", "", false, false, func() {
-		if count > 0 {
-			n.Text(ctx, "+"+d.formatCount(added)).FontFeatures("tnum").TextColor(t.Tokens.Color("git-added"))
-			n.Text(ctx, "−"+d.formatCount(deleted)).FontFeatures("tnum").TextColor(t.Tokens.Color("git-deleted"))
+	row := n.Row(ctx.Key("changes")).FillWidth().Height(chatDetailsRowHeight).PaddingX(14).Gap(6).AlignItems(n.Center)
+	if d.chatPressableRow(row, accessible) && d.data.Session != nil && d.data.Session.WorktreeID == worktree {
+		d.openViewTool(worktree, "source-control")
+	}
+	row.Children(func() {
+		n.Icon(ctx, icons.Get("PlusMinusSquare01Icon", false)).Size(16, 16).Shrink(0).AccessHidden(true)
+		n.Text(ctx, label).SingleLine().Grow(1).MinWidth(0)
+		if count == 0 {
+			return
 		}
-	}, open)
+		row.Padding(0, 4, 0, 14)
+		n.Text(ctx, "+"+d.formatCount(added)).Shrink(0).FontFeatures("tnum").TextColor(t.Tokens.Color("git-added"))
+		n.Text(ctx, "−"+d.formatCount(deleted)).Shrink(0).FontFeatures("tnum").TextColor(t.Tokens.Color("git-deleted"))
+		help := ""
+		if s.status.Operation != "none" {
+			help = tr.SourceControlOperationActive(s.status.Operation)
+		}
+		blocked := s.busy || s.generating || s.statusFailure.Text != "" || s.status.Operation != "none"
+		if d.chatDetailsRowAction(ctx.Key("commit"), tr.SourceControlCommit(), "GitCommitHorizontalIcon", help, blocked, s.generating || s.sending == "commit") {
+			if p.floating {
+				p.close()
+			}
+			s.openCommitDialog()
+		}
+	})
 }
 
 func (d *desktop) chatDetailsSkeletonRow(ctx *n.Context, width float32, status string) {
