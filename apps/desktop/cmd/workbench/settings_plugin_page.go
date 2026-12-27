@@ -12,6 +12,7 @@ import (
 
 	"github.com/JonZhang3/hearth/apps/desktop/internal/assets"
 	"github.com/JonZhang3/hearth/apps/desktop/internal/icons"
+	"github.com/JonZhang3/hearth/apps/desktop/internal/plugins"
 	u "github.com/JonZhang3/hearth/apps/desktop/internal/ui"
 	c "github.com/JonZhang3/hearth/internal/contracts"
 	"github.com/egoist/mygo"
@@ -71,8 +72,9 @@ func (d *desktop) pluginPage(ctx *n.Context, plugin c.ServicePlugin, width float
 			d.pluginProblem(ctx, plugin)
 		})
 		d.pluginBlock(ctx, "about", tr.SettingsPluginsAbout(), func() {
-			n.Text(ctx, plugin.About).FillWidth().Wrap().FixedLineHeight(t.UIFontSize * 1.7)
-			d.pluginExamples(ctx, plugin)
+			text := plugins.TextOf(plugin.ID, tr.Locale)
+			n.Text(ctx, text.About).FillWidth().Wrap().FixedLineHeight(t.UIFontSize * 1.7)
+			d.pluginExamples(ctx, plugin, text.Examples)
 		})
 		d.pluginBlock(ctx, "server", tr.SettingsPluginsServer(), func() { d.pluginServer(ctx, plugin) })
 		if len(plugin.Tools) > 0 {
@@ -749,11 +751,11 @@ func (d *desktop) pluginOwnLine(entries []c.ServiceDuplicate) string {
 }
 
 // pluginExamples start a new Chat once the agents can do what they ask for.
-func (d *desktop) pluginExamples(ctx *n.Context, plugin c.ServicePlugin) {
+func (d *desktop) pluginExamples(ctx *n.Context, plugin c.ServicePlugin, examples []string) {
 	t := d.theme
 	usable := plugin.State == c.ServicePluginConnected && d.canStartChat()
 	n.Row(ctx).FillWidth().Gap(8).Wrap().Children(func() {
-		for _, example := range plugin.Examples {
+		for _, example := range examples {
 			fill := t.Tokens.Color("raised")
 			body := func() { n.Text(ctx, example).MinWidth(0).SingleLine() }
 			if !usable {

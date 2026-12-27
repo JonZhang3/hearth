@@ -356,7 +356,7 @@ func (d *desktop) pluginGroups(ctx *n.Context, width float32) {
 		label := d.pluginCategoryLabel(category)
 		var group []c.ServicePlugin
 		for _, plugin := range s.entries {
-			text := normalizeSearch(plugin.Name + " " + plugin.Tagline + " " + label)
+			text := normalizeSearch(plugin.Name + " " + plugins.TextOf(plugin.ID, d.tr.Locale).Tagline + " " + label)
 			if plugin.Category == category && (s.filter == "all" || plugin.Added()) && strings.Contains(text, query) {
 				group = append(group, plugin)
 			}
@@ -406,8 +406,9 @@ func (d *desktop) pluginRow(ctx *n.Context, plugin c.ServicePlugin, width float3
 					n.Text(ctx, tr.SettingsPluginsUpdateAvailable()).SingleLine().Shrink(0).FontSize(t.CaptionFontSize()).TextColor(t.Tokens.Color("primary-text"))
 				}
 			})
-			tagline := n.Text(ctx, plugin.Tagline).FillWidth().Wrap().MaxLines(2).Ellipsis("…").TextColor(t.Tokens.Color("muted-foreground"))
-			t.TooltipIfTruncated(ctx, tagline, tagline, plugin.Tagline)
+			line := plugins.TextOf(plugin.ID, tr.Locale).Tagline
+			tagline := n.Text(ctx, line).FillWidth().Wrap().MaxLines(2).Ellipsis("…").TextColor(t.Tokens.Color("muted-foreground"))
+			t.TooltipIfTruncated(ctx, tagline, tagline, line)
 		})
 		d.pluginStatus(ctx, plugin)
 	})

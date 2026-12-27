@@ -24,11 +24,6 @@ type Service struct {
 	Category  string
 	Developer string
 	License   string
-	// Tagline, About and Examples are the service's own words, from its plugin or
-	// its MCP server's repository. They are shown as they are, in English.
-	Tagline  string
-	About    string
-	Examples []string // What to ask an agent.
 	// Repository is the GitHub repository whose "skills" folder is downloaded.
 	Repository string
 	// Skills are shown before the plugin is downloaded.
@@ -129,9 +124,6 @@ func (s Service) Serves(address string, command []string) bool {
 
 var services = []Service{{
 	ID: "supabase", Name: "Supabase", Category: CategoryCloud, Developer: "Supabase", License: "MIT",
-	Tagline:       "Access your Supabase projects and perform tasks like managing tables, fetching config, and querying data.",
-	About:         "Official Supabase plugin in the vendor-neutral Open Plugin format with bundled Supabase skills and MCP access for project management, database work, auth, storage, and Postgres best practices.",
-	Examples:      []string{"Set up Supabase Auth and protected routes for my app", "Review my Supabase schema and RLS policies for security issues", "Optimize my Postgres queries and indexes using Supabase best practices"},
 	Repository:    "supabase-community/supabase-plugin",
 	Skills:        supabaseSkills,
 	Endpoint:      "https://mcp.supabase.com/mcp",
@@ -141,9 +133,6 @@ var services = []Service{{
 	CodexApps:     []string{"asdk_app_69d3e5ee6a708191baa733f7b8931995"},
 }, {
 	ID: "cloudflare", Name: "Cloudflare", Category: CategoryCloud, Developer: "Cloudflare", License: "Apache-2.0",
-	Tagline:    "Build, test, and deploy applications on Cloudflare with platform guidance Skills and the Cloudflare MCP server.",
-	About:      "Build, review, and operate on Cloudflare with guidance for Workers, Durable Objects, Agents SDK, Cloudflare One, Wrangler, web performance, Turnstile, and more, plus the Cloudflare Code Mode MCP server for live account, API, and documentation workflows.",
-	Examples:   []string{"Deploy this project to Cloudflare Workers", "Which Cloudflare storage fits this app: D1, KV, R2 or Durable Objects?", "List my Cloudflare zones and Workers and flag anything that needs attention"},
 	Repository: "cloudflare/skills",
 	Skills:     cloudflareSkills,
 	// What it may do depends on what the user grants while signing in, and the
@@ -155,9 +144,6 @@ var services = []Service{{
 }, {
 	// GitHub publishes no Skills for it.
 	ID: "github", Name: "GitHub", Category: CategoryCode, Developer: "GitHub",
-	Tagline:  "Connect AI assistants to GitHub - manage repos, issues, PRs, and workflows through natural language.",
-	About:    "The GitHub MCP Server connects AI tools directly to GitHub's platform. This gives AI agents, assistants, and chatbots the ability to read repositories and code files, manage issues and PRs, analyze code, and automate workflows. All through natural language interactions.",
-	Examples: []string{"List my GitHub repositories", "List open pull requests in [owner/repo]", "Show me recent workflow runs in [owner/repo]"},
 	Endpoint: "https://api.githubcopilot.com/mcp/",
 	// The usual tools, and those for the runs and logs of Actions.
 	Headers:         map[string]string{"X-MCP-Toolsets": "default,actions"},

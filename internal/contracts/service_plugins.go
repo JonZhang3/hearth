@@ -66,10 +66,6 @@ type ServicePlugin struct {
 	Category  string `json:"category"`
 	Developer string `json:"developer"`
 	License   string `json:"license,omitempty"`
-	// Tagline, About and Examples are the service's own words, in English.
-	Tagline  string   `json:"tagline"`
-	About    string   `json:"about"`
-	Examples []string `json:"examples,omitempty"`
 	// Repository holds the Skills. It is empty for a service without any.
 	Repository string `json:"repository,omitempty"`
 	// Endpoint is the address of the service's MCP server.
