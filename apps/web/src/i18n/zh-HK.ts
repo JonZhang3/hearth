@@ -226,6 +226,5 @@ export default {
   footer: {
     privacy: "私隱說明",
     license: "授權條款",
-    note: "Hearth 是獨立的開源項目。其他產品的名稱和標誌歸各自的擁有者所有。",
   },
 } satisfies Messages;

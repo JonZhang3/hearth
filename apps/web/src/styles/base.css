@@ -433,23 +433,15 @@ a.btn.dark {
 }
 
 footer {
+  display: flex;
+  justify-content: center;
+  gap: 28px;
+  padding-block: 26px;
   border-top: 1px solid var(--line);
   font-size: 13px;
   color: var(--text);
 }
-footer .wrap {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px 32px;
-  padding-block: 26px;
-}
-.footer-links {
-  display: flex;
-  gap: 24px;
-}
-.footer-links a:hover {
+footer a:hover {
   color: var(--accent);
 }
 
@@ -1110,10 +1102,6 @@ details a {
   }
   #faq {
     gap: 32px;
-  }
-  footer .wrap {
-    justify-content: center;
-    text-align: center;
   }
   #download img {
     width: 46px;
