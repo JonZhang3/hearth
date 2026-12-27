@@ -562,14 +562,17 @@ func revokeSignIn(ctx context.Context, service plugins.Service, session *mcpOAut
 	if err != nil {
 		return err
 	}
-	form := url.Values{"token": {session.Token.RefreshToken}, "token_type_hint": {"refresh_token"}, "client_id": {session.Client.ClientID}}
+	form := url.Values{"token": {session.Token.RefreshToken}, "token_type_hint": {"refresh_token"}}
 	if session.Token.RefreshToken == "" {
 		form.Set("token", session.Token.AccessToken)
 		form.Set("token_type_hint", "access_token")
 	}
 	inHeader := session.Client.ClientSecret != "" && session.Client.Endpoint.AuthStyle != oauth2.AuthStyleInParams
-	if session.Client.ClientSecret != "" && !inHeader {
-		form.Set("client_secret", session.Client.ClientSecret)
+	if !inHeader { // Cloudflare refuses a client that names itself in both places.
+		form.Set("client_id", session.Client.ClientID)
+		if session.Client.ClientSecret != "" {
+			form.Set("client_secret", session.Client.ClientSecret)
+		}
 	}
 	body, contentType := form.Encode(), "application/x-www-form-urlencoded"
 	if service.RevokeList {

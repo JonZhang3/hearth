@@ -61,6 +61,8 @@ type servicePluginFixture struct {
 	limited string
 	revoked []string
 	keeps   bool
+	// secret is what the service gives Hearth when it registers, if anything.
+	secret string
 }
 
 const testPluginSkill = "---\nname: demo-skill\ndescription: how to use the demo\n---\n"
@@ -84,14 +86,28 @@ func newServicePluginFixture(t *testing.T) *servicePluginFixture {
 			_, _ = io.WriteString(w, strings.Replace(answer.Body.String(), "fixture-token", "fixture-token-"+f.account, 1))
 			return
 		}
+		if r.URL.Path == "/register" && f.secret != "" {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = fmt.Fprintf(w, `{"client_id":"fixture","client_secret":%q}`, f.secret)
+			return
+		}
 		if r.URL.Path == "/revoke" {
 			f.mu.Lock()
 			defer f.mu.Unlock()
+			// Like Cloudflare, it accepts one way to name the client, not two.
+			id, secret, inHeader := r.BasicAuth()
+			if form := r.FormValue("client_id"); !inHeader {
+				id = form
+			}
+			if inHeader == r.PostForm.Has("client_id") || secret != f.secret {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
 			if f.keeps {
 				w.WriteHeader(http.StatusServiceUnavailable)
 				return
 			}
-			f.revoked = append(f.revoked, r.FormValue("client_id")+" "+r.FormValue("token"))
+			f.revoked = append(f.revoked, id+" "+r.FormValue("token"))
 			return
 		}
 		account, signedIn := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer fixture-token-")
@@ -756,6 +772,7 @@ func TestServicePluginAsksForMissingPermission(t *testing.T) {
 func TestServicePluginAccountFromToolAndRevocation(t *testing.T) {
 	t.Parallel()
 	f := newServicePluginFixture(t)
+	f.secret = "fixture-secret"
 	service := &f.plugins.services[0]
 	service.AccountURL, service.AccountTool, service.RevokeURL = "", "whoami", strings.TrimSuffix(service.Endpoint, "/mcp")+"/revoke"
 	if view := f.connect(); !view.Revokes || view.Accounts[0].Name != "Acme@example.com" {
