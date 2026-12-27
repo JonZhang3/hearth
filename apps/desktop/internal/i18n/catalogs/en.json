@@ -2540,6 +2540,7 @@
   "sourceControl.notifications.pushRejected": "The remote branch has changes you haven’t pulled yet. Pull and integrate them, then push again.",
   "sourceControl.notifications.pushed": "{count, plural, one {Pushed {formattedCount} commit} other {Pushed {formattedCount} commits}}",
   "sourceControl.notifications.refreshFailed": "The operation finished, but refreshing the view failed.",
+  "sourceControl.notifications.remoteNotFound": "The remote repository doesn’t exist, or the current account can’t access it. Check the remote address, or remove the remote.",
   "sourceControl.notifications.remotesSucceeded": "{count, plural, one {Fetched {formattedCount} remote successfully} other {Fetched {formattedCount} remotes successfully}}",
   "sourceControl.notifications.removedBranches": "{count, plural, one {Pruned {formattedCount} remote branch reference} other {Pruned {formattedCount} remote branch references}}",
   "sourceControl.notifications.syncConflict": "Sync encountered conflicts",

@@ -2540,6 +2540,7 @@
   "sourceControl.notifications.pushRejected": "远程分支有尚未拉取的更改。请先拉取并整合这些更改，再推送。",
   "sourceControl.notifications.pushed": "已推送 {formattedCount} 条提交",
   "sourceControl.notifications.refreshFailed": "操作已完成，但状态刷新失败",
+  "sourceControl.notifications.remoteNotFound": "远程仓库不存在，或当前账号没有访问权限。请检查远程仓库地址，或移除该远程仓库。",
   "sourceControl.notifications.remotesSucceeded": "成功抓取 {formattedCount} 个远程仓库",
   "sourceControl.notifications.removedBranches": "清理了 {formattedCount} 个失效远程分支引用",
   "sourceControl.notifications.syncConflict": "同步遇到冲突",
