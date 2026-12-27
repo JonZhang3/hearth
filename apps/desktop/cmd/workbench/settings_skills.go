@@ -522,104 +522,121 @@ func (d *desktop) skillDialogs(ctx *n.Context, skills []c.DiscoveredSkill) {
 	}
 	if index >= 0 {
 		skill := skills[index]
-		t.DialogContent(ctx, &s.detail, &s.detailOpen, u.DialogOptions{Title: skill.Name, CloseLabel: tr.CommonClose(), Width: 768, FlushBody: true}, func(panel n.Element) {
-			_, height := ctx.Size()
-			panel.Height(max(0, min(768, height-48))).Padding(0).Clip()
-			n.Column(ctx).FillWidth().Shrink(0).Padding(24).Gap(20).Children(func() {
-				n.Row(ctx).FillWidth().Gap(16).AlignItems(n.Start).Children(func() {
-					n.Box(ctx).Size(44, 44).Shrink(0).Radius(u.RadiusXL).Border(1, t.Tokens.Color("edge")).Background(t.Tokens.Color("sunken")).Center().Children(func() {
-						n.Icon(ctx, icons.Get("BookOpen02Icon", false)).Size(20, 20)
-					})
-					n.Column(ctx).Grow(1).MinWidth(0).Gap(8).Children(func() {
-						actions := float32(96)
-						if skillOutdated(skill) {
-							actions += 72
-						}
-						n.Row(ctx).FillWidth().PaddingEnd(actions).Gap(8).AlignItems(n.Baseline).Children(func() {
-							t.DialogTitle(ctx, skill.Name).FontSize(t.UIFontSize).FixedLineHeight(t.UIFontSize + 6).Shrink(1).SingleLine()
-							n.Text(ctx, "Skill").TextColor(t.Tokens.Color("muted-foreground"))
-						})
-						desc := skill.Description
-						if desc == "" {
-							desc = tr.SettingsSkillsNoDescription()
-						}
-						t.DialogDescription(ctx, desc)
-						if core.UTF16Length(skill.Description) > claudeSkillDescription && slices.ContainsFunc(skill.Providers, func(p c.SkillProvider) bool { return p.Kind == "claude" }) {
-							n.Text(ctx, tr.SettingsSkillsDescriptionLimit(intl.FormatNumber(tr.Locale, claudeSkillDescription, intl.NumberOptions{}))).FillWidth().FontFeatures("tnum").TextColor(t.Tokens.Color("warning-foreground"))
-						}
-						d.skillProviderBadges(ctx, skill)
-					})
-				})
-				d.skillMetadata(ctx, skill)
+		d.skillWindow(ctx, &s.detail, &s.detailOpen, skill.Name, func() {
+			actions := float32(96)
+			if skillOutdated(skill) {
+				actions += 72
+			}
+			d.skillWindowHead(ctx, skill.Name, skill.Description, actions, func() {
+				if core.UTF16Length(skill.Description) > claudeSkillDescription && slices.ContainsFunc(skill.Providers, func(p c.SkillProvider) bool { return p.Kind == "claude" }) {
+					n.Text(ctx, tr.SettingsSkillsDescriptionLimit(intl.FormatNumber(tr.Locale, claudeSkillDescription, intl.NumberOptions{}))).FillWidth().FontFeatures("tnum").TextColor(t.Tokens.Color("warning-foreground"))
+				}
+				d.skillProviderBadges(ctx, skill)
 			})
-			n.Row(ctx).Absolute().Top(8).Right(48).Height(32).AlignItems(n.Center).Gap(4).Children(func() {
-				if skillOutdated(skill) {
-					d.skillUpdateButton(ctx, skill).MarginEnd(8)
+			d.skillMetadata(ctx, skill)
+		}, func() {
+			if skillOutdated(skill) {
+				d.skillUpdateButton(ctx, skill).MarginEnd(8)
+			}
+			if skill.Manageable {
+				enabled := skill.Enabled
+				_, busy := s.pending[skill.ID]
+				if t.Switch(ctx, &enabled, u.SwitchOptions{Label: tr.SettingsSkillsEnabled(), Disabled: busy}).Changed() {
+					d.setSkillsEnabled([]string{skill.ID}, enabled)
 				}
-				if skill.Manageable {
-					enabled := skill.Enabled
-					_, busy := s.pending[skill.ID]
-					if t.Switch(ctx, &enabled, u.SwitchOptions{Label: tr.SettingsSkillsEnabled(), Disabled: busy}).Changed() {
-						d.setSkillsEnabled([]string{skill.ID}, enabled)
-					}
+			}
+			if skill.Revealable || s.markdown != "" {
+				trigger := t.Button(ctx, u.ButtonOptions{Label: tr.SettingsSkillsMoreActions(), Variant: u.ButtonGhost, Size: "icon", Children: func() { n.Icon(ctx, icons.Get("MoreHorizontalIcon", false)).Size(16, 16) }})
+				var actions []u.ContextMenuAction
+				if skill.Revealable {
+					actions = append(actions, u.ContextMenuAction{ID: "open", Label: tr.SettingsSkillsOpen(), Icon: "BookOpen02Icon"}, u.ContextMenuAction{ID: "reveal", Label: tr.SettingsSkillsReveal(), Icon: "FolderOpenIcon"})
 				}
-				if skill.Revealable || s.markdown != "" {
-					trigger := t.Button(ctx, u.ButtonOptions{Label: tr.SettingsSkillsMoreActions(), Variant: u.ButtonGhost, Size: "icon", Children: func() { n.Icon(ctx, icons.Get("MoreHorizontalIcon", false)).Size(16, 16) }})
-					var actions []u.ContextMenuAction
-					if skill.Revealable {
-						actions = append(actions, u.ContextMenuAction{ID: "open", Label: tr.SettingsSkillsOpen(), Icon: "BookOpen02Icon"}, u.ContextMenuAction{ID: "reveal", Label: tr.SettingsSkillsReveal(), Icon: "FolderOpenIcon"})
-					}
-					actions = append(actions, u.ContextMenuAction{ID: "copy", Label: tr.SettingsSkillsCopyMarkdown(), Icon: "Copy01Icon", Disabled: s.markdown == ""})
-					if skill.Removal != nil {
-						actions = append(actions, u.ContextMenuAction{}, u.ContextMenuAction{ID: "delete", Label: tr.FileExplorerMoveToTrash(), Icon: "Delete02Icon", Destructive: true})
-					}
-					switch t.ContextMenu(ctx, &s.more, trigger, actions) {
-					case "open":
-						d.openSkillPath(skill.ID, false)
-					case "reveal":
-						d.openSkillPath(skill.ID, true)
-					case "copy":
-						ctx.WriteClipboard(s.markdown)
-						d.toasts.Show(u.ToastSuccess, tr.SettingsSkillsCopySucceeded(), u.ToastOptions{})
-					case "delete":
-						s.detailOpen = false
-						s.removing, s.removeOpen, s.removeErr, s.removeChanged = &skill, true, nil, false
-					}
+				actions = append(actions, u.ContextMenuAction{ID: "copy", Label: tr.SettingsSkillsCopyMarkdown(), Icon: "Copy01Icon", Disabled: s.markdown == ""})
+				if skill.Removal != nil {
+					actions = append(actions, u.ContextMenuAction{}, u.ContextMenuAction{ID: "delete", Label: tr.FileExplorerMoveToTrash(), Icon: "Delete02Icon", Destructive: true})
 				}
-			})
-			t.Separator(ctx, false, true)
-			t.DialogScrollBody(ctx.Key(skill.ID), u.DialogScrollBodyOptions{Unpadded: true, Background: t.Tokens.Color("well")}).Grow(1).PaddingX(24).Background(t.Tokens.Color("well")).Children(func() {
-				if s.detailLoading {
-					n.Column(ctx).FillWidth().Gap(12).Role(n.RoleStatus).Label(tr.SettingsSkillsLoadingContent()).Children(func() {
-						t.Skeleton(ctx).WidthPercent(75).Height(20)
-						t.Skeleton(ctx).FillWidth().Height(20)
-						t.Skeleton(ctx).FillWidth().Height(128)
-					})
-				} else if s.detailErr != nil {
-					t.Alert(ctx, u.AlertOptions{Variant: u.AlertDestructive, Content: func() {
-						t.AlertDescription(ctx, u.AlertDestructive, tr.UserError(s.detailErr, "userErrors.settings"))
-					}})
-				} else if s.markdown != "" {
-					body := strings.ReplaceAll(s.markdown, "\r\n", "\n")
-					if strings.HasPrefix(body, "---\n") {
-						if _, rest, ok := strings.Cut(body[4:], "\n---\n"); ok {
-							body = strings.TrimSpace(rest)
-						}
-					}
-					md.View(ctx, body, &md.Options{OnLink: func(url string) {
-						if strings.HasPrefix(url, "https://") || strings.HasPrefix(url, "http://") {
-							_ = mygo.Shell.OpenExternal(url)
-						}
-					}}).FillWidth()
-				} else {
-					label := skill.Description
-					if label == "" {
-						label = tr.SettingsSkillsContentUnavailable()
-					}
-					n.Text(ctx, label).TextColor(t.Tokens.Color("muted-foreground"))
+				switch t.ContextMenu(ctx, &s.more, trigger, actions) {
+				case "open":
+					d.openSkillPath(skill.ID, false)
+				case "reveal":
+					d.openSkillPath(skill.ID, true)
+				case "copy":
+					ctx.WriteClipboard(s.markdown)
+					d.toasts.Show(u.ToastSuccess, tr.SettingsSkillsCopySucceeded(), u.ToastOptions{})
+				case "delete":
+					s.detailOpen = false
+					s.removing, s.removeOpen, s.removeErr, s.removeChanged = &skill, true, nil, false
 				}
-			})
+			}
+		}, func() {
+			d.skillWindowText(ctx, s.detailLoading, s.detailErr, s.markdown, skill.Description)
 		})
+	}
+}
+
+// skillWindow shows a Skill: head at the top with actions in its corner, and
+// text below, which scrolls.
+func (d *desktop) skillWindow(ctx *n.Context, state *u.DialogState, open *bool, name string, head, actions, text func()) {
+	t := d.theme
+	t.DialogContent(ctx, state, open, u.DialogOptions{Title: name, CloseLabel: d.tr.CommonClose(), Width: 768, FlushBody: true}, func(panel n.Element) {
+		_, height := ctx.Size()
+		panel.Height(max(0, min(768, height-48))).Padding(0).Clip()
+		n.Column(ctx).FillWidth().Shrink(0).Padding(24).Gap(20).Children(head)
+		n.Row(ctx).Absolute().Top(8).Right(48).Height(32).AlignItems(n.Center).Gap(4).Children(actions)
+		t.Separator(ctx, false, true)
+		t.DialogScrollBody(ctx.Key("text-"+name), u.DialogScrollBodyOptions{Unpadded: true, Background: t.Tokens.Color("well")}).Grow(1).PaddingX(24).Background(t.Tokens.Color("well")).Children(text)
+	})
+}
+
+// skillWindowHead names the Skill and describes it, with more below if that is
+// not nil. actions is the width the buttons in the corner take.
+func (d *desktop) skillWindowHead(ctx *n.Context, name, description string, actions float32, more func()) {
+	t := d.theme
+	n.Row(ctx).FillWidth().Gap(16).AlignItems(n.Start).Children(func() {
+		n.Box(ctx).Size(44, 44).Shrink(0).Radius(u.RadiusXL).Border(1, t.Tokens.Color("edge")).Background(t.Tokens.Color("sunken")).Center().Children(func() {
+			n.Icon(ctx, icons.Get("BookOpen02Icon", false)).Size(20, 20)
+		})
+		n.Column(ctx).Grow(1).MinWidth(0).Gap(8).Children(func() {
+			n.Row(ctx).FillWidth().PaddingEnd(actions).Gap(8).AlignItems(n.Baseline).Children(func() {
+				t.DialogTitle(ctx, name).FontSize(t.UIFontSize).FixedLineHeight(t.UIFontSize + 6).Shrink(1).SingleLine()
+				n.Text(ctx, "Skill").TextColor(t.Tokens.Color("muted-foreground"))
+			})
+			t.DialogDescription(ctx, cmp.Or(description, d.tr.SettingsSkillsNoDescription()))
+			if more != nil {
+				more()
+			}
+		})
+	})
+}
+
+// skillWindowText shows a Skill's SKILL.md without its front matter. If there
+// is none, it shows the description.
+func (d *desktop) skillWindowText(ctx *n.Context, loading bool, err error, markdown, description string) {
+	t, tr := d.theme, d.tr
+	if loading {
+		n.Column(ctx).FillWidth().Gap(12).Role(n.RoleStatus).Label(tr.SettingsSkillsLoadingContent()).Children(func() {
+			t.Skeleton(ctx).WidthPercent(75).Height(20)
+			t.Skeleton(ctx).FillWidth().Height(20)
+			t.Skeleton(ctx).FillWidth().Height(128)
+		})
+	} else if err != nil {
+		t.Alert(ctx, u.AlertOptions{Variant: u.AlertDestructive, Content: func() {
+			t.AlertDescription(ctx, u.AlertDestructive, tr.UserError(err, "userErrors.settings"))
+		}})
+	} else if markdown != "" {
+		body := strings.ReplaceAll(markdown, "\r\n", "\n")
+		if strings.HasPrefix(body, "---\n") {
+			if _, rest, ok := strings.Cut(body[4:], "\n---\n"); ok {
+				body = strings.TrimSpace(rest)
+			}
+		}
+		md.View(ctx, body, &md.Options{OnLink: func(url string) {
+			if strings.HasPrefix(url, "https://") || strings.HasPrefix(url, "http://") {
+				_ = mygo.Shell.OpenExternal(url)
+			}
+		}}).FillWidth()
+	} else {
+		n.Text(ctx, cmp.Or(description, tr.SettingsSkillsContentUnavailable())).TextColor(t.Tokens.Color("muted-foreground"))
 	}
 }
 

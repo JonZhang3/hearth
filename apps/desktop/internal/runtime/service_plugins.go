@@ -109,6 +109,7 @@ func NewServicePlugins(ctx context.Context, services []plugins.Service, storage 
 	}
 	mcp.AttachConnections(connections)
 	mcp.askTool, mcp.usedTool = p.ask, p.noteUse
+	p.moveOldFolders()
 	p.removeUnusedFolders()
 	skills.services = p
 	return p, nil
@@ -195,6 +196,9 @@ func (p *ServicePlugins) Handle(ctx context.Context, request c.Request) (any, er
 	var in c.ServicePluginRequest
 	if err := json.Unmarshal(request.Params, &in); err != nil {
 		return nil, servicePluginError("INVALID_REQUEST", "Invalid plugin request.")
+	}
+	if request.Method == "plugins.readSkill" {
+		return p.readSkill(in)
 	}
 	if request.Method == "plugins.list" {
 		return p.List(ctx), nil
@@ -713,6 +717,36 @@ func (p *ServicePlugins) prepare(service plugins.Service, record servicePluginRe
 	})
 }
 
+// moveOldFolders takes over the files from where test builds of Hearth kept
+// them. TODO: remove this before plugins are released, as no released version
+// used that place.
+func (p *ServicePlugins) moveOldFolders() {
+	old := filepath.Join(filepath.Dir(p.root), "service-plugins")
+	if _, err := os.Stat(old); err != nil {
+		return
+	}
+	for id, record := range p.added {
+		versions := []servicePluginVersion{record.version, record.version.without(record.disabled)}
+		if record.previous != nil {
+			versions = append(versions, *record.previous)
+		}
+		for _, version := range versions {
+			sum := pluginFileHash([]byte(mcpJSON([]any{version.Commit, version.Files})))
+			from, to := filepath.Join(old, id, sum[:24]), p.versionFolder(id, version)
+			if _, err := os.Stat(from); err != nil {
+				continue // It moved already, or the plugin page offers to download it.
+			}
+			if err := errors.Join(os.MkdirAll(p.folder(id), 0o700), os.Rename(from, to)); err != nil {
+				log.Printf("Move the Skills of a plugin: %v", err)
+				return
+			}
+		}
+	}
+	if err := os.RemoveAll(old); err != nil {
+		log.Printf("Remove the old plugin folder: %v", err)
+	}
+}
+
 // removeUnusedFolders deletes the versions nothing refers to. It runs before
 // any agent can start.
 func (p *ServicePlugins) removeUnusedFolders() {
@@ -962,6 +996,27 @@ func (p *ServicePlugins) skillViews(ctx context.Context, service plugins.Service
 		views = append(views, view)
 	}
 	return views
+}
+
+// readSkill returns the SKILL.md of one of the plugin's Skills, also of one that
+// is turned off.
+func (p *ServicePlugins) readSkill(in c.ServicePluginRequest) (any, error) {
+	p.mu.Lock()
+	record := p.added[in.ID]
+	p.mu.Unlock()
+	if !slices.Contains(record.version.skills(), in.Skill) {
+		return nil, skillError("SKILL_NOT_FOUND", "This Skill is no longer available.")
+	}
+	root, err := os.OpenRoot(filepath.Join(p.versionFolder(in.ID, record.version), pluginSkillsFolder, in.Skill))
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = root.Close() }()
+	markdown, err := readSkillRootFile(root, "SKILL.md")
+	if err != nil {
+		return nil, err
+	}
+	return map[string]string{"markdown": string(markdown)}, nil
 }
 
 // verify checks the files the agents read.

@@ -1074,8 +1074,13 @@ func TestServicePluginRunsOnlyWhatTheUserAccepted(t *testing.T) {
 		t.Fatalf("after the update: %+v %q", view, got)
 	}
 	for _, skill := range view.Skills {
-		if _, err := os.Stat(filepath.Join(view.SkillsFolder, skill.Name, "SKILL.md")); err != nil {
+		shown, err := os.ReadFile(filepath.Join(view.SkillsFolder, skill.Name, "SKILL.md"))
+		if err != nil {
 			t.Fatalf("the shown folder is not where the Skills are: %v", err)
+		}
+		params, _ := json.Marshal(c.ServicePluginRequest{ID: "demo", Skill: skill.Name})
+		if read, err := f.plugins.Handle(t.Context(), c.Request{Method: "plugins.readSkill", Params: params}); err != nil || read.(map[string]string)["markdown"] != string(shown) {
+			t.Fatalf("reading %s: %v %v", skill.Name, read, err)
 		}
 	}
 

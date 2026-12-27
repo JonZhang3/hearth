@@ -5920,8 +5920,8 @@ func (t Translator) SettingsPluginsShadowed() string {
 func (t Translator) SettingsPluginsShadowedDescription(providers string) string {
 	return catalog.Format(t.Locale, "settings.plugins.shadowedDescription", map[string]any{"providers": providers})
 }
-func (t Translator) SettingsPluginsShowAll() string {
-	return catalog.Format(t.Locale, "settings.plugins.showAll", map[string]any{})
+func (t Translator) SettingsPluginsShowAll(count int) string {
+	return catalog.Format(t.Locale, "settings.plugins.showAll", map[string]any{"count": count})
 }
 func (t Translator) SettingsPluginsSignInRequired() string {
 	return catalog.Format(t.Locale, "settings.plugins.signInRequired", map[string]any{})
@@ -5929,8 +5929,8 @@ func (t Translator) SettingsPluginsSignInRequired() string {
 func (t Translator) SettingsPluginsSigningIn() string {
 	return catalog.Format(t.Locale, "settings.plugins.signingIn", map[string]any{})
 }
-func (t Translator) SettingsPluginsSkillsFolder() string {
-	return catalog.Format(t.Locale, "settings.plugins.skillsFolder", map[string]any{})
+func (t Translator) SettingsPluginsSkillFile() string {
+	return catalog.Format(t.Locale, "settings.plugins.skillFile", map[string]any{})
 }
 func (t Translator) SettingsPluginsToolsAllow() string {
 	return catalog.Format(t.Locale, "settings.plugins.tools.allow", map[string]any{})

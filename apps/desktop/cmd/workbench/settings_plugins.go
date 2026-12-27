@@ -24,9 +24,10 @@ type pluginSettingsView struct {
 	err            error
 	subscribed     bool
 	query          string
-	filter         string // "all" or "added"
-	selected       string // The ID of the plugin whose page is open.
-	allSkills      bool   // The page lists every Skill.
+	filter         string          // "all" or "added"
+	selected       string          // The ID of the plugin whose page is open.
+	allSkills      bool            // The page lists every Skill.
+	openSkills     map[string]bool // The unfolded ones, by name.
 	toolGroups     map[string]*pluginToolGroup
 	copied         time.Time // The server's address was copied until then.
 	pending        map[string]bool
@@ -37,6 +38,7 @@ type pluginSettingsView struct {
 	// accountMenus are the menus of the accounts, by their ID.
 	accountMenus map[string]*u.ContextMenuState
 	dialog       pluginDialog
+	reader       pluginSkillReader
 }
 
 // pluginCopy is what Hearth itself says about a plugin.
@@ -230,7 +232,7 @@ func (s *pluginSettingsView) index(id string) int {
 // openPlugin shows a plugin's page.
 func (d *desktop) openPlugin(plugin c.ServicePlugin) {
 	s := &d.settings.plugins
-	s.selected, s.allSkills, s.toolGroups = plugin.ID, false, nil
+	s.selected, s.allSkills, s.openSkills, s.toolGroups = plugin.ID, false, nil, nil
 	delete(d.settings.scroll, "plugins/"+plugin.ID)
 }
 
@@ -349,6 +351,7 @@ func (d *desktop) settingsPluginsPage(ctx *n.Context, width float32) {
 		d.enterPlugins()
 	}
 	defer d.pluginDialogs(ctx)
+	defer d.pluginSkillDialog(ctx)
 	if i := s.index(s.selected); i >= 0 {
 		d.pluginPage(ctx, s.entries[i], width)
 		return

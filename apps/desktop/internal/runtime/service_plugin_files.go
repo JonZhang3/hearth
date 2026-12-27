@@ -29,6 +29,8 @@ type servicePluginVersion struct {
 	c.ServicePluginVersion
 	Tree  string              `json:"tree"` // The Git tree of the "skills" folder.
 	Files []servicePluginFile `json:"files"`
+	// partial tells that the files of the Skills turned off were left out.
+	partial bool
 }
 
 type servicePluginFile struct {
@@ -60,22 +62,31 @@ func (v servicePluginVersion) skills() []string {
 
 // without leaves out the files of the Skills turned off.
 func (v servicePluginVersion) without(disabled []string) servicePluginVersion {
-	v.Files = slices.DeleteFunc(slices.Clone(v.Files), func(file servicePluginFile) bool { return slices.Contains(disabled, file.skill()) })
+	files := slices.DeleteFunc(slices.Clone(v.Files), func(file servicePluginFile) bool { return slices.Contains(disabled, file.skill()) })
+	v.partial = v.partial || len(files) < len(v.Files)
+	v.Files = files
 	return v
 }
 
-// folder names the directory for the version's files after their content, so
-// a directory never changes while an agent reads it.
+// folder names the directory for the version's files after its commit. Without
+// the Skills turned off it is another directory, which also tells the files that
+// are left, so a directory never changes while an agent reads it.
 func (v servicePluginVersion) folder() string {
-	sum := sha256.Sum256([]byte(mcpJSON([]any{v.Commit, v.Files})))
-	return hex.EncodeToString(sum[:12])
+	name := v.shortCommit()
+	if v.partial {
+		name += "-" + pluginFileHash([]byte(mcpJSON(v.Files)))[:8]
+	}
+	return name
 }
+
+// shortCommit is the part of the commit that stands for the version.
+func (v servicePluginVersion) shortCommit() string { return v.Commit[:min(12, len(v.Commit))] }
 
 // pluginManifests are the files that make a directory a plugin for Claude Code
 // and Codex. They name Skills only: the official ones also start the service's
 // MCP server, which would ask the user to sign in again.
 func pluginManifests(service plugins.Service, version servicePluginVersion) map[string]string {
-	manifest := mcpJSON(map[string]string{"name": service.ID, "version": "1.0.0+" + version.Commit[:min(12, len(version.Commit))], "description": service.Name, "skills": "./" + pluginSkillsFolder + "/"})
+	manifest := mcpJSON(map[string]string{"name": service.ID, "version": "1.0.0+" + version.shortCommit(), "description": service.Name, "skills": "./" + pluginSkillsFolder + "/"})
 	return map[string]string{".claude-plugin/plugin.json": manifest, ".codex-plugin/plugin.json": manifest}
 }
 
