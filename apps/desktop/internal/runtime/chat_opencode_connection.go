@@ -25,6 +25,8 @@ type openCodeConnection struct {
 	request openCodeRequest
 	v2      bool
 	version string // What a configured server, or one of 2.x, reports.
+	// withoutPlugins tells that Hearth's plugins are not on this server.
+	withoutPlugins bool
 }
 
 // openCode2Minimum is the first 2.x version a Chat is known to work with.

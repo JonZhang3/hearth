@@ -12,6 +12,10 @@ const ChatFailureOpenCodeFreeUsageLimit = "opencode-free-usage-limit"
 // ChatFailureOpenCodeOutcomeUnknown marks a submission whose execution could not be verified.
 const ChatFailureOpenCodeOutcomeUnknown = "opencode-outcome-unknown"
 
+// ChatWarningPluginsMissing is the reason of a warning that a turn runs without
+// the tools of the user's plugins.
+const ChatWarningPluginsMissing = "plugins-missing"
+
 // Causes any Provider can have, as the reason of a turn.failed activity. A
 // usage limit can also carry resetsAt, the time it ends.
 const (

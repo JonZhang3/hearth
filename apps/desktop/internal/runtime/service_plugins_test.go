@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -1257,6 +1258,76 @@ func TestServicePluginAndTheUsersOwnServers(t *testing.T) {
 		t.Fatalf("a plugin kept an agent from starting: %q %v", launch.arguments, err)
 	}
 	launch.cleanup()
+}
+
+// The first start of OpenCode may take too long to tell its settings. Its turns
+// then run without the plugin and say so, until a later turn finds the server
+// unused. Reading lists for the interface never restarts it.
+func TestServicePluginLeftOutOfOpenCodeComesBack(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("shell script as the CLI")
+	}
+	f := newServicePluginFixture(t)
+	f.connect()
+	server := httptest.NewServer(openCode1Fixture(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, "{}")
+	}))
+	t.Cleanup(server.Close)
+	binary, installed := filepath.Join(f.home, "opencode"), filepath.Join(f.home, "installed")
+	f.write(binary, `#!/bin/sh
+case "$1" in
+--version) echo 1.19.6 ;;
+debug) [ -f '`+installed+`' ] && echo "${OPENCODE_CONFIG_CONTENT:-{\}}" ;;
+*) echo 'opencode server listening on `+server.URL+`'; exec /bin/sleep 60 ;;
+esac
+`)
+	if err := os.Chmod(binary, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	cfg := c.ProviderInstanceConfig{InstanceID: "opencode", Kind: "opencode", DisplayName: "OpenCode", BinaryPath: binary, Enabled: true, LaunchArgs: []string{}, EnvironmentVariables: []c.ProviderEnvironmentVariable{}}
+	registry, err := NewProviderRegistryState(f.storage, []c.ProviderInstanceConfig{cfg}, "en")
+	if err != nil {
+		t.Fatal(err)
+	}
+	chats := &ChatService{storage: f.storage, registry: registry, mcp: f.mcp, resources: NewWorktreeResources()}
+	t.Cleanup(func() { chats.openCodeHosts.stop("") })
+	env := map[string]string{"HOME": f.home, "PATH": "/usr/bin:/bin"}
+	// use tells whether a turn, or a read for the interface, has no plugins.
+	use := func(turn bool) (missing bool, release func()) {
+		t.Helper()
+		var done *<-chan struct{}
+		if turn {
+			done = new(<-chan struct{})
+		}
+		conn, release, err := chats.acquireOpenCodeWorktree(t.Context(), cfg, f.home, env, done)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return conn.withoutPlugins, release
+	}
+	missing, first := use(true)
+	if !missing {
+		t.Fatal("a turn without the plugin does not know it")
+	}
+	f.write(installed, "")
+	missing, second := use(true)
+	if !missing {
+		t.Fatal("a running turn lost its server")
+	}
+	first()
+	second()
+	missing, release := use(false)
+	release()
+	if !missing {
+		t.Fatal("reading for the interface restarted the server")
+	}
+	missing, release = use(true)
+	release()
+	if missing {
+		t.Fatal("the plugin did not come back")
+	}
 }
 
 // attachPluginSkill gives the catalog a plugin with one Skill, already added.

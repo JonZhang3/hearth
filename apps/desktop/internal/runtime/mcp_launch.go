@@ -54,6 +54,8 @@ type mcpLaunch struct {
 	// user's own servers for them, which it turns off.
 	services []plugins.Service
 	replaced mcpEntries
+	// withoutPlugins tells that the tools of plugins had to be left out.
+	withoutPlugins bool
 	// acpServers are the MCP servers for the sessions of an Agent Client Protocol CLI.
 	acpServers []map[string]any
 	// acpOwn names those of them that are Hearth's.
@@ -226,6 +228,7 @@ func (s *McpSettings) prepareLaunchScoped(parent context.Context, cfg c.Provider
 	launch.cleanup()
 	launch, without := s.prepareLaunchWith(parent, cfg, cwd, env, args, reserved, scope, source, false)
 	if without == nil {
+		launch.withoutPlugins = true
 		log.Printf("Start %s without the tools of plugins: %v", cfg.Kind, mcpSafeError(err))
 	}
 	return launch, without

@@ -273,6 +273,11 @@ func (s *ChatService) acquireOpenCodeWorktree(ctx context.Context, cfg c.Provide
 		if h.fingerprint != fp || h.binary != binary && h.users == 0 {
 			h.retiring = true
 		}
+		// The first start of OpenCode can take too long to add plugins. The next
+		// turn tries again, unless another one still uses the server.
+		if hostDone != nil && h.users == 0 && h.lacksPlugins() {
+			h.retiring = true
+		}
 		if h.retiring {
 			if h.users == 0 {
 				h.cancel()
@@ -311,6 +316,7 @@ func (s *ChatService) acquireOpenCodeWorktree(ctx context.Context, cfg c.Provide
 			return openCodeConnection{}, nil, ctx.Err()
 		}
 		conn := h.connect(cwd)
+		conn.withoutPlugins = h.launch.withoutPlugins
 		drop, err := pool.projectLease(ctx, key, h, cfg, cwd, env, conn)
 		if err != nil {
 			release()
@@ -514,6 +520,16 @@ func (pool *openCodeHosts) retireOldSkills(key openCodeHostKey, revision string)
 			h.retiring = true
 			h.cancel()
 		}
+	}
+}
+
+// lacksPlugins reports whether the server runs without the tools of plugins.
+func (h *openCodeHost) lacksPlugins() bool {
+	select {
+	case <-h.ready:
+		return h.launch.withoutPlugins
+	default:
+		return false // The launch is still being prepared.
 	}
 }
 

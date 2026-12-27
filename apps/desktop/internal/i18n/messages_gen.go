@@ -8936,6 +8936,9 @@ func (t Translator) ToolLookupDone() string {
 func (t Translator) ToolLookupIdle() string {
 	return catalog.Format(t.Locale, "tool.lookupIdle", map[string]any{})
 }
+func (t Translator) ToolPluginsMissing() string {
+	return catalog.Format(t.Locale, "tool.pluginsMissing", map[string]any{})
+}
 func (t Translator) ToolRateLimited() string {
 	return catalog.Format(t.Locale, "tool.rateLimited", map[string]any{})
 }

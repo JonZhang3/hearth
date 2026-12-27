@@ -694,6 +694,9 @@ func (d *desktop) chatActivity(ctx *n.Context, view *chatView, activity c.ChatAc
 		if activity.Payload["reason"] == "history-gap" {
 			detail = tr.ToolHistoryGap()
 		}
+		if activity.Payload["reason"] == c.ChatWarningPluginsMissing {
+			detail = tr.ToolPluginsMissing()
+		}
 		t.Alert(ctx, u.AlertOptions{Variant: u.AlertWarning, Icon: func() { n.Icon(ctx, icons.Get("AlertCircleIcon", false)).Size(16, 16) }, Content: func() {
 			t.AlertTitle(ctx, tr.ChatResponseWarning())
 			if detail != "" {

@@ -2861,6 +2861,7 @@
   "tool.lookupActive": "正在查找工具",
   "tool.lookupDone": "已查找工具",
   "tool.historyGap": "此对话的部分内容过大，无法加载。",
+  "tool.pluginsMissing": "插件的工具没有加载，这次回复无法使用。再次发送消息时会重新加载。",
   "tool.rateLimited": "已达到服务提供方的使用限额。",
   "tool.wait": "等待",
   "tool.reviewMode": "审查模式",

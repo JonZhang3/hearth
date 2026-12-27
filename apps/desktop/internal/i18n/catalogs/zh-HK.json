@@ -2861,6 +2861,7 @@
   "tool.lookupActive": "正在尋找工具",
   "tool.lookupDone": "已尋找工具",
   "tool.historyGap": "此對話的部分內容過大，無法載入。",
+  "tool.pluginsMissing": "插件的工具沒有載入，這次回覆無法使用。再次傳送訊息時會重新載入。",
   "tool.rateLimited": "已達到供應商的使用限額。",
   "tool.wait": "等待",
   "tool.reviewMode": "審查模式",

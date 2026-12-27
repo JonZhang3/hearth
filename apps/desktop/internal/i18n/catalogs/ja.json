@@ -2861,6 +2861,7 @@
   "tool.lookupActive": "ツールを検索中",
   "tool.lookupDone": "ツールを検索しました",
   "tool.historyGap": "この会話の一部はサイズが大きすぎるため読み込めませんでした。",
+  "tool.pluginsMissing": "プラグインのツールを読み込めなかったため、この返信では使用できません。次のメッセージを送ると再度読み込みます。",
   "tool.rateLimited": "プロバイダーの利用上限に達しました。",
   "tool.wait": "待機",
   "tool.reviewMode": "レビューモード",

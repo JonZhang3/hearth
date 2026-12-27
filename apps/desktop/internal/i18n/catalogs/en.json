@@ -2861,6 +2861,7 @@
   "tool.lookupActive": "Finding tools",
   "tool.lookupDone": "Looked up tools",
   "tool.historyGap": "Part of this conversation was too large to load.",
+  "tool.pluginsMissing": "The tools of your plugins could not be loaded for this reply. Your next message tries again.",
   "tool.rateLimited": "The provider’s rate limit has been reached.",
   "tool.wait": "Wait",
   "tool.reviewMode": "Review mode",
