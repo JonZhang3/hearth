@@ -1862,6 +1862,7 @@
   "settings.plugins.tools.read": "只读",
   "settings.plugins.tools.title": "工具",
   "settings.plugins.tools.write": "写入与删除",
+  "settings.plugins.try": "试一试",
   "settings.plugins.update": "更新",
   "settings.plugins.updateAvailable": "可更新",
   "settings.plugins.updateFrom": "{date} 有新版本",

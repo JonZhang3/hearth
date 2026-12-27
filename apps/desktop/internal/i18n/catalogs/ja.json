@@ -1862,6 +1862,7 @@
   "settings.plugins.tools.read": "読み取り専用",
   "settings.plugins.tools.title": "ツール",
   "settings.plugins.tools.write": "書き込みと削除",
+  "settings.plugins.try": "試してみる",
   "settings.plugins.update": "更新",
   "settings.plugins.updateAvailable": "更新あり",
   "settings.plugins.updateFrom": "{date} の新しいバージョンがあります",

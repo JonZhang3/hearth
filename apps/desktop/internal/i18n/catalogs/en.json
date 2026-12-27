@@ -1862,6 +1862,7 @@
   "settings.plugins.tools.read": "Read only",
   "settings.plugins.tools.title": "Tools",
   "settings.plugins.tools.write": "Write and delete",
+  "settings.plugins.try": "Try it",
   "settings.plugins.update": "Update",
   "settings.plugins.updateAvailable": "Update available",
   "settings.plugins.updateFrom": "New version from {date}",

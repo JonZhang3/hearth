@@ -5848,6 +5848,9 @@ func (t Translator) SettingsPluginsToolsTitle() string {
 func (t Translator) SettingsPluginsToolsWrite() string {
 	return catalog.Format(t.Locale, "settings.plugins.tools.write", map[string]any{})
 }
+func (t Translator) SettingsPluginsTry() string {
+	return catalog.Format(t.Locale, "settings.plugins.try", map[string]any{})
+}
 func (t Translator) SettingsPluginsUpdate() string {
 	return catalog.Format(t.Locale, "settings.plugins.update", map[string]any{})
 }
