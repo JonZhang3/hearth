@@ -129,6 +129,13 @@ header {
     background 0.2s,
     box-shadow 0.2s;
 }
+/*
+ * The header is always in view. Without this, the browser scrolls the page to
+ * move its controls out of the scroll padding when they receive the focus.
+ */
+header * {
+  scroll-margin-top: -76px;
+}
 /* At the top of the page the header has no ground, as the companion's flame reaches behind it. */
 header:is(.scrolled, :has(.open)) {
   background: color-mix(in srgb, var(--paper) 82%, transparent);
