@@ -128,7 +128,7 @@ func (d *desktop) chatNonCommandDetails(ctx *n.Context, view *chatView, a c.Chat
 			}
 			st := &state.diff
 			st.Layout, st.FitContent, st.Wrap, st.LineSelection = editor.DiffUnified, true, true, true
-			st.Font, st.Theme = n.Font{Family: d.theme.CodeFont, Size: d.theme.CodeFontSize}, d.fileEditorTheme()
+			st.Font, st.Theme = n.Font{Family: d.theme.CodeFont, Size: d.theme.CodeFontSize}, d.readOnlyEditorTheme()
 			added, deleted := st.Stats()
 			n.Row(key).Gap(4).Children(func() { d.sourceDiffStatsText(key, c.SourceControlLineStats{Additions: added, Deletions: deleted}) })
 			n.Scroll(key).FillWidth().MaxHeight(384).Children(func() { editor.DiffView(key, st).FillWidth().MinWidth(0).Label(change.patch) })

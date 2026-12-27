@@ -940,7 +940,7 @@ func (d *desktop) chatToolCodeSection(ctx *n.Context, title, code, metadata, cop
 				st.Buffer.Set(code)
 			}
 			st.Buffer.SetLanguage(editorappearance.FileLanguage(filename))
-			st.Font, st.Theme, st.Label = n.Font{Family: t.CodeFont, Size: t.CodeFontSize}, d.fileEditorTheme(), title
+			st.Font, st.Theme, st.Label = n.Font{Family: t.CodeFont, Size: t.CodeFontSize}, d.readOnlyEditorTheme(), title
 			st.Theme.Background = surface
 			box.Children(func() { editor.View(ctx, st).FillWidth().MinWidth(0) })
 		})
