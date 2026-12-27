@@ -274,8 +274,8 @@ func (d *desktop) loadNewerChatPage(view *chatView, window *chatHistoryWindow) {
 				// Add to the same keyed list so the visible row and any pending
 				// scroll input survive the page arrival.
 				history := &window.history
-				history.messages = mergeChatHistory(result.Messages, history.messages, func(item c.ChatMessage) string { return item.ID })
-				history.activities = mergeChatHistory(result.Activities, history.activities, func(item c.ChatActivity) string { return item.ID })
+				history.messages = mergeChatHistory(history.messages, result.Messages, func(item c.ChatMessage) string { return item.ID })
+				history.activities = mergeChatHistory(history.activities, result.Activities, func(item c.ChatActivity) string { return item.ID })
 				if result.SnapshotSequence >= window.snapshot.SnapshotSequence {
 					snapshot := *window.snapshot
 					snapshot.Thread, snapshot.PendingInteractions = result.Thread, result.PendingInteractions
@@ -283,22 +283,10 @@ func (d *desktop) loadNewerChatPage(view *chatView, window *chatHistoryWindow) {
 					window.snapshot = &snapshot
 				}
 				window.nextMessage = result.Page.NextMessageID
-				view.projection = chatTimelineProjection{}
 			}
 			d.window.Invalidate()
 		})
 	}()
-}
-
-func (d *desktop) maybeLoadNewerChat(view *chatView, window *chatHistoryWindow, direction int) {
-	if direction <= 0 || window == nil || window.nextMessage == "" || window.newerFailed {
-		return
-	}
-	projection := view.timelineLayoutProjection()
-	_, last := view.timeline.Visible()
-	if last >= projection.historyRows+len(projection.rows)-1 {
-		d.loadNewerChatPage(view, window)
-	}
 }
 
 func (view *chatView) positionChatQuestion(id string) bool {
@@ -315,9 +303,6 @@ func (view *chatView) navigateChatQuestion(id string, animate bool, now time.Tim
 	view.reading.Navigate()
 	view.scroll.held, view.scroll.departed = true, true
 	view.minimap.openID = ""
-	if projection.window != nil {
-		projection.window.history.restoring = true
-	}
 	if animate && view.scroll.geometry.ready {
 		view.scroll.jumpID, view.scroll.jumpFrom, view.scroll.jumpStart = id, view.scroll.geometry.offset, now
 	} else {
