@@ -207,16 +207,13 @@ func (d *desktop) pluginCategoryLabel(category string) string {
 	return d.tr.SettingsPluginsCategoriesCloud()
 }
 
+// pluginIcon is a service's own mark, or a puzzle piece for one without.
 func (d *desktop) pluginIcon(ctx *n.Context, id string, size float32) {
-	t := d.theme
-	mark, color := assets.ServiceIcon(id, t.Tokens.Color("foreground"))
-	n.Box(ctx).Size(size, size).Shrink(0).Radius(size * .25).Center().Background(color.Alpha(.12)).AccessHidden(true).Children(func() {
-		if mark == nil {
-			n.Icon(ctx, icons.Get("PuzzleIcon", false)).Size(size/2, size/2).TextColor(t.Tokens.Color("icon"))
-			return
-		}
-		n.Icon(ctx, mark).Size(size*.55, size*.55).TextColor(color)
-	})
+	mark, color := assets.ServiceIcon(id, d.theme.Tokens.Color("foreground"))
+	if mark == nil {
+		mark, color = icons.Get("PuzzleIcon", false), d.theme.Tokens.Color("icon")
+	}
+	n.Icon(ctx, mark).Size(size, size).Shrink(0).TextColor(color).AccessHidden(true)
 }
 
 // pluginMark is an icon that stands for a word.
@@ -405,7 +402,7 @@ func (d *desktop) pluginRow(ctx *n.Context, plugin c.ServicePlugin, width float3
 		row.Background(t.Tokens.Color("state-hover"))
 	}
 	row.Children(func() {
-		d.pluginIcon(ctx, plugin.ID, 44)
+		d.pluginIcon(ctx, plugin.ID, 40)
 		n.Column(ctx).Grow(1).MinWidth(0).Gap(2).Children(func() {
 			n.Row(ctx).FillWidth().MinWidth(0).Gap(6).AlignItems(n.Center).Children(func() {
 				n.Text(ctx, plugin.Name).MinWidth(0).SingleLine().FontWeight(500)

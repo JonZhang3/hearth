@@ -131,7 +131,7 @@ func (d *desktop) pluginHeader(ctx *n.Context, plugin c.ServicePlugin) {
 	t, tr := d.theme, d.tr
 	muted := t.Tokens.Color("muted-foreground")
 	n.Row(ctx.Key("header")).FillWidth().MinWidth(0).Gap(16).Wrap().AlignItems(n.Center).Children(func() {
-		d.pluginIcon(ctx, plugin.ID, 56)
+		d.pluginIcon(ctx, plugin.ID, 48)
 		n.Column(ctx).Grow(1).Basis(0).MinWidth(180).Gap(2).Children(func() {
 			n.Row(ctx).FillWidth().MinWidth(0).Gap(8).AlignItems(n.Center).Children(func() {
 				size := t.UIFontSize * 1.6
