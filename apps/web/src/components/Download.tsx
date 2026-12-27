@@ -4,6 +4,7 @@ import { useMessages } from "../i18n";
 import type { Installers } from "../lib/installers";
 import { startFlames } from "../scenes/flames";
 import { DownloadPicker } from "./DownloadPicker";
+import { Footer } from "./Footer";
 import { InstallCommand } from "./InstallCommand";
 
 export function Download({ installers }: { installers: Installers }) {
@@ -20,6 +21,8 @@ export function Download({ installers }: { installers: Installers }) {
         <DownloadPicker installers={installers} />
         <InstallCommand system={installers.system} />
       </div>
+      {/* Inside the section, so that its flames reach the end of the page. */}
+      <Footer />
     </section>
   );
 }

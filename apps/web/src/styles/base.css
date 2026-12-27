@@ -678,7 +678,6 @@ details a {
 }
 #download {
   text-align: center;
-  padding: 115px 0;
   background: linear-gradient(transparent 35%, light-dark(#fff4e8, #2a1b12));
   position: relative;
   isolation: isolate;
@@ -1112,8 +1111,9 @@ details a {
   #faq {
     gap: 32px;
   }
-  #download {
-    padding: 80px 0;
+  footer .wrap {
+    justify-content: center;
+    text-align: center;
   }
   #download img {
     width: 46px;

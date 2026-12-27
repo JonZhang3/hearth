@@ -4,7 +4,6 @@ import { Agents } from "../components/Agents";
 import { BrowserRun } from "../components/BrowserRun";
 import { Download } from "../components/Download";
 import { Faq } from "../components/Faq";
-import { Footer } from "../components/Footer";
 import { Header } from "../components/Header";
 import { Hearthling } from "../components/Hearthling";
 import { Hero } from "../components/Hero";
@@ -53,7 +52,6 @@ function Home() {
         <Faq />
         <Download installers={installers} />
       </main>
-      <Footer />
       <Hearthling />
     </>
   );
