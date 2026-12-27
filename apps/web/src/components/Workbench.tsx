@@ -458,7 +458,7 @@ export function Workbench() {
           <button
             className="play"
             aria-label={playing ? messages.pause : messages.play}
-            onClick={() => walkthrough.current!.togglePlay()}
+            onClick={() => walkthrough.current?.togglePlay()}
           >
             <svg viewBox="0 0 24 24" aria-hidden="true">
               <path className="start" d="M6 4 20 12 6 20Z" />
@@ -470,7 +470,7 @@ export function Workbench() {
               <button
                 key={title}
                 aria-current={index === chapter ? "step" : undefined}
-                onClick={() => walkthrough.current!.chapter(index)}
+                onClick={() => walkthrough.current?.chapter(index)}
               >
                 <Icon name={chapterIcons[index]} />
                 {title}

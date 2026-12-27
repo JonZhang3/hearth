@@ -246,6 +246,11 @@ const en = {
       },
     ],
   },
+  footer: {
+    privacy: "Privacy",
+    license: "License",
+    note: "Hearth is an independent open source project. Other product names and logos belong to their owners.",
+  },
 };
 
 export type Messages = typeof en;

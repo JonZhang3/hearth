@@ -21,7 +21,7 @@ Set `VITE_SITE_URL` to the site's origin, such as `https://example.com`, when bu
 
 | Path | Purpose |
 | ---- | ------- |
-| `src/routes` | The document, the redirect at `/`, and the page at `/<language>` |
+| `src/routes` | The document, the redirect at `/`, the page at `/<language>` and its `/privacy` |
 | `src/i18n` | The languages and their texts |
 | `src/components` | The sections of the page |
 | `src/scenes` | Motion outside React: the demo window's tour, the companion, scrolling, flames |
@@ -33,6 +33,8 @@ Set `VITE_SITE_URL` to the site's origin, such as `https://example.com`, when bu
 The site has the languages of the app and uses the app's terms, see `apps/desktop/internal/i18n/catalogs`. `src/i18n/en.ts` sets the shape, and `pnpm check` finds a text that another language lacks. Write about released features only.
 
 To add a language, add its texts, then its entry in `locales`, `catalogs`, `notFoundMessages` and, where its rules differ, `preferredLocale`. Add its preview image, 1200 by 630 pixels, as `public/share/<language>.png`.
+
+The privacy page has its texts in `src/i18n/privacy`. It says what the released app and this site store and which services they connect to, so check it, and change its date, whenever that changes.
 
 ## Change the colors
 

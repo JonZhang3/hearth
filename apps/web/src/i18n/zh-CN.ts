@@ -222,4 +222,9 @@ export default {
       },
     ],
   },
+  footer: {
+    privacy: "隐私说明",
+    license: "许可证",
+    note: "Hearth 是独立的开源项目。其他产品的名称和标志归各自的所有者所有。",
+  },
 } satisfies Messages;

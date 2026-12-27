@@ -12,7 +12,10 @@ export default defineConfig({
     // Cloudflare serves it as a file. The Worker only answers what is not a file:
     // the root address, which leads to a language, and wrong addresses.
     tanstackStart({
-      pages: Object.keys(locales).map((locale) => ({ path: `/${locale}` })),
+      pages: Object.keys(locales).flatMap((locale) => [
+        { path: `/${locale}` },
+        { path: `/${locale}/privacy` },
+      ]),
       prerender: {
         enabled: true,
         autoStaticPathsDiscovery: false,

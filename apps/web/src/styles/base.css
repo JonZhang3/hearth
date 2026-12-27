@@ -432,6 +432,27 @@ a.btn.dark {
   letter-spacing: -0.03em;
 }
 
+footer {
+  border-top: 1px solid var(--line);
+  font-size: 13px;
+  color: var(--text);
+}
+footer .wrap {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 32px;
+  padding-block: 26px;
+}
+.footer-links {
+  display: flex;
+  gap: 24px;
+}
+.footer-links a:hover {
+  color: var(--accent);
+}
+
 /* The desktop walkthrough and its chapter controls. */
 .shell {
   padding: 8px;
@@ -509,6 +530,50 @@ main > section:not(.hero) h2,
 :is(:lang(en), :lang(ja)) main > section h2 {
   letter-spacing: -0.03em;
 }
+
+/* A page to read, such as the one about privacy. */
+.document {
+  max-width: 720px;
+  padding: 56px 0 96px;
+  line-height: 1.85;
+  color: var(--text);
+}
+.document h1 {
+  margin: 0;
+  font-size: clamp(34px, 5vw, 48px);
+  line-height: 1.25;
+  letter-spacing: -0.03em;
+  color: var(--fg);
+}
+.document .updated {
+  margin: 10px 0 30px;
+  font-size: 14px;
+  color: var(--muted);
+}
+main.document > section h2 {
+  margin: 52px 0 12px;
+  font-size: 22px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--fg);
+}
+.document ul {
+  margin: 12px 0;
+  padding-left: 1.3em;
+}
+.document li {
+  margin-bottom: 8px;
+}
+.document li::marker {
+  color: var(--accent);
+}
+.document a {
+  display: inline;
+  color: var(--accent-text);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
 summary {
   display: flex;
   align-items: center;

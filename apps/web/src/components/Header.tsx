@@ -11,15 +11,16 @@ import { Picker } from "./Picker";
 
 const themeIcons: Record<Theme, string> = { system: "computer", light: "sun", dark: "moon" };
 
-/** openLocale leads to the page in another language, which the root address remembers for a year. */
+/** openLocale leads to the same page in another language, which the root address remembers for a year. */
 function openLocale(locale: Locale) {
   document.cookie = `${localeCookie}=${locale}; path=/; max-age=31536000; samesite=lax`;
-  location.assign(`/${locale}`);
+  location.assign(location.pathname.replace(/^\/[^/]+/, `/${locale}`));
 }
 
 export function Header() {
   const { header } = useMessages();
   const { locale } = useParams({ from: "/$locale" });
+  const home = `/${locale}`;
   const [theme, setTheme] = useTheme();
   const [open, setOpen] = useState(false);
   const [scrolled, setScrolled] = useState(false);
@@ -36,15 +37,15 @@ export function Header() {
   return (
     <header className={scrolled ? "scrolled" : undefined}>
       <div ref={bar} className={open ? "wrap bar open" : "wrap bar"}>
-        <a className="brand" href="#top">
+        <a className="brand" href={`${home}#top`}>
           <img alt="" src={logo} />
           Hearth
         </a>
         <nav id="links">
-          <a href="#workspace">{header.workspace}</a>
-          <a href="#features">{header.parallel}</a>
-          <a href="#workflow">{header.workflow}</a>
-          <a href="#faq">{header.faq}</a>
+          <a href={`${home}#workspace`}>{header.workspace}</a>
+          <a href={`${home}#features`}>{header.parallel}</a>
+          <a href={`${home}#workflow`}>{header.workflow}</a>
+          <a href={`${home}#faq`}>{header.faq}</a>
           <a href={repository} target="_blank" rel="noopener">
             GitHub <Icon name="external" />
           </a>
@@ -64,7 +65,7 @@ export function Header() {
             options={themes.map((value) => ({ value, name: header.themes[value], icon: themeIcons[value] }))}
             onChange={setTheme}
           />
-          <a href="#download" className="small dark">
+          <a href={`${home}#download`} className="small dark">
             {header.download}
           </a>
           <button

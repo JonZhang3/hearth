@@ -242,4 +242,9 @@ export default {
       },
     ],
   },
+  footer: {
+    privacy: "プライバシー",
+    license: "ライセンス",
+    note: "Hearth は独立したオープンソースプロジェクトです。ほかの製品の名称とロゴは、それぞれの所有者に帰属します。",
+  },
 } satisfies Messages;
