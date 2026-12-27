@@ -11,6 +11,9 @@
   "secrets": { "required": ["HEARTH_DATABASE_URL"] },
   "containers": [
     {
+      // Cloudflare cannot rename a container application: delete the old one with
+      // `wrangler containers delete` before deploying another name.
+      "name": "hearth-service",
       "class_name": "Server",
       "scheduling_policy": "durable_object",
       // The same image as everywhere else, built from the root of the repository.
