@@ -549,16 +549,6 @@ main.document > section h2 {
   letter-spacing: -0.01em;
   color: var(--fg);
 }
-.document ul {
-  margin: 12px 0;
-  padding-left: 1.3em;
-}
-.document li {
-  margin-bottom: 8px;
-}
-.document li::marker {
-  color: var(--accent);
-}
 .document a {
   display: inline;
   color: var(--accent-text);
