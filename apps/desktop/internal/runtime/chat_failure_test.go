@@ -436,7 +436,10 @@ func TestChatMovesToTheNextAccountAtItsLimit(t *testing.T) {
 			}
 			done := awaitChat(t, storage, "the replies on the next account", func(snapshot *c.ChatThreadSnapshot) bool {
 				queue := snapshot.Thread.MessageQueue
-				return len(assistantReplies(snapshot)) >= 2 && snapshot.Thread.Status != "running" && (queue == nil || len(queue.Items) == 0) &&
+				service.mu.Lock()
+				live := service.live["chat"] != nil
+				service.mu.Unlock()
+				return !live && len(assistantReplies(snapshot)) >= 2 && snapshot.Thread.Status != "running" && (queue == nil || len(queue.Items) == 0) &&
 					!slices.ContainsFunc(snapshot.Messages, func(m c.ChatMessage) bool { return m.Status == "pending" })
 			})
 			var sent []string
