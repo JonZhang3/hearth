@@ -271,7 +271,7 @@ func (service *ChatService) runOtherChatProvider(ctx context.Context, execution 
 		}
 	}
 	providerDocument, annotationImages, panels := service.prepareAnnotationImages(execution.input)
-	prompt, err := chatProviderPrompt(providerDocument, service.skills.servicePlugins(), config.InstanceID, panels)
+	prompt, err := chatProviderPrompt(providerDocument, service.skills.servicePlugins(), config, panels)
 	command := chatDraftNativeCommand(execution.input)
 	if err == nil && service.skills != nil {
 		prompt, command, err = service.skills.resolveComposerInvocation(ctx, config, worktree, env, execution.input, prompt)

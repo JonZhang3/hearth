@@ -605,14 +605,16 @@ func TestServicePluginsAChatUsed(t *testing.T) {
 		t.Fatalf("a message can pick %q", got)
 	}
 	document, _ := json.Marshal(map[string]any{"contexts": []c.ChatFileContext{c.NewPluginReference("ref", "demo", f.view().Accounts[1].ID, "demo (Zoo)")}})
-	told := func(what string) {
+	told := func(kind, server, skills string) {
 		t.Helper()
-		prompt, err := chatProviderPrompt(c.ChatSendInput{Content: "Ask @demo (Zoo)", Document: document}, f.plugins, "claude")
-		if err != nil || !strings.HasSuffix(prompt, "\n- demo (Zoo): "+what) {
-			t.Fatalf("the agent is not told which server to use: %q %v", prompt, err)
+		prompt, err := chatProviderPrompt(c.ChatSendInput{Content: "Ask @demo (Zoo)", Document: document}, f.plugins, c.ProviderInstanceConfig{InstanceID: kind, Kind: kind})
+		if want := fmt.Sprintf("\n- demo (Zoo)\n  - MCP server: %q\n  - Skills: %s\n%s", server, skills, chatPluginFallback); err != nil || !strings.HasSuffix(prompt, want) {
+			t.Fatalf("%s is not told what to use: %q %v", kind, prompt, err)
 		}
 	}
-	told(`MCP server "hearth_demo_zoo".`)
+	// Only some agents put the plugin's name before the names of its Skills.
+	told("claude", "hearth_demo_zoo", `names starting with "demo:"`)
+	told("pi", "hearth_demo_zoo", `"demo-other", "demo-skill"`)
 
 	f.mu.Lock()
 	f.refused["Zoo"] = true
@@ -625,7 +627,7 @@ func TestServicePluginsAChatUsed(t *testing.T) {
 	revision := f.skills.disabledRevision()
 	f.call("removeAccount", c.ServicePluginRequest{Account: f.view().Accounts[0].ID})
 	expect("chat", "demo Zoo 0 sign_in_required")
-	told(`MCP server "hearth_demo".`) // The only account's server has no name added.
+	told("claude", "hearth_demo", `names starting with "demo:"`) // The only account's server has no name added.
 	if f.skills.disabledRevision() == revision {
 		t.Fatal("an agent that was kept running goes on with the servers from before")
 	}

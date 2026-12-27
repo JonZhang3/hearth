@@ -180,10 +180,11 @@ func (s *SkillCatalog) servicePlugins() *ServicePlugins {
 	return s.services
 }
 
-// describe tells the agent of a Provider instance how it reaches an account of a
-// plugin that a message picks: by the name of its MCP server.
-func (p *ServicePlugins) describe(plugin, account, instance string) string {
-	const gone = "no longer connected in Hearth."
+// describe tells an agent how it reaches an account of a plugin that a message
+// picks: by the name of its MCP server, and by the names of the plugin's Skills.
+// The text continues the line that names the plugin.
+func (p *ServicePlugins) describe(plugin, account string, agent c.ProviderInstanceConfig) string {
+	const gone = ": no longer connected in Hearth"
 	if p == nil {
 		return gone
 	}
@@ -192,16 +193,31 @@ func (p *ServicePlugins) describe(plugin, account, instance string) string {
 		return gone
 	}
 	p.mu.Lock()
-	defer p.mu.Unlock()
 	server := connectionServer(service, p.added[plugin], account)
+	p.mu.Unlock()
 	if server.ID == "" {
 		return gone
 	}
+	text := fmt.Sprintf("\n  - MCP server: %q", server.Alias)
 	// The user can pick a plugin and then change to such an agent.
-	if slices.ContainsFunc(server.Own, func(own c.ServiceDuplicate) bool { return own.ProviderInstanceID == instance }) {
-		return "your own connection to this service."
+	if slices.ContainsFunc(server.Own, func(own c.ServiceDuplicate) bool { return own.ProviderInstanceID == agent.InstanceID }) {
+		text = "\n  - MCP server: your own connection to this service"
 	}
-	return fmt.Sprintf("MCP server %q.", server.Alias)
+	for _, set := range p.launchSkills(context.Background()) {
+		if set.plugin != plugin {
+			continue
+		}
+		if agent.Kind == "codex" || agent.Kind == "claude" {
+			// They put the plugin's name before the names of its Skills.
+			return text + fmt.Sprintf("\n  - Skills: names starting with %q", plugin+":")
+		}
+		var names []string
+		for _, skill := range set.skills {
+			names = append(names, strconv.Quote(skill.name))
+		}
+		return text + "\n  - Skills: " + strings.Join(names, ", ")
+	}
+	return text
 }
 
 // serviceAccountAlias is the part of a server's alias that stands for the

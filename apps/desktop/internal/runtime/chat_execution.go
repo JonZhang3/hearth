@@ -191,7 +191,7 @@ func (service *ChatService) startTurn(input c.ChatSendInput, browserRoute c.Brow
 		return nil, err
 	}
 	original := input
-	prompt, err := chatProviderPrompt(input, nil, "")
+	prompt, err := chatProviderPrompt(input, nil, c.ProviderInstanceConfig{})
 	if err != nil {
 		return nil, err
 	}
@@ -945,7 +945,7 @@ func (service *ChatService) runTurn(ctx context.Context, execution *chatExecutio
 		finish(err)
 	}
 	providerDocument, annotationImages, panels := service.prepareAnnotationImages(execution.input)
-	prompt, err := chatProviderPrompt(providerDocument, service.skills.servicePlugins(), config.InstanceID, panels)
+	prompt, err := chatProviderPrompt(providerDocument, service.skills.servicePlugins(), *config, panels)
 	if err == nil && service.skills != nil {
 		prompt, err = service.expandCodexComposerInput(ctx, *config, worktree.Path, env, execution.input, prompt)
 	}
@@ -1341,11 +1341,14 @@ const chatReferenceInstruction = "Hearth chats referenced in this message. Read 
 // the user's message, so it says nothing about the user.
 const chatPluginInstruction = "Use these plugins for this request:"
 
+// chatPluginFallback follows the list of plugins, so that a plugin that cannot do
+// something does not end the work.
+const chatPluginFallback = "If a plugin does not have relevant callable capabilities for the task, say so briefly and continue with the best fallback."
+
 // chatProviderPrompt applies the same separation of visible text and attached
 // context as the original Chat dispatcher. plugins describes those the message picks
-// to the agent of the Provider instance; it is nil where only the message itself
-// is checked.
-func chatProviderPrompt(input c.ChatSendInput, plugins *ServicePlugins, instance string, panels ...map[string]int) (string, error) {
+// to the agent; it is nil where only the message itself is checked.
+func chatProviderPrompt(input c.ChatSendInput, plugins *ServicePlugins, agent c.ProviderInstanceConfig, panels ...map[string]int) (string, error) {
 	var document struct {
 		Contexts   []c.ChatFileContext
 		Images     []c.ChatAttachment
@@ -1370,7 +1373,7 @@ func chatProviderPrompt(input c.ChatSendInput, plugins *ServicePlugins, instance
 	for _, reference := range document.Contexts {
 		if reference.ValidPluginReference() {
 			// An account's name is not Hearth's text, so it is kept to its line.
-			plugin := "- " + strings.Join(strings.Fields(reference.Label), " ") + ": " + plugins.describe(reference.PluginID, reference.PluginAccountID, instance)
+			plugin := "- " + strings.Join(strings.Fields(reference.Label), " ") + plugins.describe(reference.PluginID, reference.PluginAccountID, agent)
 			if !slices.Contains(picked, plugin) {
 				picked = append(picked, plugin)
 			}
@@ -1418,7 +1421,7 @@ func chatProviderPrompt(input c.ChatSendInput, plugins *ServicePlugins, instance
 		parts = append(parts, chatReferenceInstruction+"\n"+strings.Join(chats, "\n"))
 	}
 	if len(picked) > 0 {
-		parts = append(parts, chatPluginInstruction+"\n"+strings.Join(picked, "\n"))
+		parts = append(parts, chatPluginInstruction+"\n"+strings.Join(picked, "\n")+"\n"+chatPluginFallback)
 	}
 	if len(annotations) > 0 {
 		var imagePanels map[string]int

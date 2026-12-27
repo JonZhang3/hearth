@@ -155,7 +155,7 @@ func (service *ChatService) beginRewind(input c.ChatRewindInput, send *c.ChatSen
 		if core.ChatMessageTooLong(send.Content) || !hasChatSubmissionContent(send.Content, send.Document) {
 			return nil, errors.New("empty or oversized Chat edit")
 		}
-		if _, err := chatProviderPrompt(*send, nil, ""); err != nil {
+		if _, err := chatProviderPrompt(*send, nil, c.ProviderInstanceConfig{}); err != nil {
 			return nil, err
 		}
 		if err := service.checkChatSend(&snapshot.Thread, *send); err != nil {
