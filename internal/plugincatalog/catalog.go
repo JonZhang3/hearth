@@ -125,6 +125,9 @@ type Plugin struct {
 
 	// Code signs in to a service that does not register its clients by itself.
 	Code *CodeSignIn `json:"code,omitempty"`
+	// Resources lets the user see and change what an account can reach, for a
+	// service where that is a choice of its own.
+	Resources *Resources `json:"resources,omitempty"`
 	// AccountURL describes the user who signed in, or lists the organizations
 	// they signed in to. AccountTool does so for a service whose sign-in is only
 	// good for its MCP server.
@@ -166,10 +169,20 @@ type CodeSignIn struct {
 	// not tell them.
 	CodeURL  string `json:"codeUrl,omitempty"`
 	TokenURL string `json:"tokenUrl,omitempty"`
-	// InstallURL is where the user chooses the repositories Hearth's app can
-	// reach, and InstallationsURL counts the accounts they did that for.
-	InstallURL       string `json:"installUrl,omitempty"`
-	InstallationsURL string `json:"installationsUrl,omitempty"`
+}
+
+// GitHubRepositories are the repositories on which the user installed Hearth's
+// GitHub App.
+const GitHubRepositories = "github-repositories"
+
+// Resources are what an account can reach, such as repositories. The app reads
+// them from the service itself, with the user's sign-in.
+type Resources struct {
+	// Type names the code in the app that reads them. The app leaves out a type it
+	// does not know, so a plugin that is useless without it needs a MinAppVersion.
+	Type string `json:"type"`
+	// ManageURL is the page of the service where the user changes the choice.
+	ManageURL string `json:"manageUrl"`
 }
 
 // Decode reads a catalog that a person wrote. A misspelled field is an error, as
@@ -247,8 +260,10 @@ func (p Plugin) validate() error {
 		check(code.ClientID != "", "code has no clientId")
 		check((code.CodeURL == "") == (code.TokenURL == ""), "codeUrl and tokenUrl belong together")
 		check(code.CodeURL == "" || isHTTPS(code.CodeURL) && isHTTPS(code.TokenURL), "code has an address that is not HTTPS")
-		check((code.InstallURL == "") == (code.InstallationsURL == ""), "installUrl and installationsUrl belong together")
-		check(code.InstallURL == "" || isHTTPS(code.InstallURL) && isHTTPS(code.InstallationsURL), "code has an address that is not HTTPS")
+	}
+	if resources := p.Resources; resources != nil {
+		check(resources.Type == GitHubRepositories, "unknown resources %q", resources.Type)
+		check(isHTTPS(resources.ManageURL), "manageUrl is not an HTTPS address")
 	}
 	for _, headers := range []map[string]string{p.Headers, p.ReadOnlyHeaders} {
 		for name := range headers {

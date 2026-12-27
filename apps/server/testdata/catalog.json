@@ -92,9 +92,11 @@
         "X-MCP-Readonly": "true"
       },
       "code": {
-        "clientId": "Iv23li3TnCmQKJD89tim",
-        "installUrl": "https://github.com/apps/hearth-desktop/installations/new",
-        "installationsUrl": "https://api.github.com/user/installations?per_page=1"
+        "clientId": "Iv23li3TnCmQKJD89tim"
+      },
+      "resources": {
+        "type": "github-repositories",
+        "manageUrl": "https://github.com/apps/hearth-desktop/installations/new"
       },
       "accountUrl": "https://api.github.com/user",
       "revokeUrl": "https://api.github.com/credentials/revoke",

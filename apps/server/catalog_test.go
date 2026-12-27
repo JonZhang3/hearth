@@ -364,6 +364,7 @@ func TestUnsafePluginsAreRefused(t *testing.T) {
 		"an icon that is not a picture":    {"<svg ", "<script "},
 		"a sign-in address without HTTPS":  {`"clientId"`, `"codeUrl": "http://github.com/a", "tokenUrl": "http://github.com/b", "clientId"`},
 		"a repository without HTTPS":       {`"https://github.com/cloudflare/skills"`, `"git@github.com:cloudflare/skills.git"`},
+		"resources that no app can read":   {`"github-repositories"`, `"github-repos"`},
 		"a folder outside the repository":  {`"skills": "skills"`, `"skills": "../skills"`},
 	} {
 		if err := importCatalog(t.Context(), s.db, strings.NewReader(replaceOnce(t, file, change[0], change[1]))); err == nil {

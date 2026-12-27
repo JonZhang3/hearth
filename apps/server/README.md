@@ -54,6 +54,7 @@ go run ./apps/server catalog publish -key <folder>/plugin-catalog.key
 
 - `tagline`, `about` and `examples` are the service's own words. `translations` holds them in the other languages of the desktop, translated without adding anything; a missing one shows English. An icon is an SVG, and every address uses HTTPS. Import refuses the whole file otherwise.
 - Keep out what the app can read elsewhere. `source` names the public Git repository, on any host, from which it takes the Skills, their descriptions and the license; a service without Skills has none. Tools and most sign-in addresses come from the service itself.
+- What differs between plugins on their page comes from blocks built into the desktop; the data only says which ones a plugin has. `resources` is the one for what an account can reach, such as GitHub repositories. The desktop reads those from the service itself, and none of it passes through this server.
 - A new group in the plugin list needs a new version of the desktop, which brings its name.
 - Data alone is enough for a service with an online MCP server and a sign-in in the browser, for which it registers clients by itself, or with a code. Anything else needs a new version of the desktop first; `minAppVersion` keeps the plugin from older ones.
 - To take a plugin back, set `"withdrawn": true`. It disappears for new users and goes on working for those who have it. Publishing refuses to go on when a plugin is missing.
