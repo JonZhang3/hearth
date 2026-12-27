@@ -1166,6 +1166,9 @@ func (t Translator) ChatProviderSwitchDescription(provider string) string {
 func (t Translator) ChatProviderSwitchTitle(provider string) string {
 	return catalog.Format(t.Locale, "chat.providerSwitch.title", map[string]any{"provider": provider})
 }
+func (t Translator) ChatReferenceUnavailable() string {
+	return catalog.Format(t.Locale, "chat.referenceUnavailable", map[string]any{})
+}
 func (t Translator) ChatRetryEarlier() string {
 	return catalog.Format(t.Locale, "chat.retryEarlier", map[string]any{})
 }
@@ -1453,8 +1456,14 @@ func (t Translator) ChatComposerFastModeShort() string {
 func (t Translator) ChatComposerFileLimit() string {
 	return catalog.Format(t.Locale, "chatComposer.fileLimit", map[string]any{})
 }
+func (t Translator) ChatComposerGroupChats() string {
+	return catalog.Format(t.Locale, "chatComposer.groupChats", map[string]any{})
+}
 func (t Translator) ChatComposerGroupCommands() string {
 	return catalog.Format(t.Locale, "chatComposer.groupCommands", map[string]any{})
+}
+func (t Translator) ChatComposerGroupFiles() string {
+	return catalog.Format(t.Locale, "chatComposer.groupFiles", map[string]any{})
 }
 func (t Translator) ChatComposerGroupPlugins() string {
 	return catalog.Format(t.Locale, "chatComposer.groupPlugins", map[string]any{})
@@ -1506,6 +1515,9 @@ func (t Translator) ChatComposerMessageTooLong() string {
 }
 func (t Translator) ChatComposerModelCount(count int) string {
 	return catalog.Format(t.Locale, "chatComposer.modelCount", map[string]any{"count": count})
+}
+func (t Translator) ChatComposerMoreFiles() string {
+	return catalog.Format(t.Locale, "chatComposer.moreFiles", map[string]any{})
 }
 func (t Translator) ChatComposerNewChat() string {
 	return catalog.Format(t.Locale, "chatComposer.newChat", map[string]any{})

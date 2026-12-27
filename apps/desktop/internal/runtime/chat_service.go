@@ -437,6 +437,17 @@ func (service *ChatService) Handle(ctx context.Context, request c.Request) (any,
 			return nil, err
 		}
 		return service.searchComposerPaths(ctx, request.ID, identity.ThreadID, input.Query)
+	case c.ChatReferenceSearchMethod:
+		var input c.ChatReferenceSearchInput
+		if err := json.Unmarshal(request.Params, &input); err != nil {
+			return nil, err
+		}
+		if core.UTF16Length(input.Query) > 512 {
+			return nil, sshPromptError("INVALID_REQUEST", "The reference query is too long.")
+		}
+		return service.storage.searchChatReferences(ctx, input)
+	case c.ChatReferenceStateMethod:
+		return service.storage.readChatReference(ctx, identity.ThreadID)
 	case "chat.mcp.status":
 		return service.composerMCPStatus(ctx, identity.ThreadID)
 	case c.ChatSuggestionMethod, c.ChatSuggestionCancelMethod:

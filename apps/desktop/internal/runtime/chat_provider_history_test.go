@@ -899,7 +899,8 @@ while not os.path.exists(finish): time.sleep(.005)
 // all of the text leading up to it, and a turn that fails mid-reply must
 // keep the text already sent. Allowing a command for the
 // session must grant that command only, though Claude also suggests accepting
-// every edit, and must stay out of the user's settings files.
+// every edit, and must stay out of the user's settings files. Reading a Chat with
+// Hearth's own tool asks nothing: Hearth already limits which Chats it reads.
 func TestClaudeBatchedReplyAndSessionApproval(t *testing.T) {
 	t.Parallel()
 	answer, session := filepath.Join(t.TempDir(), "answer"), uuid.NewString()
@@ -918,6 +919,11 @@ for line in sys.stdin:
         out(type='stream_event', event={'type':'message_start','message':{'id':'reply'}})
         out(type='stream_event', event={'type':'content_block_start','index':0,'content_block':{'type':'text'}})
         stream(50)
+        servers = json.loads(sys.argv[len(sys.argv) - 1 - sys.argv[::-1].index('--mcp-config') + 1])['mcpServers']
+        reader = next(name for name in servers if name.startswith('hearth_agents_'))
+        out(type='control_request', request_id='read', request={'subtype':'can_use_tool','tool_name':'mcp__' + reader + '__read_thread','tool_use_id':'read','input':{'threadId':'other'}})
+    elif event['type'] == 'control_response' and event['response']['request_id'] == 'read':
+        assert event['response']['response']['behavior'] == 'allow'
         out(type='control_request', request_id='ask', request={'subtype':'can_use_tool','tool_name':'Bash','tool_use_id':'call','input':{'command':'touch a'},'permission_suggestions':[
             {'type':'addRules','rules':[{'toolName':'Bash','ruleContent':'touch a'}],'behavior':'allow','destination':'localSettings'},
             {'type':'addRules','rules':[{'toolName':'Bash'}],'behavior':'allow','destination':'localSettings'},

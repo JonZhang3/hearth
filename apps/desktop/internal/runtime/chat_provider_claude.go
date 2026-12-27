@@ -678,6 +678,10 @@ func (p *chatProviderTurn) runClaude(parent context.Context) error {
 				break
 			}
 			switch chatProviderString(request, "tool_name") {
+			case "mcp__" + process.launch.agentServer + "__read_thread":
+				// Hearth itself decides which Chats this one may read, so
+				// there is nothing left to ask the user.
+				err = controls(id, map[string]any{"behavior": "allow", "updatedInput": input})
 			case "ExitPlanMode":
 				text := chatProviderString(input, "plan")
 				if text != "" {

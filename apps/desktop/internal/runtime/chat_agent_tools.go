@@ -220,6 +220,7 @@ func (s *ChatService) prepareNamedAgentLaunch(ctx context.Context, cfg c.Provide
 		if side {
 			name = "hearth_side_" + strings.ReplaceAll(parent, "-", "")
 		}
+		launch.agentServer = name
 		servers := map[string]any{name: map[string]any{"type": "http", "url": url, "headers": auth}}
 		if len(browserTools) > 0 {
 			servers[browserName] = map[string]any{"type": "http", "url": browserURL, "headers": auth}

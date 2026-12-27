@@ -4,9 +4,11 @@ import (
 	"cmp"
 	"context"
 	"encoding/base64"
+	"math"
 	"path"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 
@@ -16,6 +18,7 @@ import (
 	c "github.com/JonZhang3/hearth/internal/contracts"
 	core "github.com/JonZhang3/hearth/internal/core"
 	"github.com/egoist/mygo"
+	intl "github.com/egoist/mygo/i18n"
 	n "github.com/egoist/mygo/ui"
 )
 
@@ -49,6 +52,8 @@ type chatComposerMenuState struct {
 	worktree, thread                  string
 	cancel                            context.CancelFunc
 	files                             []c.ChatPathMatch
+	chats                             []c.ChatReferenceMatch
+	allFiles                          bool // "More files" was chosen for this query
 	skills                            []c.ChatResource
 	resourceKey                       composerResourceKey
 	resourcesRequested                bool
@@ -93,6 +98,7 @@ type chatComposerAction struct {
 	reference                   c.ChatPathMatch
 	selectItem                  func()
 	id, group, hint, badge, art string
+	trailing                    bool // detail sits at the row's end and the label takes the rest
 	searchRank                  int
 }
 
@@ -130,7 +136,8 @@ func (s *chatComposerMenuState) close() {
 	}
 	s.pendingInit = nil
 	s.opened, s.trigger = false, 0
-	s.files, s.query, s.worktree, s.thread = nil, "", "", ""
+	s.files, s.chats, s.allFiles = nil, nil, false
+	s.query, s.worktree, s.thread = "", "", ""
 	s.pointerSeen, s.focusRetry = false, false
 	s.keyboardScrollUntil = time.Time{}
 	if s.resourcesFailed {
@@ -182,7 +189,7 @@ func (d *desktop) updateComposerTrigger(view *chatView, anchor, caret int) {
 	if state.opened && state.trigger == '@' && text[start] == '@' && state.start == start &&
 		state.thread == view.snapshot.Thread.ID && state.worktree == view.snapshot.Thread.WorktreeID {
 		state.query, state.end = query, caret
-		d.loadComposerPaths(state)
+		d.loadComposerReferences(view)
 		return
 	}
 	state.close()
@@ -190,25 +197,39 @@ func (d *desktop) updateComposerTrigger(view *chatView, anchor, caret int) {
 	state.worktree, state.thread = view.snapshot.Thread.WorktreeID, view.snapshot.Thread.ID
 	state.resetSelection()
 	if state.trigger == '@' {
-		d.loadComposerPaths(state)
+		d.loadComposerReferences(view)
 	} else {
 		d.loadComposerSkills(view)
 	}
 }
 
-func (d *desktop) loadComposerPaths(state *chatComposerMenuState) {
+// canReferenceChats reports whether the agent of view can read other Chats: the
+// one of a main Chat on this computer, where Hearth keeps them.
+func (d *desktop) canReferenceChats(view *chatView) bool {
+	if view == nil || view.snapshot == nil || view.snapshot.Thread.IsSideChat() || view.snapshot.Thread.CreatedBy == "agent" {
+		return false
+	}
+	host, ok := d.chatViewHost(view)
+	return ok && host.Kind == "local"
+}
+
+// loadComposerReferences searches the files and Chats that match what follows @.
+// Both arrive together, so that the menu does not shift under the pointer.
+func (d *desktop) loadComposerReferences(view *chatView) {
+	state := &view.composerMenu
 	if state.cancel != nil {
 		state.cancel()
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	state.cancel, state.loading, state.showPathLoading, state.failed = cancel, true, false, false
-	thread, query := state.thread, state.query
+	thread, query, withChats := state.thread, state.query, d.canReferenceChats(view)
+	search := c.ChatReferenceSearchInput{ThreadID: thread, WorktreeID: state.worktree, Query: query}
 	go func() {
 		timer := time.NewTimer(150 * time.Millisecond)
 		defer timer.Stop()
 		status := time.AfterFunc(300*time.Millisecond, func() {
 			mygo.RunOnMain(func() {
-				if ctx.Err() == nil && len(state.files) == 0 {
+				if ctx.Err() == nil && len(state.files)+len(state.chats) == 0 {
 					state.showPathLoading = true
 					d.window.Invalidate()
 				}
@@ -221,16 +242,27 @@ func (d *desktop) loadComposerPaths(state *chatComposerMenuState) {
 		case <-timer.C:
 		}
 		var paths []c.ChatPathMatch
+		var chats []c.ChatReferenceMatch
+		var chatsErr error
+		var searches sync.WaitGroup
+		if withChats {
+			searches.Go(func() { chatsErr = d.client.Request(ctx, c.ChatReferenceSearchMethod, search, &chats) })
+		}
 		err := d.client.Request(ctx, "chat.files.search", map[string]string{"threadId": thread, "query": query}, &paths)
+		searches.Wait()
 		mygo.RunOnMain(func() {
 			defer cancel()
 			if ctx.Err() != nil || !state.opened {
 				return
 			}
 			state.cancel = nil
-			state.files, state.loading, state.showPathLoading, state.failed = paths, false, false, err != nil
+			state.files, state.chats, state.allFiles = paths, chats, false
+			state.loading, state.showPathLoading, state.failed = false, false, err != nil || chatsErr != nil
 			if err != nil {
 				state.files = nil
+			}
+			if chatsErr != nil {
+				state.chats = nil
 			}
 			state.resetSelection()
 			d.window.Invalidate()
@@ -296,6 +328,91 @@ func (s *chatComposerMenuState) syncSelection(items []chatComposerAction) {
 	}
 }
 
+// Files shown before "More files" when Chats are listed below them: a few of
+// each before anything is typed, then more of what was searched for.
+const (
+	composerFilesBeforeTyping = 3
+	composerFilesSearched     = 5
+	composerChatsBeforeTyping = 3
+)
+
+// composerReferenceActions lists what @ can reference: files, then Chats. Files
+// come first, so that Return still picks one as it did before there were Chats.
+func (d *desktop) composerReferenceActions(view *chatView) []chatComposerAction {
+	state := &view.composerMenu
+	files, chats := state.files, state.chats
+	shown := composerFilesSearched
+	if state.query == "" {
+		shown, chats = composerFilesBeforeTyping, chats[:min(len(chats), composerChatsBeforeTyping)]
+	}
+	filesGroup, more := "", false
+	if len(chats) > 0 {
+		filesGroup = "files" // Files alone need no heading.
+		// A single hidden file takes no more room than the row that shows it.
+		if more = !state.allFiles && len(files) > shown+1; more {
+			files = files[:shown]
+		}
+	}
+	items := make([]chatComposerAction, 0, len(files)+len(chats)+1)
+	for _, match := range files {
+		parent := ""
+		if slash := strings.LastIndexByte(match.Path, '/'); slash >= 0 {
+			parent = match.Path[:slash]
+		}
+		items = append(items, chatComposerAction{
+			id: "file:" + match.Path, group: filesGroup, label: path.Base(match.Path), detail: parent, reference: match,
+			selectItem: func() {
+				d.replaceComposerSuggestion(view, "@"+match.Path+" ", composerFileReference(match), "", "")
+			},
+		})
+	}
+	if more {
+		next := state.files[shown]
+		items = append(items, chatComposerAction{
+			id: "more-files", group: filesGroup, label: d.tr.ChatComposerMoreFiles(), icon: "ArrowDown01Icon",
+			selectItem: func() {
+				// The menu stays open with the first file this adds selected.
+				state.allFiles, state.selected, state.reveal = true, "file:"+next.Path, true
+				d.window.Invalidate()
+			},
+		})
+	}
+	current := d.sidebarProjectID(state.worktree)
+	for _, match := range chats {
+		reference := composerChatReference(match)
+		detail := ""
+		if at, err := time.Parse(time.RFC3339Nano, match.SortAt); err == nil {
+			detail = d.chatReferenceAge(at, time.Now())
+		}
+		if project := d.projectForWorktree(match.WorktreeID); project != nil && !project.Standalone() && project.Project.ID != current {
+			detail = strings.TrimSuffix(project.Project.Name+" · "+detail, " · ")
+		}
+		items = append(items, chatComposerAction{
+			id: "chat:" + match.ThreadID, group: "chats", label: reference.Label, detail: detail, trailing: true, icon: chatReferenceIcon,
+			selectItem: func() {
+				d.replaceComposerSuggestion(view, "@"+reference.Label+" ", reference, "", "")
+			},
+		})
+	}
+	return items
+}
+
+// chatReferenceAge tells when a Chat was last used: the time passed today, and
+// calendar days before that.
+func (d *desktop) chatReferenceAge(at, now time.Time) string {
+	passed := max(0, now.Sub(at))
+	year, month, day := now.Local().Date()
+	switch {
+	case passed < time.Minute:
+		return d.tr.NavigationAgentTimeJustNow()
+	case passed < time.Hour:
+		return intl.FormatRelativeTime(d.tr.Locale, -math.Floor(passed.Minutes()), intl.RelativeMinute, intl.RelativeTimeOptions{})
+	case !at.Before(time.Date(year, month, day, 0, 0, 0, 0, time.Local)):
+		return intl.FormatRelativeTime(d.tr.Locale, -math.Floor(passed.Hours()), intl.RelativeHour, intl.RelativeTimeOptions{})
+	}
+	return skillUsedAgo(d.tr.Locale, at, now)
+}
+
 func (d *desktop) composerActions(view *chatView) []chatComposerAction {
 	state, tr := &view.composerMenu, d.tr
 	if !state.opened {
@@ -303,20 +420,7 @@ func (d *desktop) composerActions(view *chatView) []chatComposerAction {
 	}
 	finish := func(text string) { d.replaceComposerSuggestion(view, text, nil, "", "") }
 	if state.trigger == '@' {
-		items := make([]chatComposerAction, 0, len(state.files))
-		for _, match := range state.files {
-			parent := ""
-			if slash := strings.LastIndexByte(match.Path, '/'); slash >= 0 {
-				parent = match.Path[:slash]
-			}
-			items = append(items, chatComposerAction{
-				id: "file:" + match.Path, label: path.Base(match.Path), detail: parent, reference: match,
-				selectItem: func() {
-					d.replaceComposerSuggestion(view, "@"+match.Path+" ", &match, "", "")
-				},
-			})
-		}
-		return items
+		return d.composerReferenceActions(view)
 	}
 	query := strings.ToLower(strings.TrimSpace(state.query))
 	var items []chatComposerAction
@@ -555,6 +659,9 @@ func (d *desktop) chatComposerActionDrawer(ctx *n.Context, view *chatView, compo
 		return
 	}
 	const overlap = float32(17)
+	// The list keeps inset to the drawer's edges and, once scrolled to its end,
+	// to the Composer, whose border covers one more point of the drawer.
+	const inset, bottomInset = float32(8), overlap + 1 + 8
 	// The Composer's own border box determines the drawer width, even as the lane resizes.
 	panel := n.Column(ctx.Key("action-drawer")).Absolute().Left(22).Right(22).BottomPercent(100).
 		Margin(0, 0, -overlap, 0).ZIndex(-2).MinWidth(0).Radius(u.RadiusXL, u.RadiusXL, 0, 0).BorderWidth(1, 1, 0, 1).
@@ -570,7 +677,11 @@ func (d *desktop) chatComposerActionDrawer(ctx *n.Context, view *chatView, compo
 	panel.Draw(func(p *n.Painter, r n.Rect) {
 		u.PaintGlass(p, r, u.RadiusXL, [4]float32{u.RadiusXL, u.RadiusXL, 0, 0}, 16, t.Tokens.Color("popover"), .66)
 	})
-	available := max(0, min(288, composer.Bounds().Y-8+overlap))
+	limit := float32(288)
+	if state.trigger == '@' {
+		limit = 320 // Room for a few files and a few Chats.
+	}
+	available := max(0, min(limit+bottomInset-overlap, composer.Bounds().Y-8+overlap))
 	if available <= overlap {
 		ctx.AnimationFrame()
 	}
@@ -582,7 +693,7 @@ func (d *desktop) chatComposerActionDrawer(ctx *n.Context, view *chatView, compo
 	}
 	panel.Children(func() {
 		list := t.CommandList(ctx, tr.ChatComposerSuggestions(), 0, max(1, available)).
-			Padding(8, 8, overlap, 8).TrackScroll(&state.scroll).Busy(open && loading).
+			Padding(inset, inset, bottomInset, inset).TrackScroll(&state.scroll).Busy(open && loading).
 			KeepScrollbars(showScrollbar)
 		input.Controls(list)
 		height := list.LayoutBounds().H
@@ -612,6 +723,10 @@ func (d *desktop) chatComposerActionDrawer(ctx *n.Context, view *chatView, compo
 						title = tr.ChatComposerGroupPlugins()
 					case "commands":
 						title = tr.ChatComposerGroupCommands()
+					case "files":
+						title = tr.ChatComposerGroupFiles()
+					case "chats":
+						title = tr.ChatComposerGroupChats()
 					}
 					n.Text(ctx, title).Padding(12, 8, 4, 8).FontSize(t.CaptionFontSize()).FontWeight(500).TextColor(t.Tokens.Color("muted-foreground"))
 				}
@@ -670,7 +785,13 @@ func (d *desktop) chatComposerActionDrawer(ctx *n.Context, view *chatView, compo
 						}
 						n.Icon(ctx, icons.Get(item.icon, false)).Size(16, 16)
 					})
-					n.Text(ctx, item.label).SingleLine().MaxWidthPercent(45)
+					label := n.Text(ctx, item.label).SingleLine()
+					if item.trailing {
+						label.Grow(1).MinWidth(0)
+						n.Text(ctx, item.detail).SingleLine().Shrink(0).MaxWidthPercent(40).FontSize(t.CaptionFontSize()).TextColor(t.Tokens.Color("muted-foreground"))
+						return
+					}
+					label.MaxWidthPercent(45)
 					if item.hint != "" {
 						n.Text(ctx, item.hint).SingleLine().MaxWidthPercent(30).TextColor(t.Tokens.Color("muted-foreground"))
 					}
@@ -698,7 +819,7 @@ func (d *desktop) chatComposerActionDrawer(ctx *n.Context, view *chatView, compo
 					}
 					if retry.Clicked() {
 						if state.trigger == '@' {
-							d.loadComposerPaths(state)
+							d.loadComposerReferences(view)
 						} else {
 							state.invalidateResources()
 							d.loadComposerSkills(view)
