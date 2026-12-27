@@ -66,7 +66,7 @@ func (d *desktop) subscribeWorkbenchEventBatches(accept func(c.RuntimeEventEnvel
 func isChatWindowEvent(envelope c.RuntimeEventEnvelope) bool {
 	event := envelope.Event
 	switch event.Type {
-	case "provider.skills.changed", "plugins.changed", "provider.changed":
+	case "provider.skills.changed", "plugins.changed", "plugins.approvals.changed", "provider.changed":
 		return true
 	}
 	return event.ChatUpdated != nil || event.ChatAgentUpdated != nil || event.McpChanged != nil || event.ChatResyncHost != ""
@@ -99,7 +99,13 @@ func (d *desktop) applyChatWindowEvent(event c.RuntimeEvent) bool {
 		return d.applyChatMcpAuthorization(*state)
 	}
 	switch event.Type {
+	case "plugins.approvals.changed":
+		d.loadPluginApprovals()
+		return false
 	case "provider.skills.changed", "plugins.changed", "provider.changed":
+		if event.Type == "plugins.changed" {
+			d.loadPluginMarks()
+		}
 		changed := false
 		for _, view := range d.chat.views {
 			if provider := event.ProviderChanged; provider != nil && provider.ProviderInstanceID != view.composerMenu.resourceKey.provider {

@@ -91,7 +91,7 @@ func newMcpOAuthFixture(t *testing.T, options mcpOAuthFixtureOptions) *mcpOAuthF
 	})
 	mux.HandleFunc("/.well-known/oauth-authorization-server", func(w http.ResponseWriter, r *http.Request) {
 		metadata := map[string]any{"issuer": fixture.URL, "authorization_endpoint": fixture.URL + "/authorize",
-			"token_endpoint": fixture.URL + "/token", "response_types_supported": []string{"code"}, "code_challenge_methods_supported": []string{"S256"}}
+			"token_endpoint": fixture.URL + "/token", "revocation_endpoint": fixture.URL + "/revoke", "response_types_supported": []string{"code"}, "code_challenge_methods_supported": []string{"S256"}}
 		if options.preregistered {
 			metadata["token_endpoint_auth_methods_supported"] = []string{"client_secret_basic"}
 		} else {
@@ -187,8 +187,10 @@ func TestManagedMcpCancellationDiscardsLateBrowserCallback(t *testing.T) {
 
 // The settings flow must discover preregistration before accepting a client,
 // and credentials must survive a restart without entering editable TOML.
+//
+// It does not run in parallel: another test could take the callback port while it
+// is free.
 func TestManagedMcpPreregisteredClient(t *testing.T) {
-	t.Parallel()
 	occupied, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)

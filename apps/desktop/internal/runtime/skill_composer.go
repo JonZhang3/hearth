@@ -21,6 +21,7 @@ func (s *SkillCatalog) composerSkills(parent context.Context, cfg c.ProviderInst
 	ctx, cancel := context.WithTimeout(parent, 20*time.Second)
 	defer cancel()
 	found, err := discoverSkillsInEnvironment(ctx, cfg, s.home, cwd, s.environment(), env, true, true)
+	found = append(found, s.services.composerSkills(ctx, cfg.Kind, found)...)
 	if cfg.Kind == "pi" {
 		return found, err
 	}

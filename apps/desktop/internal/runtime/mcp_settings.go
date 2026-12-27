@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -42,6 +43,13 @@ type McpSettings struct {
 	configRaw     []byte
 	editorExpiry  *time.Timer
 	closed        bool
+	// connections are those of the service plugins that readManaged has not
+	// loaded yet.
+	connections []mcpManagedRecord
+	// askTool lets the user decide about one call of a plugin's tool.
+	askTool func(context.Context, mcpToolCall) bool
+	// usedTool hears of each call of a plugin's tool that goes to the service.
+	usedTool func(mcpToolCall)
 }
 
 type mcpEditor struct {
@@ -529,11 +537,11 @@ func (s *McpSettings) launchRevisions(instanceID string) []string {
 	var result []string
 	for _, id := range slices.Sorted(maps.Keys(s.managed)) {
 		record := s.managed[id]
-		if _, ok := record.Providers[instanceID]; ok {
+		if enabled, ok := record.provider(instanceID); ok {
 			entry := hearthMcpEntry(record)
-			entry.Providers = map[string]bool{instanceID: record.Providers[instanceID]}
+			entry.Providers = map[string]bool{instanceID: enabled}
 			raw, _ := json.Marshal(entry)
-			result = append(result, id+"@"+hearthMcpDigest(raw)+"@"+record.AuthGeneration)
+			result = append(result, id+"@"+hearthMcpDigest(raw)+"@"+record.AuthGeneration+strconv.FormatBool(record.ReadOnly)+record.Alias)
 		}
 	}
 	return result

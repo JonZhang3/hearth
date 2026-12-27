@@ -26,6 +26,8 @@ type ChatService struct {
 	watches        map[string]agentWatch
 	agentMu        sync.Mutex
 	navigationLive sync.Map
+	// toolQuestions holds the chatProviderReply for each question of askTool.
+	toolQuestions sync.Map
 	// agentSummaries holds, per Chat, the settled Turn whose Agent summary
 	// needs no further check.
 	agentSummaries        sync.Map

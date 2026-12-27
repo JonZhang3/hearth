@@ -9,6 +9,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/JonZhang3/hearth/apps/desktop/internal/icons"
 	md "github.com/JonZhang3/hearth/apps/desktop/internal/markdown"
 	c "github.com/JonZhang3/hearth/internal/contracts"
 	core "github.com/JonZhang3/hearth/internal/core"
@@ -33,8 +34,10 @@ type chatMarkdownReference struct {
 	context    *c.ChatFileContext
 }
 
-func (ref *chatMarkdownReference) isChat() bool {
-	return ref.context != nil && ref.context.Kind == c.ChatContextChat
+// named reports whether the label is free text, as the title of a Chat and the
+// account of a plugin are, and not a path or a skill's name.
+func (ref *chatMarkdownReference) named() bool {
+	return ref.context != nil && (ref.context.Kind == c.ChatContextChat || ref.context.Kind == c.ChatContextPlugin)
 }
 
 // maskMarkdown replaces every character with a letter of the same length in
@@ -54,14 +57,14 @@ func maskMarkdown(text string) string {
 }
 
 // parseReferencedMarkdown parses a message with its references. Titles of Chats
-// are free text, in which a pair of backticks or stars would otherwise take the
-// reference apart. Paths and skills keep their rules.
+// and names of accounts are free text, in which a pair of backticks or stars
+// would otherwise take the reference apart. Paths and skills keep their rules.
 func parseReferencedMarkdown(parser *md.Parser, source string, raw json.RawMessage, prior *chatMarkdownContent, streaming bool) (*chatMarkdownContent, []chatMarkdownReference, error) {
 	references := markdownReferences(source, raw)
 	var masked strings.Builder
 	last := 0
 	for i := range references {
-		if ref := &references[i]; ref.isChat() {
+		if ref := &references[i]; ref.named() {
 			masked.WriteString(source[last:ref.start])
 			masked.WriteString(maskMarkdown(source[ref.start:ref.end]))
 			last = ref.end
@@ -136,7 +139,7 @@ func markdownTextParts(part chatMarkdownPart, node *ast.Text, refs []chatMarkdow
 			token = "@" + ref.context.Label
 		}
 		parsed := token
-		if ref.isChat() {
+		if ref.named() {
 			parsed = maskMarkdown(token)
 		}
 		if value[left:right] != parsed {
@@ -161,8 +164,12 @@ func (d *desktop) markdownText(ctx *n.Context, state *chatMarkdownState, part ch
 			}
 			return
 		}
-		if ref.isChat() {
-			d.chatInlineChat(ctx, state, ref.context)
+		if ref.named() {
+			if ref.context.Kind == c.ChatContextPlugin {
+				d.chatInlinePlugin(ctx, state, ref.context)
+			} else {
+				d.chatInlineChat(ctx, state, ref.context)
+			}
 			return
 		}
 		if ref.context != nil {
@@ -245,14 +252,38 @@ func (d *desktop) chatInlineChat(ctx *n.Context, state *chatMarkdownState, refer
 		}
 		t.Tooltip(ctx, link, reference.Label)
 	}
-	art := d.composerChatObject(reference.Label, surface, foreground, icon, 300)
-	// The box stays within the line's own text, so the line keeps its height.
+	d.chatInlinePill(ctx, link, d.composerPill(reference.Label, icons.Get(chatReferenceIcon, false), surface, foreground, icon, 300))
+	if link.Clicked() && source.chat != nil {
+		d.openSidebarChat(c.ChatSummary{Kind: "chat", ThreadID: source.chat.ThreadID, WorktreeID: source.chat.WorktreeID})
+	}
+}
+
+// chatInlinePlugin draws a plugin the user picked for a sent message. Clicking it
+// opens the plugin's page.
+func (d *desktop) chatInlinePlugin(ctx *n.Context, state *chatMarkdownState, reference *c.ChatFileContext) {
+	t := d.theme
+	link := n.Text(ctx, "").Role(n.RoleLink).Label(reference.Label).Focusable().Cursor(t.ActionCursor(false)).FocusRingColor(t.Tokens.Color("ring"))
+	t.Tooltip(ctx, link, reference.Label)
+	surface, foreground := t.Tokens.Color("secondary"), t.Tokens.Color("foreground")
+	if state.bubble {
+		surface, foreground = t.Tokens.Color("user-bubble-chip"), t.Tokens.Color("user-bubble-foreground")
+	}
+	if link.Hovered() || link.FocusVisible() {
+		surface = surface.MixOklab(foreground, .06)
+	}
+	mark, brand := d.pluginGlyph(reference.PluginID, foreground)
+	d.chatInlinePill(ctx, link, d.composerPill(reference.Label, mark, surface, foreground, brand, 300))
+	if link.Clicked() {
+		d.showPlugin(ctx, reference.PluginID)
+	}
+}
+
+// chatInlinePill puts a pill into the line of text that link is part of. The box
+// stays within the line's own text, so the line keeps its height.
+func (d *desktop) chatInlinePill(ctx *n.Context, link n.Element, art composerObjectArt) {
 	const descent = 2
 	link.Children(func() {
 		n.RichText(ctx, n.Span{Text: "\uFFFC", ObjectWidth: art.Width, ObjectHeight: art.Height - descent, ObjectDescent: descent}).
 			AccessHidden(true).DrawObjects(func(p *n.Painter, _ int, r n.Rect) { art.Draw(p, r, r.Y+r.H-descent) })
 	})
-	if link.Clicked() && source.chat != nil {
-		d.openSidebarChat(c.ChatSummary{Kind: "chat", ThreadID: source.chat.ThreadID, WorktreeID: source.chat.WorktreeID})
-	}
 }

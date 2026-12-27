@@ -99,4 +99,7 @@ type McpAuthorizationResult struct {
 	State              string `json:"state"`
 	ThreadID           string `json:"threadId,omitempty"`
 	ProviderInstanceID string `json:"providerInstanceId,omitempty"`
+	// PluginID is set for the server of a service plugin, whose page signs in
+	// to it again.
+	PluginID string `json:"pluginId,omitempty"`
 }

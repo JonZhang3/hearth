@@ -20,6 +20,7 @@ import (
 	"github.com/egoist/mygo"
 	intl "github.com/egoist/mygo/i18n"
 	n "github.com/egoist/mygo/ui"
+	"github.com/google/uuid"
 )
 
 const chatInitPrompt = "Analyze this codebase and create or update an AGENTS.md file at its root. Document the commands to install dependencies, run the dev server, run tests, and typecheck; the project structure and where key modules live; and any architectural conventions a new contributor or coding agent should follow. Keep it concise and accurate to what the code actually does."
@@ -53,6 +54,7 @@ type chatComposerMenuState struct {
 	cancel                            context.CancelFunc
 	files                             []c.ChatPathMatch
 	chats                             []c.ChatReferenceMatch
+	plugins                           []c.ChatPlugin
 	allFiles                          bool // "More files" was chosen for this query
 	skills                            []c.ChatResource
 	resourceKey                       composerResourceKey
@@ -98,7 +100,8 @@ type chatComposerAction struct {
 	reference                   c.ChatPathMatch
 	selectItem                  func()
 	id, group, hint, badge, art string
-	trailing                    bool // detail sits at the row's end and the label takes the rest
+	plugin                      string // The plugin whose mark is the icon.
+	trailing                    bool   // detail sits at the row's end and the label takes the rest
 	searchRank                  int
 }
 
@@ -136,7 +139,7 @@ func (s *chatComposerMenuState) close() {
 	}
 	s.pendingInit = nil
 	s.opened, s.trigger = false, 0
-	s.files, s.chats, s.allFiles = nil, nil, false
+	s.files, s.chats, s.plugins, s.allFiles = nil, nil, nil, false
 	s.query, s.worktree, s.thread = "", "", ""
 	s.pointerSeen, s.focusRetry = false, false
 	s.keyboardScrollUntil = time.Time{}
@@ -203,8 +206,9 @@ func (d *desktop) updateComposerTrigger(view *chatView, anchor, caret int) {
 	}
 }
 
-// canReferenceChats reports whether the agent of view can read other Chats: the
-// one of a main Chat on this computer, where Hearth keeps them.
+// canReferenceChats reports whether the agent of view can read other Chats and
+// has the user's plugins: the one of a main Chat on this computer, where Hearth
+// keeps both.
 func (d *desktop) canReferenceChats(view *chatView) bool {
 	if view == nil || view.snapshot == nil || view.snapshot.Thread.IsSideChat() || view.snapshot.Thread.CreatedBy == "agent" {
 		return false
@@ -213,8 +217,9 @@ func (d *desktop) canReferenceChats(view *chatView) bool {
 	return ok && host.Kind == "local"
 }
 
-// loadComposerReferences searches the files and Chats that match what follows @.
-// Both arrive together, so that the menu does not shift under the pointer.
+// loadComposerReferences searches the plugins, files and Chats that match what
+// follows @. All arrive together, so that the menu does not shift under the
+// pointer.
 func (d *desktop) loadComposerReferences(view *chatView) {
 	state := &view.composerMenu
 	if state.cancel != nil {
@@ -224,12 +229,13 @@ func (d *desktop) loadComposerReferences(view *chatView) {
 	state.cancel, state.loading, state.showPathLoading, state.failed = cancel, true, false, false
 	thread, query, withChats := state.thread, state.query, d.canReferenceChats(view)
 	search := c.ChatReferenceSearchInput{ThreadID: thread, WorktreeID: state.worktree, Query: query}
+	usable := c.ChatPluginsRequest{ProviderInstanceID: view.composerResourceKey().provider}
 	go func() {
 		timer := time.NewTimer(150 * time.Millisecond)
 		defer timer.Stop()
 		status := time.AfterFunc(300*time.Millisecond, func() {
 			mygo.RunOnMain(func() {
-				if ctx.Err() == nil && len(state.files)+len(state.chats) == 0 {
+				if ctx.Err() == nil && len(state.files)+len(state.chats)+len(state.plugins) == 0 {
 					state.showPathLoading = true
 					d.window.Invalidate()
 				}
@@ -243,10 +249,13 @@ func (d *desktop) loadComposerReferences(view *chatView) {
 		}
 		var paths []c.ChatPathMatch
 		var chats []c.ChatReferenceMatch
+		var plugins []c.ChatPlugin
 		var chatsErr error
 		var searches sync.WaitGroup
 		if withChats {
 			searches.Go(func() { chatsErr = d.client.Request(ctx, c.ChatReferenceSearchMethod, search, &chats) })
+			// The rest of the menu works without the plugins.
+			searches.Go(func() { _ = d.client.Request(ctx, "plugins.usable", usable, &plugins) })
 		}
 		err := d.client.Request(ctx, "chat.files.search", map[string]string{"threadId": thread, "query": query}, &paths)
 		searches.Wait()
@@ -256,7 +265,7 @@ func (d *desktop) loadComposerReferences(view *chatView) {
 				return
 			}
 			state.cancel = nil
-			state.files, state.chats, state.allFiles = paths, chats, false
+			state.files, state.chats, state.plugins, state.allFiles = paths, chats, matchingPlugins(plugins, query), false
 			state.loading, state.showPathLoading, state.failed = false, false, err != nil || chatsErr != nil
 			if err != nil {
 				state.files = nil
@@ -328,16 +337,26 @@ func (s *chatComposerMenuState) syncSelection(items []chatComposerAction) {
 	}
 }
 
-// Files shown before "More files" when Chats are listed below them: a few of
-// each before anything is typed, then more of what was searched for.
+// matchingPlugins keeps the accounts whose plugin or name starts with query.
+func matchingPlugins(plugins []c.ChatPlugin, query string) []c.ChatPlugin {
+	query = strings.ToLower(query)
+	return slices.DeleteFunc(plugins, func(plugin c.ChatPlugin) bool {
+		return !strings.HasPrefix(strings.ToLower(plugin.Name), query) &&
+			(plugin.Number == 0 || !strings.HasPrefix(strings.ToLower(plugin.Account.Name), query))
+	})
+}
+
+// Files shown before "More files" when there is more than files to list: a few
+// of each before anything is typed, then more of what was searched for.
 const (
 	composerFilesBeforeTyping = 3
 	composerFilesSearched     = 5
 	composerChatsBeforeTyping = 3
 )
 
-// composerReferenceActions lists what @ can reference: files, then Chats. Files
-// come first, so that Return still picks one as it did before there were Chats.
+// composerReferenceActions lists what @ can reference: plugins, files, then
+// Chats. Plugins are few and match only by the start of their name, so they come
+// first and hardly ever keep Return from picking a file.
 func (d *desktop) composerReferenceActions(view *chatView) []chatComposerAction {
 	state := &view.composerMenu
 	files, chats := state.files, state.chats
@@ -346,14 +365,25 @@ func (d *desktop) composerReferenceActions(view *chatView) []chatComposerAction 
 		shown, chats = composerFilesBeforeTyping, chats[:min(len(chats), composerChatsBeforeTyping)]
 	}
 	filesGroup, more := "", false
-	if len(chats) > 0 {
+	if len(chats)+len(state.plugins) > 0 {
 		filesGroup = "files" // Files alone need no heading.
 		// A single hidden file takes no more room than the row that shows it.
 		if more = !state.allFiles && len(files) > shown+1; more {
 			files = files[:shown]
 		}
 	}
-	items := make([]chatComposerAction, 0, len(files)+len(chats)+1)
+	items := make([]chatComposerAction, 0, len(state.plugins)+len(files)+len(chats)+1)
+	for _, plugin := range state.plugins {
+		// An account is a choice of its own only next to another one.
+		label, account := d.chatPluginLabel(plugin)
+		reference := c.NewPluginReference(uuid.NewString(), plugin.ID, plugin.Account.ID, label)
+		items = append(items, chatComposerAction{
+			id: "service:" + plugin.Account.ID, group: "plugins", label: plugin.Name, detail: account, trailing: true, plugin: plugin.ID,
+			selectItem: func() {
+				d.replaceComposerSuggestion(view, "@"+label+" ", &reference, "", "")
+			},
+		})
+	}
 	for _, match := range files {
 		parent := ""
 		if slash := strings.LastIndexByte(match.Path, '/'); slash >= 0 {
@@ -679,7 +709,7 @@ func (d *desktop) chatComposerActionDrawer(ctx *n.Context, view *chatView, compo
 	})
 	limit := float32(288)
 	if state.trigger == '@' {
-		limit = 320 // Room for a few files and a few Chats.
+		limit = 400 // Room for a few plugins, files and Chats.
 	}
 	available := max(0, min(limit+bottomInset-overlap, composer.Bounds().Y-8+overlap))
 	if available <= overlap {
@@ -777,6 +807,11 @@ func (d *desktop) chatComposerActionDrawer(ctx *n.Context, view *chatView, compo
 							} else {
 								fileicons.Draw(ctx, item.reference.Path, t.Tokens.Dark)
 							}
+							return
+						}
+						if item.plugin != "" {
+							mark, brand := d.pluginGlyph(item.plugin, t.Tokens.Color("foreground"))
+							n.Icon(ctx, mark).Size(16, 16).TextColor(brand)
 							return
 						}
 						if image := state.artwork.image(item.art); image != nil {

@@ -279,6 +279,15 @@ func DialogScrollEdges(viewport native.Element, background native.Color) native.
 	})
 }
 
+// ScrollEndEdge fades only the lower edge of a viewport, for a list whose headings
+// stay at its top.
+func ScrollEndEdge(viewport native.Element, background native.Color) native.Element {
+	position := native.Local(viewport, "scroll-end-position", func() native.ScrollState { return native.ScrollState{} })
+	return viewport.TrackScroll(position).DrawOver(func(p *native.Painter, r native.Rect) {
+		paintVerticalScrollFades(p, r, 0, min(ScrollEdgeFadeBottom, position.MaxY-position.Y), background)
+	})
+}
+
 func paintDialogScrollEdges(p *native.Painter, r native.Rect, position *native.ScrollState, background native.Color) {
 	paintVerticalScrollFades(p, r, min(ScrollEdgeFadeTop, position.Y), min(ScrollEdgeFadeBottom, position.MaxY-position.Y), background)
 }

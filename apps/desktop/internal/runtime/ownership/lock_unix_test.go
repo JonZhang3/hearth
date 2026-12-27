@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"syscall"
 	"testing"
 )
 
@@ -29,4 +30,27 @@ func TestDirectoryAliasSharesOwnership(t *testing.T) {
 	if !errors.Is(err, ErrInUse) {
 		t.Fatal("directory alias bypassed ownership", err)
 	}
+}
+
+// A process being started holds a copy of every descriptor until its exec. It must
+// not keep a released lock, or the next turn of a Chat is refused as occupied.
+func TestReleaseDespiteACopiedDescriptor(t *testing.T) {
+	path := t.TempDir()
+	lock, err := Acquire(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	copied, err := syscall.Dup(int(lock.file.Fd()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = syscall.Close(copied) }()
+	if err := lock.Close(); err != nil {
+		t.Fatal(err)
+	}
+	next, err := Acquire(path)
+	if err != nil {
+		t.Fatal("released lock still held", err)
+	}
+	_ = next.Close()
 }

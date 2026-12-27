@@ -606,7 +606,10 @@ func (s *SkillCatalog) openSkillRepository(ctx context.Context, entry skillLockE
 	// Nobody can answer a prompt. Stored credentials still work. An empty
 	// GIT_ASKPASS keeps Git from the configured program and SSH_ASKPASS.
 	repo.env = append(repo.env, "GIT_TERMINAL_PROMPT=0", "GIT_ASKPASS=", "GCM_INTERACTIVE=never", "GIT_SSH_COMMAND=ssh -o BatchMode=yes", "LC_ALL=C")
-	origin, ref := mcpFirst(s.updates.origin, "https://github.com/")+entry.Source+".git", mcpFirst(entry.Ref, "HEAD")
+	origin, ref := entry.Source, mcpFirst(entry.Ref, "HEAD")
+	if !strings.HasPrefix(origin, "https://") { // As installers write it, for GitHub.
+		origin = mcpFirst(s.updates.origin, "https://github.com/") + origin + ".git"
+	}
 	for _, args := range [][]string{
 		{"init", "-q", "--bare", "--template="},
 		{"config", "remote.origin.url", origin},
@@ -652,12 +655,7 @@ func (repo *skillRepositoryClone) git(ctx context.Context, input []byte, args ..
 // folder is the version of the Skill's directory, with its files.
 func (repo *skillRepositoryClone) folder(ctx context.Context, entry skillLockEntry) (string, []skillTreeFile, error) {
 	folder, _ := entry.skillFolder()
-	raw, err := repo.git(ctx, nil, "rev-parse", "--verify", repo.commit+":"+folder)
-	var failure *projectGitFailure
-	if errors.As(err, &failure) && !strings.Contains(failure.stderr, "promisor") &&
-		(strings.Contains(failure.stderr, "does not exist in") || strings.Contains(failure.stderr, "Needed a single revision")) {
-		return "", nil, skillUpdateError(skillRemotePathMissing)
-	}
+	tree, err := repo.tree(ctx, folder)
 	if err != nil {
 		return "", nil, err
 	}
@@ -668,7 +666,18 @@ func (repo *skillRepositoryClone) folder(ctx context.Context, entry skillLockEnt
 	if !slices.ContainsFunc(files, func(file skillTreeFile) bool { return file.path == "SKILL.md" }) {
 		return "", nil, skillUpdateError(skillRemotePathMissing)
 	}
-	return strings.TrimSpace(string(raw)), files, nil
+	return tree, files, nil
+}
+
+// tree is the version of a folder in the repository.
+func (repo *skillRepositoryClone) tree(ctx context.Context, folder string) (string, error) {
+	raw, err := repo.git(ctx, nil, "rev-parse", "--verify", repo.commit+":"+folder)
+	var failure *projectGitFailure
+	if errors.As(err, &failure) && !strings.Contains(failure.stderr, "promisor") &&
+		(strings.Contains(failure.stderr, "does not exist in") || strings.Contains(failure.stderr, "Needed a single revision")) {
+		return "", skillUpdateError(skillRemotePathMissing)
+	}
+	return strings.TrimSpace(string(raw)), err
 }
 
 // files lists what an installer copies from folder in root, a commit or tree.

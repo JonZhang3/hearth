@@ -12,6 +12,10 @@ const ChatFailureOpenCodeFreeUsageLimit = "opencode-free-usage-limit"
 // ChatFailureOpenCodeOutcomeUnknown marks a submission whose execution could not be verified.
 const ChatFailureOpenCodeOutcomeUnknown = "opencode-outcome-unknown"
 
+// ChatWarningPluginsMissing is the reason of a warning that a turn runs without
+// the tools of the user's plugins.
+const ChatWarningPluginsMissing = "plugins-missing"
+
 // Causes any Provider can have, as the reason of a turn.failed activity. A
 // usage limit can also carry resetsAt, the time it ends.
 const (
@@ -740,6 +744,22 @@ func (reference ChatFileContext) ValidChatReference() bool {
 		reference.Label != "" && len([]rune(reference.Label)) <= 512
 }
 
+// ChatContextPlugin is the kind of a ChatFileContext that picks a plugin.
+const ChatContextPlugin = "plugin"
+
+// NewPluginReference makes the document entry that picks an account of a plugin
+// for a message. The label names the account if the plugin has several.
+func NewPluginReference(id, plugin, account, label string) ChatFileContext {
+	return ChatFileContext{ID: id, Kind: ChatContextPlugin, Label: label, Text: "Plugin: " + label, PluginID: plugin, PluginAccountID: account}
+}
+
+// ValidPluginReference reports whether the entry can name a plugin to an agent.
+func (reference ChatFileContext) ValidPluginReference() bool {
+	return reference.Kind == ChatContextPlugin && reference.PluginID != "" && len(reference.PluginID) <= 64 &&
+		reference.PluginAccountID != "" && len(reference.PluginAccountID) <= 64 &&
+		reference.Label != "" && len([]rune(reference.Label)) <= 512
+}
+
 // Methods that find the Chats a message can reference. Only this computer's
 // Chats are found, so they are never routed to an SSH host.
 const (
@@ -763,7 +783,7 @@ type ChatReferenceMatch struct {
 }
 
 // ChatFileContext is the document entry for a Worktree path reference, a Browser
-// selection, or another Chat.
+// selection, another Chat, or a plugin.
 type ChatFileContext struct {
 	ID                string                 `json:"id"`
 	Kind              string                 `json:"kind"`
@@ -771,6 +791,8 @@ type ChatFileContext struct {
 	Text              string                 `json:"text"`
 	PathKind          string                 `json:"pathKind,omitempty"`
 	ThreadID          string                 `json:"threadId,omitempty"` // The Chat that a "chat" reference names.
+	PluginID          string                 `json:"pluginId,omitempty"` // The plugin that a "plugin" reference names.
+	PluginAccountID   string                 `json:"pluginAccountId,omitempty"`
 	BrowserAnnotation *ChatBrowserAnnotation `json:"browserAnnotation,omitempty"`
 }
 

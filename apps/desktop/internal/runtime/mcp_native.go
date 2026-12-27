@@ -76,6 +76,20 @@ func (s *McpSettings) native(id string) (mcpNativeConfig, error) {
 	return native, nil
 }
 
+// accountNative is native with the account the user signed in with in Hearth.
+func (s *McpSettings) accountNative(native mcpNativeConfig) (mcpNativeConfig, error) {
+	if s.accounts == nil {
+		return native, nil
+	}
+	active, err := s.accounts.Resolve(native.config, nil)
+	if err != nil {
+		return native, err
+	}
+	native.config = active.Config
+	native.env, err = BuildProviderEnvironment(native.config, s.environment(), active.EnvironmentOverrides, s.home, native.home)
+	return native, err
+}
+
 func mcpFirst(value, fallback string) string {
 	if value != "" {
 		return value

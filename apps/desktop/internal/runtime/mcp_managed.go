@@ -8,12 +8,14 @@ import (
 	"errors"
 	"log"
 	"maps"
+	"net/http"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/JonZhang3/hearth/apps/desktop/internal/hearthconfig"
+	"github.com/JonZhang3/hearth/apps/desktop/internal/plugins"
 	c "github.com/JonZhang3/hearth/internal/contracts"
 	"github.com/google/uuid"
 )
@@ -30,10 +32,51 @@ type mcpManagedRecord struct {
 	OAuth          *mcpOAuthSession
 	OAuthChallenge *mcpOAuthChallenge
 	AuthGeneration string
+	// Plugin is the service plugin the server belongs to. Every local Provider
+	// has it while the user is signed in, and it is not in config.toml.
+	Plugin string
+	// Alias is the name agents see a plugin's server under. Account is whose
+	// server it is, if the plugin has several.
+	Alias, Account string
+	// ReadOnly tells that the service has to refuse every change.
+	ReadOnly bool
+	// Service is that of the plugin, and Own are the agents' own servers for it
+	// that the user kept.
+	Service plugins.Service
+	Own     []c.ServiceDuplicate
+	// Tools are those of the plugin, with what the user allows.
+	Tools servicePluginTools
 }
 
-// providerName retains the native entry an adopted service replaces.
+// needsPermission reports whether a call needed more than the user granted when
+// signing in to a plugin's service. The sign-in itself is good.
+func (record mcpManagedRecord) needsPermission() bool {
+	return record.Plugin != "" && record.OAuth != nil && record.OAuthChallenge != nil && record.OAuthChallenge.status == http.StatusForbidden
+}
+
+// provider reports whether a Provider has the server, and has it turned on.
+func (record mcpManagedRecord) provider(id string) (enabled, ok bool) {
+	if record.Plugin != "" {
+		return record.OAuth != nil, record.OAuth != nil
+	}
+	enabled, ok = record.Providers[id]
+	return enabled, ok
+}
+
+// alias is the name an agent sees the server under.
+func (record mcpManagedRecord) alias() string {
+	if record.Plugin != "" {
+		return record.Alias
+	}
+	return managedMcpAlias(record.Name)
+}
+
+// providerName retains the native entry an adopted service replaces. A plugin
+// replaces none.
 func (record mcpManagedRecord) providerName() string {
+	if record.Plugin != "" {
+		return ""
+	}
 	if record.NativeName != "" {
 		return record.NativeName
 	}
@@ -74,6 +117,12 @@ func (s *McpSettings) Close() {
 }
 
 func (s *McpSettings) readManaged(ctx context.Context) error {
+	for _, record := range s.connections {
+		// Without its sign-in the plugin asks the user to sign in again.
+		_ = s.loadManagedAuth(ctx, &record)
+		s.managed[record.ID] = record
+	}
+	s.connections = nil
 	raw, err := hearthconfig.Read(s.configPath)
 	if err != nil {
 		s.managedErr = s.managedConfigError(err.Error())
@@ -140,6 +189,11 @@ func (s *McpSettings) migrateManagedClients(ctx context.Context, raw []byte, rec
 
 func (s *McpSettings) applyManagedConfig(ctx context.Context, raw []byte, records map[string]mcpManagedRecord) error {
 	var authorizationChanges []mcpManagedRecord
+	for id, record := range s.managed {
+		if record.Plugin != "" {
+			records[id] = record // It is not the configuration's to remove.
+		}
+	}
 	for id, record := range records {
 		previous, ok := s.managed[id]
 		if ok && s.proxy != nil {

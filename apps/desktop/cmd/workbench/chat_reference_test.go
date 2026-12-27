@@ -42,15 +42,15 @@ func TestChatTitleWithMarkdownStaysOneReference(t *testing.T) {
 	}
 }
 
-// Text copied from one Composer into another keeps its references to Chats, which
-// can be read from any Worktree, but not those to files of the first Worktree. A
-// side Chat or an SSH Chat cannot read other Chats, so there they become text.
+// Text copied from one Composer into another keeps its references to Chats and
+// plugins, which any Worktree can use, but not those to files of the first one. A
+// side Chat or an SSH Chat has neither, so there they become text.
 func TestPastedChatReferencesFollowWhatTheAgentCanRead(t *testing.T) {
-	const body = "@Login fix and @main.go"
+	const body = "@Login fix and @main.go @GitHub"
 	clip, err := json.Marshal(composerClipboard{
 		Text: body, Worktree: "first",
-		Contexts: []c.ChatFileContext{c.NewChatReference("chat", "thread", "Login fix"), {ID: "file", Kind: "file", Label: "main.go", PathKind: "file"}},
-		Inline:   []core.ChatInline{{ContextID: "chat", Start: 0, End: 10}, {ContextID: "file", Start: 15, End: 23}},
+		Contexts: []c.ChatFileContext{c.NewChatReference("chat", "thread", "Login fix"), {ID: "file", Kind: "file", Label: "main.go", PathKind: "file"}, c.NewPluginReference("plugin", "github", "account", "GitHub")},
+		Inline:   []core.ChatInline{{ContextID: "chat", Start: 0, End: 10}, {ContextID: "file", Start: 15, End: 23}, {ContextID: "plugin", Start: 24, End: 31}},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -60,8 +60,8 @@ func TestPastedChatReferencesFollowWhatTheAgentCanRead(t *testing.T) {
 		chats    bool
 		want     []string
 	}{
-		{"first", true, []string{"Login fix", "main.go"}},
-		{"second", true, []string{"Login fix"}},
+		{"first", true, []string{"Login fix", "main.go", "GitHub"}},
+		{"second", true, []string{"Login fix", "GitHub"}},
 		{"first", false, []string{"main.go"}},
 		{"second", false, nil},
 	} {
@@ -71,7 +71,41 @@ func TestPastedChatReferencesFollowWhatTheAgentCanRead(t *testing.T) {
 			labels = append(labels, pasted.Context(span.ContextID).Label)
 		}
 		if !slices.Equal(labels, tc.want) {
-			t.Errorf("pasted into %s, Chats allowed %v: %v", tc.worktree, tc.chats, labels)
+			t.Errorf("pasted into %s, Chats and plugins allowed %v: %v", tc.worktree, tc.chats, labels)
+		}
+	}
+}
+
+// Agents know the servers from Hearth by names of their own. The user sees the
+// plugin instead, but an approval must show a command exactly as it would run.
+func TestToolNamesOfPluginsInAChat(t *testing.T) {
+	for name, want := range map[string]string{
+		"hearth_github":               "GitHub",
+		"hearth_supabase_acme_studio": "Supabase (acme studio)",
+		"hearth_managed_docs":         "docs",
+		"hearth_agents":               "hearth_agents",
+		"hearth_supabaseish":          "hearth_supabaseish", // The user's own.
+	} {
+		if got := chatServerLabel(name); got != want {
+			t.Errorf("%s is shown as %q, want %q", name, got, want)
+		}
+	}
+	for details, want := range map[string]string{
+		"mcp__hearth_github__get_me":       "GitHub: get_me",
+		"hearth_supabase_list_tables\n*":   "Supabase: list_tables\n*",
+		"rm -rf hearth_github":             "rm -rf hearth_github",
+		"hearth_github_get_me --yes\nmore": "hearth_github_get_me --yes\nmore",
+	} {
+		if got := chatNamedToolLabel(details); got != want {
+			t.Errorf("an approval of %q shows %q, want %q", details, got, want)
+		}
+	}
+	for request, want := range map[string]string{
+		`Allow the hearth_github MCP server to run tool "get_me"?`: `Allow the GitHub MCP server to run tool "get_me"?`, // Codex
+		`hearth_supabase: list_tables {}`:                          `Supabase: list_tables {}`,                          // Antigravity
+	} {
+		if got := chatApprovalRequestLabel(request); got != want {
+			t.Errorf("a request of %q shows %q, want %q", request, got, want)
 		}
 	}
 }

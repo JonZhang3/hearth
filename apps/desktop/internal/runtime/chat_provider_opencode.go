@@ -137,7 +137,7 @@ func startOpenCodeWorktree(parent context.Context, config c.ProviderInstanceConf
 	}
 	user, password := openCodeCredentials(env, v2)
 	connect := func(directory string) openCodeConnection {
-		return openCodeConnection{newOpenCodeRequest(endpoint, client, user, password, directory, v2), v2, version}
+		return openCodeConnection{request: newOpenCodeRequest(endpoint, client, user, password, directory, v2), v2: v2, version: version}
 	}
 	if v2 {
 		if err := openCodeUnsupportedVersion(version); err != nil {
@@ -390,6 +390,12 @@ func (p *chatProviderTurn) runOpenCode(parent context.Context) (turnErr error) {
 		return err
 	}
 	defer release()
+	if conn.withoutPlugins {
+		notice := map[string]string{"kind": "warning", "status": "done", "reason": c.ChatWarningPluginsMissing}
+		if err := p.emit("provider.notice", map[string]any{"itemId": "opencode:plugins", "item": notice}, ""); err != nil {
+			return err
+		}
+	}
 	if conn.v2 {
 		return p.runOpenCode2(parent, conn, release, hostDone)
 	}
@@ -1271,7 +1277,7 @@ func (p *chatProviderTurn) openCodeInteraction(ctx context.Context, request open
 		if id == "" || strings.ContainsAny(id, "/\\?#%") {
 			return nil
 		}
-		if p.thread.AutoAcceptPermissions {
+		if p.thread.AutoAcceptPermissions || p.service.mcp.unprompted(chatProviderString(props, "permission"), openCodeToolName) {
 			// Match the per-turn preference without granting future requests.
 			if _, err := request(ctx, "POST", "/permission/"+id+"/reply", map[string]string{"reply": "once"}, nil); err == nil {
 				return nil

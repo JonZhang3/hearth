@@ -60,12 +60,14 @@ type chatAreaState struct {
 	pathNavigation   uint64
 	linkDirectories  map[[2]string]*chatDirectoryInfo
 	views            map[string]*chatView
-	mcpAuthRequired  map[chatMcpScope]map[string]string
+	mcpAuthRequired  map[chatMcpScope]map[string]c.McpAuthorizationResult
 	mcpAuthDismissed map[string]map[string]bool // Chat ID to dismissed managed MCP IDs.
 	// landing holds each Worktree's new-chat page; landingShown records the
 	// active Tab the page was opened over, so activating any Tab dismisses it.
 	landing      map[string]*chatLanding
 	landingShown map[string]string
+	// landingText waits to be put into the Composer of a new-chat page.
+	landingText chatLandingText
 	// leavingDraft continues taking the draft to another Worktree once its
 	// page's files are closed.
 	leavingDraft *draftLeave
@@ -189,6 +191,8 @@ func (d *desktop) mountChat() {
 	d.chat.views = map[string]*chatView{}
 	d.loadChatCatalog()
 	d.chat.stop = d.subscribeWorkbenchEventBatches(isChatWindowEvent, d.applyChatEventBatch)
+	d.loadPluginApprovals()
+	d.loadPluginMarks()
 }
 
 // acceptChatUpdate applies the committed Thread state before the view reloads.
@@ -510,6 +514,22 @@ func (d *desktop) createChat() {
 	if session := d.presentedChatView(); session != nil {
 		d.createChatInWorktree(session.WorktreeID)
 	}
+}
+
+// canStartChat reports whether createChat has a Worktree to start in.
+func (d *desktop) canStartChat() bool {
+	session := d.presentedChatView()
+	return session != nil && !d.worktreeBlocked(session.WorktreeID) && d.worktreeAvailable(d.newChatWorktree(session.WorktreeID))
+}
+
+// createChatWith starts a new Chat with text in its Composer.
+func (d *desktop) createChatWith(text string) {
+	session := d.presentedChatView()
+	if session == nil {
+		return
+	}
+	d.chat.landingText = chatLandingText{worktree: d.newChatWorktree(session.WorktreeID), text: text}
+	d.createChat()
 }
 
 func (d *desktop) createChatInGroupWithResult(group string, created func(*c.ChatTabCreateResult, error)) {

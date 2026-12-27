@@ -52,6 +52,10 @@ func (d *desktop) chatApprovalCard(ctx *n.Context, panel n.Element, activity c.C
 	if details == "" && request == "" && activity.Title != "approval" {
 		request = activity.Title
 	}
+	details = chatNamedToolLabel(details)
+	if activity.Payload["provider"] != "opencode" { // There it can be a command.
+		request = chatApprovalRequestLabel(request)
+	}
 	if request != "" {
 		n.Scroll(ctx).FillWidth().MaxHeight(96).Children(func() { n.Text(ctx, request).FillWidth().Wrap().Selectable().FontSize(t.UIFontSize) })
 	}
@@ -134,7 +138,7 @@ func (d *desktop) chatApprovalCard(ctx *n.Context, panel n.Element, activity c.C
 			return t.Button(ctx.Key(choice.ID), u.ButtonOptions{Label: label, Variant: variant, Size: "sm", Disabled: disabled, Children: func() {
 				n.Text(ctx, label).SingleLine()
 				t.Kbd(ctx, hint, false).AccessHidden(true)
-			}})
+			}}).PaddingEnd(4) // As much as above and below the key.
 		}
 		if deny.ID != "" {
 			button := decision(deny, "Esc", u.ButtonOutline)
@@ -163,7 +167,7 @@ func (d *desktop) chatApprovalCard(ctx *n.Context, panel n.Element, activity c.C
 				if allow.ID != "" {
 					variant = u.ButtonDefault
 				}
-				trigger := t.Button(ctx.Key("more"), u.ButtonOptions{Label: tr.CommonMoreActions(), Variant: variant, Size: "sm", Popup: n.PopupMenu, Expanded: menu.Open, Disabled: disabled, Children: func() { n.Icon(ctx, icons.Get("ArrowDown01Icon", false)).Size(14, 14) }})
+				trigger := t.Button(ctx.Key("more"), u.ButtonOptions{Label: tr.CommonMoreActions(), Variant: variant, Size: "icon-sm", Popup: n.PopupMenu, Expanded: menu.Open, Disabled: disabled, Children: func() { n.Icon(ctx, icons.Get("ArrowDown01Icon", false)).Size(14, 14) }})
 				if allow.ID != "" {
 					trigger.Radius(0, u.RadiusLG, u.RadiusLG, 0)
 				} else if deny.ID == "" && focus && !disabled {

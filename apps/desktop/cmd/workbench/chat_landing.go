@@ -40,6 +40,26 @@ func (l *chatLanding) settle(ok bool) {
 	}
 }
 
+// chatLandingText is what the user chose elsewhere to say in a new Chat.
+type chatLandingText struct{ worktree, text string }
+
+// fillChatLanding puts the waiting text into the page's Composer, below what
+// the user already wrote there.
+func (d *desktop) fillChatLanding(worktree string, view *chatView) {
+	pending := d.chat.landingText
+	if pending.text == "" || pending.worktree != worktree || view == nil || view.draft == nil || view.sending || view.composerHeld {
+		return
+	}
+	d.chat.landingText = chatLandingText{}
+	draft := view.draft.Snapshot()
+	text := pending.text
+	if draft.Text != "" {
+		text = draft.Text + "\n" + text
+	}
+	d.saveComposerDocument(view, text, draft.Document)
+	view.focusComposer = true
+}
+
 const chatLandingTabPrefix = "landing:"
 
 // ready reports a page Runtime has created, which then has its Tab.
@@ -223,6 +243,7 @@ func (d *desktop) chatLandingContent(ctx *n.Context, worktree string) {
 		l.reselected = true
 		d.loadChatLanding(worktree, l)
 	}
+	d.fillChatLanding(worktree, d.chat.views[l.tab.ThreadID])
 	d.chatContent(ctx, &l.tab)
 }
 

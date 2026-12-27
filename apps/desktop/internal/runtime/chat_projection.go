@@ -301,6 +301,9 @@ func (service *ChatService) projectProviderTurn(execution *chatExecution, provid
 			a.Status = chatProviderString(params.Item, "status")
 			a.Title = chatProviderString(params.Item, "title")
 			a.Detail = chatProviderString(params.Item, "message")
+			if reason := chatProviderString(params.Item, "reason"); reason != "" {
+				a.Payload = map[string]any{"reason": reason}
+			}
 			a.UpdatedAt = now
 			write.Activities = append(write.Activities, *a)
 		case "pi.compactionRetry":

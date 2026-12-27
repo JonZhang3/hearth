@@ -17,3 +17,10 @@ func acquireFile(file *os.File) error {
 	}
 	return err
 }
+
+// releaseFile unlocks explicitly, because closing alone is not enough: a child
+// process being started holds a copy of the descriptor, and with it the lock,
+// until its exec.
+func releaseFile(file *os.File) error {
+	return syscall.Flock(int(file.Fd()), syscall.LOCK_UN)
+}

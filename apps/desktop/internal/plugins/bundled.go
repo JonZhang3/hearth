@@ -1,4 +1,5 @@
-// Package plugins provides the assets bundled with Hearth.
+// Package plugins holds the plugins bundled with Hearth and the service plugins
+// it offers for download.
 package plugins
 
 import (

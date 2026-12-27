@@ -57,10 +57,15 @@ type mcpProxyBinding struct {
 	cancel                    context.CancelFunc
 	upstreamSessions          map[string]bool
 	ordinary, control, stream int
+	// waiting ends the wait of each tool call that needs the user's answer, by
+	// the ID of its request.
+	waiting map[string]context.CancelFunc
+	// unprompted are the tools the agent was told not to ask about.
+	unprompted []string
 }
 
 type mcpSessionBinding struct {
-	name, alias, address, secret string
+	name, preferred, alias, address, secret string
 }
 
 func newMcpProxy(owner *McpSettings) (*mcpProxy, error) {
@@ -82,6 +87,7 @@ func newMcpProxy(owner *McpSettings) (*mcpProxy, error) {
 	return proxy, nil
 }
 
+// add opens a route to each record for one launch, and returns them by record ID.
 func (p *mcpProxy) add(session, provider string, scope mcpLaunchScope, records []mcpManagedRecord, env map[string]string) (map[string]mcpSessionBinding, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -92,11 +98,24 @@ func (p *mcpProxy) add(session, provider string, scope mcpLaunchScope, records [
 	for _, record := range records {
 		id, secret := rand.Text(), rand.Text()
 		ctx, cancel := context.WithCancel(context.Background())
-		p.routes[id] = &mcpProxyBinding{record: record, provider: provider, session: session, secret: secret, scope: scope, enabled: record.Providers[provider],
-			env: maps.Clone(env), ctx: ctx, cancel: cancel, upstreamSessions: map[string]bool{}}
-		bindings[record.Name] = mcpSessionBinding{name: record.providerName(), address: "http://" + p.host + "/mcp/" + id, secret: secret}
+		enabled, _ := record.provider(provider)
+		p.routes[id] = &mcpProxyBinding{record: record, provider: provider, session: session, secret: secret, scope: scope, enabled: enabled,
+			env: maps.Clone(env), ctx: ctx, cancel: cancel, upstreamSessions: map[string]bool{}, waiting: map[string]context.CancelFunc{}}
+		bindings[record.ID] = mcpSessionBinding{name: record.providerName(), preferred: record.alias(), address: "http://" + p.host + "/mcp/" + id, secret: secret}
 	}
 	return bindings, nil
+}
+
+// noteUnprompted records, for a launch that tells the agent not to ask about the
+// tools the user allowed, which those were.
+func (p *mcpProxy) noteUnprompted(session string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for _, binding := range p.routes {
+		if binding.session == session {
+			binding.unprompted = binding.record.Tools.unprompted()
+		}
+	}
 }
 
 func (p *mcpProxy) removeRecord(id string) {
@@ -212,7 +231,8 @@ func (p *mcpProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	var body []byte
 	releaseBuffer := func() {}
-	var initialize, toolCall bool
+	var initialize, toolCall, toolList bool
+	var plugin mcpPluginMessage // Set for a plugin's service.
 	kind := "ordinary"
 	switch r.Method {
 	case http.MethodGet:
@@ -248,6 +268,8 @@ func (p *mcpProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(http.StatusRequestEntityTooLarge)
 			return
 		}
+		// The answer can take longer than the request may.
+		_ = http.NewResponseController(w).SetReadDeadline(time.Time{})
 
 		var message struct {
 			Method string
@@ -262,6 +284,30 @@ func (p *mcpProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				kind = "control"
 			}
 		}
+		if binding.record.Plugin != "" {
+			plugin, err = parseMcpPluginMessage(body)
+			if name := r.Header.Get("Mcp-Name"); err != nil || plugin.method == "tools/call" && name != "" && name != plugin.tool {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			body = plugin.body
+			initialize, toolCall, toolList = plugin.method == "initialize", plugin.method == "tools/call", plugin.method == "tools/list"
+			if plugin.method == "notifications/cancelled" {
+				p.cancelWaiting(binding, plugin.canceled)
+			}
+			if toolCall {
+				// Before it takes a slot, as the user may be away.
+				if w = p.permitTool(ctx, w, binding, plugin); w == nil {
+					return
+				}
+				if waited, ok := w.(*mcpWaitingWriter); ok {
+					defer waited.finish()
+				}
+				if p.owner.usedTool != nil {
+					p.owner.usedTool(p.pluginCall(binding, plugin))
+				}
+			}
+		}
 	}
 	if !p.acquire(ctx, binding, kind) {
 		w.WriteHeader(http.StatusTooManyRequests)
@@ -272,7 +318,8 @@ func (p *mcpProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if len(body) > 0 {
 		requestBody = &mcpRequestBody{reader: *bytes.NewReader(body), release: releaseBuffer}
 	}
-	upstream, err := http.NewRequestWithContext(ctx, r.Method, binding.record.Config.URL, requestBody)
+	address, serviceHeaders := p.owner.upstreamRequest(binding.record)
+	upstream, err := http.NewRequestWithContext(ctx, r.Method, address, requestBody)
 	if err != nil {
 		w.WriteHeader(http.StatusBadGateway)
 		return
@@ -288,14 +335,19 @@ func (p *mcpProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadGateway)
 		return
 	}
+	for name, value := range serviceHeaders {
+		upstream.Header.Set(name, value)
+	}
 	var oauthToken string
 	_, explicitAuthorization := upstream.Header["Authorization"]
 	if !explicitAuthorization {
 		oauthToken, err = p.owner.managedMcpToken(ctx, binding.record, binding.provider)
 		if err != nil {
-			if mcpErrorCode(err) == "MCP_AUTH_REQUIRED" {
-				p.owner.notifyExpiredMcpAuthorization(binding)
+			if mcpErrorCode(err) != "MCP_AUTH_REQUIRED" {
+				w.WriteHeader(http.StatusBadGateway)
+				return
 			}
+			p.owner.notifyExpiredMcpAuthorization(binding)
 			http.Error(w, "MCP_AUTH_REQUIRED", http.StatusForbidden)
 			return
 		}
@@ -325,6 +377,12 @@ func (p *mcpProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		var challenge *mcpOAuthChallenge
 		if (initialize || toolCall) && !explicitAuthorization {
 			challenge = mcpResponseOAuthChallenge(response)
+		}
+		if toolCall && binding.record.Plugin != "" && challenge != nil && challenge.status == http.StatusForbidden {
+			// Only this call needs more than the user granted.
+			p.owner.requireMcpPermission(binding, oauthToken, challenge)
+			answerMcpTool(w, plugin.id, mcpToolPermissionText)
+			return
 		}
 		connectable := !explicitAuthorization && (response.StatusCode == http.StatusUnauthorized || challenge != nil)
 		p.owner.requireMcpAuthorization(binding, oauthToken, explicitAuthorization, challenge, connectable)
@@ -369,6 +427,23 @@ func (p *mcpProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	w.WriteHeader(response.StatusCode)
 	controller := http.NewResponseController(w)
+	if (toolList || toolCall && binding.record.Plugin != "") && response.StatusCode == http.StatusOK {
+		events := strings.HasPrefix(response.Header.Get("Content-Type"), "text/event-stream")
+		edit := p.owner.currentRecord(binding.record).permittedTools
+		if toolCall {
+			edit = func(data []byte) []byte {
+				data, challenge := takeMcpToolChallenge(data)
+				if challenge != nil {
+					p.owner.requireMcpPermission(binding, oauthToken, challenge)
+				}
+				return data
+			}
+		}
+		if copyMcpAnswer(w, response.Body, events, edit) != nil {
+			panic(http.ErrAbortHandler)
+		}
+		return
+	}
 	if strings.HasPrefix(response.Header.Get("Content-Type"), "text/event-stream") {
 		_ = controller.Flush()
 		copyMcpEvents(w, controller, response.Body)
@@ -514,12 +589,23 @@ func copyMcpEvents(w io.Writer, controller *http.ResponseController, source io.R
 	}
 }
 
+// upstreamRequest is where a request goes and the headers a plugin's service
+// needs, with the limits in force now. A change of access reaches the agents
+// that are already running.
+func (s *McpSettings) upstreamRequest(record mcpManagedRecord) (string, map[string]string) {
+	if record.Plugin == "" {
+		return record.Config.URL, nil
+	}
+	return record.Service.Request(s.currentRecord(record).ReadOnly)
+}
+
 func (s *McpSettings) requireMcpAuthorization(binding *mcpProxyBinding, oauthToken string, explicitAuthorization bool, challenge *mcpOAuthChallenge, connectable bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	record := binding.record
 	current, ok := s.managed[record.ID]
-	if !ok || !current.Providers[binding.provider] || !mcpConnectionMatches(current, record) {
+	enabled, _ := current.provider(binding.provider)
+	if !ok || !enabled || !mcpConnectionMatches(current, record) {
 		return
 	}
 	// A response to a request sent before sign-in or token refresh must
@@ -541,11 +627,40 @@ func (s *McpSettings) requireMcpAuthorization(binding *mcpProxyBinding, oauthTok
 	}
 }
 
+// requireMcpPermission notes that a call to a plugin's service needs more than
+// the user granted, and asks for it in the Chat. The sign-in is still good, so
+// everything it does allow goes on working.
+func (s *McpSettings) requireMcpPermission(binding *mcpProxyBinding, oauthToken string, challenge *mcpOAuthChallenge) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	current, ok := s.managed[binding.record.ID]
+	// The user can have granted it since the call was sent.
+	if !ok || current.OAuth == nil || current.OAuth.Token == nil || current.OAuth.Token.AccessToken != oauthToken {
+		return
+	}
+	current.OAuthChallenge = challenge
+	s.managed[current.ID] = current
+	if s.authChanged == nil {
+		return
+	}
+	// Once for the plugin's page, and once for the Chat if it is known.
+	state := c.McpAuthorizationResult{ManagedID: current.ID, Name: current.Name, State: "permission", PluginID: current.Plugin}
+	s.authChanged(state)
+	if binding.scope != (mcpLaunchScope{}) {
+		state.ThreadID = binding.scope.threadID
+		if binding.scope.sharedProvider {
+			state.ProviderInstanceID = binding.provider
+		}
+		s.authChanged(state)
+	}
+}
+
 func (s *McpSettings) notifyExpiredMcpAuthorization(binding *mcpProxyBinding) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	current, ok := s.managed[binding.record.ID]
-	if ok && current.Providers[binding.provider] && mcpConnectionMatches(current, binding.record) &&
+	enabled, _ := current.provider(binding.provider)
+	if ok && enabled && mcpConnectionMatches(current, binding.record) &&
 		s.authStates[current.ID] == "required" {
 		s.notifyChatMcpAuthorization(binding, current)
 	}
@@ -555,7 +670,7 @@ func (s *McpSettings) notifyChatMcpAuthorization(binding *mcpProxyBinding, curre
 	if binding.scope == (mcpLaunchScope{}) || s.authChanged == nil {
 		return
 	}
-	state := c.McpAuthorizationResult{ThreadID: binding.scope.threadID, ManagedID: current.ID, Name: current.Name, State: "required"}
+	state := c.McpAuthorizationResult{ThreadID: binding.scope.threadID, ManagedID: current.ID, Name: current.Name, State: "required", PluginID: current.Plugin}
 	if binding.scope.sharedProvider {
 		state.ProviderInstanceID = binding.provider
 	}

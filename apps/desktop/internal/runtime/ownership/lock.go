@@ -59,6 +59,6 @@ func Acquire(path string) (*Lock, error) {
 
 // Close releases ownership only after execution and storage have shut down.
 func (l *Lock) Close() error {
-	l.once.Do(func() { l.err = l.file.Close() })
+	l.once.Do(func() { l.err = errors.Join(releaseFile(l.file), l.file.Close()) })
 	return l.err
 }

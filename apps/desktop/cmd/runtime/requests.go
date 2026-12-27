@@ -30,8 +30,7 @@ type runtimeRequests struct {
 	chats                 *r.ChatService
 	mcp                   *r.McpSettings
 	skills                *r.SkillCatalog
-	pluginCatalog         *r.BundledPluginCatalog
-	pluginSettings        *r.PluginSettings
+	plugins               *r.ServicePlugins
 	websiteMetadata       *r.WebsiteMetadata
 	registry              *r.ProviderRegistryState
 	accounts              *r.ProviderAccountRuntime
@@ -124,6 +123,9 @@ func (rpc *runtimeRequests) handle(ctx context.Context, request c.Request) (any,
 	if strings.HasPrefix(request.Method, "provider.accounts.") {
 		return rpc.accounts.Handle(request)
 	}
+	if strings.HasPrefix(request.Method, "plugins.") {
+		return rpc.plugins.Handle(ctx, request)
+	}
 	switch request.Method {
 	case "runtime.flush", "runtime.ready", "runtime.restartCheck", "runtime.openingEnded":
 		if len(request.Host) != 0 {
@@ -158,25 +160,6 @@ func (rpc *runtimeRequests) handle(ctx context.Context, request c.Request) (any,
 		return rpc.scripts.WebServers(ctx, request)
 	case "provider.skills.list", "provider.skills.read", "provider.skills.resolveNativeTarget", "provider.skills.setEnabled", "provider.skills.prepareRemoval", "provider.skills.finishRemoval", "provider.skills.checkUpdates", "provider.skills.update":
 		return rpc.skills.Handle(ctx, request)
-	case "plugins.list":
-		return rpc.pluginCatalog.List(ctx, rpc.pluginSettings.Policy()), nil
-	case "plugins.read":
-		var input struct {
-			ID string `json:"pluginId"`
-		}
-		if json.Unmarshal(request.Params, &input) != nil || input.ID == "" {
-			return nil, &c.RuntimeError{Code: "INVALID_REQUEST", Message: "Invalid plugin request."}
-		}
-		return rpc.pluginCatalog.Read(ctx, rpc.pluginSettings.Policy(), input.ID)
-	case "plugins.setEnabled":
-		var input struct {
-			ID      string `json:"pluginId"`
-			Enabled *bool
-		}
-		if json.Unmarshal(request.Params, &input) != nil || input.ID == "" || input.Enabled == nil {
-			return nil, &c.RuntimeError{Code: "INVALID_REQUEST", Message: "Invalid plugin request."}
-		}
-		return rpc.pluginSettings.SetEnabled(ctx, input.ID, *input.Enabled)
 	case "website.title", "website.favicon":
 		return rpc.websiteMetadata.Handle(ctx, request)
 	case c.MarkdownImageOpenMethod, c.MarkdownImageReadMethod, c.MarkdownImageCloseMethod:

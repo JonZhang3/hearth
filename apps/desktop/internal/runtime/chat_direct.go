@@ -191,7 +191,7 @@ func (s *ChatService) settleDirectLocked(send chatDirectInput, turn string, fail
 
 func (s *ChatService) directMedia(ctx context.Context, input c.ChatSendInput, config c.ProviderInstanceConfig, cwd string, env map[string]string) ([]codex.TurnInput, error) {
 	document, images, panels := s.prepareAnnotationImages(input)
-	prompt, err := chatProviderPrompt(document, panels)
+	prompt, err := chatProviderPrompt(document, s.skills.servicePlugins(), config, panels)
 	if err == nil && s.skills != nil {
 		if config.Kind == "codex" {
 			prompt, err = s.expandCodexComposerInput(ctx, config, cwd, env, input, prompt)

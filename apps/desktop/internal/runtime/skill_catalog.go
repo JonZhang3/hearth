@@ -36,8 +36,9 @@ type SkillCatalog struct {
 	legacyMu sync.Mutex
 	legacy   map[string][]string // Disabled Skills found by an earlier version's ID.
 
-	usage   *skillUsage // Nil until TrackUsage.
-	updates skillUpdates
+	services *ServicePlugins // Nil on a remote host.
+	usage    *skillUsage     // Nil until TrackUsage.
+	updates  skillUpdates
 }
 
 func NewSkillCatalog(storage *SQLiteStorage, home string, environment func() map[string]string, plugins *BundledPluginCatalog, policy *PluginPolicyState, changed func()) *SkillCatalog {
@@ -124,6 +125,9 @@ func (s *SkillCatalog) discover(ctx context.Context, force bool) (*skillDiscover
 				}
 			}
 			fallback = slices.DeleteFunc(fallback, func(item discoveredSkill) bool { return authoritative[skillPath(item.path)] })
+			// Codex lists the Skills of plugins that Hearth links for it. The
+			// plugin page manages those.
+			found = slices.DeleteFunc(found, func(item discoveredSkill) bool { return s.services.owns(skillPath(item.path)) })
 			results[i] = providerSkills{append(fallback, found...), err}
 		})
 	}

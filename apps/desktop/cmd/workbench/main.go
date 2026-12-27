@@ -73,6 +73,7 @@ type desktop struct {
 	appIcon                     applicationIcon
 	terminalClose               terminalCloseState
 	messageRewind               messageRewindState
+	pluginApprovals             pluginApprovalState
 	providerSwitch              providerSwitchState
 	terminalLink                *pendingTerminalLink
 	sidebarTerminal             *c.TerminalTarget
@@ -261,9 +262,12 @@ func main() {
 	var readyBrowserHost atomic.Pointer[desktop]
 	defer readyBrowserHost.Store(nil)
 	vault := platform.NewMcpVault(*root, mygo.Shell.OpenExternal)
-	arguments := []string{"--data-root", *root, "--work-root", *workRoot, "--desktop-pid", fmt.Sprint(os.Getpid())}
+	arguments := []string{"--data-root", *root, "--work-root", *workRoot, "--desktop-pid", fmt.Sprint(os.Getpid()), "--app-version", mygo.App.Version()}
 	if firstLaunch {
 		arguments = append(arguments, "--await-opening")
+	}
+	if developmentBuild == "1" {
+		arguments = append(arguments, "--development")
 	}
 	client, err := runtimeclient.StartSupervisedWithHosts(*runtimePath, vault, func(ctx context.Context, request c.BrowserAgentRequest) c.BrowserAgentResult {
 		if d := readyBrowserHost.Load(); d != nil {
@@ -427,6 +431,7 @@ func main() {
 			if d.settings.open && d.settings.section == "notifications" {
 				d.refreshNotificationPermission(false)
 			}
+			d.recheckPlugins()
 			d.rereadSharedLogin()
 			if d.onboardingShown() && d.onboarding.step == onboardingAgents {
 				// An Agent may have been installed or signed in to meanwhile.
@@ -874,6 +879,7 @@ func (d *desktop) render(ctx *n.Context) {
 		d.providerSwitchDialog(ctx)
 		d.simulatorSaveCloseDialog(ctx)
 		d.sshAuthenticationDialog(ctx)
+		d.pluginApprovalDialog(ctx.Key("plugin-approval"))
 		d.updateFileAutoSave()
 		if workbenchVisible && !d.settings.open && d.settings.returnFocus {
 			d.settings.focus.Restore(ctx)
@@ -1011,6 +1017,13 @@ func (d *desktop) sidebar(ctx *n.Context) {
 					d.openExpanded(d.createBrowserAt(blankBrowserPage))
 				}
 			})
+			if t.SidebarMenuButton(ctx, tr.SettingsSectionsPlugins(), false, false, func() {
+				n.Icon(ctx, icons.Get("PuzzleIcon", false)).Size(16, 16)
+				n.Text(ctx, tr.SettingsSectionsPlugins()).Grow(1).MinWidth(0).SingleLine()
+			}).Clicked() {
+				d.selectSettingsSection("plugins", "")
+				d.showSettings(ctx)
+			}
 		})
 		scroll := n.Scroll(ctx).Grow(1).MinHeight(0).FillWidth().Scrollbars(ctx.Preferences().ScrollbarMode != n.ScrollbarDefault).TrackScroll(&d.sidebarChats.scroll)
 		d.sidebarChats.viewport = scroll.Bounds()

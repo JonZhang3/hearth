@@ -43,6 +43,14 @@ const chatDetailsCardWidth float32 = 280
 const chatDetailsInset float32 = 12
 const chatDetailsRowHeight = 32
 
+// chatDetailsRowGap is the space between the card's rows.
+const chatDetailsRowGap float32 = 2
+
+// chatDetailsSeparatorHeight is what chatDetailsSeparator takes: its rule and
+// the space around it.
+const chatDetailsSeparatorHeight float32 = 1 + 2*chatDetailsSeparatorPadding
+const chatDetailsSeparatorPadding float32 = 4
+
 func (view *chatView) detailsVisible() bool {
 	if view.detailsWide {
 		return !view.detailsHidden
@@ -110,7 +118,7 @@ func (d *desktop) chatDetailsInline(ctx *n.Context, worktree string, presence fl
 		Padding(chatDetailsInset).AlignItems(n.End).Clip().PassThrough().Children(func() {
 		exiting := !p.open
 		panel := n.Column(ctx).Width(chatDetailsCardWidth).MaxWidthPercent(100).
-			Padding(4).Gap(2).Translate((1-presence)*(chatDetailsCardWidth+chatDetailsInset), 0).Radius(u.RadiusXL).
+			Padding(4).Gap(chatDetailsRowGap).Translate((1-presence)*(chatDetailsCardWidth+chatDetailsInset), 0).Radius(u.RadiusXL).
 			Border(1, t.Tokens.Color("edge")).Background(t.Tokens.Color("popover")).IgnoreInput(exiting).AccessHidden(exiting).
 			Role(n.RoleGroup).Label(d.tr.ChatDetailsTitle())
 		if p.floating && !exiting && !p.trigger.Equal(ctx.Now()) && panel.PressedOutside() {
@@ -266,6 +274,8 @@ func (d *desktop) sourceChatDetails(ctx *n.Context, worktree string, p chatDetai
 		d.chatAgentGroups(ctx.Key("agents"), tab.WorktreeID, main.snapshot.Thread.ID, main.snapshot.Agents)
 	}
 	if !remote {
+		d.followChatServices()
+		d.chatPluginDetails(ctx.Key("plugins"))
 		d.chatServiceDetails(ctx.Key("services"))
 	}
 }
@@ -428,7 +438,7 @@ func sourceChangeTotals(status *c.SourceControlStatus) (int, int, int) {
 // chatDetailsSeparator divides the card's groups. The inset belongs to a
 // wrapper: a margin on the full-width rule would push it past the card.
 func (d *desktop) chatDetailsSeparator(ctx *n.Context) {
-	n.Box(ctx).FillWidth().PaddingX(6).PaddingY(4).Children(func() {
+	n.Box(ctx).FillWidth().PaddingX(6).PaddingY(chatDetailsSeparatorPadding).Children(func() {
 		d.theme.Separator(ctx, false, true)
 	})
 }

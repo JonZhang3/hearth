@@ -416,7 +416,7 @@ func (d *desktop) chatComposerMCPDialog(ctx *n.Context, view *chatView) {
 					color = t.Tokens.Color("destructive")
 				}
 				n.Row(ctx).FillWidth().Gap(12).Padding(6, 10).Radius(u.RadiusSM).Border(1, t.Tokens.Color("edge")).Children(func() {
-					n.Text(ctx, row.Name).SingleLine().Grow(1).MinWidth(0)
+					n.Text(ctx, chatServerLabel(row.Name)).SingleLine().Grow(1).MinWidth(0)
 					n.Text(ctx, status).Shrink(0).TextColor(color)
 				})
 				if row.Error != "" {

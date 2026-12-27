@@ -33,6 +33,42 @@ var sqliteMigrations = []sqliteMigration{
 	{version: 6, apply: migrateChatPastSessions},
 	{version: 7, apply: migrateTerminalRecoveryKinds},
 	{version: 8, apply: migrateProjectProviderAccounts},
+	{version: 9, apply: migrateServicePlugins},
+}
+
+// migrateServicePlugins adds the plugins, the accounts of online services that
+// Hearth is signed in to for them, and which of those a Chat used. The sign-in
+// itself is sealed in mcp_oauth_credentials under the connection's id. A
+// service does not always tell whose account it is, so that is not unique. An
+// account the user removed leaves its uses, which nothing shows; they go with
+// the Chat.
+func migrateServicePlugins(ctx context.Context, s *SQLiteStorage) error {
+	_, err := s.conn.ExecContext(ctx, `CREATE TABLE connections (
+  id TEXT PRIMARY KEY,
+  service TEXT NOT NULL,
+  host TEXT NOT NULL,
+  account_id TEXT NOT NULL,
+  account_name TEXT NOT NULL,
+  default_access TEXT NOT NULL DEFAULT 'none' CHECK (default_access IN ('none', 'read', 'write')),
+  tools_json TEXT NOT NULL DEFAULT '[]',
+  created_at TEXT NOT NULL
+);
+CREATE TABLE service_plugins (
+  id TEXT PRIMARY KEY,
+  version_json TEXT NOT NULL,
+  previous_json TEXT,
+  disabled_skills_json TEXT NOT NULL,
+  own_servers_json TEXT NOT NULL,
+  tools_json TEXT NOT NULL DEFAULT '{}',
+  added_at TEXT NOT NULL
+);
+CREATE TABLE chat_plugin_uses (
+  thread_id TEXT NOT NULL REFERENCES chat_threads(thread_id) ON DELETE CASCADE,
+  connection_id TEXT NOT NULL,
+  used_at INTEGER NOT NULL,
+  PRIMARY KEY(thread_id, connection_id)
+);`)
+	return err
 }
 
 // migrateProjectProviderAccounts adds the account new work of a Project starts

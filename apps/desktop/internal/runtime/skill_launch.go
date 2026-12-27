@@ -24,12 +24,14 @@ func (s *ProviderSettingsStore) disabledSkills() (paths, legacy []string) {
 	return paths, slices.Clone(s.state.legacySkillIDs)
 }
 
-// disabledRevision identifies the current choice of disabled Skills.
+// disabledRevision identifies the current choice of disabled Skills, and the
+// Skills that plugins add.
 func (s *SkillCatalog) disabledRevision() string {
 	if s == nil {
 		return ""
 	}
-	return strings.Join(slices.Sorted(slices.Values(s.storage.providers.Settings().DisabledSkillIDs)), ",")
+	disabled := strings.Join(slices.Sorted(slices.Values(s.storage.providers.Settings().DisabledSkillIDs)), ",")
+	return disabled + "+" + s.services.revision()
 }
 
 // disabled reports whether the Skill at path is turned off in Settings.
@@ -44,8 +46,9 @@ func (s *SkillCatalog) disabled() func(path string) bool {
 // applyDisabled keeps the model from using the Skills turned off in Settings.
 // Providers load Skills from disk themselves, so hiding one in Hearth is not
 // enough: each Provider is told through its own launch settings, which leave
-// the user's files alone. It edits launch, and env for OpenCode. The caller
-// keeps owning launch.cleanup, also after an error.
+// the user's files alone. The Skills of plugins are added the same way. It edits
+// launch, and env for OpenCode. The caller keeps owning launch.cleanup, also
+// after an error.
 func (s *SkillCatalog) applyDisabled(ctx context.Context, cfg c.ProviderInstanceConfig, cwd string, env map[string]string, launch *mcpLaunch) error {
 	if s == nil {
 		return nil
@@ -53,18 +56,26 @@ func (s *SkillCatalog) applyDisabled(ctx context.Context, cfg c.ProviderInstance
 	launch.skills = s.disabledRevision()
 	switch cfg.Kind {
 	case "codex":
+		s.services.linkCodexHome(codexSharedHome(cfg, s.environment(), s.home, cwd), s.services.launchSkills(ctx))
 		disableCodexSkills(s.disabledPaths(ctx, cfg, cwd, env), launch)
 	case "claude":
+		for _, set := range s.services.launchSkills(ctx) {
+			launch.arguments = append(slices.Clone(launch.arguments), "--plugin-dir", set.dir)
+		}
 		return s.disableClaudeSkills(ctx, cwd, env, launch)
 	case "opencode":
 		denied, err := s.openCodeDenied(ctx, cfg, cwd, env)
 		if err != nil {
 			return err
 		}
-		return denyOpenCodeSkills(denied, env, launch.openCode2)
+		return applyOpenCodeSkills(denied, env, launch.openCode2)
 	case "antigravity":
 		return s.disableAntigravitySkills(ctx, cfg, cwd, env, launch)
 	case "pi":
+		// Pi keeps the user's own Skill if one has the same name.
+		for _, path := range s.services.skillFolders(ctx) {
+			launch.arguments = append(slices.Clone(launch.arguments), "--skill", path)
+		}
 		return disablePiSkills(s.disabledPaths(ctx, cfg, cwd, env), launch)
 	}
 	return nil
