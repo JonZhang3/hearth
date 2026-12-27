@@ -39,10 +39,11 @@ func openDatabase(ctx context.Context, address string) (*pgxpool.Pool, error) {
 	config.ConnConfig.ConnectTimeout, config.PingTimeout = connectTime, pingTime
 	lookup := config.ConnConfig.LookupFunc
 	config.ConnConfig.LookupFunc = func(ctx context.Context, host string) ([]string, error) {
-		// IPv4 first: the addresses are tried in turn, and a container may have IPv6
-		// addresses to choose from but no way to reach them. Only those contain colons.
+		// IPv6 first: the addresses are tried in turn, and Cloudflare's containers cannot
+		// reach Neon over IPv4. A computer without IPv6 notices at once and goes on. Only
+		// IPv6 addresses contain colons.
 		addresses, err := lookup(ctx, host)
-		slices.SortStableFunc(addresses, func(a, b string) int { return strings.Count(a, ":") - strings.Count(b, ":") })
+		slices.SortStableFunc(addresses, func(a, b string) int { return strings.Count(b, ":") - strings.Count(a, ":") })
 		return addresses, err
 	}
 	config.BeforeConnect = func(_ context.Context, connection *pgx.ConnConfig) error {
