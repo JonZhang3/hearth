@@ -77,8 +77,6 @@
           "toggle-foreground": "var(--foreground)",
           "toggle-selected": "#efefef",
           "toggle-selected-hover": "#e8e8e8",
-          "user-bubble": "#f4f4f4",
-          "user-bubble-foreground": "var(--foreground)",
           "warning": "#8f5a00",
           "warning-foreground": "#8f5a00",
           "well": "#f7f7f7"
@@ -158,8 +156,6 @@
           "toggle-foreground": "var(--foreground)",
           "toggle-selected": "#262626",
           "toggle-selected-hover": "#303030",
-          "user-bubble": "#262626",
-          "user-bubble-foreground": "var(--foreground)",
           "warning": "#e0a830",
           "warning-foreground": "#e0a830",
           "well": "#121212"
