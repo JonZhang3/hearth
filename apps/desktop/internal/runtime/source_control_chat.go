@@ -13,8 +13,9 @@ import (
 	c "github.com/JonZhang3/hearth/internal/contracts"
 )
 
-// switchForChat puts a Worktree on the branch an unsent Chat starts in. It
-// changes every file its other Chats see, so none of them may be working, and
+// switchForChat puts a Worktree on the branch an unsent Chat starts in, or the
+// one a person picks for the Worktree itself, which names no Chat. It changes
+// every file the other Chats see, so none of them may be working, and
 // it leaves the Worktree as it was unless the branch takes all that is there.
 func (s *SourceControlService) switchForChat(ctx context.Context, dir string, in c.SourceControlRequest) error {
 	local, create, err := chatBranch(ctx, dir, in.Branch)
