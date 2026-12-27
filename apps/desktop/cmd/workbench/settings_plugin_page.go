@@ -27,6 +27,10 @@ const pluginSkillsShown = 5
 // Its labels, such as "Address", share one column.
 const pluginBlockPadding, pluginLabelWidth = 18, 140
 
+// pluginIndent sets a row off from the one it belongs to. An arrow that folds
+// the row stands in that space.
+const pluginIndent = 24
+
 // pluginRowGap is the space between a row of a block and the line next to it.
 const pluginRowGap = 12
 
@@ -277,6 +281,15 @@ func (d *desktop) pluginLabelRow(ctx *n.Context, label string, content func()) {
 	})
 }
 
+// pluginAccountRow is a labeled row that belongs to an account. What follows its
+// label stays in the common column.
+func (d *desktop) pluginAccountRow(ctx *n.Context, label string, content func()) {
+	n.Row(ctx.Key(label)).FillWidth().MinWidth(0).MinHeight(20).PaddingStart(pluginIndent).Gap(16).AlignItems(n.Center).Children(func() {
+		n.Text(ctx, label).Width(pluginLabelWidth - pluginIndent).Shrink(0).SingleLine().TextColor(d.theme.Tokens.Color("muted-foreground"))
+		content()
+	})
+}
+
 // pluginCode shows the code the user has to type on the service's page, and
 // takes them there with the code in the clipboard.
 func (d *desktop) pluginCode(ctx *n.Context, plugin c.ServicePlugin) {
@@ -426,7 +439,7 @@ func (d *desktop) pluginAccount(ctx *n.Context, plugin c.ServicePlugin, i int) {
 func (d *desktop) pluginReadOnly(ctx *n.Context, plugin c.ServicePlugin, i int) {
 	s, t, tr := &d.settings.plugins, d.theme, d.tr
 	account := plugin.Accounts[i]
-	d.pluginLabelRow(ctx, tr.SettingsPluginsReadOnly(), func() {
+	d.pluginAccountRow(ctx, tr.SettingsPluginsReadOnly(), func() {
 		n.Text(ctx, tr.SettingsPluginsReadOnlyDescription(plugin.Name)).Grow(1).Basis(0).MinWidth(0).Wrap().TextColor(t.Tokens.Color("muted-foreground"))
 		readOnly := account.Access == c.ServiceAccessRead
 		if !t.Switch(ctx, &readOnly, u.SwitchOptions{Label: tr.SettingsPluginsReadOnly(), Disabled: s.pending[plugin.ID]}).Changed() {
@@ -566,7 +579,7 @@ func (d *desktop) pluginTools(ctx *n.Context, plugin c.ServicePlugin) {
 			n.Column(ctx).Margin(0, -12, 0, 0).Children(func() {
 				t.Disclosure(ctx, &view.disclosure, view.open, func() {
 					// The tools line up with the group's name, right of its arrow.
-					n.Column(ctx).FillWidth().Gap(pluginRowGap).Padding(pluginRowGap, 12, 4, 24).Children(func() {
+					n.Column(ctx).FillWidth().Gap(pluginRowGap).Padding(pluginRowGap, 12, 4, pluginIndent).Children(func() {
 						t.Separator(ctx, false, true)
 						d.pluginRows(ctx, len(tools), func(i int) { d.pluginTool(ctx, plugin.ID, tools[i]) })
 					})

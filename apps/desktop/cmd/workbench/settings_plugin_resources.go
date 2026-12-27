@@ -50,49 +50,55 @@ func (d *desktop) pluginResources(ctx *n.Context, plugin c.ServicePlugin, accoun
 	muted := t.Tokens.Color("muted-foreground")
 	n.Column(ctx.Key("resources")).FillWidth().Children(func() {
 		title := tr.SettingsPluginsRepositoriesTitle()
-		d.pluginLabelRow(ctx, title, func() {
-			switch {
-			case resources == nil:
+		choose := func() {
+			if signedIn && d.pluginAccountButton(ctx, tr.SettingsPluginsRepositoriesChoose(), "ArrowUpRight01Icon", false) {
+				_ = mygo.Shell.OpenExternal(plugin.ResourcesURL)
+			}
+		}
+		if resources == nil {
+			d.pluginAccountRow(ctx, title, func() {
 				t.Spinner(ctx, tr.SettingsPluginsRepositoriesLoading()).Size(14, 14).AccessHidden(true)
 				n.Text(ctx, tr.SettingsPluginsRepositoriesLoading()).Role(n.RoleStatus).Grow(1).SingleLine().TextColor(muted)
-			case resources.Failed:
+				choose()
+			})
+			return
+		}
+		if resources.Failed {
+			d.pluginAccountRow(ctx, title, func() {
 				n.Text(ctx, tr.SettingsPluginsRepositoriesFailed()).Grow(1).SingleLine().TextColor(muted)
 				if d.pluginAccountButton(ctx, tr.SettingsPluginsRetry(), "RefreshIcon", false) {
 					d.checkPluginResources()
 				}
-				return
-			default:
-				total, all := 0, true
-				for _, group := range resources.Groups {
-					total += group.Total
-					all = all && group.All
-				}
-				label := d.pluginResourceCount(total, all)
-				n.Row(ctx).Grow(1).Basis(0).MinWidth(0).Children(func() {
-					header := t.ButtonBase(ctx.Key("header"), false).Row().Gap(6).AlignItems(n.Center).Label(title + ", " + label).Expanded(list.open)
-					header.Children(func() {
-						n.Text(ctx, label).SingleLine().FontFeatures("tnum")
-						icon := "ArrowRight01Icon"
-						if list.open {
-							icon = "ArrowDown01Icon"
-						}
-						n.Icon(ctx, icons.Get(icon, false)).Size(16, 16).TextColor(muted).AccessHidden(true)
-					})
-					if header.Clicked() {
-						list.open = !list.open
-					}
-				})
-				if list.open && resourceItems(resources.Groups) > pluginResourcesSearch {
-					d.pluginResourceSearch(ctx, list)
-				}
-			}
-			if signedIn && d.pluginAccountButton(ctx, tr.SettingsPluginsRepositoriesChoose(), "ArrowUpRight01Icon", false) {
-				_ = mygo.Shell.OpenExternal(plugin.ResourcesURL)
-			}
-		})
-		if resources == nil {
+			})
 			return
 		}
+		n.Row(ctx.Key(title)).FillWidth().MinWidth(0).Gap(16).AlignItems(n.Center).Children(func() {
+			total, all := 0, true
+			for _, group := range resources.Groups {
+				total += group.Total
+				all = all && group.All
+			}
+			label := d.pluginResourceCount(total, all)
+			header := t.ButtonBase(ctx.Key("header"), false).Row().Grow(1).Basis(0).MinWidth(0).AlignItems(n.Center).Justify(n.Start).Label(title + ", " + label).Expanded(list.open)
+			header.Children(func() {
+				icon := "ArrowRight01Icon"
+				if list.open {
+					icon = "ArrowDown01Icon"
+				}
+				n.Row(ctx).Width(pluginIndent).Shrink(0).Children(func() {
+					n.Icon(ctx, icons.Get(icon, false)).Size(16, 16).TextColor(muted).AccessHidden(true)
+				})
+				n.Text(ctx, title).Width(pluginLabelWidth - pluginIndent + 16).Shrink(0).SingleLine().TextColor(muted)
+				n.Text(ctx, label).MinWidth(0).SingleLine().FontFeatures("tnum")
+			})
+			if header.Clicked() {
+				list.open = !list.open
+			}
+			if list.open && resourceItems(resources.Groups) > pluginResourcesSearch {
+				d.pluginResourceSearch(ctx, list)
+			}
+			choose()
+		})
 		// What unfolds is cut off at its edges, so it leaves room for focus rings
 		// and the scrollbar.
 		n.Column(ctx).Margin(0, -pluginResourceGutter, 0, -pluginResourceGutter).Children(func() {
@@ -145,10 +151,12 @@ func (d *desktop) pluginResourceGroups(ctx *n.Context, list *pluginResourceList,
 	// A row is an owner, one of their repositories, or how many were not read.
 	type row struct {
 		key     string
+		level   int // How many times it is indented.
 		content func(ctx *n.Context)
 	}
 	var rows []row
 	for _, group := range groups {
+		level := 2 // Below the account and the line with the count.
 		found := group.Items
 		if query != "" {
 			found = slices.DeleteFunc(slices.Clone(found), func(item c.ServiceResource) bool {
@@ -161,19 +169,20 @@ func (d *desktop) pluginResourceGroups(ctx *n.Context, list *pluginResourceList,
 		// A single owner has nothing to add to the line above the list, unless it is
 		// another one than the account.
 		if len(groups) > 1 || group.Owner != account || group.Suspended {
-			rows = append(rows, row{group.Owner, func(ctx *n.Context) { d.pluginResourceOwner(ctx, group) }})
+			rows = append(rows, row{group.Owner, level, func(ctx *n.Context) { d.pluginResourceOwner(ctx, group) }})
+			level++
 		}
 		for _, item := range found {
-			rows = append(rows, row{group.Owner + "/" + item.Name, func(ctx *n.Context) { d.pluginResource(ctx, item) }})
+			rows = append(rows, row{group.Owner + "/" + item.Name, level, func(ctx *n.Context) { d.pluginResource(ctx, item) }})
 		}
 		if left := group.Total - len(group.Items); left > 0 && query == "" {
-			rows = append(rows, row{group.Owner + "/", func(ctx *n.Context) {
+			rows = append(rows, row{group.Owner + "/", level, func(ctx *n.Context) {
 				n.Text(ctx, tr.SettingsPluginsRepositoriesUnlisted(left)).SingleLine().TextColor(t.Tokens.Color("muted-foreground"))
 			}})
 		}
 	}
 	if len(rows) == 0 {
-		n.Column(ctx).PaddingX(pluginResourceGutter).Gap(pluginRowGap).Children(func() {
+		n.Column(ctx).Padding(0, pluginResourceGutter, 0, pluginResourceGutter+2*pluginIndent).Gap(pluginRowGap).Children(func() {
 			t.Separator(ctx, false, true)
 			n.Text(ctx, tr.SettingsPluginsRepositoriesNoResults()).TextColor(t.Tokens.Color("muted-foreground"))
 		})
@@ -182,7 +191,7 @@ func (d *desktop) pluginResourceGroups(ctx *n.Context, list *pluginResourceList,
 	view := n.List(ctx.Key("list"), &list.scroll, len(rows)).FillWidth().Height(min(float32(len(rows)*pluginResourceRowHeight), pluginResourcesHeight)).Role(n.RoleList).Label(tr.SettingsPluginsRepositoriesTitle()).
 		ItemKey(func(i int) any { return rows[i].key }).
 		Rows(func(r n.ListRow) {
-			n.Column(ctx).FillWidth().Height(pluginResourceRowHeight).PaddingX(pluginResourceGutter).Children(func() {
+			n.Column(ctx).FillWidth().Height(pluginResourceRowHeight).Padding(0, pluginResourceGutter, 0, pluginResourceGutter+float32(rows[r.Index].level)*pluginIndent).Children(func() {
 				t.Separator(ctx, false, true)
 				n.Row(ctx).FillWidth().MinWidth(0).Grow(1).AlignItems(n.Center).Children(func() { rows[r.Index].content(ctx) })
 			})
