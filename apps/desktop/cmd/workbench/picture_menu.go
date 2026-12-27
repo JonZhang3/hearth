@@ -202,8 +202,14 @@ func (d *desktop) copyPicture(source pictureSource) {
 func (d *desktop) savePicture(source pictureSource) {
 	data, err := source.load()
 	if err == nil {
+		// A name alone opens the dialog in the working directory, which is the
+		// disk's root for an application started from the Finder.
+		suggested := pictureName(source.name, data)
+		if downloads, e := mygo.App.Path(mygo.PathDownloads); e == nil {
+			suggested = filepath.Join(downloads, suggested)
+		}
 		var destination string
-		destination, err = mygo.Dialog.Save(mygo.SaveDialogOptions{Parent: d.window, DefaultPath: pictureName(source.name, data)})
+		destination, err = mygo.Dialog.Save(mygo.SaveDialogOptions{Parent: d.window, DefaultPath: suggested})
 		if err == nil && destination != "" {
 			err = os.WriteFile(destination, data, 0600)
 		}
