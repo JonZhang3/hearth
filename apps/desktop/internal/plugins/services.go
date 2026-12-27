@@ -163,13 +163,9 @@ var services = []Service{{
 // The GitHub App that Hearth signs in with: its public client ID, and its name
 // in addresses.
 const (
-	githubClientID = ""
+	githubClientID = "Iv23li3TnCmQKJD89tim"
 	githubApp      = "hearth-desktop"
 )
 
 // Services returns the plugins Hearth offers.
-func Services() []Service {
-	return slices.DeleteFunc(slices.Clone(services), func(service Service) bool {
-		return service.Code != nil && service.Code.ClientID == "" // Its app is not registered yet.
-	})
-}
+func Services() []Service { return slices.Clone(services) }
