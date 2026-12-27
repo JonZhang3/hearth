@@ -1,9 +1,9 @@
 import type { Messages } from "./en";
 
 export default {
-  title: "Hearth · 並行執行 Codex、Claude Code、OpenCode",
+  title: "Hearth · 多個 AI 智能體，一個工作台",
   description:
-    "適合程式設計智能體的開源桌面工作台。並行執行 Codex、Claude Code、OpenCode、Pi 和 Antigravity，對話、終端、程式碼變更和瀏覽器都在一個視窗裡。支援 macOS、Windows 和 Linux。",
+    "在一個視窗裡使用 Codex、Claude Code、OpenCode 等 AI 智能體，寫文件、做研究、整理資料、開發軟件，多項工作同時推進。免費開源，支援 macOS、Windows 和 Linux。",
   header: {
     workspace: "工作台",
     parallel: "並行任務",
