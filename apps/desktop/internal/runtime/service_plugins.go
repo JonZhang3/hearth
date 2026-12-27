@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log"
 	"maps"
@@ -179,19 +180,44 @@ func (s *SkillCatalog) servicePlugins() *ServicePlugins {
 	return s.services
 }
 
-// serverName is the name under which agents get the MCP server of an account of a
-// plugin. It is empty once the account was removed.
-func (p *ServicePlugins) serverName(plugin, account string) string {
+// describe tells the agent of a Provider instance how it reaches an account of a
+// plugin that a message picks: by the name of its MCP server, and whose
+// repositories are there, as GitHub's tools do not list them.
+func (p *ServicePlugins) describe(plugin, account, instance string) string {
+	const gone = "no longer connected in Hearth."
 	if p == nil {
-		return ""
+		return gone
 	}
 	service, ok := p.service(plugin)
 	if !ok {
-		return ""
+		return gone
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return connectionServer(service, p.added[plugin], account).Alias
+	server := connectionServer(service, p.added[plugin], account)
+	if server.ID == "" {
+		return gone
+	}
+	// The user can pick a plugin and then change to such an agent.
+	if slices.ContainsFunc(server.Own, func(own c.ServiceDuplicate) bool { return own.ProviderInstanceID == instance }) {
+		return "your own connection to this service."
+	}
+	text := fmt.Sprintf("MCP server %q.", server.Alias)
+	resources := p.resources[account]
+	if resources == nil || service.Resources == nil || service.Resources.Type != plugins.GitHubRepositories {
+		return text
+	}
+	const limit = 50 // Few users have more organizations.
+	var owners []string
+	for _, group := range resources.Groups {
+		if !group.Suspended && len(owners) < limit {
+			owners = append(owners, strconv.Quote(group.Owner))
+		}
+	}
+	if len(owners) > 0 {
+		text += " Repositories available under: " + strings.Join(owners, ", ") + "."
+	}
+	return text
 }
 
 // serviceAccountAlias is the part of a server's alias that stands for the

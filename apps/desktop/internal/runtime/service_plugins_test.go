@@ -607,12 +607,12 @@ func TestServicePluginsAChatUsed(t *testing.T) {
 	document, _ := json.Marshal(map[string]any{"contexts": []c.ChatFileContext{c.NewPluginReference("ref", "demo", f.view().Accounts[1].ID, "demo (Zoo)")}})
 	told := func(what string) {
 		t.Helper()
-		prompt, err := chatProviderPrompt(c.ChatSendInput{Content: "Ask @demo (Zoo)", Document: document}, f.plugins)
-		if err != nil || !strings.Contains(prompt, `"demo (Zoo)", `+what) {
+		prompt, err := chatProviderPrompt(c.ChatSendInput{Content: "Ask @demo (Zoo)", Document: document}, f.plugins, "claude")
+		if err != nil || !strings.HasSuffix(prompt, "\n- demo (Zoo): "+what) {
 			t.Fatalf("the agent is not told which server to use: %q %v", prompt, err)
 		}
 	}
-	told(`MCP server: "hearth_demo_zoo"`)
+	told(`MCP server "hearth_demo_zoo".`)
 
 	f.mu.Lock()
 	f.refused["Zoo"] = true
@@ -625,7 +625,7 @@ func TestServicePluginsAChatUsed(t *testing.T) {
 	revision := f.skills.disabledRevision()
 	f.call("removeAccount", c.ServicePluginRequest{Account: f.view().Accounts[0].ID})
 	expect("chat", "demo Zoo 0 sign_in_required")
-	told(`MCP server: "hearth_demo"`) // The only account's server has no name added.
+	told(`MCP server "hearth_demo".`) // The only account's server has no name added.
 	if f.skills.disabledRevision() == revision {
 		t.Fatal("an agent that was kept running goes on with the servers from before")
 	}
@@ -897,6 +897,9 @@ func TestServicePluginSignInWithCode(t *testing.T) {
 	}
 	if paused := groups[2]; !paused.Suspended || len(paused.Items) > 0 {
 		t.Fatalf("a suspended installation: %+v", paused)
+	}
+	if told := f.plugins.describe("demo", account.ID, "claude"); told != `MCP server "hearth_demo". Repositories available under: "octocat", "acme".` {
+		t.Fatalf("a message that picks the plugin says %q", told)
 	}
 
 	launch := f.launchClaude()
