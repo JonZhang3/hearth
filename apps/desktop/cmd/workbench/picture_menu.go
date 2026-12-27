@@ -8,6 +8,7 @@ import (
 	"image/png"
 	"net/http"
 	"os"
+	"path"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -67,7 +68,7 @@ func pictureName(name string, data []byte) string {
 			return '_'
 		}
 		return r
-	}, filepath.Base(strings.ReplaceAll(name, `\`, "/")))
+	}, path.Base(strings.ReplaceAll(name, `\`, "/")))
 	if !filepath.IsLocal(name) || name == "." {
 		name = "image"
 	}
