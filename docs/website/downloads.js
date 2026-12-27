@@ -14,7 +14,7 @@ async function detectSystem() {
   if (/^mac/i.test(platform)) {
     // MacIntel and the legacy Intel user agent can also describe Apple silicon.
     const target = { arm: "mac-arm64", x86: "mac-amd64" }[architecture];
-    return { system: "Mac", target };
+    return { system: "macOS", target };
   }
   if (/^win/i.test(platform)) {
     // Windows on ARM also runs the x64 version, so it is the safe guess.
@@ -31,7 +31,7 @@ function setupPicker(picker, { system, target }) {
   const bar = picker.querySelector(".download-bar");
   const toggle = bar.querySelector("button");
   const list = picker.querySelector(".installers");
-  if (system) toggle.querySelector("span").textContent = `Download for ${system}`;
+  if (system) toggle.querySelector("span").textContent = `下载 ${system} 版`;
   if (target) {
     const link = list.querySelector(`[data-target="${target}"]`).cloneNode();
     link.removeAttribute("aria-label");

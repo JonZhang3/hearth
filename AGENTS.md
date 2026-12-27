@@ -27,6 +27,7 @@ Hearth desktop coding workspace built with Go and MyGo.
 | ---- | ------- |
 | `apps/desktop` | MyGo desktop, Runtime, SSH Relay, Desktop UI, and packaging |
 | `apps/server` | Backend service: plugin list and details, PostgreSQL, and its [deployment](apps/server/README.md) |
+| `apps/web` | Official website: TanStack Start (React) on Cloudflare Workers, with its [commands and rules](apps/web/README.md) |
 | `internal/contracts` | Transport-neutral Go messages, DTOs, and validation |
 | `internal/core` | Pure domain rules |
 | `internal/mcphost` | Shared MCP host contracts and transport |

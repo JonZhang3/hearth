@@ -211,6 +211,17 @@ a.btn.dark {
   isolation: isolate;
   outline-offset: -40px;
 }
+/* The artwork reaches over the window below, whose tabs must stay clickable there. */
+.stage {
+  pointer-events: none;
+}
+.stage:after {
+  content: "";
+  position: absolute;
+  inset: 0 12% 22%;
+  pointer-events: auto;
+  cursor: pointer;
+}
 .stage:before,
 .blueprint:before {
   content: "";
@@ -445,10 +456,50 @@ details a {
   width: 58px;
   margin: 0 auto 22px;
 }
+.terms {
+  margin-top: 20px;
+}
+.copy .terms {
+  font-size: 14px;
+  color: var(--muted);
+}
+/* Optional command line install, below the installers. */
+.install {
+  width: fit-content;
+  max-width: 100%;
+  margin: 46px auto 0;
+  text-align: left;
+  font-size: 14px;
+  color: var(--text);
+}
+.install p {
+  text-align: center;
+  margin-bottom: 14px;
+}
+.install div {
+  display: grid;
+  grid-template-columns: 112px minmax(0, 1fr);
+  align-items: center;
+  margin-top: 8px;
+}
+.install code {
+  font: 13px/1.6 var(--mono);
+  color: var(--fg);
+  background: #ffffffb3;
+  border: 1px solid #58421c1a;
+  border-radius: 9px;
+  padding: 8px 14px;
+  overflow-x: auto;
+  white-space: nowrap;
+  scrollbar-width: none;
+  /* One click selects the whole command. */
+  user-select: all;
+}
 .download-picker {
   --tray: #30302f;
   --unfold: 220ms cubic-bezier(0.22, 1, 0.36, 1);
   position: relative;
+  z-index: 1;
   width: fit-content;
   /* The least width that holds a row of installers. */
   min-width: 222px;
@@ -753,6 +804,17 @@ details a {
   }
   #download img {
     width: 46px;
+  }
+  .install {
+    width: 100%;
+  }
+  .install div {
+    display: block;
+    margin-top: 14px;
+  }
+  .install code {
+    display: block;
+    margin-top: 6px;
   }
   #download h2 {
     font-size: clamp(23px, 6.65vw, 32px);

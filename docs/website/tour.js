@@ -27,7 +27,18 @@
         { duration: 260, easing: "ease-out" },
       );
   }
-  group(".agents button");
+  // The handoff card always goes from the previously selected agent to the new one.
+  let agent = one(".agents [aria-pressed=true]");
+  group(".agents button", (_, next) => {
+    if (next === agent) return;
+    for (const [role, button] of Object.entries({ from: agent, to: next })) {
+      one(`.handoff strong.${role} img`).src = button.querySelector("img").src;
+      for (const name of all(`.handoff span.${role}, .handoff strong.${role} span`))
+        name.textContent = button.textContent.trim();
+    }
+    agent = next;
+    reveal(one(".handoff"));
+  });
   group(".tasks button", (i) => {
     one(".parallel-art").dataset.branch = i;
     const [branch, result] = all(".task-result span");
@@ -142,33 +153,35 @@
   next.onclick = () => choose((current + 1) % count);
   for (const button of all("[data-next]")) button.onclick = () => choose(Number(button.dataset.next));
   setStep(0);
-  group(".file-tabs button", (i) => {
-    one(".files-demo .note").hidden = i !== 0;
-    one(".files-demo pre").hidden = i === 0;
-  });
-  const scripts = all(".commands button");
-  const commands = scripts.map((b) => b.querySelector("span").textContent);
-  scripts.forEach(
-    (button) =>
-      (button.onclick = () => {
-        const run = button.getAttribute("aria-pressed") !== "true";
-        scripts.forEach((item, i) => {
-          const active = item === button && run;
-          item.setAttribute("aria-pressed", String(active));
-          item.querySelector("span").textContent = active ? "✓ " + item.dataset.log : commands[i];
-        });
-      }),
-  );
-  const resources = one(".resources button");
-  resources.onclick = () => {
-    const open = resources.getAttribute("aria-expanded") === "true";
-    resources.setAttribute("aria-expanded", String(!open));
-    one("#usage").setAttribute("aria-hidden", String(open));
-  };
-  for (const button of all(".extensions button"))
-    button.onclick = () => {
-      button.setAttribute("aria-checked", String(button.getAttribute("aria-checked") !== "true"));
-    };
+
+  // The agent's run in the browser, replayed whenever the window comes into view.
+  const browser = one(".browser-demo");
+  const log = all(".browser-log li");
+  // The states of the page: how long each one stays, and the log entry it belongs to.
+  const run = [
+    { pause: 600, entry: 0 }, // Loading
+    { pause: 1100, entry: 1 }, // The pointer moves to the form
+    { pause: 2300, entry: 1 }, // Typing
+    { pause: 1500, entry: 2 }, // The click
+    { pause: 1300, entry: 3 }, // Signed in, taking the screenshot
+  ];
+  let browserTimer;
+  function browse(step) {
+    // Past the last state, the page stays and every entry is done.
+    const entry = run[step]?.entry ?? log.length;
+    browser.dataset.step = Math.min(step, run.length - 1);
+    log.forEach((item, i) => (item.className = i < entry ? "" : i === entry ? "now" : "later"));
+    if (run[step]) browserTimer = setTimeout(browse, run[step].pause, step + 1);
+  }
+  new IntersectionObserver(
+    ([entry]) => {
+      clearTimeout(browserTimer);
+      const play = entry.isIntersecting && !reduced.matches;
+      browser.classList.toggle("playing", play);
+      browse(play ? 0 : run.length);
+    },
+    { threshold: 0.35 },
+  ).observe(browser);
 
   // Stage small entrances only once, without hiding content before JavaScript loads.
   const appear = new IntersectionObserver(
@@ -190,7 +203,7 @@
     },
     { threshold: 0.15 },
   );
-  all(".agents,.tool-grid article").forEach((node) => appear.observe(node));
+  all(".agents,.cards article,.browser-demo").forEach((node) => appear.observe(node));
 
   // Interpolate only artwork, leaving the scrollbar, trackpad and nested scrollers native.
   const heroArea = one(".hero");
