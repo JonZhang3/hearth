@@ -1201,6 +1201,7 @@ func (service *ChatService) Close() {
 	}
 	service.providerProcesses.closeAll()
 	service.shutdownCodexHosts()
+	service.toolServer.close()
 	service.textWork.Wait()
 	service.piTranscriptWork.Wait()
 }

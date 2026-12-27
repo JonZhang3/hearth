@@ -39,8 +39,8 @@ Main owns `safeStorage` and browser opening through a Runtime-only bridge. SQLit
 ## Resource bounds
 
 - 128 managed records, 256 KiB per record, 8 MiB total cached record content.
-- 32 bound Hearth/provider sessions, 128 bindings, and 32 upstream session IDs per binding.
-- Four active ordinary non-stream requests, a queue of 32, and up to 32 event streams. Sampling/elicitation responses, notifications and DELETE use four separate control slots so tools waiting for client replies cannot block those replies. Each binding permits four ordinary requests and four controls.
+- 1,024 bindings across all running agents, with no separate limit on how many agents run, and 32 upstream session IDs per binding.
+- 32 active ordinary non-stream requests, a queue of 128, and up to 32 event streams. Sampling/elicitation responses, notifications and DELETE use four separate control slots so tools waiting for client replies cannot block those replies. Each binding permits four ordinary requests and four controls.
 - At most 40 concurrent body readers and 32 MiB of aggregate buffered request bodies, including queued requests.
 - 8 MiB request/JSON/event limits; compressed responses are bounded after decompression. Small declared JSON responses avoid an extra stream transform.
 - HTTP agents bound active/free sockets and TLS session caching. Authorization/discovery requests have timeouts; teardown and cancellation release listeners, controllers, credentials, queues, and owned servers.
@@ -53,7 +53,7 @@ go test -race ./internal/mcphost ./apps/desktop/internal/runtime -run MCP
 
 ## Terminal Chat
 
-Local Terminal Chat launches and provider-native recovery sessions receive the same managed proxy bindings. Codex uses per-process config overrides after checking native server names; Claude uses inline `--mcp-config` aliases and process-scoped `--settings` to block native originals; OpenCode uses process-scoped inline config; Pi uses a private temporary extension built on its official MCP extension and configuration loader. All providers expose managed connections as `hearth_managed_*`. Global config files remain unchanged.
+Local Terminal Chat launches and provider-native recovery sessions receive the same managed proxy bindings. Codex uses per-process config overrides after checking native server names, with the credentials in environment variables; Claude uses `--mcp-config` aliases in a private file under `agent-launch` in the data directory, removed when the Agent ends or Hearth starts again, and process-scoped `--settings` to block native originals; OpenCode uses process-scoped inline config; Pi uses a private temporary extension built on its official MCP extension and configuration loader. All providers expose managed connections as `hearth_managed_*`. Global config files remain unchanged.
 
 Bindings are released on confirmed Agent exit, PTY exit, failed launch, and terminal disposal. OpenCode overrides are scoped to the Agent process and the continuation shell retains its original environment. External OpenCode attach sessions reject managed injection. Existing running terminals must be restarted through Hearth to receive the new configuration; manually typing a provider command in an ordinary shell is not a managed launch.
 

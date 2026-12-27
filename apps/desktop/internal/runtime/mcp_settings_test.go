@@ -1025,14 +1025,10 @@ func TestClaudeBrowserLaunchPreservesUserMcpName(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer launch.cleanup()
-	var injected struct {
-		MCPServers map[string]json.RawMessage `json:"mcpServers"`
-	}
-	if err := json.Unmarshal([]byte(launch.arguments[len(launch.arguments)-1]), &injected); err != nil {
-		t.Fatal(err)
-	}
-	if !slices.Equal(launch.arguments[:len(args)], args) || injected.MCPServers[c.HearthBrowserMCPServer] != nil ||
-		injected.MCPServers[c.HearthBrowserMCPServer+"_2"] == nil {
+	injected, _ := claudeLaunchServers(t, launch.arguments)
+	_, replaced := injected[c.HearthBrowserMCPServer]
+	_, added := injected[c.HearthBrowserMCPServer+"_2"]
+	if !slices.Equal(launch.arguments[:len(args)], args) || replaced || !added {
 		t.Fatal("the injected browser config must preserve the user-supplied MCP server")
 	}
 }

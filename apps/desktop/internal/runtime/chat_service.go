@@ -59,6 +59,7 @@ type ChatService struct {
 	usage               *ProviderUsage
 	mcp                 *McpSettings
 	browserHost         c.BrowserAgentHost
+	toolServer          agentToolServer // Terminals use it for their browser tools too.
 	remoteBrowserTools  bool
 	queuedBrowserRoutes map[string]c.BrowserAgentHost
 	providerProcesses   providerProcessPool

@@ -35,6 +35,9 @@ func runRuntime(ctx context.Context, options runtimeOptions) (err error) {
 	if cleanupErr := storage.RecoverChatAttachments(); cleanupErr != nil {
 		log.Printf("Incomplete Chat attachment cleanup: %v", cleanupErr)
 	}
+	if cleanupErr := storage.RemoveAgentLaunchFiles(); cleanupErr != nil {
+		log.Printf("Incomplete agent launch cleanup: %v", cleanupErr)
+	}
 	snapshots, err := r.NewOwnedChatViewStore(storage, func(err error) { log.Print(err) })
 	if err != nil {
 		return err

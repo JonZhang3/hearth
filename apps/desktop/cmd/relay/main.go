@@ -83,6 +83,9 @@ func run() (err error) {
 		return err
 	}
 	defer func() { err = errors.Join(err, storage.Close()) }()
+	if err := storage.RemoveAgentLaunchFiles(); err != nil {
+		log.Printf("Incomplete agent launch cleanup: %v", err)
+	}
 	if err := r.ResolveStartupPath(context.Background(), home); err != nil {
 		log.Printf("Keeping the PATH of the SSH session: %v", err)
 	}
