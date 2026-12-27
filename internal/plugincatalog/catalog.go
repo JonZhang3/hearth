@@ -1,6 +1,10 @@
-// Package plugincatalog defines the list of plugins that Hearth offers, which
-// the server hands out and the desktop app reads. A plugin that needs no new
-// code in the app is added by publishing data.
+// Package plugincatalog defines the plugins that Hearth offers, which the server
+// hands out and the desktop app reads. A plugin that needs no new code in the app
+// is added by publishing data.
+//
+// It holds what a person has to decide or write down, and where to find the rest:
+// the app reads the Skills, their descriptions and the license from the plugin's
+// Source, and the tools and sign-in addresses from the service itself.
 package plugincatalog
 
 import (
@@ -9,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -16,56 +21,96 @@ import (
 	"strings"
 )
 
-// DefaultLanguage is the language every text has. The app falls back to it for
-// a language that is missing.
+// Categories are the groups of the plugin list, in its order. The app brings
+// their names, and shows a plugin of a group it does not know under "Other".
+var Categories = []string{"code", "cloud"}
+
+// DefaultLanguage is that of the texts in a Plugin as they are edited, and what a
+// client gets whose language a plugin has no translation for.
 const DefaultLanguage = "en"
 
-// Languages are those the app offers.
-var Languages = []string{DefaultLanguage, "ja", "zh-CN", "zh-HK", "zh-TW"}
+// translationLanguages are the other ones that the app offers.
+var translationLanguages = []string{"ja", "zh-CN", "zh-HK", "zh-TW"}
+
+// Language returns the language itself if plugins can be translated to it, and
+// otherwise the default one.
+func Language(language string) string {
+	if slices.Contains(translationLanguages, language) {
+		return language
+	}
+	return DefaultLanguage
+}
 
 // maxIconBytes bounds the SVG of a plugin.
 const maxIconBytes = 16 << 10
 
-// Catalog is everything the app needs to list, describe and connect plugins.
+// Catalog is the file in which plugins are edited.
 type Catalog struct {
-	// Revision grows with every published catalog. The app never replaces its
-	// catalog with an older one.
-	Revision int64 `json:"revision,omitempty"`
-	// Categories are the groups of the plugin list, by position.
-	Categories []Category `json:"categories"`
-	Plugins    []Plugin   `json:"plugins"`
+	Plugins []Draft `json:"plugins"`
 }
 
-// Category is a group of the plugin list.
-type Category struct {
-	ID       string            `json:"id"`
-	Position int               `json:"position"` // Lower ones come first.
-	Names    map[string]string `json:"names"`    // By language.
+// Draft is a plugin as it is edited: in the service's own words, and in the
+// languages they were translated to.
+type Draft struct {
+	Plugin
+	Translations map[string]Text `json:"translations,omitempty"`
+}
+
+// Text is what a translation replaces.
+type Text struct {
+	Tagline  string   `json:"tagline"`
+	About    string   `json:"about"`
+	Examples []string `json:"examples"`
+}
+
+// Versions returns the plugin once for each language it has.
+func (d Draft) Versions() map[string]Plugin {
+	versions := map[string]Plugin{DefaultLanguage: d.Plugin}
+	for language, text := range d.Translations {
+		plugin := d.Plugin
+		plugin.Tagline, plugin.About, plugin.Examples = text.Tagline, text.About, text.Examples
+		versions[language] = plugin
+	}
+	return versions
+}
+
+// Page is one part of the plugin list.
+type Page struct {
+	Plugins []Summary `json:"plugins"`
+	// Next is what to ask for to get the next part. It is empty in the last one.
+	Next string `json:"next,omitempty"`
+}
+
+// Summary is what the plugin list shows. It carries no signature, so nothing in
+// it may decide where a sign-in goes: that is only in the Plugin.
+type Summary struct {
+	// ID never changes and is never used again for another plugin.
+	ID string `json:"id"`
+	// Revision grows each time the plugin is published. The app never replaces a
+	// plugin with an older one.
+	Revision  int64  `json:"revision,omitempty"`
+	Name      string `json:"name"`
+	Category  string `json:"category"`
+	Developer string `json:"developer"`
+	Tagline   string `json:"tagline"`
+	Icon      Icon   `json:"icon"`
+	// MinAppVersion is the oldest app that can use the plugin. Older ones leave
+	// it out of the list.
+	MinAppVersion string `json:"minAppVersion"`
 }
 
 // Plugin is an online service: the official Skills in its repository, and the
 // MCP server its tools come from.
 type Plugin struct {
-	// ID never changes and is never used again for another plugin.
-	ID        string `json:"id"`
-	Name      string `json:"name"`
-	Category  string `json:"category"`
-	Developer string `json:"developer"`
-	License   string `json:"license,omitempty"`
-	// MinAppVersion is the oldest app that can use the plugin. Older ones leave
-	// it out of the list.
-	MinAppVersion string `json:"minAppVersion"`
-	// Withdrawn hides the plugin from users who have not added it. It stays in
-	// the catalog, so that it goes on working for those who have.
-	Withdrawn bool            `json:"withdrawn,omitempty"`
-	Icon      Icon            `json:"icon"`
-	Texts     map[string]Text `json:"texts"` // By language.
+	Summary
+	// Withdrawn takes the plugin off the list. Its details stay available, so that
+	// it goes on working for those who have added it.
+	Withdrawn bool     `json:"withdrawn,omitempty"`
+	About     string   `json:"about"`
+	Examples  []string `json:"examples"`
 
-	// Repository is the GitHub repository whose "skills" folder is downloaded.
-	// It is empty for a service without Skills.
-	Repository string `json:"repository,omitempty"`
-	// Skills are shown before the plugin is downloaded.
-	Skills []string `json:"skills,omitempty"`
+	// Source is where the Skills come from. A service without Skills has none.
+	Source *Source `json:"source,omitempty"`
 
 	// Endpoint is the address of the MCP server. A sign-in belongs to it: after a
 	// change the app asks the user to sign in again.
@@ -85,8 +130,9 @@ type Plugin struct {
 	// good for its MCP server.
 	AccountURL  string `json:"accountUrl,omitempty"`
 	AccountTool string `json:"accountTool,omitempty"`
-	// RevokeURL withdraws a sign-in (RFC 7009). RevokeList tells that it takes a
-	// list of tokens as JSON instead.
+	// RevokeURL withdraws a sign-in (RFC 7009), for a service whose OAuth metadata
+	// (RFC 8414) does not tell the address. RevokeList tells that it takes a list
+	// of tokens as JSON instead.
 	RevokeURL  string `json:"revokeUrl,omitempty"`
 	RevokeList bool   `json:"revokeList,omitempty"`
 
@@ -96,6 +142,15 @@ type Plugin struct {
 	CodexApps []string `json:"codexApps,omitempty"`
 }
 
+// Source is a public Git repository, on any host.
+type Source struct {
+	Repository string `json:"repository"` // The HTTPS address to clone.
+	// Skills is the folder with one folder for each Skill.
+	Skills string `json:"skills"`
+	// Manifest is a JSON file whose "license" names the license.
+	Manifest string `json:"manifest,omitempty"`
+}
+
 // Icon is the service's mark. A mark without a color is black or white,
 // depending on the background.
 type Icon struct {
@@ -103,21 +158,14 @@ type Icon struct {
 	Color string `json:"color,omitempty"` // As #rrggbb.
 }
 
-// Text is what Hearth says about a plugin in one language.
-type Text struct {
-	Tagline  string   `json:"tagline"`
-	About    string   `json:"about"`
-	Examples []string `json:"examples"`
-	// Skills has one line by Skill name.
-	Skills map[string]string `json:"skills,omitempty"`
-}
-
 // CodeSignIn is a sign-in for which the user types a code on the service's page
 // (RFC 8628). It needs no secret, which Hearth could not keep.
 type CodeSignIn struct {
 	ClientID string `json:"clientId"` // Of the app that Hearth registered with the service.
-	CodeURL  string `json:"codeUrl"`
-	TokenURL string `json:"tokenUrl"`
+	// CodeURL and TokenURL are for a service whose OAuth metadata (RFC 8414) does
+	// not tell them.
+	CodeURL  string `json:"codeUrl,omitempty"`
+	TokenURL string `json:"tokenUrl,omitempty"`
 	// InstallURL is where the user chooses the repositories Hearth's app can
 	// reach, and InstallationsURL counts the accounts they did that for.
 	InstallURL       string `json:"installUrl,omitempty"`
@@ -135,37 +183,34 @@ func Decode(from io.Reader) (Catalog, error) {
 }
 
 var (
-	idPattern         = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
-	repositoryPattern = regexp.MustCompile(`^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$`)
-	versionPattern    = regexp.MustCompile(`^\d+\.\d+\.\d+$`)
-	colorPattern      = regexp.MustCompile(`^#[0-9a-f]{6}$`)
+	idPattern      = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
+	versionPattern = regexp.MustCompile(`^\d+\.\d+\.\d+$`)
+	colorPattern   = regexp.MustCompile(`^#[0-9a-f]{6}$`)
 )
+
+// ValidID reports whether id can be that of a plugin. The app names a folder
+// after it.
+func ValidID(id string) bool { return idPattern.MatchString(id) }
 
 // Validate reports everything that is wrong with the catalog.
 func (c Catalog) Validate() error {
 	var errs []error
-	var categories, plugins []string
-	for _, category := range c.Categories {
-		if !idPattern.MatchString(category.ID) || slices.Contains(categories, category.ID) {
-			errs = append(errs, fmt.Errorf("category %q: the ID is invalid or used twice", category.ID))
-		}
-		categories = append(categories, category.ID)
-		for _, language := range Languages {
-			if category.Names[language] == "" {
-				errs = append(errs, fmt.Errorf("category %q: no name in %s", category.ID, language))
-			}
-		}
-	}
+	seen := map[string]bool{}
 	for _, plugin := range c.Plugins {
-		if slices.Contains(plugins, plugin.ID) {
+		if seen[plugin.ID] {
 			errs = append(errs, fmt.Errorf("plugin %q: the ID is used twice", plugin.ID))
 		}
-		plugins = append(plugins, plugin.ID)
-		if !slices.Contains(categories, plugin.Category) {
-			errs = append(errs, fmt.Errorf("plugin %q: unknown category %q", plugin.ID, plugin.Category))
-		}
+		seen[plugin.ID] = true
 		if err := plugin.validate(); err != nil {
 			errs = append(errs, fmt.Errorf("plugin %q: %w", plugin.ID, err))
+		}
+		for language, text := range plugin.Translations {
+			if !slices.Contains(translationLanguages, language) {
+				errs = append(errs, fmt.Errorf("plugin %q: the app does not offer the language %q", plugin.ID, language))
+			}
+			if text.Tagline == "" || text.About == "" || len(text.Examples) == 0 {
+				errs = append(errs, fmt.Errorf("plugin %q: the translation to %s is incomplete", plugin.ID, language))
+			}
 		}
 	}
 	return errors.Join(errs...)
@@ -178,29 +223,30 @@ func (p Plugin) validate() error {
 			errs = append(errs, fmt.Errorf(format, args...))
 		}
 	}
-	check(idPattern.MatchString(p.ID), "invalid ID")
+	check(ValidID(p.ID), "invalid ID")
 	check(p.Name != "" && p.Developer != "", "name and developer are required")
+	check(p.Tagline != "" && p.About != "" && len(p.Examples) > 0, "tagline, about and examples are required")
+	check(slices.Contains(Categories, p.Category), "unknown category %q", p.Category)
 	check(versionPattern.MatchString(p.MinAppVersion), "invalid minAppVersion %q", p.MinAppVersion)
 	check(p.Icon.Color == "" || colorPattern.MatchString(p.Icon.Color), "invalid color %q", p.Icon.Color)
 	check(len(p.Icon.SVG) <= maxIconBytes && isSVG(p.Icon.SVG), "the icon is not an SVG of at most %d bytes", maxIconBytes)
-	check(p.Repository == "" || repositoryPattern.MatchString(p.Repository), "invalid repository %q", p.Repository)
-	check((p.Repository == "") == (len(p.Skills) == 0), "repository and skills belong together")
-	for _, language := range Languages {
-		text, ok := p.Texts[language]
-		check(ok && text.Tagline != "" && text.About != "" && len(text.Examples) > 0, "texts in %s are incomplete", language)
-		for _, skill := range p.Skills {
-			check(text.Skills[skill] != "", "the Skill %q has no text in %s", skill, language)
-		}
+	if source := p.Source; source != nil {
+		check(isHTTPS(source.Repository), "the repository is not an HTTPS address")
+		// The app joins these with the folder it downloads to.
+		check(fs.ValidPath(source.Skills), "invalid folder %q", source.Skills)
+		check(source.Manifest == "" || fs.ValidPath(source.Manifest), "invalid manifest %q", source.Manifest)
 	}
 
 	// Tokens and codes go to these addresses.
 	check(isHTTPS(p.Endpoint), "endpoint is not an HTTPS address")
 	check(p.AccountURL == "" || isHTTPS(p.AccountURL), "accountUrl is not an HTTPS address")
 	check(p.RevokeURL == "" || isHTTPS(p.RevokeURL), "revokeUrl is not an HTTPS address")
+	check(!p.RevokeList || p.RevokeURL != "", "revokeList needs revokeUrl")
 	check((p.AccountURL == "") != (p.AccountTool == ""), "exactly one of accountUrl and accountTool is required")
 	if code := p.Code; code != nil {
 		check(code.ClientID != "", "code has no clientId")
-		check(isHTTPS(code.CodeURL) && isHTTPS(code.TokenURL), "code has an address that is not HTTPS")
+		check((code.CodeURL == "") == (code.TokenURL == ""), "codeUrl and tokenUrl belong together")
+		check(code.CodeURL == "" || isHTTPS(code.CodeURL) && isHTTPS(code.TokenURL), "code has an address that is not HTTPS")
 		check((code.InstallURL == "") == (code.InstallationsURL == ""), "installUrl and installationsUrl belong together")
 		check(code.InstallURL == "" || isHTTPS(code.InstallURL) && isHTTPS(code.InstallationsURL), "code has an address that is not HTTPS")
 	}

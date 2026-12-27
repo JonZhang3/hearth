@@ -31,37 +31,27 @@ type querier interface {
 	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
 }
 
-// importCatalog adds the categories and plugins in from to the edited ones, and
-// replaces those with the same ID. Nothing else changes, and the app sees it
-// only once it is published.
+// importCatalog adds the plugins in from to the edited ones, and replaces those
+// with the same ID. Nothing else changes, and the app sees it only once it is
+// published.
 func importCatalog(ctx context.Context, pool *pgxpool.Pool, from io.Reader) error {
 	catalog, err := plugincatalog.Decode(from)
 	if err != nil {
 		return err
 	}
+	if err := catalog.Validate(); err != nil {
+		return err
+	}
 	return pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
-		for _, category := range catalog.Categories {
-			if _, err := tx.Exec(ctx, `
-				INSERT INTO hearth.plugin_categories (id, position, names) VALUES ($1, $2, $3)
-				ON CONFLICT (id) DO UPDATE SET position = excluded.position, names = excluded.names`,
-				category.ID, category.Position, category.Names); err != nil {
-				return err
-			}
-		}
 		for _, plugin := range catalog.Plugins {
 			if _, err := tx.Exec(ctx, `
-				INSERT INTO hearth.plugins (id, definition) VALUES ($1, $2)
+				INSERT INTO hearth.plugin_drafts (id, definition) VALUES ($1, $2)
 				ON CONFLICT (id) DO UPDATE SET definition = excluded.definition, updated_at = now()`,
 				plugin.ID, plugin); err != nil {
 				return err
 			}
 		}
-		// Checked together with what is there, as a plugin needs its category.
-		edited, err := editedCatalog(ctx, tx)
-		if err != nil {
-			return err
-		}
-		return edited.Validate()
+		return nil
 	})
 }
 
@@ -77,17 +67,10 @@ func exportCatalog(ctx context.Context, pool *pgxpool.Pool, to io.Writer) error 
 	return encoder.Encode(catalog)
 }
 
-// editedCatalog reads the categories and plugins as they are edited.
+// editedCatalog reads the plugins as they are edited.
 func editedCatalog(ctx context.Context, db querier) (plugincatalog.Catalog, error) {
 	var catalog plugincatalog.Catalog
-	rows, err := db.Query(ctx, "SELECT id, position, names FROM hearth.plugin_categories ORDER BY position, id")
-	if err != nil {
-		return catalog, err
-	}
-	if catalog.Categories, err = pgx.CollectRows(rows, pgx.RowToStructByPos[plugincatalog.Category]); err != nil {
-		return catalog, err
-	}
-	rows, err = db.Query(ctx, "SELECT definition FROM hearth.plugins ORDER BY id")
+	rows, err := db.Query(ctx, "SELECT definition FROM hearth.plugin_drafts ORDER BY id")
 	if err != nil {
 		return catalog, err
 	}
@@ -106,101 +89,159 @@ func editedCatalog(ctx context.Context, db querier) (plugincatalog.Catalog, erro
 	return catalog, nil
 }
 
-// publishedCatalog returns the current catalog and its revision, which is 0 as
-// long as none is published.
-func publishedCatalog(ctx context.Context, db querier) (signed plugincatalog.Signed, revision int64, err error) {
-	err = db.QueryRow(ctx, "SELECT revision, catalog, signature FROM hearth.plugin_catalogs ORDER BY revision DESC LIMIT 1").
-		Scan(&revision, &signed.Catalog, &signed.Signature)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return signed, 0, nil
-	}
-	return signed, revision, err
-}
-
-// publishCatalog signs the edited catalog and makes it the current one. With
-// dryRun it only tells what would change. The key stays with the person who
-// publishes: a stranger who gets into the server or its database still cannot
-// make a catalog that the app accepts.
+// publishCatalog signs the edited plugins that differ from what is published and
+// makes them the current ones. With dryRun it only tells what would change. The
+// key stays with the person who publishes: a stranger who gets into the server or
+// its database still cannot make a plugin that the app accepts.
 func publishCatalog(ctx context.Context, pool *pgxpool.Pool, out io.Writer, key ed25519.PrivateKey, dryRun bool) error {
-	published := int64(0)
+	published := 0
 	// One snapshot, so an edit made meanwhile is published as a whole or not at all.
 	err := pgx.BeginTxFunc(ctx, pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead}, func(tx pgx.Tx) error {
-		next, err := editedCatalog(ctx, tx)
+		edited, err := editedCatalog(ctx, tx)
 		if err != nil {
 			return err
 		}
-		if err := next.Validate(); err != nil {
+		if err := edited.Validate(); err != nil {
 			return err
 		}
-		signed, revision, err := publishedCatalog(ctx, tx)
+		current, err := publishedVersions(ctx, tx, key.Public().(ed25519.PublicKey))
 		if err != nil {
 			return err
 		}
-		var current plugincatalog.Catalog
-		if revision > 0 {
-			if current, err = signed.Open(key.Public().(ed25519.PublicKey)); err != nil {
-				return fmt.Errorf("the published catalog: %w", err)
+		for id := range current {
+			// This would take the plugin from those who added it.
+			if !slices.ContainsFunc(edited.Plugins, func(draft plugincatalog.Draft) bool { return draft.ID == id }) {
+				return fmt.Errorf("the plugin %q is missing: keep it and set \"withdrawn\": true", id)
 			}
 		}
-		changes, err := compareCatalogs(current, next)
-		if err != nil {
-			return err
+		for _, draft := range edited.Plugins {
+			old := current[draft.ID]
+			// Compared with the revision it has, which people do not edit.
+			draft.Revision = old[plugincatalog.DefaultLanguage].Revision
+			next := draft.Versions()
+			if sameJSON(old, next) {
+				continue
+			}
+			if _, err := fmt.Fprintln(out, describeChange(old[plugincatalog.DefaultLanguage], draft.Plugin)); err != nil {
+				return err
+			}
+			if dryRun {
+				continue
+			}
+			for language, plugin := range next {
+				plugin.Revision++
+				definition, signature, err := plugincatalog.Sign(plugin, key)
+				if err != nil {
+					return err
+				}
+				// The primary key refuses the second of two people who publish at once.
+				if _, err := tx.Exec(ctx, `
+					INSERT INTO hearth.plugin_versions (id, revision, language, summary, withdrawn, definition, signature)
+					VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+					plugin.ID, plugin.Revision, language, plugin.Summary, plugin.Withdrawn, definition, signature); err != nil {
+					return err
+				}
+			}
+			published++
 		}
-		if len(changes) == 0 {
-			_, err = fmt.Fprintf(out, "Revision %d is up to date.\n", revision)
-			return err
-		}
-		if _, err := fmt.Fprintln(out, strings.Join(changes, "\n")); err != nil || dryRun {
-			return err
-		}
-
-		next.Revision = revision + 1
-		if signed, err = plugincatalog.Sign(next, key); err != nil {
-			return err
-		}
-		// The primary key refuses the second of two people who publish at once.
-		if _, err := tx.Exec(ctx, "INSERT INTO hearth.plugin_catalogs (revision, catalog, signature) VALUES ($1, $2, $3)", next.Revision, signed.Catalog, signed.Signature); err != nil {
-			return err
-		}
-		published = next.Revision
 		return nil
 	})
-	if err == nil && published > 0 {
-		_, err = fmt.Fprintf(out, "Published revision %d.\n", published)
+	if err == nil && !dryRun {
+		_, err = fmt.Fprintf(out, "Published plugins: %d\n", published)
 	}
 	return err
 }
 
-// compareCatalogs lists what publishing next changes for users, one line each.
-// It refuses to drop a plugin, which would take it from those who added it.
-func compareCatalogs(current, next plugincatalog.Catalog) ([]string, error) {
-	var changes []string
-	for _, plugin := range next.Plugins {
-		i := slices.IndexFunc(current.Plugins, func(old plugincatalog.Plugin) bool { return old.ID == plugin.ID })
-		if i < 0 {
-			changes = append(changes, "add "+plugin.ID)
-			continue
-		}
-		old := current.Plugins[i]
-		switch {
-		case sameJSON(old, plugin):
-		case plugin.Endpoint != old.Endpoint:
-			changes = append(changes, fmt.Sprintf("change %s: users have to sign in again, as its address changes from %s to %s", plugin.ID, old.Endpoint, plugin.Endpoint))
-		case plugin.Withdrawn && !old.Withdrawn:
-			changes = append(changes, "withdraw "+plugin.ID)
-		default:
-			changes = append(changes, "change "+plugin.ID)
-		}
+// publishedVersions returns the current version of every plugin, by ID and
+// language.
+func publishedVersions(ctx context.Context, db querier, key ed25519.PublicKey) (map[string]map[string]plugincatalog.Plugin, error) {
+	rows, err := db.Query(ctx, `
+		SELECT id, language, definition, signature FROM hearth.plugin_versions v
+		WHERE revision = (SELECT max(revision) FROM hearth.plugin_versions WHERE id = v.id)`)
+	if err != nil {
+		return nil, err
 	}
-	for _, old := range current.Plugins {
-		if !slices.ContainsFunc(next.Plugins, func(plugin plugincatalog.Plugin) bool { return plugin.ID == old.ID }) {
-			return nil, fmt.Errorf("the plugin %q is missing: keep it and set \"withdrawn\": true", old.ID)
+	versions := map[string]map[string]plugincatalog.Plugin{}
+	var id, language string
+	var definition, signature []byte
+	_, err = pgx.ForEachRow(rows, []any{&id, &language, &definition, &signature}, func() error {
+		plugin, err := plugincatalog.Open(id, definition, signature, key)
+		if err != nil {
+			return fmt.Errorf("the published plugin %q: %w", id, err)
 		}
+		if versions[id] == nil {
+			versions[id] = map[string]plugincatalog.Plugin{}
+		}
+		versions[id][language] = plugin
+		return nil
+	})
+	return versions, err
+}
+
+// describeChange tells in one line what publishing next changes for users.
+func describeChange(old, next plugincatalog.Plugin) string {
+	switch {
+	case old.ID == "":
+		return "add " + next.ID
+	case next.Endpoint != old.Endpoint:
+		return fmt.Sprintf("change %s: users have to sign in again, as its address changes from %s to %s", next.ID, old.Endpoint, next.Endpoint)
+	case next.Withdrawn && !old.Withdrawn:
+		return "withdraw " + next.ID
 	}
-	if !sameJSON(current.Categories, next.Categories) {
-		changes = append(changes, "change the categories")
+	return "change " + next.ID
+}
+
+// listPlugins returns up to limit plugins of the list after the one with the ID
+// after, in the order of their groups and names. It reads nothing but what the
+// list shows.
+func listPlugins(ctx context.Context, db querier, language, after string, limit int) (plugincatalog.Page, error) {
+	page := plugincatalog.Page{Plugins: []plugincatalog.Summary{}}
+	// A withdrawn plugin keeps its place, as it may be the one a page ended with.
+	rows, err := db.Query(ctx, `
+		WITH current AS (
+			SELECT DISTINCT ON (id) id, summary, withdrawn FROM hearth.plugin_versions
+			WHERE language IN ($1, $2) ORDER BY id, revision DESC, language = $1 DESC
+		), placed AS (
+			SELECT *, (array_position($3::text[], summary ->> 'category'), lower(summary ->> 'name') COLLATE "C", id) AS place FROM current
+		)
+		SELECT summary FROM placed
+		WHERE NOT withdrawn AND ($4 = '' OR place > (SELECT place FROM placed WHERE id = $4))
+		ORDER BY place LIMIT $5`,
+		language, plugincatalog.DefaultLanguage, plugincatalog.Categories, after, limit+1)
+	if err != nil {
+		return page, err
 	}
-	return changes, nil
+	if page.Plugins, err = pgx.AppendRows(page.Plugins, rows, pgx.RowTo[plugincatalog.Summary]); err != nil {
+		return page, err
+	}
+	if len(page.Plugins) > limit { // The one too many tells that there is more.
+		page.Plugins = page.Plugins[:limit]
+		page.Next = page.Plugins[limit-1].ID
+	}
+	return page, nil
+}
+
+// publishedPlugin is the details of one plugin as they are sent. Its revision is
+// 0 if there is no such plugin.
+type publishedPlugin struct {
+	revision              int64
+	language              string
+	definition, signature []byte
+}
+
+// readPlugin returns the details of one plugin, in English if it has no
+// translation to language.
+func readPlugin(ctx context.Context, db querier, id, language string) (publishedPlugin, error) {
+	var plugin publishedPlugin
+	err := db.QueryRow(ctx, `
+		SELECT revision, language, definition, signature FROM hearth.plugin_versions
+		WHERE id = $1 AND language IN ($2, $3) ORDER BY revision DESC, language = $2 DESC LIMIT 1`,
+		id, language, plugincatalog.DefaultLanguage).
+		Scan(&plugin.revision, &plugin.language, &plugin.definition, &plugin.signature)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return plugin, nil
+	}
+	return plugin, err
 }
 
 // sameJSON compares what the app would get. An empty list that someone wrote by
@@ -211,7 +252,7 @@ func sameJSON(a, b any) bool {
 	return errLeft == nil && errRight == nil && bytes.Equal(left, right)
 }
 
-// writeKeys creates the pair that signs plugin catalogs. It never replaces one:
+// writeKeys creates the pair that signs plugins. It never replaces one:
 // apps in use trust the public half they were built with.
 func writeKeys(dir string) error {
 	public, private, err := ed25519.GenerateKey(nil)

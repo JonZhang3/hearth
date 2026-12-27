@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"crypto/ed25519"
+	"encoding/base64"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -10,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -73,145 +75,314 @@ func testKey(t *testing.T) ed25519.PrivateKey {
 	return key
 }
 
-// The way of a plugin from the editor to the app: users get exactly what was
-// published, and nothing that is still being edited.
-func TestPublishedCatalogReachesTheApp(t *testing.T) {
-	db, key := testDatabase(t), testKey(t)
-	service := httptest.NewServer((&server{db: db}).handler())
-	defer service.Close()
-	fetch := func(tag string) (int, string, plugincatalog.Catalog) {
-		t.Helper()
-		request, _ := http.NewRequestWithContext(t.Context(), http.MethodGet, service.URL+"/v1/plugin-catalog", nil)
-		request.Header.Set("If-None-Match", tag)
-		response, err := http.DefaultClient.Do(request)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer func() { _ = response.Body.Close() }()
-		if response.StatusCode != http.StatusOK {
-			return response.StatusCode, response.Header.Get("ETag"), plugincatalog.Catalog{}
-		}
-		var signed plugincatalog.Signed
-		if err := json.NewDecoder(response.Body).Decode(&signed); err != nil {
-			t.Fatal(err)
-		}
-		catalog, err := signed.Open(key.Public().(ed25519.PublicKey))
-		if err != nil {
-			t.Fatal(err)
-		}
-		return response.StatusCode, response.Header.Get("ETag"), catalog
-	}
-	publish := func() string {
-		t.Helper()
-		var out bytes.Buffer
-		if err := publishCatalog(t.Context(), db, &out, key, false); err != nil {
-			t.Fatal(err)
-		}
-		return out.String()
-	}
+// testService publishes to a database of its own and asks its server.
+type testService struct {
+	*testing.T
+	db      *pgxpool.Pool
+	key     ed25519.PrivateKey
+	address string
+}
 
+func newTestService(t *testing.T) testService {
+	db := testDatabase(t)
+	service := httptest.NewServer((&server{db: db}).handler())
+	t.Cleanup(service.Close)
+	return testService{t, db, testKey(t), service.URL}
+}
+
+func (s testService) importFile(catalog string) {
+	s.Helper()
+	if err := importCatalog(s.Context(), s.db, strings.NewReader(catalog)); err != nil {
+		s.Fatal(err)
+	}
+}
+
+func (s testService) publish() string {
+	s.Helper()
+	var out bytes.Buffer
+	if err := publishCatalog(s.Context(), s.db, &out, s.key, false); err != nil {
+		s.Fatal(err)
+	}
+	return out.String()
+}
+
+// get asks for path, as an app that has the answer with this tag.
+func (s testService) get(path, tag string) (*http.Response, []byte) {
+	s.Helper()
+	request, _ := http.NewRequestWithContext(s.Context(), http.MethodGet, s.address+path, nil)
+	request.Header.Set("If-None-Match", tag)
+	response, err := http.DefaultClient.Do(request)
+	if err != nil {
+		s.Fatal(err)
+	}
+	defer func() { _ = response.Body.Close() }()
+	body, err := io.ReadAll(response.Body)
+	if err != nil {
+		s.Fatal(err)
+	}
+	return response, body
+}
+
+// list returns the IDs and taglines of one page, and what the next one is after.
+func (s testService) list(query string) (ids, taglines []string, next string) {
+	s.Helper()
+	response, body := s.get("/v1/plugins"+query, "")
+	var page plugincatalog.Page
+	if err := json.Unmarshal(body, &page); err != nil || response.StatusCode != http.StatusOK {
+		s.Fatalf("%s: %s, %v", query, response.Status, err)
+	}
+	for _, plugin := range page.Plugins {
+		ids, taglines = append(ids, plugin.ID), append(taglines, plugin.Tagline)
+	}
+	return ids, taglines, page.Next
+}
+
+// details returns a plugin as the app reads it.
+func (s testService) details(id, query string) plugincatalog.Plugin {
+	s.Helper()
+	response, body := s.get("/v1/plugins/"+id+query, "")
+	signature, err := base64.StdEncoding.DecodeString(response.Header.Get(plugincatalog.SignatureHeader))
+	if err != nil {
+		s.Fatal(err)
+	}
+	plugin, err := plugincatalog.Open(id, body, signature, s.key.Public().(ed25519.PublicKey))
+	if err != nil {
+		s.Fatalf("%s: %v", response.Status, err)
+	}
+	return plugin
+}
+
+func readTestCatalog(t *testing.T) string {
 	file, err := os.ReadFile("testdata/catalog.json")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := importCatalog(t.Context(), db, bytes.NewReader(file)); err != nil {
-		t.Fatal(err)
+	return string(file)
+}
+
+// replaceOnce fails if the test data no longer has what a test changes.
+func replaceOnce(t *testing.T, text, old, next string) string {
+	t.Helper()
+	if !strings.Contains(text, old) {
+		t.Fatalf("the test data has no %q", old)
 	}
-	if status, _, _ := fetch(""); status != http.StatusNotFound {
-		t.Fatalf("plugins were served before they were published: %d", status)
+	return strings.Replace(text, old, next, 1)
+}
+
+// The way of a plugin from the editor to the app: users get exactly what was
+// published, and nothing that is still being edited.
+func TestPublishedPluginsReachTheApp(t *testing.T) {
+	s, file := newTestService(t), readTestCatalog(t)
+	s.importFile(file)
+	if ids, _, _ := s.list(""); len(ids) > 0 {
+		t.Fatalf("listed before they were published: %v", ids)
 	}
-	publish()
-	_, tag, first := fetch("")
-	if first.Revision != 1 || len(first.Plugins) != 3 {
-		t.Fatalf("got revision %d with %d plugins", first.Revision, len(first.Plugins))
+	if response, _ := s.get("/v1/plugins/github", ""); response.StatusCode != http.StatusNotFound {
+		t.Fatalf("served before it was published: %s", response.Status)
+	}
+	s.publish()
+	if ids, _, next := s.list(""); !slices.Equal(ids, []string{"github", "cloudflare", "supabase"}) || next != "" {
+		t.Fatalf("got %v, then %q", ids, next)
 	}
 	// What was imported comes out unchanged, addresses and limits included.
-	var exported bytes.Buffer
-	if err := exportCatalog(t.Context(), db, &exported); err != nil {
+	want, err := plugincatalog.Decode(strings.NewReader(file))
+	if err != nil {
 		t.Fatal(err)
 	}
-	if want, _ := plugincatalog.Decode(bytes.NewReader(file)); !sameJSON(want.Plugins, first.Plugins) || !sameJSON(want.Categories, first.Categories) {
-		t.Fatal("the published catalog differs from the imported one")
+	for _, draft := range want.Plugins {
+		draft.Revision = 1
+		if got := s.details(draft.ID, ""); !sameJSON(got, draft.Plugin) {
+			t.Fatalf("%s differs from the imported one: %+v", draft.ID, got)
+		}
 	}
-	for _, known := range []string{tag, "W/" + tag} { // A proxy may weaken it.
-		if status, _, _ := fetch(known); status != http.StatusNotModified {
-			t.Fatalf("an app that is up to date got %d", status)
+	tags := map[string]string{}
+	for _, path := range []string{"/v1/plugins", "/v1/plugins/github", "/v1/plugins/supabase"} {
+		response, _ := s.get(path, "")
+		tags[path] = response.Header.Get("ETag")
+		for _, known := range []string{tags[path], "W/" + tags[path]} { // A proxy may weaken it.
+			if response, _ := s.get(path, known); response.StatusCode != http.StatusNotModified {
+				t.Fatalf("%s: an app that is up to date got %s", path, response.Status)
+			}
 		}
 	}
 
 	// Import what was exported, with a plugin withdrawn.
-	edited := bytes.Replace(exported.Bytes(), []byte(`"id": "github",`), []byte(`"id": "github", "withdrawn": true,`), 1)
-	if err := importCatalog(t.Context(), db, bytes.NewReader(edited)); err != nil {
+	var exported bytes.Buffer
+	if err := exportCatalog(t.Context(), s.db, &exported); err != nil {
 		t.Fatal(err)
 	}
-	if status, _, _ := fetch(tag); status != http.StatusNotModified {
+	s.importFile(replaceOnce(t, exported.String(), `"id": "github",`, `"id": "github", "withdrawn": true,`))
+	if response, _ := s.get("/v1/plugins", tags["/v1/plugins"]); response.StatusCode != http.StatusNotModified {
 		t.Fatal("an edit reached the app before it was published")
 	}
-	if out := publish(); !strings.Contains(out, "withdraw github") {
-		t.Fatalf("the change was not shown: %s", out)
+	if out := s.publish(); out != "withdraw github\nPublished plugins: 1\n" {
+		t.Fatalf("not exactly the change was published: %s", out)
 	}
-	if _, _, second := fetch(tag); second.Revision != 2 || len(second.Plugins) != 3 {
-		t.Fatalf("got revision %d with %d plugins", second.Revision, len(second.Plugins))
+	if response, _ := s.get("/v1/plugins", tags["/v1/plugins"]); response.StatusCode != http.StatusOK {
+		t.Fatalf("the list changed, but the app got %s", response.Status)
 	}
-	if out := publish(); !strings.Contains(out, "Revision 2 is up to date") {
+	if ids, _, _ := s.list(""); !slices.Equal(ids, []string{"cloudflare", "supabase"}) {
+		t.Fatalf("got %v", ids)
+	}
+	// Those who added it still get its details.
+	if github := s.details("github", ""); !github.Withdrawn || github.Revision != 2 {
+		t.Fatalf("got revision %d, withdrawn %v", github.Revision, github.Withdrawn)
+	}
+	if response, _ := s.get("/v1/plugins/supabase", tags["/v1/plugins/supabase"]); response.StatusCode != http.StatusNotModified {
+		t.Fatal("another plugin changed")
+	}
+	if out := s.publish(); out != "Published plugins: 0\n" {
 		t.Fatalf("nothing changed, but: %s", out)
+	}
+}
+
+// Each page goes on where the one before it ended, also if the plugin there was
+// withdrawn meanwhile.
+func TestThePluginListHasPages(t *testing.T) {
+	s, file := newTestService(t), readTestCatalog(t)
+	catalog, err := plugincatalog.Decode(strings.NewReader(file))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// By group first, then by name whatever its case, then by ID.
+	order := []string{"code-1", "code-2", "cloud-1", "cloud-2", "cloud-3"}
+	names := map[string]string{"code-1": "Zeta", "code-2": "zeta", "cloud-1": "alpha", "cloud-2": "Beta", "cloud-3": "gamma"}
+	template := catalog.Plugins[0]
+	catalog.Plugins = nil
+	for _, id := range slices.Backward(order) {
+		template.ID, template.Name = id, names[id]
+		template.Category, _, _ = strings.Cut(id, "-")
+		catalog.Plugins = append(catalog.Plugins, template)
+	}
+	text, err := json.Marshal(catalog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.importFile(string(text))
+	s.publish()
+
+	var got []string
+	for next := ""; ; {
+		var ids []string
+		ids, _, next = s.list("?limit=2&after=" + next)
+		got = append(got, ids...)
+		if next == "" {
+			break
+		}
+		if len(ids) != 2 {
+			t.Fatalf("a page has %d plugins", len(ids))
+		}
+		if next == "code-2" {
+			s.importFile(strings.Replace(string(text), `"id":"code-2",`, `"id":"code-2","withdrawn":true,`, 1))
+			s.publish()
+		}
+	}
+	if !slices.Equal(got, order) {
+		t.Fatalf("got %v", got)
+	}
+	for _, query := range []string{"?limit=0", "?limit=101", "?limit=x", "?after=%00"} {
+		if response, _ := s.get("/v1/plugins"+query, ""); response.StatusCode != http.StatusBadRequest {
+			t.Errorf("%s: got %s", query, response.Status)
+		}
+	}
+	if response, _ := s.get("/v1/plugins/%00", ""); response.StatusCode != http.StatusNotFound {
+		t.Errorf("got %s", response.Status)
+	}
+}
+
+// The app asks in its language, and gets the service's own words where there is
+// no translation.
+func TestPluginsAnswerInTheLanguageOfTheApp(t *testing.T) {
+	s, file := newTestService(t), readTestCatalog(t)
+	s.importFile(file)
+	s.publish()
+	english := s.details("github", "")
+	response, _ := s.get("/v1/plugins/github?language=zh-CN", "")
+	if language := response.Header.Get("Content-Language"); language != "en" {
+		t.Fatalf("got %q", language)
+	}
+
+	s.importFile(replaceOnce(t, file, `"id": "github",`, `"id": "github", "translations": {"zh-CN": {"tagline": "管理仓库", "about": "关于", "examples": ["列出仓库"]}},`))
+	if out := s.publish(); out != "change github\nPublished plugins: 1\n" {
+		t.Fatalf("got: %s", out)
+	}
+	response, _ = s.get("/v1/plugins/github?language=zh-CN", response.Header.Get("ETag"))
+	if response.StatusCode != http.StatusOK || response.Header.Get("Content-Language") != "zh-CN" {
+		t.Fatalf("the new translation did not arrive: %s", response.Status)
+	}
+	chinese := s.details("github", "?language=zh-CN")
+	if chinese.Tagline != "管理仓库" || chinese.About != "关于" || chinese.Examples[0] != "列出仓库" || chinese.Endpoint != english.Endpoint {
+		t.Fatalf("got %+v", chinese)
+	}
+	if _, taglines, _ := s.list("?language=zh-CN"); taglines[0] != "管理仓库" || taglines[1] == "" {
+		t.Fatalf("got %q", taglines)
+	}
+	for _, query := range []string{"", "?language=ja", "?language=xx"} {
+		if _, taglines, _ := s.list(query); taglines[0] != english.Tagline || s.details("github", query).Tagline != english.Tagline {
+			t.Fatalf("%q: got %q", query, taglines[0])
+		}
+	}
+	// An app whose language was changed must not keep the texts it has.
+	if other, _ := s.get("/v1/plugins/github", response.Header.Get("ETag")); other.StatusCode != http.StatusOK {
+		t.Fatalf("got %s", other.Status)
+	}
+
+	// A translation that is taken back is gone.
+	s.importFile(file)
+	s.publish()
+	if got := s.details("github", "?language=zh-CN"); got.Tagline != english.Tagline || got.Revision != 3 {
+		t.Fatalf("got %+v", got)
 	}
 }
 
 // Mistakes that would send sign-ins astray, lift a limit or take a plugin from
 // its users stop before they reach anyone.
-func TestUnsafeCatalogsAreRefused(t *testing.T) {
-	db, key := testDatabase(t), testKey(t)
-	file, err := os.ReadFile("testdata/catalog.json")
-	if err != nil {
-		t.Fatal(err)
-	}
+func TestUnsafePluginsAreRefused(t *testing.T) {
+	s, file := newTestService(t), readTestCatalog(t)
 	for name, change := range map[string][2]string{
-		"an address without encryption":   {"https://mcp.supabase.com/mcp", "http://mcp.supabase.com/mcp"},
-		"a misspelled limit":              {"readOnlyHeaders", "readonlyHeader"},
-		"a category that does not exist":  {`"category": "code"`, `"category": "other"`},
-		"a sign-in shared by all users":   {"X-MCP-Toolsets", "authorization"},
-		"a language without a text":       {`"tagline": "查询`, `"tagline": "", "about": "查询`},
-		"an icon that is not a picture":   {"<svg ", "<script "},
-		"a sign-in address without HTTPS": {"https://github.com/login/oauth/access_token", "http://github.com/login/oauth/access_token"},
+		"an address without encryption":    {"https://mcp.supabase.com/mcp", "http://mcp.supabase.com/mcp"},
+		"a misspelled limit":               {"readOnlyHeaders", "readonlyHeader"},
+		"a category the app does not know": {`"category": "code"`, `"category": "other"`},
+		"a sign-in shared by all users":    {"X-MCP-Toolsets", "authorization"},
+		"a plugin without a text":          {`"about": "The`, `"about": "", "developer": "The`},
+		"an incomplete translation":        {`"id": "github",`, `"id": "github", "translations": {"ja": {"tagline": "a"}},`},
+		"a language the app does not have": {`"id": "github",`, `"id": "github", "translations": {"xx": {"tagline": "a", "about": "b", "examples": ["c"]}},`},
+		"an icon that is not a picture":    {"<svg ", "<script "},
+		"a sign-in address without HTTPS":  {`"clientId"`, `"codeUrl": "http://github.com/a", "tokenUrl": "http://github.com/b", "clientId"`},
+		"a repository without HTTPS":       {`"https://github.com/cloudflare/skills"`, `"git@github.com:cloudflare/skills.git"`},
+		"a folder outside the repository":  {`"skills": "skills"`, `"skills": "../skills"`},
 	} {
-		changed := strings.Replace(string(file), change[0], change[1], 1)
-		if changed == string(file) {
-			t.Fatalf("%s: the test data has no %q", name, change[0])
-		}
-		if err := importCatalog(t.Context(), db, strings.NewReader(changed)); err == nil {
+		if err := importCatalog(t.Context(), s.db, strings.NewReader(replaceOnce(t, file, change[0], change[1]))); err == nil {
 			t.Errorf("%s was accepted", name)
 		}
 	}
-	if left, err := editedCatalog(t.Context(), db); err != nil || len(left.Plugins)+len(left.Categories) > 0 {
+	if left, err := editedCatalog(t.Context(), s.db); err != nil || len(left.Plugins) > 0 {
 		t.Fatalf("a refused import left something behind: %v", err)
 	}
 
-	if err := importCatalog(t.Context(), db, bytes.NewReader(file)); err != nil {
-		t.Fatal(err)
-	}
+	s.importFile(file)
 	// Of two people who publish at once, one wins and the other is told.
 	errs := make([]error, 2)
 	var wait sync.WaitGroup
 	for i := range errs {
-		wait.Go(func() { errs[i] = publishCatalog(t.Context(), db, io.Discard, key, false) })
+		wait.Go(func() { errs[i] = publishCatalog(t.Context(), s.db, io.Discard, s.key, false) })
 	}
 	wait.Wait()
 	if errs[0] != nil && errs[1] != nil {
 		t.Fatal(errs)
 	}
 	var published int
-	if err := db.QueryRow(t.Context(), "SELECT count(*) FROM hearth.plugin_catalogs").Scan(&published); err != nil || published != 1 {
-		t.Fatalf("the same catalog was published %d times: %v", published, err)
+	if err := s.db.QueryRow(t.Context(), "SELECT count(*) FROM hearth.plugin_versions").Scan(&published); err != nil || published != 3 {
+		t.Fatalf("three plugins have %d versions: %v", published, err)
 	}
 
-	if err := publishCatalog(t.Context(), db, io.Discard, testKey(t), false); err == nil {
-		t.Fatal("a key that the apps do not trust published a catalog")
+	if err := publishCatalog(t.Context(), s.db, io.Discard, testKey(t), false); err == nil {
+		t.Fatal("a key that the apps do not trust published plugins")
 	}
-	if _, err := db.Exec(t.Context(), "DELETE FROM hearth.plugins WHERE id = 'github'"); err != nil {
+	if _, err := s.db.Exec(t.Context(), "DELETE FROM hearth.plugin_drafts WHERE id = 'github'"); err != nil {
 		t.Fatal(err)
 	}
-	if err := publishCatalog(t.Context(), db, io.Discard, key, false); err == nil {
+	if err := publishCatalog(t.Context(), s.db, io.Discard, s.key, false); err == nil {
 		t.Fatal("a plugin was taken from those who use it")
 	}
 }

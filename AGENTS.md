@@ -26,11 +26,11 @@ Hearth desktop coding workspace built with Go and MyGo.
 | Path | Purpose |
 | ---- | ------- |
 | `apps/desktop` | MyGo desktop, Runtime, SSH Relay, Desktop UI, and packaging |
-| `apps/server` | Backend service: plugin catalog, PostgreSQL, and its [deployment](apps/server/README.md) |
+| `apps/server` | Backend service: plugin list and details, PostgreSQL, and its [deployment](apps/server/README.md) |
 | `internal/contracts` | Transport-neutral Go messages, DTOs, and validation |
 | `internal/core` | Pure domain rules |
 | `internal/mcphost` | Shared MCP host contracts and transport |
-| `internal/plugincatalog` | Plugin catalog format and its signature, for the server and the desktop |
+| `internal/plugincatalog` | What the server and the desktop exchange about plugins, and its signature |
 
 ## Architecture
 

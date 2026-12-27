@@ -1,5 +1,5 @@
-// Command hearth-server is Hearth's backend service. It hands out the plugin
-// catalog, and is where team collaboration will keep its shared data.
+// Command hearth-server is Hearth's backend service. It hands out the plugins
+// that the desktop offers, and is where team collaboration will keep its shared data.
 package main
 
 import (
@@ -19,11 +19,11 @@ import (
 
 const usage = `Usage:
   hearth-server serve                            Run the service
-  hearth-server catalog keygen -o <dir>          Create the key pair that signs the plugin catalog
-  hearth-server catalog import < catalog.json    Add or replace categories and plugins in the database
+  hearth-server catalog keygen -o <dir>          Create the key pair that signs plugins
+  hearth-server catalog import < catalog.json    Add or replace plugins in the database
   hearth-server catalog export > catalog.json    Write those in the database
   hearth-server catalog publish -key <file> [-dry-run]
-                                                 Sign what is in the database and offer it to the app
+                                                 Sign what changed in the database and offer it to the app
 
 Environment:
   HEARTH_DATABASE_URL  PostgreSQL address, required except for keygen

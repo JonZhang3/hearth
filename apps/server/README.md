@@ -1,6 +1,6 @@
 # Hearth server
 
-Hearth's backend service. It hands out the plugin catalog, the list and the details of every plugin the desktop offers, and is where team collaboration will keep its shared data. The desktop does not read it yet.
+Hearth's backend service. It hands out the list and the details of the plugins that the desktop offers, and is where team collaboration will keep its shared data. The desktop does not read it yet.
 
 It is one Go program with a PostgreSQL database. It keeps nothing on disk or in memory between requests, so it can be restarted, replaced or run several times over one database.
 
@@ -25,8 +25,17 @@ The server creates and updates its tables when it starts, in the schema `hearth`
 
 | Path | Answer |
 | ---- | ------ |
-| `GET /v1/plugin-catalog` | The published catalog and its signature, without a sign-in. The `ETag` is the revision |
+| `GET /v1/plugins` | One page of the plugin list: `plugins`, and `next` if there are more |
+| `GET /v1/plugins/{id}` | The details of one plugin, with their signature in the header `Hearth-Signature` |
 | `GET /healthz` | 200 while the database can be reached |
+
+The plugins are open to anyone, without a sign-in. Parameters:
+
+- `language`: `en`, `ja`, `zh-CN`, `zh-HK` or `zh-TW`. A plugin without that translation answers in English.
+- `limit`: how many plugins a page has, 50 unless given and at most 100.
+- `after`: the `next` of the page before.
+
+Send the `ETag` of an answer as `If-None-Match` to get an empty 304 while it is current.
 
 ## Change the plugins
 
@@ -43,14 +52,16 @@ go run ./apps/server catalog publish -key <folder>/plugin-catalog.key
 
 [testdata/catalog.json](testdata/catalog.json) holds the first three plugins, to fill a new database. [catalog.go](../../internal/plugincatalog/catalog.go) describes every field.
 
-- A plugin needs its texts in all five languages, an SVG icon and HTTPS addresses. Import refuses the whole file otherwise.
+- `tagline`, `about` and `examples` are the service's own words. `translations` may hold them in other languages. An icon is an SVG, and every address uses HTTPS. Import refuses the whole file otherwise.
+- Keep out what the app can read elsewhere. `source` names the public Git repository, on any host, from which it takes the Skills, their descriptions and the license; a service without Skills has none. Tools and most sign-in addresses come from the service itself.
+- A new group in the plugin list needs a new version of the desktop, which brings its name.
 - Data alone is enough for a service with an online MCP server and a sign-in in the browser, for which it registers clients by itself, or with a code. Anything else needs a new version of the desktop first; `minAppVersion` keeps the plugin from older ones.
-- To take a plugin back, set `"withdrawn": true`. It disappears for new users and goes on working for those who have it. Publishing refuses a catalog from which a plugin is missing.
+- To take a plugin back, set `"withdrawn": true`. It disappears for new users and goes on working for those who have it. Publishing refuses to go on when a plugin is missing.
 - When the address of a service changes, its users have to sign in again.
 
 ### The signing key
 
-A catalog decides where a user's sign-ins go. It is therefore signed on the computer of the person who publishes, and the desktop accepts only what that key signed: somebody who gets into the server or its database cannot pass off a catalog of their own.
+The details of a plugin decide where a user's sign-ins go. They are therefore signed on the computer of the person who publishes, once for each language, and the desktop connects only with what that key signed: somebody who gets into the server or its database cannot pass off a plugin of their own. The list is not signed, as it only shows what there is.
 
 ```sh
 go run ./apps/server catalog keygen -o <folder outside the repository>
@@ -60,7 +71,7 @@ go run ./apps/server catalog keygen -o <folder outside the repository>
 
 ## Run it on Cloudflare
 
-[cloudflare](cloudflare) runs the same image in Cloudflare Containers. It is a Wrangler configuration and a Worker that starts the container and passes requests on; the rules of the service stay in Go, which uses nothing of Cloudflare's. Cloudflare's cache answers most requests for the catalog, as `Cache-Control` allows it, so a new revision can take a few minutes to arrive.
+[cloudflare](cloudflare) runs the same image in Cloudflare Containers. It is a Wrangler configuration and a Worker that starts the container and passes requests on; the rules of the service stay in Go, which uses nothing of Cloudflare's. Cloudflare's cache answers most requests for plugins, as `Cache-Control` allows it, so a change can take a few minutes to arrive.
 
 ```sh
 cd apps/server/cloudflare

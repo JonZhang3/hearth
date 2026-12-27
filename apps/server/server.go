@@ -2,13 +2,17 @@ package main
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
 	"strconv"
 	"time"
 
+	"github.com/JonZhang3/hearth/internal/plugincatalog"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -19,7 +23,8 @@ type server struct{ db *pgxpool.Pool }
 func (s *server) handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", s.health)
-	mux.HandleFunc("GET /v1/plugin-catalog", s.readCatalog)
+	mux.HandleFunc("GET /v1/plugins", s.listPlugins)
+	mux.HandleFunc("GET /v1/plugins/{id}", s.readPlugin)
 	return mux
 }
 
@@ -34,34 +39,74 @@ func (s *server) health(w http.ResponseWriter, r *http.Request) {
 	_, _ = io.WriteString(w, "ok\n")
 }
 
-// catalogCaching lets a cache in front of the server answer for five minutes by
+// pluginCaching lets a cache in front of the server answer for five minutes by
 // itself. After that it may use its copy for an hour while it asks again, and
 // for a day while the server is down.
-const catalogCaching = "public, max-age=300, stale-while-revalidate=3600, stale-if-error=86400"
+const pluginCaching = "public, max-age=300, stale-while-revalidate=3600, stale-if-error=86400"
 
-// readCatalog sends the published catalog to anyone who asks. The app sends the
-// revision it has as If-None-Match and usually gets an empty 304.
-func (s *server) readCatalog(w http.ResponseWriter, r *http.Request) {
-	signed, revision, err := publishedCatalog(r.Context(), s.db)
+// How many plugins a page has, unless the app asks for another number, and the
+// most it can ask for.
+const defaultPageSize, maxPageSize = 50, 100
+
+// listPlugins sends one page of the plugin list to anyone who asks, in the
+// language they ask for.
+func (s *server) listPlugins(w http.ResponseWriter, r *http.Request) {
+	query := r.URL.Query()
+	limit := defaultPageSize
+	if text := query.Get("limit"); text != "" {
+		var err error
+		if limit, err = strconv.Atoi(text); err != nil || limit < 1 || limit > maxPageSize {
+			http.Error(w, fmt.Sprintf("limit is a number from 1 to %d", maxPageSize), http.StatusBadRequest)
+			return
+		}
+	}
+	after := query.Get("after")
+	if after != "" && !plugincatalog.ValidID(after) {
+		http.Error(w, "after is the ID of a plugin", http.StatusBadRequest)
+		return
+	}
+	page, err := listPlugins(r.Context(), s.db, plugincatalog.Language(query.Get("language")), after, limit)
 	if err != nil {
 		fail(w, r, err)
 		return
 	}
-	if revision == 0 {
-		w.Header().Set("Cache-Control", "no-store")
-		http.Error(w, "no plugin catalog is published", http.StatusNotFound)
-		return
-	}
-	body, err := json.Marshal(signed)
+	body, err := json.Marshal(page)
 	if err != nil {
 		fail(w, r, err)
 		return
 	}
+	sendJSON(w, r, fmt.Sprintf("%x", sha256.Sum256(body)), body)
+}
+
+// readPlugin sends the details of one plugin with their signature, in the
+// language that is asked for. A withdrawn plugin still has its details, for those
+// who use it.
+func (s *server) readPlugin(w http.ResponseWriter, r *http.Request) {
+	var plugin publishedPlugin
+	if id := r.PathValue("id"); plugincatalog.ValidID(id) {
+		var err error
+		if plugin, err = readPlugin(r.Context(), s.db, id, plugincatalog.Language(r.URL.Query().Get("language"))); err != nil {
+			fail(w, r, err)
+			return
+		}
+	}
+	if plugin.revision == 0 {
+		w.Header().Set("Cache-Control", "no-store") // It may be published any moment.
+		http.Error(w, "there is no such plugin", http.StatusNotFound)
+		return
+	}
+	w.Header().Set(plugincatalog.SignatureHeader, base64.StdEncoding.EncodeToString(plugin.signature))
+	w.Header().Set("Content-Language", plugin.language)
+	sendJSON(w, r, fmt.Sprintf("%d-%s", plugin.revision, plugin.language), plugin.definition)
+}
+
+// sendJSON sends body with a tag that changes whenever it does. The app sends the
+// tag it has as If-None-Match and usually gets an empty 304, also for the weak
+// form that a proxy which compresses the answer makes of it.
+func sendJSON(w http.ResponseWriter, r *http.Request, tag string, body []byte) {
 	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set("Cache-Control", catalogCaching)
-	w.Header().Set("ETag", `"`+strconv.FormatInt(revision, 10)+`"`)
-	// Compares the revisions, also in the weak form that a proxy which compresses
-	// the answer makes of them.
+	w.Header().Set("Cache-Control", pluginCaching)
+	w.Header().Set("ETag", `"`+tag+`"`)
 	http.ServeContent(w, r, "", time.Time{}, bytes.NewReader(body))
 }
 
