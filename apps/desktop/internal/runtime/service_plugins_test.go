@@ -1279,7 +1279,7 @@ func TestServicePluginLeftOutOfOpenCodeComesBack(t *testing.T) {
 	f.write(binary, `#!/bin/sh
 case "$1" in
 --version) echo 1.19.6 ;;
-debug) [ -f '`+installed+`' ] && echo "${OPENCODE_CONFIG_CONTENT:-{\}}" ;;
+debug) [ -f '`+installed+`' ] && printf '%s\n' "${OPENCODE_CONFIG_CONTENT:-null}" ;;
 *) echo 'opencode server listening on `+server.URL+`'; exec /bin/sleep 60 ;;
 esac
 `)
