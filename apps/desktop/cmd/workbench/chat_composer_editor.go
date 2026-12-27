@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"path"
-	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -366,6 +365,11 @@ func (d *desktop) composerEditorOptions(state *composerEditor, label, placeholde
 			if !ok {
 				return 0, 0, nil
 			}
+			if ref.file.Kind == c.ChatContextChat {
+				surface := t.Tokens.Color("raised").MixOklab(t.Tokens.Color("foreground"), .07)
+				shape := d.composerChatObject(ref.file.Label, surface, t.Tokens.Color("foreground"), t.Tokens.Color("muted-foreground"), 300)
+				return shape.Width, shape.Height, shape.drawInEditor
+			}
 			label, icon, color, pill := ref.skill, composerSkillIcon(ref.skill), t.Tokens.Color("skill-foreground"), t.Tokens.Color("skill-surface")
 			var artwork *ui.SVG
 			if ref.file.ID != "" {
@@ -417,7 +421,7 @@ func (d *desktop) richComposerClipboard(view *chatView, editor *composerEditor, 
 			}
 		}
 	}
-	return composerEditorClipboard(editor, view.snapshot.Thread.WorktreeID, command, writable,
+	return composerEditorClipboard(editor, view.snapshot.Thread.WorktreeID, command, writable, d.canReferenceChats(view),
 		func(text string) { d.addComposerPaste(view, editor, text) },
 		func(text string) {
 			if utf8.RuneCountInString(text) >= hearthlingLongPaste {
@@ -426,9 +430,10 @@ func (d *desktop) richComposerClipboard(view *chatView, editor *composerEditor, 
 		})
 }
 
-// composerEditorClipboard runs a clipboard command. Fold, if set, takes a long
+// composerEditorClipboard runs a clipboard command. Pasted references to other
+// Chats stay references where chats allows them. Fold, if set, takes a long
 // paste in place of the text, and pasted hears of every pasted text.
-func composerEditorClipboard(editor *composerEditor, worktree, command string, writable bool, fold, pasted func(string)) bool {
+func composerEditorClipboard(editor *composerEditor, worktree, command string, writable, chats bool, fold, pasted func(string)) bool {
 	doc := editor.doc
 	switch command {
 	case "copy", "cut":
@@ -454,13 +459,52 @@ func composerEditorClipboard(editor *composerEditor, worktree, command string, w
 		if err != nil {
 			return true
 		}
-		pasteComposerText(doc, data, worktree, command, fold, pasted)
+		pasteComposerText(doc, data, worktree, command, chats, fold, pasted)
 		return true
 	}
 	return false
 }
 
-func pasteComposerText(doc *rt.Document, data transfer.Data, worktree, command string, fold, pasted func(string)) {
+// pastedReferences reads the references of text copied from a Hearth editor, or
+// nothing when the clipboard holds none for this body. Skills and files belong to
+// the Worktree they were copied in; other Chats can be referenced from any.
+func pastedReferences(raw []byte, body, worktree string, chats bool) core.ChatDocument {
+	var clip composerClipboard
+	if len(raw) == 0 || len(raw) > 512*1024 || json.Unmarshal(raw, &clip) != nil || clip.Text != body || len(clip.Contexts) > 100 || len(clip.Inline) > 100 {
+		return core.ChatDocument{}
+	}
+	refs := core.ReadChatDocument(body, core.ChatDocument{Contexts: clip.Contexts, Inline: clip.Inline}.Encode())
+	sameWorktree := clip.Worktree == worktree
+	var out core.ChatDocument
+	ids := map[string]string{} // Copied context IDs to those of the pasted ones.
+	for _, ref := range refs.Contexts {
+		copied := ref.ID
+		switch {
+		case chats && ref.ValidChatReference():
+			ref = c.NewChatReference(uuid.NewString(), ref.ThreadID, ref.Label)
+		case sameWorktree && ref.Kind == "file" && c.ValidFileRelativePath(ref.Label) && core.UTF16Length(ref.Label) <= 512 &&
+			(ref.PathKind == "file" || ref.PathKind == "directory"):
+			ref = *composerFileReference(c.ChatPathMatch{Path: ref.Label, Kind: ref.PathKind})
+		default:
+			continue
+		}
+		ids[copied] = ref.ID
+		out.Contexts = append(out.Contexts, ref)
+	}
+	for _, span := range refs.Inline {
+		if span.ContextID != "" {
+			if span.ContextID = ids[span.ContextID]; span.ContextID == "" {
+				continue
+			}
+		} else if !sameWorktree || span.Invocation == "" || core.UTF16Length(span.Invocation) > 256 {
+			continue
+		}
+		out.Inline = append(out.Inline, span)
+	}
+	return out
+}
+
+func pasteComposerText(doc *rt.Document, data transfer.Data, worktree, command string, chats bool, fold, pasted func(string)) {
 	plain, err := data.Read(transfer.Text)
 	if err != nil || !utf8.Valid(plain) || len(plain) == 0 {
 		return
@@ -476,53 +520,21 @@ func pasteComposerText(doc *rt.Document, data transfer.Data, worktree, command s
 		doc.InsertText(body)
 		return
 	}
-	rich, _ := data.Read(composerClipboardFormat)
-	if fold != nil && len(body) > 1000 && utf8.RuneCountInString(body) > 1000 {
-		// Preserve semantic reference tokens when copying between Hearth editors.
-		var clip composerClipboard
-		if command == "pasteAndMatchStyle" || len(rich) == 0 || json.Unmarshal(rich, &clip) != nil || clip.Worktree != worktree || len(clip.Inline) == 0 && len(clip.Contexts) == 0 {
-			fold(body)
-			return
-		}
+	var refs core.ChatDocument
+	if command != "pasteAndMatchStyle" {
+		rich, _ := data.Read(composerClipboardFormat)
+		refs = pastedReferences(rich, body, worktree, chats)
+	}
+	// A long paste with references is not folded, which would lose them.
+	if fold != nil && len(body) > 1000 && utf8.RuneCountInString(body) > 1000 && len(refs.Inline) == 0 {
+		fold(body)
+		return
 	}
 	if command == "pasteAndMatchStyle" {
 		doc.InsertText(body)
 		return
 	}
-	var metadata json.RawMessage
-	if raw := rich; len(raw) > 0 && len(raw) <= 512*1024 {
-		var clip composerClipboard
-		if json.Unmarshal(raw, &clip) == nil && clip.Text == body && clip.Worktree == worktree && len(clip.Contexts) <= 100 && len(clip.Inline) <= 100 {
-			refs := core.ReadChatDocument(body, core.ChatDocument{Contexts: clip.Contexts, Inline: clip.Inline}.Encode())
-			for i := range refs.Contexts {
-				ref := &refs.Contexts[i]
-				if ref.Kind != "file" || !c.ValidFileRelativePath(ref.Label) || core.UTF16Length(ref.Label) > 512 || ref.PathKind != "file" && ref.PathKind != "directory" {
-					continue
-				}
-				old := ref.ID
-				ref.ID = uuid.NewString()
-				ref.Text = "File: " + ref.Label
-				if ref.PathKind == "directory" {
-					ref.Text = "Directory: " + ref.Label
-				}
-				for j := range refs.Inline {
-					if refs.Inline[j].ContextID == old {
-						refs.Inline[j].ContextID = ref.ID
-					}
-				}
-			}
-			refs.Inline = slices.DeleteFunc(refs.Inline, func(span core.ChatInline) bool {
-				if span.ContextID == "" {
-					return span.Invocation == "" || core.UTF16Length(span.Invocation) > 256
-				}
-				ref := refs.Context(span.ContextID)
-				return ref == nil || ref.Kind != "file" || !c.ValidFileRelativePath(ref.Label) ||
-					core.UTF16Length(ref.Label) > 512 || ref.PathKind != "file" && ref.PathKind != "directory"
-			})
-			metadata = refs.Encode()
-		}
-	}
-	insert := composerEditorText(body, metadata)
+	insert := composerEditorText(body, refs.Encode())
 	if insert.Len() == 0 && insert.ParagraphStyleAt(0).CodeBlock {
 		start, end := min(a, b), max(a, b)
 		if start == 0 && end == current.Len() {

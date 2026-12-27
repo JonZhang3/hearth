@@ -347,8 +347,7 @@ func (d *desktop) parseChatMarkdown(state *chatMarkdownState) {
 	state.busy = true
 	text, metadata, previous, streaming := state.wanted, state.document, state.content, state.streaming
 	go func() {
-		content, err := parseChatMarkdownContent(&d.chat.parser, text, previous, streaming)
-		references := markdownReferences(text, metadata)
+		content, references, err := parseReferencedMarkdown(&d.chat.parser, text, metadata, previous, streaming)
 		reserved := reservedFormulaMarkers(text)
 		mygo.RunOnMain(func() {
 			state.busy = false

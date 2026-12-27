@@ -800,6 +800,13 @@ func chatDocumentHasAttachments(raw json.RawMessage) bool {
 	return json.Unmarshal(raw, &doc) == nil && len(doc.Images)+len(doc.Files) > 0
 }
 
+// chatDocumentReferencesChats reports whether a draft references other Chats.
+func chatDocumentReferencesChats(raw json.RawMessage) bool {
+	return slices.ContainsFunc(core.ReadChatDocument("", raw).Contexts, func(reference c.ChatFileContext) bool {
+		return reference.Kind == c.ChatContextChat
+	})
+}
+
 // remoteAttachmentUploads holds files a desktop is sending to this host until
 // it commits them. Uploads are bounded in number and expire when abandoned.
 type remoteAttachmentUploads struct {

@@ -335,7 +335,7 @@ func (d *desktop) chatUserMessageEditor(ctx *n.Context, view *chatView) {
 			}
 		}
 		options.OnClipboard = func(command string) bool {
-			return composerEditorClipboard(&state.editor, view.snapshot.Thread.WorktreeID, command, !state.busy, nil, nil)
+			return composerEditorClipboard(&state.editor, view.snapshot.Thread.WorktreeID, command, !state.busy, d.canReferenceChats(view), nil, nil)
 		}
 		options.OnKey = func(key n.Key, mods n.Modifiers) bool {
 			if state.busy || state.editor.doc != doc {

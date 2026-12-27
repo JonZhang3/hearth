@@ -726,13 +726,51 @@ type ChatPathMatch struct {
 	Kind string `json:"kind"`
 }
 
-// ChatFileContext is the document entry for a Worktree path reference.
+// ChatContextChat is the kind of a ChatFileContext that references another Chat.
+const ChatContextChat = "chat"
+
+// NewChatReference makes the document entry that references another Chat.
+func NewChatReference(id, thread, title string) ChatFileContext {
+	return ChatFileContext{ID: id, Kind: ChatContextChat, Label: title, Text: "Chat: " + title, ThreadID: thread}
+}
+
+// ValidChatReference reports whether the entry can name another Chat to an agent.
+func (reference ChatFileContext) ValidChatReference() bool {
+	return reference.Kind == ChatContextChat && reference.ThreadID != "" && len(reference.ThreadID) <= 256 &&
+		reference.Label != "" && len([]rune(reference.Label)) <= 512
+}
+
+// Methods that find the Chats a message can reference. Only this computer's
+// Chats are found, so they are never routed to an SSH host.
+const (
+	ChatReferenceSearchMethod = "chat.references.search"
+	ChatReferenceStateMethod  = "chat.references.state"
+)
+
+// ChatReferenceSearchInput looks for Chats to reference from a Chat in WorktreeID.
+type ChatReferenceSearchInput struct {
+	ThreadID   string `json:"threadId"`
+	WorktreeID string `json:"worktreeId"`
+	Query      string `json:"query"`
+}
+
+// ChatReferenceMatch is a Chat that can be referenced and opened.
+type ChatReferenceMatch struct {
+	ThreadID   string `json:"threadId"`
+	WorktreeID string `json:"worktreeId"`
+	Title      string `json:"title"`
+	SortAt     string `json:"sortAt"`
+}
+
+// ChatFileContext is the document entry for a Worktree path reference, a Browser
+// selection, or another Chat.
 type ChatFileContext struct {
 	ID                string                 `json:"id"`
 	Kind              string                 `json:"kind"`
 	Label             string                 `json:"label"`
 	Text              string                 `json:"text"`
 	PathKind          string                 `json:"pathKind,omitempty"`
+	ThreadID          string                 `json:"threadId,omitempty"` // The Chat that a "chat" reference names.
 	BrowserAnnotation *ChatBrowserAnnotation `json:"browserAnnotation,omitempty"`
 }
 

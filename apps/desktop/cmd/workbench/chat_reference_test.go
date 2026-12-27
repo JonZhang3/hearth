@@ -1,0 +1,77 @@
+package main
+
+import (
+	"encoding/json"
+	"slices"
+	"testing"
+
+	md "github.com/JonZhang3/hearth/apps/desktop/internal/markdown"
+	c "github.com/JonZhang3/hearth/internal/contracts"
+	core "github.com/JonZhang3/hearth/internal/core"
+	"github.com/yuin/goldmark/v2/ast"
+)
+
+// A Chat's title is free text and often holds code or emphasis marks. In a sent
+// message it still reads as one reference, and the text around it as Markdown.
+func TestChatTitleWithMarkdownStaysOneReference(t *testing.T) {
+	const title = "修复 `main.go` 的 *崩溃* 𝑥 [1](x)"
+	text := "Like @" + title + " but **bold**"
+	start := core.UTF16Length("Like ")
+	raw := core.ChatDocument{
+		Contexts: []c.ChatFileContext{c.NewChatReference("ref", "thread", title)},
+		Inline:   []core.ChatInline{{ContextID: "ref", Start: start, End: start + core.UTF16Length("@"+title)}},
+	}.Encode()
+	content, references, err := parseReferencedMarkdown(&md.Parser{}, text, raw, nil, false)
+	if err != nil || len(content.parts) != 1 {
+		t.Fatal(content, err)
+	}
+	var shown []string
+	_ = ast.Walk(content.parts[0].doc.Root, func(node ast.Node, entering bool) (ast.WalkStatus, error) {
+		if leaf, ok := node.(*ast.Text); ok && entering {
+			markdownTextParts(content.parts[0], leaf, references, func(value string, ref *chatMarkdownReference) {
+				if ref != nil {
+					value = "<" + ref.context.ThreadID + ">"
+				}
+				shown = append(shown, value)
+			})
+		}
+		return ast.WalkContinue, nil
+	})
+	if !slices.Equal(shown, []string{"Like ", "<thread>", " but ", "bold"}) {
+		t.Fatalf("the message reads as %q", shown)
+	}
+}
+
+// Text copied from one Composer into another keeps its references to Chats, which
+// can be read from any Worktree, but not those to files of the first Worktree. A
+// side Chat or an SSH Chat cannot read other Chats, so there they become text.
+func TestPastedChatReferencesFollowWhatTheAgentCanRead(t *testing.T) {
+	const body = "@Login fix and @main.go"
+	clip, err := json.Marshal(composerClipboard{
+		Text: body, Worktree: "first",
+		Contexts: []c.ChatFileContext{c.NewChatReference("chat", "thread", "Login fix"), {ID: "file", Kind: "file", Label: "main.go", PathKind: "file"}},
+		Inline:   []core.ChatInline{{ContextID: "chat", Start: 0, End: 10}, {ContextID: "file", Start: 15, End: 23}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		worktree string
+		chats    bool
+		want     []string
+	}{
+		{"first", true, []string{"Login fix", "main.go"}},
+		{"second", true, []string{"Login fix"}},
+		{"first", false, []string{"main.go"}},
+		{"second", false, nil},
+	} {
+		pasted := pastedReferences(clip, body, tc.worktree, tc.chats)
+		var labels []string
+		for _, span := range pasted.Inline {
+			labels = append(labels, pasted.Context(span.ContextID).Label)
+		}
+		if !slices.Equal(labels, tc.want) {
+			t.Errorf("pasted into %s, Chats allowed %v: %v", tc.worktree, tc.chats, labels)
+		}
+	}
+}
