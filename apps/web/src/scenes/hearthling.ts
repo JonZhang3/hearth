@@ -32,6 +32,7 @@ type Pose = Seat & {
  */
 export function startHearthling(signal: AbortSignal) {
   const $ = <T extends Element = HTMLElement>(selector: string) => document.querySelector<T>(selector)!;
+  const header = $("header");
   const layer = $("#hearthling");
   const art = Object.fromEntries([...layer.querySelectorAll<SVGElement>("[id]")].map((el) => [el.id, el]));
   const reduced = matchMedia(reducedMotion);
@@ -109,6 +110,9 @@ export function startHearthling(signal: AbortSignal) {
     ...point,
     h,
   });
+
+  /** Where the page becomes visible. On its key, the companion may reach behind the header. */
+  const ceiling = (name: string) => (name === "home" ? 0 : rect(header).bottom);
 
   // Measure live targets, including sticky positioning and the workbench zoom.
   function destination(now: number): Seat {
@@ -203,7 +207,7 @@ export function startHearthling(signal: AbortSignal) {
     if (scrollY < (previous?.name === "home" ? 70 : 32) || (shell.top > vh * 0.67 && home.y > vh * 0.32))
       return home;
     // Slide down the side once the top rim is about to leave the viewport.
-    const slide = smooth((size * 1.7 - shell.top) / Math.min(230, shell.height * 0.53));
+    const slide = smooth((size * 1.7 + ceiling("peek") - shell.top) / Math.min(230, shell.height * 0.53));
     const x = mix(
       shell.left + shell.width * 0.79,
       Math.min(w - size * 0.34, shell.right + size * 0.22),
@@ -217,15 +221,18 @@ export function startHearthling(signal: AbortSignal) {
   // the gutter until the next one is available, in either scroll direction.
   function visibleSeat(now: number) {
     const target = destination(now);
-    if (target.y >= target.h + 4 && target.y < innerHeight - 3) return target;
+    const highest = ceiling(target.name) + target.h + 4;
+    if (target.y >= highest && target.y < innerHeight - 3) return target;
     const h = Math.min(60, innerWidth * 0.092);
     const right = target.x > innerWidth / 2;
-    const top = target.y < target.h + 4;
+    const top = target.y < highest;
     return seat(
       "glide",
       {
         x: right ? innerWidth - h * 0.56 : h * 0.56,
-        y: (top ? 0.21 : 0.83) * innerHeight + 5 * Math.sin(now * 0.003),
+        y:
+          (top ? Math.max(0.21 * innerHeight, ceiling("glide") + h * 1.8) : 0.83 * innerHeight) +
+          5 * Math.sin(now * 0.003),
         via: target.name,
       },
       h,
@@ -379,7 +386,8 @@ export function startHearthling(signal: AbortSignal) {
     // Limit even the apex of an interrupted jump, not only its two landing points.
     const edge = p.h * 0.45;
     p.x = Math.max(edge, Math.min(innerWidth - edge, p.x));
-    p.y = Math.max(p.h * p.sy + 2, Math.min(innerHeight - 3, p.y));
+    const limit = mix(ceiling(old ?? name), ceiling(name), t);
+    p.y = Math.max(limit + p.h * p.sy + 2, Math.min(innerHeight - 3, p.y));
     return p;
   }
 

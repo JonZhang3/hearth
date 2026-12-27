@@ -52,7 +52,7 @@
 }
 html {
   scroll-behavior: smooth;
-  scroll-padding-top: 40px;
+  scroll-padding-top: 76px;
 }
 body {
   margin: 0;
@@ -119,11 +119,24 @@ nav,
   align-items: center;
 }
 header {
-  position: relative;
+  --bar: 64px;
+  position: sticky;
+  top: 0;
   z-index: 3;
+  /* Room above and below, which scrolls away. */
+  margin-block: 11px;
+  transition:
+    background 0.2s,
+    box-shadow 0.2s;
+}
+/* At the top of the page the header has no ground, as the companion's flame reaches behind it. */
+header:is(.scrolled, :has(.open)) {
+  background: color-mix(in srgb, var(--paper) 82%, transparent);
+  backdrop-filter: blur(14px);
+  box-shadow: 0 1px var(--line);
 }
 .bar {
-  height: 86px;
+  height: var(--bar);
   justify-content: space-between;
 }
 .brand {
@@ -559,35 +572,81 @@ details a {
 }
 /* Optional command line install, below the installers. */
 .install {
-  width: fit-content;
-  max-width: 100%;
-  margin: 46px auto 0;
-  text-align: left;
-  font-size: 14px;
+  width: min(100%, 820px);
+  margin: 52px auto 0;
+  padding: 6px;
+  font-size: 13px;
   color: var(--text);
+  background: light-dark(#ffffffa6, #1d1c1bb3);
+  backdrop-filter: blur(12px);
+  border-radius: 17px;
+  box-shadow:
+    0 0 0 1px var(--card-edge),
+    0 18px 40px -24px var(--card-shadow);
 }
-.install p {
-  text-align: center;
-  margin-bottom: 14px;
-}
-.install div {
-  display: grid;
-  grid-template-columns: 112px minmax(0, 1fr);
+.install-head {
+  display: flex;
   align-items: center;
-  margin-top: 8px;
+  justify-content: space-between;
+  padding: 2px 2px 8px 12px;
 }
-.install code {
+.install-shells {
+  display: flex;
+  gap: 2px;
+}
+.install-shells button {
+  white-space: nowrap;
+  padding: 4px 11px;
+  border-radius: 9px;
+  color: var(--muted);
+  transition: color 0.2s;
+}
+.install-shells button:is(:hover, [aria-pressed="true"]) {
+  color: var(--fg);
+}
+.install-shells [aria-pressed="true"] {
+  background: light-dark(#0000000d, #ffffff17);
+}
+.install-copy {
+  width: 100%;
+  gap: 11px;
+  padding: 13px 14px;
+  border-radius: 12px;
+  background: light-dark(#fff, #121211);
+  box-shadow: 0 0 0 1px var(--card-edge);
+  color: var(--muted);
+  transition: box-shadow 0.2s;
+}
+.install-copy:hover {
+  box-shadow: 0 0 0 1px light-dark(#58421c45, #ffffff40);
+}
+.install-copy code {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: left;
   font: 13px/1.6 var(--mono);
   color: var(--fg);
-  background: light-dark(#ffffffb3, #1c1b1ab3);
-  border: 1px solid var(--card-edge);
-  border-radius: 9px;
-  padding: 8px 14px;
-  overflow-x: auto;
+  /* Safari does not select the text of a button otherwise. */
+  user-select: text;
+}
+.install-copy > :first-child {
+  font: 13px/1.6 var(--mono);
+}
+.install-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
   white-space: nowrap;
-  scrollbar-width: none;
-  /* One click selects the whole command. */
-  user-select: all;
+  transition: color 0.2s;
+}
+.install-copy:hover .install-action {
+  color: var(--fg);
+}
+.install-copy.copied .install-action {
+  color: var(--success);
 }
 .download-picker {
   --tray: light-dark(#30302f, #dcdbd7);
@@ -788,8 +847,9 @@ details a {
   }
 }
 @media (max-width: 760px) {
-  .bar {
-    height: 68px;
+  header {
+    --bar: 56px;
+    margin-block: 6px;
   }
   .brand {
     font-size: 22px;
@@ -911,17 +971,6 @@ details a {
   #download img {
     width: 46px;
   }
-  .install {
-    width: 100%;
-  }
-  .install div {
-    display: block;
-    margin-top: 14px;
-  }
-  .install code {
-    display: block;
-    margin-top: 6px;
-  }
   #download h2 {
     font-size: clamp(23px, 6.65vw, 32px);
   }
@@ -930,6 +979,14 @@ details a {
   /* The button in the hero is on the same screen. */
   .controls > .small {
     display: none;
+  }
+  /* The switch keeps the same text as its label. */
+  .install-head > span {
+    display: none;
+  }
+  .install-head {
+    justify-content: center;
+    padding-left: 2px;
   }
   .btn {
     font-size: 13px;

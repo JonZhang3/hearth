@@ -22,7 +22,7 @@ const en = {
     tagline: "A native workspace for AI agents.",
     text: "Manage several agents in one place\nand keep every task moving.",
     repository: "View on GitHub",
-    terms: "Free and open source · macOS, Windows, Linux",
+    terms: "Available for · macOS, Windows, Linux",
     greet: "Say hello to Hearthling, the little flame",
   },
   download: {
@@ -31,8 +31,9 @@ const en = {
     buttonFor: "Download for {system}",
     installer: "Download for {system}, {name}",
     others: "Choose another version",
-    commands: "Or install from the command line",
-    unix: "macOS, Linux",
+    commands: "Or use the command line",
+    copy: "Copy",
+    copied: "Copied",
   },
   workbench: {
     label: "Demo of the Hearth desktop app",
@@ -209,34 +210,9 @@ const en = {
     title: "Questions",
     items: [
       {
-        question: "What is Hearth?",
-        answer:
-          "Hearth is a native workspace for AI agents. It is where you manage several agents, give them tasks, follow their progress and check what they did.",
-      },
-      {
-        question: "I already use Claude Code or Codex. Why Hearth?",
-        answer:
-          "Hearth keeps the chats of all your projects together. When you switch tasks, the files, terminals and changes that belong to each one are there with it.",
-      },
-      {
-        question: "How is it different from the official Codex and Claude desktop apps?",
+        question: "How is it different from the official Codex and Claude apps?",
         answer:
           "The official apps center on their own agents. Hearth puts agents from different companies in one window, where they share your projects, files, terminals and changes. You can also switch to another agent within a chat.",
-      },
-      {
-        question: "Which agents are supported?",
-        answer:
-          "Codex, Claude Code, OpenCode, Pi and Antigravity CLI. The available models and tools depend on the agent and its provider.",
-      },
-      {
-        question: "What carries over when I switch agents?",
-        answer:
-          "The new agent receives the messages so far, the most recent commands and the names of the changed files. After the switch, earlier messages can no longer be edited or rewound. Switching works in chats of local projects once the current task has finished, but not in SSH projects or side chats.",
-      },
-      {
-        question: "Can I continue a session from the command line?",
-        answer:
-          "Yes. Hearth lists the agent sessions in the current project folder that can be resumed. Choose one and carry on.",
       },
       {
         question: "Can I use my existing accounts and subscriptions?",
@@ -246,37 +222,22 @@ const en = {
       {
         question: "Does Hearth cost anything?",
         answer:
-          "Hearth’s source code is available under the Apache 2.0 license, and you are free to build and use it. Model subscriptions and API calls from other companies may be billed separately.",
+          "No. Hearth is open source under the Apache 2.0 license. Model subscriptions and API calls are billed by their own providers.",
       },
       {
         question: "Do my files leave my computer?",
         answer:
-          "You can open projects locally. When you use cloud models, connect to a remote host or use external tools, related content may be sent to those services, depending on your settings and actions.",
+          "Your projects can stay on your computer. When you use cloud models, connect to a remote host or use external tools, related content may be sent to those services.",
       },
       {
-        question: "Can I open an existing project?",
+        question: "What carries over when I switch agents?",
         answer:
-          "Yes. Open a local folder or Git repository, or clone a remote one. You can keep using your existing worktrees.",
+          "The messages so far, the most recent commands and the names of the changed files. After the switch, earlier messages can no longer be edited or rewound. Switching works in chats of local projects once the current task has finished, but not in side chats.",
       },
       {
-        question: "How do I run several agents on different tasks?",
+        question: "What do I need for a remote server?",
         answer:
-          "Start a chat for each task. To work on different branches of a repository at the same time, create a Git worktree for each one, so that their changes live in separate folders.",
-      },
-      {
-        question: "Do I need Git or GitHub?",
-        answer:
-          "Chats and local folders work without a GitHub account. Branches, worktrees and commits need a Git repository.",
-      },
-      {
-        question: "Does a running task stop when I switch chats?",
-        answer:
-          "No, its task and terminals keep running. If you close a chat that still has running services or unsaved files, Hearth asks you first.",
-      },
-      {
-        question: "Can I connect to a remote server?",
-        answer:
-          "Yes. With an SSH connection you can open remote projects, browse files and run commands in Hearth. Agents and terminals run on the host and continue after you disconnect. The agents need to be installed and signed in on that host first.",
+          "An SSH connection, and the agents installed and signed in on that host. Then you can open remote projects, browse files and run commands in Hearth.",
       },
       {
         question: "Which operating systems are supported?",

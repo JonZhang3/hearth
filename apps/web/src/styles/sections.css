@@ -394,7 +394,7 @@
 }
 .story-device {
   position: sticky;
-  top: max(18px, calc(50vh - min(18vw, 231px) - 30px));
+  top: max(82px, calc(50vh - min(18vw, 231px) - 30px));
   align-self: start;
   container-type: inline-size;
 }

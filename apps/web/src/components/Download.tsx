@@ -4,6 +4,7 @@ import { useMessages } from "../i18n";
 import type { Installers } from "../lib/installers";
 import { startFlames } from "../scenes/flames";
 import { DownloadPicker } from "./DownloadPicker";
+import { InstallCommand } from "./InstallCommand";
 
 export function Download({ installers }: { installers: Installers }) {
   const { download } = useMessages();
@@ -17,19 +18,7 @@ export function Download({ installers }: { installers: Installers }) {
         <img src={logo} alt="" />
         <h2>{download.title}</h2>
         <DownloadPicker installers={installers} />
-        <div className="install">
-          <p>{download.commands}</p>
-          <div>
-            <span>{download.unix}</span>
-            <code>
-              curl -fsSL https://github.com/JonZhang3/hearth/releases/latest/download/install.sh | sh
-            </code>
-          </div>
-          <div>
-            <span>Windows</span>
-            <code>irm https://github.com/JonZhang3/hearth/releases/latest/download/install.ps1 | iex</code>
-          </div>
-        </div>
+        <InstallCommand system={installers.system} />
       </div>
     </section>
   );

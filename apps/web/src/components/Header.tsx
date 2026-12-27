@@ -47,6 +47,13 @@ export function Header() {
   const { locale } = useParams({ from: "/$locale" });
   const [theme, setTheme] = useTheme();
   const [open, setOpen] = useState(false);
+  const [scrolled, setScrolled] = useState(false);
+  useEffect(() => {
+    const update = () => setScrolled(scrollY > 8);
+    update();
+    addEventListener("scroll", update, { passive: true });
+    return () => removeEventListener("scroll", update);
+  }, []);
   const menu = useRef<HTMLButtonElement>(null);
   // Any click elsewhere closes the menu of a narrow screen, including one on its links.
   useEffect(() => {
@@ -73,7 +80,7 @@ export function Header() {
   }, [open]);
 
   return (
-    <header>
+    <header className={scrolled ? "scrolled" : undefined}>
       <div className={open ? "wrap bar open" : "wrap bar"}>
         <a className="brand" href="#top">
           <img alt="" src={logo} />
