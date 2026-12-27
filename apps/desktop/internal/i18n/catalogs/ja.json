@@ -2644,6 +2644,7 @@
   "sourceControl.notifications.pushRejected": "リモートブランチに未取得の変更があります。先にプルして変更を統合してから、再度プッシュしてください。",
   "sourceControl.notifications.pushed": "{formattedCount} 件のコミットをプッシュしました",
   "sourceControl.notifications.refreshFailed": "操作は完了しましたが、表示の更新に失敗しました",
+  "sourceControl.notifications.remoteNotFound": "リモートリポジトリが存在しないか、現在のアカウントにアクセス権がありません。リモートのアドレスを確認するか、リモートを削除してください。",
   "sourceControl.notifications.remotesSucceeded": "{formattedCount} 個のリモートをフェッチしました",
   "sourceControl.notifications.removedBranches": "{formattedCount} 個の不要なリモートブランチ参照を削除しました",
   "sourceControl.notifications.syncConflict": "同期中に競合が発生しました",

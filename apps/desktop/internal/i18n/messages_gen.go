@@ -8194,6 +8194,9 @@ func (t Translator) SourceControlNotificationsPushed(count int, formattedCount s
 func (t Translator) SourceControlNotificationsRefreshFailed() string {
 	return catalog.Format(t.Locale, "sourceControl.notifications.refreshFailed", map[string]any{})
 }
+func (t Translator) SourceControlNotificationsRemoteNotFound() string {
+	return catalog.Format(t.Locale, "sourceControl.notifications.remoteNotFound", map[string]any{})
+}
 func (t Translator) SourceControlNotificationsRemotesSucceeded(count int, formattedCount string) string {
 	return catalog.Format(t.Locale, "sourceControl.notifications.remotesSucceeded", map[string]any{"count": count, "formattedCount": formattedCount})
 }

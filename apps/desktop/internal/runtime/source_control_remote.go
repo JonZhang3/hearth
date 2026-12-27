@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/url"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -60,6 +61,11 @@ func sourceRemotes(ctx context.Context, root string) ([]c.SourceControlRemote, e
 	return result, nil
 }
 
+// sourceRemoteMissing matches how Git and Git hosts say that a repository is
+// gone, in lower case. Hosts give the same answer for one that the account may
+// not see.
+var sourceRemoteMissing = regexp.MustCompile(`repository not found|repository '[^\n]*' not found|does not appear to be a git repository|repository not exported|does(?: not|n't) exist or you do(?: not|n't) have|could not be found or you do(?: not|n't) have`)
+
 // Classify at the transport owner without returning Git stderr, which can
 // contain credentials embedded in a configured remote URL.
 func sourceRemoteFailure(err error) *c.RuntimeError {
@@ -74,6 +80,8 @@ func sourceRemoteFailure(err error) *c.RuntimeError {
 	}
 	code, message := "GIT_OPERATION_FAILED", "Git could not complete the remote operation."
 	switch {
+	case sourceRemoteMissing.MatchString(text):
+		code, message = "GIT_REMOTE_NOT_FOUND", "The remote repository does not exist or the account has no access to it."
 	case matches("could not resolve", "failed to connect", "connection refused", "network is unreachable", "operation timed out"):
 		code, message = "GIT_NETWORK_FAILURE", "Git could not resolve or connect to the remote."
 	case matches("authentication failed", "could not read username", "permission denied (publickey", "403"):

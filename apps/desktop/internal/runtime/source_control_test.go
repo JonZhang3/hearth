@@ -5,6 +5,8 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
@@ -335,6 +337,47 @@ func TestSourceControlPushToRejectsStaleSourceAndPreservesTracking(t *testing.T)
 	run(c.SourceControlRequest{Action: "rename", Remote: "origin", NewName: "review"})
 	if got := strings.TrimSpace(git("rev-parse", "--abbrev-ref", "@{upstream}")); got != "review/main" {
 		t.Fatalf("renaming remote lost upstream: %s", got)
+	}
+}
+
+// A repository deleted on its host must not read as a broken Git operation or
+// as a wrong password, and failing to reach it must not drop the remote.
+func TestSourceControlTellsAMissingRemoteFromARefusedOne(t *testing.T) {
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	t.Setenv("NO_PROXY", "127.0.0.1")
+	host := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasPrefix(r.URL.Path, "/deleted"):
+			http.Error(w, "Repository not found.", http.StatusNotFound)
+		case strings.HasPrefix(r.URL.Path, "/private"):
+			w.Header().Set("WWW-Authenticate", `Basic realm="git"`)
+			w.WriteHeader(http.StatusUnauthorized)
+		default:
+			w.WriteHeader(http.StatusForbidden)
+		}
+	}))
+	defer host.Close()
+	for name, tc := range map[string]struct{ url, code string }{
+		"deleted on the host": {host.URL + "/deleted.git", "GIT_REMOTE_NOT_FOUND"},
+		"deleted folder":      {filepath.Join(t.TempDir(), "deleted.git"), "GIT_REMOTE_NOT_FOUND"},
+		"sign-in required":    {host.URL + "/private.git", "GIT_AUTHENTICATION_FAILED"},
+		"access refused":      {host.URL + "/refused.git", "GIT_AUTHENTICATION_FAILED"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx, root, git, _ := sourceTestRepo(t)
+			git("remote", "add", "origin", tc.url)
+			for _, in := range []c.SourceControlRequest{{Action: "fetch"}, {Action: "push", Remote: "origin", Branch: "main"}} {
+				_, err := mutateSourceRemote(ctx, root.Name(), in)
+				var failure *c.RuntimeError
+				if !errors.As(err, &failure) || failure.Code != tc.code {
+					t.Errorf("%s = %v, want %s", in.Action, err, tc.code)
+				}
+			}
+			if got := strings.TrimSpace(git("remote")); got != "origin" {
+				t.Errorf("remotes = %q after the failure", got)
+			}
+		})
 	}
 }
 

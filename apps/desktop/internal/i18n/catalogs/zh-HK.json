@@ -2644,6 +2644,7 @@
   "sourceControl.notifications.pushRejected": "遠端分支有尚未拉取的變更。請先拉取並整合這些變更，再推送。",
   "sourceControl.notifications.pushed": "已推送 {formattedCount} 筆提交",
   "sourceControl.notifications.refreshFailed": "操作已完成，但狀態更新失敗",
+  "sourceControl.notifications.remoteNotFound": "遠端儲存庫不存在，或目前帳號沒有存取權限。請檢查遠端儲存庫位址，或移除該遠端儲存庫。",
   "sourceControl.notifications.remotesSucceeded": "成功擷取 {formattedCount} 個遠端儲存庫",
   "sourceControl.notifications.removedBranches": "清除了 {formattedCount} 個失效遠端分支參照",
   "sourceControl.notifications.syncConflict": "同步遇到衝突",

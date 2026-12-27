@@ -105,6 +105,7 @@ var userErrorRules = []userErrorRule{
 	{pattern: regexp.MustCompile(`\b(?:PROVIDER_NOT_INSTALLED|PROVIDER_NOT_AVAILABLE)\b`), key: "providerErrors.unavailable"},
 	{pattern: regexp.MustCompile(`\b(?:GIT_AUTHENTICATION_FAILED)\b`), key: "sourceControl.notifications.authFailure"},
 	{pattern: regexp.MustCompile(`\b(?:GIT_NETWORK_FAILURE)\b`), key: "sourceControl.notifications.networkFailure"},
+	{pattern: regexp.MustCompile(`\b(?:GIT_REMOTE_NOT_FOUND)\b`), key: "sourceControl.notifications.remoteNotFound"},
 	{pattern: regexp.MustCompile(`\b(?:GIT_POLICY_REJECTED)\b`), key: "sourceControl.notifications.policyRejected"},
 	{pattern: regexp.MustCompile(`\b(?:GIT_FAST_FORWARD_FAILED)\b`), key: "sourceControl.notifications.fastForwardFailed"},
 	{pattern: regexp.MustCompile(`\b(?:GIT_PUSH_REJECTED)\b`), key: "sourceControl.notifications.pushRejected"},

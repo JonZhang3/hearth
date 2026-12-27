@@ -2,6 +2,8 @@
   "$schema": "./node_modules/wrangler/config-schema.json",
   "name": "hearth-server",
   "main": "src/index.ts",
+  // Hearth's own address. To run your own service, put a domain of yours here.
+  "routes": [{ "pattern": "api.ifhearth.dev", "custom_domain": true }],
   "compatibility_date": "2026-12-27",
   // Answers from Cloudflare's cache as long as the Cache-Control of the Go server
   // allows it. Most readers of the plugin catalog then never reach a container.
@@ -9,6 +11,9 @@
   "secrets": { "required": ["HEARTH_DATABASE_URL"] },
   "containers": [
     {
+      // Cloudflare cannot rename a container application: delete the old one with
+      // `wrangler containers delete` before deploying another name.
+      "name": "hearth-service",
       "class_name": "Server",
       "scheduling_policy": "durable_object",
       // The same image as everywhere else, built from the root of the repository.

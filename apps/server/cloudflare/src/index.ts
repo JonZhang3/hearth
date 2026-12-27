@@ -11,8 +11,15 @@ const INSTANCES = 1;
 /** The size of a container: 1/16 vCPU and 256 MB of memory. */
 const SIZE = "lite";
 
+/**
+ * Where the containers should run: close to the database, as every request that the
+ * cache cannot answer goes there. Cloudflare may still choose another place, and
+ * only looks at this when it creates an instance for the first time.
+ */
+const LOCATION: DurableObjectLocationHint = "apac-se";
+
 /** How long a container goes on running without a request. */
-const IDLE_MS = 2 * 60 * 60 * 1000;
+const IDLE_MS = 30 * 60 * 1000;
 
 /** How long a container may take until it answers. */
 const START_MS = 20_000;
@@ -81,6 +88,6 @@ export class Server extends DurableObject<Env> {
 export default {
 	fetch(request, env) {
 		const instance = Math.floor(Math.random() * INSTANCES);
-		return env.SERVER.getByName(`server-${instance}`).fetch(request);
+		return env.SERVER.getByName(`server-${instance}`, { locationHint: LOCATION }).fetch(request);
 	},
 } satisfies ExportedHandler<Env>;
