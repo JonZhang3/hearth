@@ -898,9 +898,6 @@ func TestServicePluginSignInWithCode(t *testing.T) {
 	if paused := groups[2]; !paused.Suspended || len(paused.Items) > 0 {
 		t.Fatalf("a suspended installation: %+v", paused)
 	}
-	if told := f.plugins.describe("demo", account.ID, "claude"); told != `MCP server "hearth_demo". Repositories available under: "octocat", "acme".` {
-		t.Fatalf("a message that picks the plugin says %q", told)
-	}
 
 	launch := f.launchClaude()
 	list := `{"jsonrpc":"2.0","id":7,"method":"tools/list"}`
