@@ -1889,6 +1889,7 @@
   "settings.plugins.showAll": "显示全部",
   "settings.plugins.signInRequired": "需要重新登录",
   "settings.plugins.signingIn": "请在浏览器中完成登录",
+  "settings.plugins.skillsFolder": "位置",
   "settings.plugins.tools.allow": "始终允许",
   "settings.plugins.tools.allowDescription": "不询问，直接使用",
   "settings.plugins.tools.ask": "始终询问",

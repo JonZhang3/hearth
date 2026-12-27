@@ -1889,6 +1889,7 @@
   "settings.plugins.showAll": "Show all",
   "settings.plugins.signInRequired": "Sign in again",
   "settings.plugins.signingIn": "Waiting for you to sign in in your browser",
+  "settings.plugins.skillsFolder": "Location",
   "settings.plugins.tools.allow": "Always allow",
   "settings.plugins.tools.allowDescription": "Used without asking",
   "settings.plugins.tools.ask": "Always ask",

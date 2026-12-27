@@ -1889,6 +1889,7 @@
   "settings.plugins.showAll": "顯示全部",
   "settings.plugins.signInRequired": "需要重新登入",
   "settings.plugins.signingIn": "請在瀏覽器中完成登入",
+  "settings.plugins.skillsFolder": "位置",
   "settings.plugins.tools.allow": "永遠允許",
   "settings.plugins.tools.allowDescription": "不詢問，直接使用",
   "settings.plugins.tools.ask": "永遠詢問",

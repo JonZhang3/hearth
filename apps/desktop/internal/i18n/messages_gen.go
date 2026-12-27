@@ -5929,6 +5929,9 @@ func (t Translator) SettingsPluginsSignInRequired() string {
 func (t Translator) SettingsPluginsSigningIn() string {
 	return catalog.Format(t.Locale, "settings.plugins.signingIn", map[string]any{})
 }
+func (t Translator) SettingsPluginsSkillsFolder() string {
+	return catalog.Format(t.Locale, "settings.plugins.skillsFolder", map[string]any{})
+}
 func (t Translator) SettingsPluginsToolsAllow() string {
 	return catalog.Format(t.Locale, "settings.plugins.tools.allow", map[string]any{})
 }

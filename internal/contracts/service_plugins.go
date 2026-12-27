@@ -94,6 +94,9 @@ type ServicePlugin struct {
 	// agent gets them until they are downloaded again.
 	Damaged bool                 `json:"damaged,omitempty"`
 	Skills  []ServicePluginSkill `json:"skills"`
+	// SkillsFolder is where the downloaded Skills are, each in a folder with its
+	// name. An update moves them to another one.
+	SkillsFolder string `json:"skillsFolder,omitempty"`
 	// Tools are those the service offered when it was last asked.
 	Tools []ServicePluginTool `json:"tools,omitempty"`
 	// Own are the ways the agents reach the service without the plugin.

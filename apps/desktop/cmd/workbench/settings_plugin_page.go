@@ -785,6 +785,8 @@ func (d *desktop) usePlugin(ctx *n.Context, text string) {
 	d.createChatWith(text)
 }
 
+// pluginSkills lists the plugin's Skills. Their own descriptions are known once
+// they were downloaded; until then lines has what Hearth says about them.
 func (d *desktop) pluginSkills(ctx *n.Context, plugin c.ServicePlugin, lines map[string]string) {
 	s, t, tr := &d.settings.plugins, d.theme, d.tr
 	skills := plugin.Skills
@@ -792,11 +794,15 @@ func (d *desktop) pluginSkills(ctx *n.Context, plugin c.ServicePlugin, lines map
 		skills = skills[:pluginSkillsShown]
 	}
 	muted := t.Tokens.Color("muted-foreground")
+	if plugin.SkillsFolder != "" {
+		d.pluginSkillsFolder(ctx, plugin.SkillsFolder)
+		t.Separator(ctx.Key("folder-line"), false, true)
+	}
 	d.pluginRows(ctx, len(skills), func(i int) {
 		skill := skills[i]
-		line := lines[skill.Name]
+		line := skill.Description
 		if line == "" {
-			line = skill.Description
+			line = lines[skill.Name]
 		}
 		n.Row(ctx.Key(skill.Name)).FillWidth().MinWidth(0).Gap(24).AlignItems(n.Center).Children(func() {
 			n.Column(ctx).Grow(1).MinWidth(0).Gap(2).Children(func() {
@@ -832,6 +838,27 @@ func (d *desktop) pluginSkills(ctx *n.Context, plugin c.ServicePlugin, lines map
 			s.allSkills = true
 		}
 	}
+}
+
+// pluginSkillsFolder shows where the Skills are on this computer and opens the
+// folder.
+func (d *desktop) pluginSkillsFolder(ctx *n.Context, folder string) {
+	t, tr := d.theme, d.tr
+	d.pluginLabelRow(ctx, tr.SettingsPluginsSkillsFolder(), func() {
+		n.Row(ctx).Grow(1).Basis(0).MinWidth(0).Gap(6).AlignItems(n.Center).Children(func() {
+			path := n.Text(ctx, homeRelativePath(folder)).MinWidth(0).SingleLine().Selectable()
+			t.TooltipIfTruncated(ctx, path, path, folder)
+			label := tr.SettingsSkillsReveal()
+			button := t.Button(ctx.Key("open"), u.ButtonOptions{Label: label, Variant: u.ButtonGhost, Size: "icon-xs", Children: func() {
+				n.Icon(ctx, icons.Get("FolderOpenIcon", false)).Size(16, 16).AccessHidden(true)
+			}}).Shrink(0).MarginY(-4) // The row keeps the height of its text.
+			if t.Tooltip(ctx, button, label).Clicked() {
+				if err := mygo.Shell.OpenPath(folder); err != nil {
+					d.toastError(tr.ErrorTitlesOpenFile(), err, "userErrors.files")
+				}
+			}
+		})
+	})
 }
 
 // updatePlugin installs the new version. Runtime answers with what it may do

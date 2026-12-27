@@ -901,6 +901,7 @@ func (p *ServicePlugins) view(ctx context.Context, service plugins.Service) c.Se
 		if service.Repository != "" {
 			version := record.version.ServicePluginVersion
 			view.Version = &version
+			view.SkillsFolder = filepath.Join(p.versionFolder(service.ID, record.version), pluginSkillsFolder)
 		}
 		if record.previous != nil {
 			previous := record.previous.ServicePluginVersion
