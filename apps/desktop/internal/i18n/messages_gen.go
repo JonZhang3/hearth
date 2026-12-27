@@ -1699,6 +1699,9 @@ func (t Translator) ChatImagePreviewNext() string {
 func (t Translator) ChatImagePreviewPrevious() string {
 	return catalog.Format(t.Locale, "chatImagePreview.previous", map[string]any{})
 }
+func (t Translator) ChatImagePreviewQuickLook() string {
+	return catalog.Format(t.Locale, "chatImagePreview.quickLook", map[string]any{})
+}
 func (t Translator) ChatQueueAttachments(count int) string {
 	return catalog.Format(t.Locale, "chatQueue.attachments", map[string]any{"count": count})
 }

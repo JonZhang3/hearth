@@ -11,7 +11,6 @@ import (
 	"time"
 
 	u "github.com/JonZhang3/hearth/apps/desktop/internal/ui"
-	c "github.com/JonZhang3/hearth/internal/contracts"
 	mygo "github.com/egoist/mygo"
 	n "github.com/egoist/mygo/ui"
 )
@@ -48,10 +47,17 @@ func (d *desktop) captureTray(ctx *n.Context) {
 				d.captureLightbox.OpenVideo(filepath.Base(item.Path), poster, item.Path)
 				return
 			}
-			image := u.ImageLightboxItem{Key: item.ID, Title: filepath.Base(item.Path), Load: func() ([]byte, error) { return os.ReadFile(item.Path) }}
+			var thumbnail n.ImageSource
 			if item.Preview != nil {
-				image.Thumbnail = item.Preview
+				thumbnail = item.Preview
 			}
+			image := d.pictureLightboxItem(item.ID, filepath.Base(item.Path), thumbnail, pictureSource{
+				name: filepath.Base(item.Path), chat: d.captureChat,
+				load:   func() ([]byte, error) { return os.ReadFile(item.Path) },
+				locate: func() (pictureFile, error) { return pictureFile{path: item.Path}, nil },
+			})
+			// The capture is a file already.
+			image.Save = nil
 			d.openImageLightbox(&d.captureLightbox, image, true)
 		},
 		Away: func(item u.CaptureItem, card n.Element) bool {
@@ -68,7 +74,7 @@ func (d *desktop) captureChat() *chatView {
 		return nil
 	}
 	view := d.viewChat(v, false)
-	if view == nil || view.sending || view.queueBusy || view.composerHeld || view.composerMenu.importing || view.snapshot.Thread.SideMode == c.ChatSideModeReadOnly {
+	if !chatTakesFiles(view) {
 		return nil
 	}
 	return view

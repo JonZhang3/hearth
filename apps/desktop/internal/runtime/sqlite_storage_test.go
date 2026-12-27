@@ -938,6 +938,9 @@ func TestChatAttachmentRemainsOwnedByImportingThread(t *testing.T) {
 		}
 		doc, _ := json.Marshal(chatAttachments{Files: []c.ChatAttachment{*item}})
 		attached := service.chatAttachmentState(thread, *item)
+		if attached.Path != source {
+			t.Fatal("the file manager would not show the person's own file", attached)
+		}
 		if err := os.WriteFile(source, []byte("edited later"), 0600); err != nil {
 			t.Fatal(err)
 		}
@@ -994,8 +997,12 @@ func TestChatAttachmentRemainsOwnedByImportingThread(t *testing.T) {
 		if err := service.copyVersionAttachments(thread, version, []json.RawMessage{doc}); err != nil {
 			t.Fatal("a finished copy was not kept", err)
 		}
-		if !service.chatAttachmentState(version, *item).Available {
+		kept := service.chatAttachmentState(version, *item)
+		if !kept.Available {
 			t.Fatal("changing one version's file lost the other's")
+		}
+		if shown, err := os.ReadFile(kept.Path); err != nil || string(shown) != "capture" {
+			t.Fatal("the file manager would not show the version's own copy", kept, err)
 		}
 		if err := os.RemoveAll(service.chatAttachmentDirectory(thread)); err != nil {
 			t.Fatal(err)

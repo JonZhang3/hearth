@@ -6,6 +6,8 @@ import (
 	"encoding/base64"
 	"fmt"
 	"image"
+	"path"
+	"path/filepath"
 	"time"
 
 	"github.com/JonZhang3/hearth/apps/desktop/internal/icons"
@@ -23,6 +25,7 @@ type filePictureState struct {
 	ready         bool
 	zoom          float32
 	scroll        n.ScrollState
+	menu          u.ContextMenuState
 }
 
 // Animated formats and ICO use the system image renderer inside an isolated,
@@ -66,6 +69,30 @@ func (s *filePictureState) closeView() {
 	}
 }
 
+func (d *desktop) readFilePicture(tab *c.FileTab) (data []byte, err error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	if tab.ExternalPath != nil {
+		err = d.client.Request(ctx, "terminal.link.preview", terminalFileRequest(tab), &data)
+		return data, err
+	}
+	return d.readWorktreePreview(ctx, tab.WorktreeID, tab.RelativePath, "image/", 50<<20)
+}
+
+func (d *desktop) filePictureSource(tab *c.FileTab) pictureSource {
+	file := *tab
+	source := pictureSource{name: path.Base(file.RelativePath), chat: d.captureChat, load: func() ([]byte, error) { return d.readFilePicture(&file) }}
+	if file.ExternalPath == nil {
+		source.locate = d.worktreePicture(file.WorktreeID, file.RelativePath)
+		return source
+	}
+	source.name = filepath.Base(*file.ExternalPath)
+	if d.chatWorktreeIsLocal(file.WorktreeID) {
+		source.locate = func() (pictureFile, error) { return pictureFile{path: *file.ExternalPath}, nil }
+	}
+	return source
+}
+
 func (d *desktop) filePicture(ctx *n.Context, tab *c.FileTab, v *fileView) {
 	state := &v.picture
 	if state.result != v.result {
@@ -78,15 +105,7 @@ func (d *desktop) filePicture(ctx *n.Context, tab *c.FileTab, v *fileView) {
 		}
 		file := *tab
 		go func() {
-			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-			defer cancel()
-			var data []byte
-			var err error
-			if file.ExternalPath != nil {
-				err = d.client.Request(ctx, "terminal.link.preview", terminalFileRequest(&file), &data)
-			} else {
-				data, err = d.readWorktreePreview(ctx, file.WorktreeID, file.RelativePath, "image/", 50<<20)
-			}
+			data, err := d.readFilePicture(&file)
 			var bitmap n.ImageSource
 			var document string
 			if err == nil {
@@ -124,6 +143,7 @@ func (d *desktop) filePicture(ctx *n.Context, tab *c.FileTab, v *fileView) {
 							state.width, state.height, state.ready = float32(w), float32(h), true
 							d.window.Invalidate()
 						})
+						view.Page().OnContextMenu(func(e *mygo.ContextMenuEvent) { e.Menu = d.nativePictureMenu(d.filePictureSource(&file)) })
 						view.Page().LoadHTML(document, filePreviewBaseURL)
 					}
 				}
@@ -172,7 +192,8 @@ func (d *desktop) filePicture(ctx *n.Context, tab *c.FileTab, v *fileView) {
 				if state.view != nil {
 					n.WebView(ctx, state.view).Size(w*scale, h*scale).Shrink(0).Label(tab.Title)
 				} else {
-					n.Image(ctx, state.bitmap).Size(w*scale, h*scale).Shrink(0).Label(tab.Title)
+					picture := n.Image(ctx, state.bitmap).Size(w*scale, h*scale).Shrink(0).Label(tab.Title)
+					d.pictureMenu(ctx, &state.menu, picture, func() pictureSource { return d.filePictureSource(tab) })
 				}
 			})
 		})

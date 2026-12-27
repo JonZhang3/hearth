@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"image"
 	"maps"
-	"os"
 	"path"
 	"regexp"
 	"slices"
@@ -500,7 +499,7 @@ func (d *desktop) readChatAttachmentImage(worktree, thread string, item c.ChatAt
 
 func (d *desktop) chatAttachmentImage(ctx *n.Context, view *chatView, thread string, item c.ChatAttachment, draft bool, decoration func(n.Element)) bool {
 	worktree := view.worktreeID
-	return d.chatImagePreviewCard(ctx, view, item, draft, func() ([]byte, error) { return d.readChatAttachmentImage(worktree, thread, item) }, decoration, chatImageCardOptions{
+	return d.chatImagePreviewCard(ctx, view, d.attachmentPicture(worktree, thread, item), item.ID, draft, decoration, chatImageCardOptions{
 		cache:  chatAttachmentCacheKey(worktree, thread, item),
 		source: func(card n.Element) attachmentSource { return d.chatAttachmentSource(card, worktree, thread, item) },
 	})
@@ -508,7 +507,7 @@ func (d *desktop) chatAttachmentImage(ctx *n.Context, view *chatView, thread str
 
 // chatPreviewImage reports whether the card participates in the attachment strip.
 func (d *desktop) chatPreviewImage(ctx *n.Context, view *chatView, item c.ChatAttachment, draft bool, load func() ([]byte, error), decoration func(n.Element), passive bool, cache any) bool {
-	return d.chatImagePreviewCard(ctx, view, item, draft, load, decoration, chatImageCardOptions{passive: passive, cache: cache})
+	return d.chatImagePreviewCard(ctx, view, pictureSource{name: item.Name, load: load}, item.ID, draft, decoration, chatImageCardOptions{passive: passive, cache: cache})
 }
 
 type chatImageCardOptions struct {
@@ -625,7 +624,9 @@ func (cache *chatImageCache) put(key any, bitmap *n.Bitmap) {
 	}
 }
 
-func (d *desktop) chatImagePreviewCard(ctx *n.Context, view *chatView, item c.ChatAttachment, draft bool, load func() ([]byte, error), decoration func(n.Element), opts chatImageCardOptions) bool {
+// chatImagePreviewCard shows a picture as a card. id is its attachment's, if it
+// is one.
+func (d *desktop) chatImagePreviewCard(ctx *n.Context, view *chatView, picture pictureSource, id string, draft bool, decoration func(n.Element), opts chatImageCardOptions) bool {
 	t := d.theme
 	card := n.Box(ctx).Size(48, 48).Shrink(0)
 	type preview struct {
@@ -685,7 +686,7 @@ func (d *desktop) chatImagePreviewCard(ctx *n.Context, view *chatView, item c.Ch
 					}
 				})
 			}()
-			data, err := load()
+			data, err := picture.load()
 			if err != nil {
 				return
 			}
@@ -707,7 +708,7 @@ func (d *desktop) chatImagePreviewCard(ctx *n.Context, view *chatView, item c.Ch
 			if view.draftImages == nil {
 				view.draftImages = map[string]chatDraftImage{}
 			}
-			view.draftImages[item.ID] = chatDraftImage{rect: card.LayoutBounds(), image: state.image}
+			view.draftImages[id] = chatDraftImage{rect: card.LayoutBounds(), image: state.image}
 		}
 	}
 	card.Children(func() {
@@ -726,7 +727,7 @@ func (d *desktop) chatImagePreviewCard(ctx *n.Context, view *chatView, item c.Ch
 			}
 			return
 		}
-		frame := t.ButtonBase(ctx, state.image == nil).Label(item.Name).DimDisabled(false).
+		frame := t.ButtonBase(ctx, state.image == nil).Label(picture.name).DimDisabled(false).
 			Fill().Center().Radius(u.RadiusLG).Clip().Border(1, t.Tokens.Color("edge")).Background(t.Tokens.Color("well"))
 		fit := n.Cover
 		if draft || opts.toolThumbnail {
@@ -736,19 +737,25 @@ func (d *desktop) chatImagePreviewCard(ctx *n.Context, view *chatView, item c.Ch
 			if state.image != nil {
 				n.Image(ctx, state.image).Fill().Fit(fit).AccessHidden(true)
 			} else if !missing {
-				n.Text(ctx, item.Name).MaxWidthPercent(100).SingleLine().PaddingX(4).FontSize(t.CaptionFontSize()).TextColor(t.Tokens.Color("muted-foreground"))
+				n.Text(ctx, picture.name).MaxWidthPercent(100).SingleLine().PaddingX(4).FontSize(t.CaptionFontSize()).TextColor(t.Tokens.Color("muted-foreground"))
 			}
 		})
 		if !draft && !opts.toolThumbnail && !opts.hideTooltip && (state.image != nil || missing) {
-			t.Tooltip(ctx, frame, item.Name)
+			t.Tooltip(ctx, frame, picture.name)
 		}
 		if state.image != nil && view != nil {
 			if view.attachmentPreview.Source(ctx, state, frame, state.image, fit, u.RadiusLG) {
 				frame.Opacity(0)
 			}
 		}
-		if (frame.Clicked() || opts.activate) && state.image != nil {
-			d.openImageLightbox(&view.attachmentPreview, u.ImageLightboxItem{Key: state, Title: item.Name, Thumbnail: state.image, Load: load, Save: func() { go d.saveChatAttachmentImage(item, load) }}, false)
+		if state.image != nil {
+			if !draft {
+				picture.chat = d.pictureChat(view)
+			}
+			d.localPictureMenu(ctx, frame, func() pictureSource { return picture })
+			if frame.Clicked() || opts.activate {
+				d.openImageLightbox(&view.attachmentPreview, d.pictureLightboxItem(state, picture.name, state.image, picture), false)
+			}
 		}
 		if decoration != nil {
 			decoration(card)
@@ -766,20 +773,6 @@ func decodeChatImage(data []byte, side int) *n.Bitmap {
 	}
 	bitmap, _ := n.DecodeBitmapScaled(data, side)
 	return bitmap
-}
-
-func (d *desktop) saveChatAttachmentImage(item c.ChatAttachment, load func() ([]byte, error)) {
-	data, err := load()
-	if err == nil {
-		var destination string
-		destination, err = mygo.Dialog.Save(mygo.SaveDialogOptions{Parent: d.window, DefaultPath: item.Name})
-		if err == nil && destination != "" {
-			err = os.WriteFile(destination, data, 0600)
-		}
-	}
-	if err != nil {
-		mygo.RunOnMain(func() { d.toastError(d.tr.ErrorTitlesSaveImage(), err, "userErrors.attachment") })
-	}
 }
 
 func chatAttachmentCacheKey(worktree, thread string, item c.ChatAttachment) any {

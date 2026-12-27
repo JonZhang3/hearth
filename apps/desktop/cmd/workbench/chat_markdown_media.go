@@ -10,8 +10,6 @@ import (
 	"time"
 
 	render "github.com/JonZhang3/hearth/apps/desktop/internal/markdownrender"
-	u "github.com/JonZhang3/hearth/apps/desktop/internal/ui"
-	c "github.com/JonZhang3/hearth/internal/contracts"
 	"github.com/egoist/mygo"
 	n "github.com/egoist/mygo/ui"
 	"github.com/yuin/goldmark/v2/ast"
@@ -531,14 +529,10 @@ func (d *desktop) chatMarkdownImageURL(ctx *n.Context, state *chatMarkdownState,
 			if away = preview.Source(ctx, place, button, img, n.Contain, 0); away && block {
 				button.Opacity(0)
 			}
+			picture := func() pictureSource { return d.chatMarkdownPicture(state, source, local) }
+			d.localPictureMenu(ctx, button, picture)
 			if button.Role(n.RoleButton).Label(alt).Clicked() {
-				load := func() ([]byte, error) {
-					ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-					defer cancel()
-					return d.readChatMarkdownImage(ctx, key.worktree, source, local)
-				}
-				item := c.ChatAttachment{Name: chatMarkdownImageName(source)}
-				d.openImageLightbox(preview, u.ImageLightboxItem{Key: place, Title: alt, Thumbnail: img, Load: load, Save: func() { go d.saveChatAttachmentImage(item, load) }}, false)
+				d.openImageLightbox(preview, d.pictureLightboxItem(place, alt, img, picture()), false)
 			}
 			if block {
 				return
@@ -564,6 +558,24 @@ func (d *desktop) chatMarkdownImagePlaceholder(ctx *n.Context, alt string, width
 			n.Text(ctx, alt).MaxWidthPercent(100).SingleLine().PaddingX(8).FontSize(t.CaptionFontSize()).TextColor(t.Tokens.Color("muted-foreground")).AccessHidden(true)
 		}
 	})
+}
+
+// chatMarkdownPicture is the image that chatMarkdownImageTarget resolved.
+func (d *desktop) chatMarkdownPicture(state *chatMarkdownState, source string, local bool) pictureSource {
+	worktree := state.worktree
+	picture := pictureSource{name: chatMarkdownImageName(source), chat: state.chat, load: func() ([]byte, error) {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		return d.readChatMarkdownImage(ctx, worktree, source, local)
+	}}
+	if local {
+		picture.locate = func() (pictureFile, error) { return pictureFile{path: source}, nil }
+	} else if target, err := url.Parse(source); err == nil && target.Scheme == "" {
+		if relative, err := chatMarkdownWorktreeImagePath(worktree, target); err == nil {
+			picture.locate = d.worktreePicture(worktree, relative)
+		}
+	}
+	return picture
 }
 
 // chatMarkdownImageName is the file name a saved image starts from.
