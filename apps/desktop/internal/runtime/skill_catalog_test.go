@@ -49,8 +49,8 @@ func TestSkillCatalogSharedOwnershipAndPersistence(t *testing.T) {
 	if err := os.MkdirAll(local, 0700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink(filepath.Dir(path), filepath.Join(local, "shared")); err != nil {
-		t.Skipf("symlink unavailable: %v", err)
+	if err := createAccountLink(filepath.Dir(path), filepath.Join(local, "shared")); err != nil {
+		t.Fatal(err)
 	}
 	db := filepath.Join(home, "hearth.sqlite")
 	storage, err := OpenSQLiteStorage(db)
@@ -205,8 +205,8 @@ func disabledSkillFixture(t *testing.T) (*ChatService, *SQLiteStorage, string, m
 		t.Fatal(err)
 	}
 	for link, target := range map[string]string{"kept-skill": "kept-skill", "off-skill-link": "off-skill"} {
-		if err := os.Symlink(filepath.Join(home, ".agents", "skills", target), filepath.Join(home, ".claude", "skills", link)); err != nil {
-			t.Skipf("symlink unavailable: %v", err)
+		if err := createAccountLink(filepath.Join(home, ".agents", "skills", target), filepath.Join(home, ".claude", "skills", link)); err != nil {
+			t.Fatal(err)
 		}
 	}
 	plugin := ".claude/plugins/cache/market/tools/1.0.0/"
@@ -221,7 +221,8 @@ func disabledSkillFixture(t *testing.T) (*ChatService, *SQLiteStorage, string, m
 			t.Fatal(err)
 		}
 	}
-	env := map[string]string{"HOME": home, "PATH": os.Getenv("PATH")}
+	// Claude takes its home from USERPROFILE on Windows.
+	env := map[string]string{"HOME": home, "USERPROFILE": home, "PATH": os.Getenv("PATH")}
 	service := &ChatService{skills: &SkillCatalog{storage: storage, home: home, environment: func() map[string]string { return env }}}
 	return service, storage, off, env
 }
@@ -293,7 +294,7 @@ func TestSkillRemovalKeepsEverythingElse(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(checkout, "SKILL.md"), []byte("---\nname: my-skill\n---\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink(checkout, filepath.Join(home, ".claude", "skills", "my-skill")); err != nil {
+	if err := createAccountLink(checkout, filepath.Join(home, ".claude", "skills", "my-skill")); err != nil {
 		t.Fatal(err)
 	}
 	// Other applications link to the same Skill, and keep things of their own.
@@ -308,7 +309,11 @@ func TestSkillRemovalKeepsEverythingElse(t *testing.T) {
 		if err := os.MkdirAll(filepath.Dir(link), 0700); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.Symlink(target, link); err != nil {
+		// A junction, which Windows links with instead, has no relative target.
+		if !filepath.IsAbs(target) && !accountFileLinks() {
+			target = filepath.Join(filepath.Dir(link), target)
+		}
+		if err := createAccountLink(target, link); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -425,7 +430,7 @@ func TestSkillRemovalReportsNestedAndKeptSkills(t *testing.T) {
 		{filepath.Join(shared, "bundle", "qa"), filepath.Join(claude, "qa")}, {checkout, filepath.Join(claude, "bundle-dev")},
 	}
 	for _, link := range chain {
-		if err := os.Symlink(link[0], link[1]); err != nil {
+		if err := createAccountLink(link[0], link[1]); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -730,12 +735,14 @@ func TestSkillUpdateKeepsLocalChanges(t *testing.T) {
 	if !slices.Equal(skill.Update.Modified, []string{"~/.agents/skills/off-skill/notes.md", "~/.agents/skills/off-skill/old.md"}) {
 		t.Fatalf("local changes: %+v", skill.Update)
 	}
-	// A link in the repository could lead to any file on this computer.
-	evil := filepath.Join(origin, "skills", "off", "evil.md")
-	if err := os.Symlink(filepath.Join(home, "secret"), evil); err != nil {
-		t.Fatal(err)
+	// A link in the repository could lead to any file on this computer. Windows
+	// makes one only with Developer Mode.
+	if accountFileLinks() {
+		if err := os.Symlink(filepath.Join(home, "secret"), filepath.Join(origin, "skills", "off", "evil.md")); err != nil {
+			t.Fatal(err)
+		}
+		commit()
 	}
-	commit()
 	// Codex is turned off, but the installer's record covers its copy as well.
 	other := filepath.Join(home, ".codex", "skills", "off-skill", "SKILL.md")
 	write(other, first)
@@ -796,7 +803,7 @@ func TestSkillUpdateKeepsLocalChanges(t *testing.T) {
 	if err := os.RemoveAll(dir); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink(checkout, dir); err != nil {
+	if err := createAccountLink(checkout, dir); err != nil {
 		t.Fatal(err)
 	}
 	skill = check()
@@ -866,7 +873,13 @@ func TestSkillUsageSurvivesAppendedAndDeletedSessions(t *testing.T) {
 		t.Fatalf("unfinished line: %q", used("kept-skill"))
 	}
 	appendLine(session, line[40:])
-	appendLine(rollout, `{"type":"response_item","timestamp":"2026-01-07T00:00:00Z","payload":{"type":"function_call","name":"exec_command","arguments":"{\"cmd\":\"cat `+off+`\"}"}}`+"\n")
+	// codex is a line of a rollout in which Codex runs command.
+	codex := func(day, command string) string {
+		arguments, _ := json.Marshal(map[string]string{"cmd": command})
+		line, _ := json.Marshal(map[string]any{"type": "response_item", "timestamp": "2026-01-" + day + "T00:00:00Z", "payload": map[string]string{"type": "function_call", "name": "exec_command", "arguments": string(arguments)}})
+		return string(line) + "\n"
+	}
+	appendLine(rollout, codex("07", "cat "+off))
 	if used = restart(); used("kept-skill") != "2026-01-05T00:00:00Z" || used("off-skill") != "2026-01-07T00:00:00Z" {
 		t.Fatalf("appended uses: kept %q, off %q", used("kept-skill"), used("off-skill"))
 	}
@@ -916,13 +929,15 @@ func TestSkillUsageSurvivesAppendedAndDeletedSessions(t *testing.T) {
 			t.Fatalf("a Skill installed now was added %s", added)
 		}
 	}
-	for _, item := range [][2]string{{"10", `cat '` + spacedFile + `'`}, {"11", "cat " + strings.ReplaceAll(spacedFile, " ", `\ `)}} {
+	escaped := "cat " + strings.ReplaceAll(spacedFile, " ", `\ `)
+	if runtime.GOOS == "windows" { // A backslash escapes no space there.
+		escaped = `type "` + spacedFile + `"`
+	}
+	for _, item := range [][2]string{{"10", `cat '` + spacedFile + `'`}, {"11", escaped}} {
 		day, command := item[0], item[1]
-		arguments, _ := json.Marshal(map[string]string{"cmd": command})
-		line, _ := json.Marshal(map[string]any{"type": "response_item", "timestamp": "2026-01-" + day + "T00:00:00Z", "payload": map[string]string{"type": "function_call", "name": "exec_command", "arguments": string(arguments)}})
 		encoder, _ := zstd.NewWriter(nil)
 		path := filepath.Join(filepath.Dir(rollout), day+".jsonl.zst")
-		if err := os.WriteFile(path, encoder.EncodeAll(append(line, '\n'), nil), 0600); err != nil {
+		if err := os.WriteFile(path, encoder.EncodeAll([]byte(codex(day, command)), nil), 0600); err != nil {
 			t.Fatal(err)
 		}
 		if used = restart(); used("spaced") != "2026-01-"+day+"T00:00:00Z" {
@@ -1114,7 +1129,7 @@ func TestDisabledSkillsApplyToProviderLaunch(t *testing.T) {
 	write(filepath.Join(checkout, "SKILL.md"), "---\nname: linked\n---\n")
 	write(filepath.Join(home, ".claude", "skills", ".trash", "2", "note"), "")
 	for _, link := range []string{".trash/2/linked", "linked"} {
-		if err := os.Symlink(checkout, filepath.Join(home, ".claude", "skills", filepath.FromSlash(link))); err != nil {
+		if err := createAccountLink(checkout, filepath.Join(home, ".claude", "skills", filepath.FromSlash(link))); err != nil {
 			t.Fatal(err)
 		}
 	}

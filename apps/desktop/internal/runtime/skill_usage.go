@@ -19,6 +19,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/JonZhang3/hearth/apps/desktop/internal/realpath"
 	c "github.com/JonZhang3/hearth/internal/contracts"
 	"github.com/klauspost/compress/zstd"
 )
@@ -194,7 +195,7 @@ func (s *SkillCatalog) agentSessions(ctx context.Context) ([]skillSession, map[s
 	var sessions []skillSession
 	failed, seen := map[string]bool{}, map[string]bool{}
 	add := func(cfg c.ProviderInstanceConfig, root string) {
-		root, err := filepath.EvalSymlinks(root)
+		root, err := realpath.Resolve(root)
 		if err != nil || seen[root] {
 			return
 		}
@@ -320,7 +321,7 @@ var (
 	// A SKILL.md path in a command stands in quotes or a tag, or on its own
 	// with its spaces escaped.
 	skillFileQuoted = regexp.MustCompile(`["'\x60>]((?:~|\$HOME|\$\{HOME\})?/[^"'\x60<>\r\n]*/SKILL\.md|[A-Za-z]:[\\/][^"'\x60<>\r\n]*[\\/]SKILL\.md)`)
-	skillFileBare   = regexp.MustCompile(`(?:~|\$HOME|\$\{HOME\})?/(?:\\[ ()&']|[^\s"'\x60\;|<>(){}$*])+/SKILL\.md`)
+	skillFileBare   = regexp.MustCompile(`(?:~|\$HOME|\$\{HOME\})?/(?:\\[ ()&']|[^\s"'\x60\;|<>(){}$*])+/SKILL\.md|\b[A-Za-z]:[\\/][^\s"'\x60;|&<>(){}$*]*[\\/]SKILL\.md`)
 	shellEscape     = regexp.MustCompile(`\\([ ()&'])`)
 
 	// Commands are nested in JSON and source code, each of which escapes them.

@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/JonZhang3/hearth/apps/desktop/internal/plugins"
+	"github.com/JonZhang3/hearth/apps/desktop/internal/realpath"
 	c "github.com/JonZhang3/hearth/internal/contracts"
 	"github.com/google/uuid"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -1217,7 +1218,7 @@ func (p *ServicePlugins) owns(file string) bool {
 	if p == nil || file == "" {
 		return false
 	}
-	root, err := filepath.EvalSymlinks(p.root)
+	root, err := realpath.Resolve(p.root)
 	if err != nil {
 		return false
 	}

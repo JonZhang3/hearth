@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/JonZhang3/hearth/apps/desktop/internal/realpath"
 	c "github.com/JonZhang3/hearth/internal/contracts"
 )
 
@@ -121,7 +122,7 @@ func openCodeConfigDocuments(userHome, cwd string, env map[string]string, agents
 	for _, dir := range dirs {
 		files = append(files, filepath.Join(dir, "config.json"), filepath.Join(dir, "opencode.json"), filepath.Join(dir, "opencode.jsonc"))
 		for _, kind := range []string{"agent", "agents", "mode", "modes"} {
-			root, err := filepath.EvalSymlinks(filepath.Join(dir, kind))
+			root, err := realpath.Resolve(filepath.Join(dir, kind))
 			// A project's own "agents" directory is not configuration.
 			if err != nil || agents == nil || slices.Contains(project, dir) {
 				continue
