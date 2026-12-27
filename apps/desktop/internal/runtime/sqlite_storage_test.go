@@ -6074,7 +6074,7 @@ func TestChatBrowserAnnotationPromptKeepsFeedbackAndRedactsPageURL(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	prompt, err := chatProviderPrompt(c.ChatSendInput{Document: raw})
+	prompt, err := chatProviderPrompt(c.ChatSendInput{Document: raw}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -7055,7 +7055,7 @@ func TestReferencedChatIsReadableOnlyWhileTheUserReferencesIt(t *testing.T) {
 	if !reads("asking", "target") {
 		t.Fatal("the referenced Chat was not readable")
 	}
-	prompt, err := chatProviderPrompt(c.ChatSendInput{Content: "As in @Login fix", Document: document("target")})
+	prompt, err := chatProviderPrompt(c.ChatSendInput{Content: "As in @Login fix", Document: document("target")}, nil)
 	if err != nil || !strings.Contains(prompt, `"Login fix", threadId: "target"`) || !strings.Contains(prompt, "read_thread") {
 		t.Fatalf("the agent is not told how to read the referenced Chat: %q %v", prompt, err)
 	}

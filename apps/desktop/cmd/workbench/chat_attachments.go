@@ -58,7 +58,7 @@ func parseAttachmentStrip(content string, raw json.RawMessage) composerAttachmen
 	}
 	_ = json.Unmarshal(raw, &doc)
 	doc.hasContext = slices.ContainsFunc(doc.Contexts, func(item c.ChatFileContext) bool {
-		return item.Kind == "file" || item.Kind == "browser" || item.Kind == c.ChatContextChat
+		return item.Kind == "file" || item.Kind == "browser" || item.Kind == c.ChatContextChat || item.Kind == c.ChatContextPlugin
 	})
 	doc.hasAttachments = len(doc.Images)+len(doc.Files) > 0
 	for i, paste := range doc.PastedTexts {
@@ -371,6 +371,9 @@ func (d *desktop) chatAttachmentContext(ctx *n.Context, view *chatView, item c.C
 				fileicons.Draw(ctx, item.Label, t.Tokens.Dark)
 			case item.Kind == c.ChatContextChat:
 				n.Icon(ctx, icons.Get(chatReferenceIcon, false)).Size(16, 16).Shrink(0)
+			case item.Kind == c.ChatContextPlugin:
+				mark, brand := d.pluginGlyph(item.PluginID, t.Tokens.Color("foreground"))
+				n.Icon(ctx, mark).Size(16, 16).Shrink(0).TextColor(brand)
 			default:
 				n.Icon(ctx, icons.Get("Attachment01Icon", false)).Size(16, 16).Shrink(0)
 			}

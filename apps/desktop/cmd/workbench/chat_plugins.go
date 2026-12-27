@@ -53,24 +53,15 @@ func (d *desktop) chatPluginDetails(ctx *n.Context) {
 // chatPluginRow shows one account of a plugin. With transition it comes in
 // among the other rows and moves when the last used account changes.
 func (d *desktop) chatPluginRow(ctx *n.Context, plugin c.ChatPlugin, transition n.ElementTransition) {
-	t, tr := d.theme, d.tr
+	t := d.theme
 	row := n.Row(ctx.Key(plugin.Account.ID)).FillWidth().Shrink(0).Height(chatDetailsRowHeight).PaddingX(14).Gap(6).AlignItems(n.Center).Transition(transition)
 	icon, state, color := d.pluginAccountState(plugin.Account.State)
-	label, account := plugin.Name, ""
-	if plugin.Number > 0 {
-		if account = plugin.Account.Name; account == "" {
-			account = tr.SettingsPluginsAccountsUnnamed(strconv.Itoa(plugin.Number))
-		}
-		label += " (" + account + ")"
-	}
+	label, account := d.chatPluginLabel(plugin)
 	if d.chatPressableRow(row, label+", "+state) {
 		d.showPlugin(ctx, plugin.ID)
 	}
 	row.Children(func() {
-		mark, brand := assets.ServiceIcon(plugin.ID, t.Tokens.Color("foreground"))
-		if mark == nil {
-			mark, brand = icons.Get("PuzzleIcon", false), t.Tokens.Color("icon")
-		}
+		mark, brand := d.pluginGlyph(plugin.ID, t.Tokens.Color("foreground"))
 		n.Icon(ctx, mark).Size(16, 16).Shrink(0).TextColor(brand).AccessHidden(true)
 		name := n.Text(ctx, plugin.Name).SingleLine().MinWidth(0)
 		if account == "" {
@@ -85,6 +76,27 @@ func (d *desktop) chatPluginRow(ctx *n.Context, plugin c.ChatPlugin, transition 
 	if account != "" {
 		t.TooltipWithOptions(ctx.Key("tip-"+plugin.Account.ID), row, label, u.TooltipOptions{})
 	}
+}
+
+// chatPluginLabel names an account of a plugin. account is empty if the plugin
+// has no other one.
+func (d *desktop) chatPluginLabel(plugin c.ChatPlugin) (label, account string) {
+	if plugin.Number == 0 {
+		return plugin.Name, ""
+	}
+	if account = plugin.Account.Name; account == "" {
+		account = d.tr.SettingsPluginsAccountsUnnamed(strconv.Itoa(plugin.Number))
+	}
+	return plugin.Name + " (" + account + ")", account
+}
+
+// pluginGlyph is a plugin's mark and its color, or a general one. text is the
+// color of a mark that has none of its own.
+func (d *desktop) pluginGlyph(plugin string, text n.Color) (*n.SVG, n.Color) {
+	if mark, brand := assets.ServiceIcon(plugin, text); mark != nil {
+		return mark, brand
+	}
+	return icons.Get("PuzzleIcon", false), d.theme.Tokens.Color("icon")
 }
 
 // pluginAccountState tells how an account of a plugin is doing: an icon, a word

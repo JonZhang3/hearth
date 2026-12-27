@@ -45,7 +45,7 @@ func composerChatReference(match c.ChatReferenceMatch) *c.ChatFileContext {
 }
 
 // replaceComposerSuggestion puts what was chosen from the menu in place of the
-// text that opened it: plain text, a file or Chat reference, or a skill.
+// text that opened it: plain text, a reference, or a skill.
 func (d *desktop) replaceComposerSuggestion(view *chatView, text string, reference *c.ChatFileContext, skill, command string) {
 	menu := &view.composerMenu
 	editor := &view.composerRich.editor
@@ -203,11 +203,11 @@ func inlineLabel(label string, font n.Font, available float32) (*n.TextLayout, f
 // chatReferenceIcon marks a Chat wherever one can be referenced.
 const chatReferenceIcon = "Chat01Icon"
 
-// composerChatObject draws a reference to another Chat: a pill of the given
-// surface with the Chat icon and the title in the text's own font and baseline.
+// composerPill draws a reference to another Chat or to a plugin: a pill of the
+// given surface with an icon and the title in the text's own font and baseline.
 // The pill is taller than the text it takes up, so a line with one keeps its
 // height.
-func (d *desktop) composerChatObject(title string, surface, foreground, icon n.Color, maxWidth float32) composerObjectArt {
+func (d *desktop) composerPill(title string, svg *n.SVG, surface, foreground, icon n.Color, maxWidth float32) composerObjectArt {
 	const (
 		padX    = 8 // between the pill's edge and its content
 		iconGap = 5
@@ -225,7 +225,6 @@ func (d *desktop) composerChatObject(title string, surface, foreground, icon n.C
 	if lines := layout.Lines(); len(lines) != 0 {
 		labelBaseline = lines[0].Baseline
 	}
-	svg := icons.Get(chatReferenceIcon, false)
 	return composerObjectArt{Width: width + size + iconGap + 2*(padX+margin), Height: size, Draw: func(p *n.Painter, r n.Rect, baseline float32) {
 		center := baseline - inkCenter*size
 		pill := n.Rect{X: r.X + margin, Y: center - height/2, W: r.W - 2*margin, H: height}

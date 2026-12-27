@@ -800,10 +800,11 @@ func chatDocumentHasAttachments(raw json.RawMessage) bool {
 	return json.Unmarshal(raw, &doc) == nil && len(doc.Images)+len(doc.Files) > 0
 }
 
-// chatDocumentReferencesChats reports whether a draft references other Chats.
-func chatDocumentReferencesChats(raw json.RawMessage) bool {
+// chatDocumentReferencesLocal reports whether a draft references what only this
+// computer has: other Chats and plugins.
+func chatDocumentReferencesLocal(raw json.RawMessage) bool {
 	return slices.ContainsFunc(core.ReadChatDocument("", raw).Contexts, func(reference c.ChatFileContext) bool {
-		return reference.Kind == c.ChatContextChat
+		return reference.Kind == c.ChatContextChat || reference.Kind == c.ChatContextPlugin
 	})
 }
 

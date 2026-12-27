@@ -158,12 +158,14 @@ type ServiceResource struct {
 	Private     bool   `json:"private,omitempty"`
 }
 
-// ChatPluginsRequest names the Chat whose plugins to list.
+// ChatPluginsRequest names the Chat whose used plugins to list, or the agent
+// whose usable ones.
 type ChatPluginsRequest struct {
-	ThreadID string `json:"threadId"`
+	ThreadID           string `json:"threadId,omitempty"`
+	ProviderInstanceID string `json:"providerInstanceId,omitempty"`
 }
 
-// ChatPlugin is an account of a plugin that a Chat used.
+// ChatPlugin is an account of a plugin that a Chat used or can use.
 type ChatPlugin struct {
 	ID      string               `json:"id"` // Of the plugin.
 	Name    string               `json:"name"`

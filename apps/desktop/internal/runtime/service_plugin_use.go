@@ -3,6 +3,7 @@ package runtime
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"time"
 
 	c "github.com/JonZhang3/hearth/internal/contracts"
@@ -80,6 +81,32 @@ func (p *ServicePlugins) used(ctx context.Context, params json.RawMessage) ([]c.
 	for _, id := range ids {
 		if plugin, ok := p.usedAccount(ctx, id); ok && len(result) < chatPluginLimit {
 			result = append(result, plugin)
+		}
+	}
+	return result, nil
+}
+
+// usable lists the accounts that an agent can use now, in the order of the
+// plugins: those that are signed in, unless the agent goes on with a server of
+// its own for the service.
+func (p *ServicePlugins) usable(ctx context.Context, params json.RawMessage) ([]c.ChatPlugin, error) {
+	var in c.ChatPluginsRequest
+	if err := json.Unmarshal(params, &in); err != nil {
+		return nil, servicePluginError("INVALID_REQUEST", "Invalid plugin request.")
+	}
+	result := []c.ChatPlugin{}
+	for _, service := range p.services {
+		p.mu.Lock()
+		record := p.added[service.ID]
+		p.mu.Unlock()
+		if slices.ContainsFunc(record.own, func(own c.ServiceDuplicate) bool { return own.ProviderInstanceID == in.ProviderInstanceID }) {
+			continue
+		}
+		for _, connection := range record.connections {
+			plugin, ok := p.usedAccount(ctx, connection.id)
+			if ok && slices.Contains([]string{c.ServicePluginConnected, c.ServicePluginLimited, c.ServicePluginNoRepositories}, plugin.Account.State) {
+				result = append(result, plugin)
+			}
 		}
 	}
 	return result, nil

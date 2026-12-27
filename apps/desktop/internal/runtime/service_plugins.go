@@ -171,6 +171,29 @@ func connectionServer(service plugins.Service, record servicePluginRecord, id st
 	return mcpManagedRecord{}
 }
 
+// servicePlugins are the plugins of this computer, or nil.
+func (s *SkillCatalog) servicePlugins() *ServicePlugins {
+	if s == nil {
+		return nil
+	}
+	return s.services
+}
+
+// serverName is the name under which agents get the MCP server of an account of a
+// plugin. It is empty once the account was removed.
+func (p *ServicePlugins) serverName(plugin, account string) string {
+	if p == nil {
+		return ""
+	}
+	service, ok := p.service(plugin)
+	if !ok {
+		return ""
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return connectionServer(service, p.added[plugin], account).Alias
+}
+
 // serviceAccountAlias is the part of a server's alias that stands for the
 // account. It is short, as agents limit the length of a tool's whole name.
 func serviceAccountAlias(name string) string {
@@ -191,6 +214,8 @@ func (p *ServicePlugins) Handle(ctx context.Context, request c.Request) (any, er
 		return nil, p.answer(request.Params)
 	case "plugins.used":
 		return p.used(ctx, request.Params)
+	case "plugins.usable":
+		return p.usable(ctx, request.Params)
 	}
 	var in c.ServicePluginRequest
 	if err := json.Unmarshal(request.Params, &in); err != nil {
@@ -1098,6 +1123,10 @@ func (p *ServicePlugins) revision() string {
 		}
 		for _, tool := range record.tools.unprompted() {
 			parts = append(parts, path.Join(id, "unprompted", tool))
+		}
+		// Each account is an MCP server, which an agent only gets at its start.
+		for _, connection := range record.connections {
+			parts = append(parts, path.Join(id, "account", connection.id))
 		}
 	}
 	slices.Sort(parts)

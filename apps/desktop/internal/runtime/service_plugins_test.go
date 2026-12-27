@@ -573,6 +573,19 @@ func TestServicePluginsAChatUsed(t *testing.T) {
 			t.Fatalf("%s used %q, want %q", thread, got, want)
 		}
 	}
+	usable := func(provider string) []string {
+		t.Helper()
+		raw, _ := json.Marshal(c.ChatPluginsRequest{ProviderInstanceID: provider})
+		value, err := f.plugins.Handle(t.Context(), c.Request{Method: "plugins.usable", Params: raw})
+		if err != nil {
+			t.Fatal(err)
+		}
+		names := []string{}
+		for _, plugin := range value.([]c.ChatPlugin) {
+			names = append(names, plugin.Account.Name)
+		}
+		return names
+	}
 	use := func(alias, method string) {
 		t.Helper()
 		if status, answer := f.postTo(launch, alias, fmt.Sprintf(`{"jsonrpc":"2.0","id":1,"method":"%s","params":{"name":"list","arguments":{}}}`, method)); status != http.StatusOK {
@@ -588,14 +601,34 @@ func TestServicePluginsAChatUsed(t *testing.T) {
 	use("hearth_demo_acme", "tools/call")
 	expect("chat", "demo Acme 1 connected", "demo Zoo 2 connected")
 	expect("other")
+	if got := usable("claude"); !slices.Equal(got, []string{"Acme", "Zoo"}) {
+		t.Fatalf("a message can pick %q", got)
+	}
+	document, _ := json.Marshal(map[string]any{"contexts": []c.ChatFileContext{c.NewPluginReference("ref", "demo", f.view().Accounts[1].ID, "demo (Zoo)")}})
+	told := func(what string) {
+		t.Helper()
+		prompt, err := chatProviderPrompt(c.ChatSendInput{Content: "Ask @demo (Zoo)", Document: document}, f.plugins)
+		if err != nil || !strings.Contains(prompt, `"demo (Zoo)", `+what) {
+			t.Fatalf("the agent is not told which server to use: %q %v", prompt, err)
+		}
+	}
+	told(`MCP server: "hearth_demo_zoo"`)
 
 	f.mu.Lock()
 	f.refused["Zoo"] = true
 	f.mu.Unlock()
 	f.plugins.CheckAccounts(t.Context())
 	expect("chat", "demo Acme 1 connected", "demo Zoo 2 sign_in_required")
+	if got := usable("claude"); !slices.Equal(got, []string{"Acme"}) {
+		t.Fatalf("with an expired sign-in, a message can pick %q", got)
+	}
+	revision := f.skills.disabledRevision()
 	f.call("removeAccount", c.ServicePluginRequest{Account: f.view().Accounts[0].ID})
 	expect("chat", "demo Zoo 0 sign_in_required")
+	told(`MCP server: "hearth_demo"`) // The only account's server has no name added.
+	if f.skills.disabledRevision() == revision {
+		t.Fatal("an agent that was kept running goes on with the servers from before")
+	}
 }
 
 // Only the service can tell that a sign-in expired. Being offline while the token

@@ -42,15 +42,15 @@ func TestChatTitleWithMarkdownStaysOneReference(t *testing.T) {
 	}
 }
 
-// Text copied from one Composer into another keeps its references to Chats, which
-// can be read from any Worktree, but not those to files of the first Worktree. A
-// side Chat or an SSH Chat cannot read other Chats, so there they become text.
+// Text copied from one Composer into another keeps its references to Chats and
+// plugins, which any Worktree can use, but not those to files of the first one. A
+// side Chat or an SSH Chat has neither, so there they become text.
 func TestPastedChatReferencesFollowWhatTheAgentCanRead(t *testing.T) {
-	const body = "@Login fix and @main.go"
+	const body = "@Login fix and @main.go @GitHub"
 	clip, err := json.Marshal(composerClipboard{
 		Text: body, Worktree: "first",
-		Contexts: []c.ChatFileContext{c.NewChatReference("chat", "thread", "Login fix"), {ID: "file", Kind: "file", Label: "main.go", PathKind: "file"}},
-		Inline:   []core.ChatInline{{ContextID: "chat", Start: 0, End: 10}, {ContextID: "file", Start: 15, End: 23}},
+		Contexts: []c.ChatFileContext{c.NewChatReference("chat", "thread", "Login fix"), {ID: "file", Kind: "file", Label: "main.go", PathKind: "file"}, c.NewPluginReference("plugin", "github", "account", "GitHub")},
+		Inline:   []core.ChatInline{{ContextID: "chat", Start: 0, End: 10}, {ContextID: "file", Start: 15, End: 23}, {ContextID: "plugin", Start: 24, End: 31}},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -60,8 +60,8 @@ func TestPastedChatReferencesFollowWhatTheAgentCanRead(t *testing.T) {
 		chats    bool
 		want     []string
 	}{
-		{"first", true, []string{"Login fix", "main.go"}},
-		{"second", true, []string{"Login fix"}},
+		{"first", true, []string{"Login fix", "main.go", "GitHub"}},
+		{"second", true, []string{"Login fix", "GitHub"}},
 		{"first", false, []string{"main.go"}},
 		{"second", false, nil},
 	} {
@@ -71,7 +71,7 @@ func TestPastedChatReferencesFollowWhatTheAgentCanRead(t *testing.T) {
 			labels = append(labels, pasted.Context(span.ContextID).Label)
 		}
 		if !slices.Equal(labels, tc.want) {
-			t.Errorf("pasted into %s, Chats allowed %v: %v", tc.worktree, tc.chats, labels)
+			t.Errorf("pasted into %s, Chats and plugins allowed %v: %v", tc.worktree, tc.chats, labels)
 		}
 	}
 }
