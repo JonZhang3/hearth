@@ -31,6 +31,17 @@ func (d *desktop) fileEditorTheme() *editor.Theme {
 	return theme
 }
 
+// readOnlyEditorTheme is the file editor's theme for text that is only shown.
+// The editor outlines the brackets around the caret even while no caret shows,
+// which draws boxes in a text nobody can edit.
+func (d *desktop) readOnlyEditorTheme() *editor.Theme {
+	theme := d.fileEditorTheme()
+	// The editor replaces the zero color with its default, so this one is
+	// transparent without being zero.
+	theme.MatchingBracket = n.RGBA(255, 255, 255, 0)
+	return theme
+}
+
 func (d *desktop) fileFindBar(ctx *n.Context, bar n.Element, f *editor.FindBar, available float32) {
 	t, tr := d.theme, d.tr
 	width := float32(448)
