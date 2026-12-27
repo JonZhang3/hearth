@@ -286,6 +286,24 @@ h1 {
   margin-left: -0.063em;
   font-weight: 600;
 }
+/* The companion next to the name lights the side that is close to it. */
+.copy h1 {
+  --light: 104% 88%;
+  --reach: 46% 150%;
+  width: fit-content;
+  /* The letters are cut out of the background, so it needs room for their edges. */
+  padding: 0.04em 0.05em 0.04em 0;
+  margin-block: -0.04em;
+  color: transparent;
+  background: radial-gradient(
+    ellipse var(--reach) at var(--light),
+    light-dark(#ff8a35, #ffb45e),
+    light-dark(#f45425, #ff7d45) 34%,
+    light-dark(#a5301b, #ffb896) 66%,
+    var(--fg)
+  );
+  background-clip: text;
+}
 .copy h2 {
   font-weight: 520;
   font-size: clamp(27px, 2.36vw, 34px);
@@ -957,6 +975,13 @@ details a {
   }
   h1 {
     font-size: clamp(72px, 17vw, 92px);
+  }
+  /* Here the companion stands above the name. */
+  .copy h1 {
+    --light: 50% 4%;
+    --reach: 48% 100%;
+    margin-inline: auto;
+    padding-left: 0.05em;
   }
   .copy h2 {
     margin: 8px 0;
