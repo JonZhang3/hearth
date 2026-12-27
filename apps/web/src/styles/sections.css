@@ -1340,6 +1340,8 @@
   /* With the footer, this leaves room for the installers below the button. */
   margin-top: 120px;
   border: 0;
+  /* Stays readable on the brightest flames. */
+  color: light-dark(#575753, #c4c3be);
 }
 @media (max-width: 1140px) {
   .walk,
