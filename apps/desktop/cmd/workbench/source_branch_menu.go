@@ -154,9 +154,6 @@ func (d *desktop) chatDetailsBranchRow(ctx *n.Context, p chatDetailsPanel, s *so
 			d.openSourceCreateBranch(s, name, startPoint)
 		} else {
 			s.refs.switcher = sourceBranchSwitch{open: true, dialog: s.refs.switcher.dialog}
-			if status.Branch != nil {
-				s.refs.switcher.command.Selected = "refs/heads/" + *status.Branch
-			}
 		}
 	case "pull":
 		d.sourceAction(s, "git.remote", c.SourceControlRequest{Action: "pull"})
@@ -229,10 +226,15 @@ func (d *desktop) sourceBranchSwitchDialog(ctx *n.Context, s *sourceWorktree) {
 				}
 			}})
 		})
+		// The status knows the current branch before the list has loaded.
+		initial := current
+		if s.status != nil && s.status.Branch != nil {
+			initial = "refs/heads/" + *s.status.Branch
+		}
 		loading := r.branches == nil && s.failure.Text == ""
 		chosen := t.Command(ctx, &w.command, &w.query, items, u.CommandOptions{
 			Virtualize: true, Label: tr.ChatSearchBranches(), Placeholder: tr.ChatSearchBranches(), Empty: tr.ChatNoBranches(),
-			Loop: true, MaxHeight: 320, Disabled: w.pending, HideEmpty: r.branches == nil,
+			Loop: true, MaxHeight: 320, Disabled: w.pending, HideEmpty: r.branches == nil, Initial: initial,
 			AfterList: func() {
 				var failure i18n.UserMessage
 				if r.branches == nil {
