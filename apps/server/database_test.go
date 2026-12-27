@@ -68,7 +68,15 @@ func silenceable(t *testing.T, address string) (string, func()) {
 // A request must not wait for long when all connections in the pool went dead.
 func TestServerReplacesDeadConnections(t *testing.T) {
 	address, silence := silenceable(t, testDatabase(t).Config().ConnString())
-	db, err := openDatabase(t.Context(), address)
+	// Without a number, it depends on the CPUs, and each connection takes time here.
+	database, err := url.Parse(address)
+	if err != nil {
+		t.Fatal(err)
+	}
+	query := database.Query()
+	query.Set("pool_max_conns", "4")
+	database.RawQuery = query.Encode()
+	db, err := openDatabase(t.Context(), database.String())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -94,4 +102,25 @@ func TestServerReplacesDeadConnections(t *testing.T) {
 		t.Fatalf("status %d after %s", answer.Code, time.Since(started))
 	}
 	t.Logf("answered after %s", time.Since(started))
+}
+
+// An address that lets nobody in must not keep the server from the next one.
+func TestServerSkipsAnAddressThatNeverAnswers(t *testing.T) {
+	database, err := url.Parse(testDatabase(t).Config().ConnString())
+	if err != nil {
+		t.Fatal(err)
+	}
+	silent, err := net.Listen("tcp", "127.0.0.1:0") // The system accepts, but nobody answers.
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = silent.Close() }()
+	database.Host = silent.Addr().String() + "," + database.Host
+	ctx, cancel := context.WithTimeout(t.Context(), 2*connectTime)
+	defer cancel()
+	db, err := openDatabase(ctx, database.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
 }
