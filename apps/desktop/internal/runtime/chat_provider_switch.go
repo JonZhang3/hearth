@@ -74,7 +74,7 @@ func (service *ChatService) checkProviderSwitchLocked(thread *c.ChatThread) erro
 
 // switchedChatAccountLocked is the account a Chat uses with the Provider it
 // changes to: that of its session there if it has one, otherwise the one
-// selected for new Chats.
+// new Chats of its Project start on.
 func (service *ChatService) switchedChatAccountLocked(thread *c.ChatThread, instance string) (json.RawMessage, error) {
 	native, err := service.storage.readChatNativeSessionLocked(thread.ID)
 	if err != nil {
@@ -99,7 +99,7 @@ func (service *ChatService) switchedChatAccountLocked(thread *c.ChatThread, inst
 			return native.ProviderAccountID, err
 		}
 	}
-	chosen := c.ChatThread{ProviderInstanceID: &instance}
+	chosen := c.ChatThread{WorktreeID: thread.WorktreeID, ProviderInstanceID: &instance}
 	err = service.storage.bindDefaultChatAccount(&chosen)
 	return chosen.ProviderAccountID, err
 }

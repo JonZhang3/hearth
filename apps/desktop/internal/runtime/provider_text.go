@@ -46,7 +46,8 @@ func (s *ChatService) textTasksLocked() iter.Seq[*providerTextTask] {
 type providerTextRequest struct {
 	name           string // What it is for.
 	selection      c.ModelSelection
-	account        **string // The account to use; nil leaves the Provider's current one.
+	account        **string // The account to use; nil is the one new work in worktree starts on.
+	worktree       string
 	system, prompt string
 	schema         map[string]any // The answer's form, where the Provider can enforce one.
 	shared         bool           // Use the app-server that runs the account's Codex Chats, if any does.
@@ -82,7 +83,7 @@ func (s *ChatService) generateProviderText(ctx context.Context, task *providerTe
 		// Account removal inspects tasks under this same lock, so a
 		// request cannot pick up credentials unnoticed during teardown.
 		s.mu.Lock()
-		execution, err := s.accounts.Resolve(*config, request.account)
+		execution, err := s.accounts.ResolveIn(request.worktree, *config, request.account)
 		if err == nil && execution.AccountID != nil {
 			task.account = *execution.AccountID
 		}

@@ -160,7 +160,7 @@ Additional user instructions:
 	if err != nil {
 		return "", err
 	}
-	execution, err := s.Accounts.Resolve(*config, nil)
+	execution, err := s.Accounts.ResolveIn(worktree, *config, nil)
 	if err != nil {
 		return "", err
 	}

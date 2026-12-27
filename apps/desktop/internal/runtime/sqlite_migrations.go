@@ -32,6 +32,21 @@ var sqliteMigrations = []sqliteMigration{
 	{version: 5, apply: migrateChatReplacedItems},
 	{version: 6, apply: migrateChatPastSessions},
 	{version: 7, apply: migrateTerminalRecoveryKinds},
+	{version: 8, apply: migrateProjectProviderAccounts},
+}
+
+// migrateProjectProviderAccounts adds the account new work of a Project starts
+// on. A Project without a row follows the instance's default account; a row
+// without an account names the Provider's own sign-in.
+func migrateProjectProviderAccounts(ctx context.Context, s *SQLiteStorage) error {
+	_, err := s.conn.ExecContext(ctx, `CREATE TABLE project_provider_accounts (
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  provider_instance_id TEXT NOT NULL,
+  account_id TEXT REFERENCES provider_accounts(account_id) ON DELETE CASCADE,
+  PRIMARY KEY(project_id, provider_instance_id)
+);
+CREATE INDEX project_provider_accounts_account ON project_provider_accounts(account_id);`)
+	return err
 }
 
 // migrateTerminalRecoveryKinds lets the Terminal session of every Provider kind

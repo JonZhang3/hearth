@@ -167,3 +167,29 @@ func (owner *Connection) SendProviderAccountLoginInput(ctx context.Context, inpu
 	}
 	return client.SendProviderAccountLoginInput(ctx, input)
 }
+
+// SetProjectProviderAccount sets the account new work of a Project starts on,
+// or lets the Project follow the instance's default again.
+func (client *Client) SetProjectProviderAccount(ctx context.Context, input c.ProviderAccountProjectInput) (*c.ProviderAccountState, error) {
+	raw, err := json.Marshal(input)
+	if err != nil {
+		return nil, err
+	}
+	checked, err := c.ParseProviderAccountProjectInput(raw)
+	if err != nil {
+		return nil, err
+	}
+	var result json.RawMessage
+	if err := client.Request(ctx, "provider.accounts.setProject", checked, &result); err != nil {
+		return nil, err
+	}
+	return c.ParseProviderAccountState(result)
+}
+
+func (owner *Connection) SetProjectProviderAccount(ctx context.Context, input c.ProviderAccountProjectInput) (*c.ProviderAccountState, error) {
+	client, err := owner.Require(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return client.SetProjectProviderAccount(ctx, input)
+}

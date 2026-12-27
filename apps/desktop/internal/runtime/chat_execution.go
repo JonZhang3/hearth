@@ -1452,10 +1452,29 @@ func chatDraftNativeCommand(input c.ChatSendInput) string {
 	return ""
 }
 
-// Freeze the currently selected account in the same transaction as the first
-// turn. A legacy thread with existing turns keeps its previously used account.
+// previewDefaultChatAccount gives a copy of a Chat the account its first turn
+// would bind now.
+func (s *SQLiteStorage) previewDefaultChatAccount(thread *c.ChatThread) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.bindDefaultChatAccount(thread)
+}
+
+// Freeze the account of the Chat's Project, or else the currently selected
+// one, in the same transaction as the first turn. A legacy thread with existing
+// turns keeps its previously used account.
 // A Chat whose Provider shares one sign-in is not bound to an account.
 func (s *SQLiteStorage) bindDefaultChatAccount(thread *c.ChatThread) error {
+	if thread.ProviderInstanceID != nil {
+		account, set, err := s.worktreeAccountLocked(*thread.ProviderInstanceID, thread.WorktreeID)
+		if err != nil {
+			return err
+		}
+		if set {
+			thread.ProviderAccountID, err = json.Marshal(account)
+			return err
+		}
+	}
 	var id, kind string
 	err := s.conn.QueryRowContext(context.Background(), `SELECT account_id,provider_kind FROM provider_accounts WHERE provider_instance_id=? AND selected=1`, *thread.ProviderInstanceID).Scan(&id, &kind)
 	if errors.Is(err, sql.ErrNoRows) || err == nil && c.ProviderSharesLogin(kind) {

@@ -977,6 +977,9 @@ func (d *desktop) providerAccountRemoveDialog(ctx *n.Context, instance string, r
 	} else if c.ProviderSharesLogin(account.Provider) {
 		detail = tr.SettingsProviderAccountsSharedRemoveDescription(email)
 	}
+	if projects := d.accountProjectNames(instance, account.AccountID); len(projects) > 0 {
+		detail += "\n\n" + tr.SettingsProviderAccountsRemoveProjects(strings.Join(projects, ", "))
+	}
 	options := u.AlertDialogOptions{Title: tr.SettingsProviderAccountsRemoveTitle(), Description: detail}
 	t.AlertDialogContent(ctx, &row.dialog, &row.removeOpen, options, func(n.Element) {
 		t.AlertDialogHeader(ctx, options, nil, func() {

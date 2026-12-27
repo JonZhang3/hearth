@@ -202,7 +202,7 @@ func (s *ChatService) listProviderHistory(ctx context.Context, worktreeID string
 			defer func() { <-limit }()
 			probe, cancel := context.WithTimeout(budget, historyProviderTimeout)
 			defer cancel()
-			rows, err := s.listProviderHistoryInstance(probe, config, worktree.Path)
+			rows, err := s.listProviderHistoryInstance(probe, config, worktree)
 			if err != nil {
 				if errors.Is(probe.Err(), context.DeadlineExceeded) {
 					// A Provider client closed by the deadline reports a transport error.
@@ -256,16 +256,16 @@ func (s *ChatService) listProviderHistory(ctx context.Context, worktreeID string
 	return result, ctx.Err()
 }
 
-func (s *ChatService) listProviderHistoryInstance(ctx context.Context, config c.ProviderInstanceConfig, cwd string) ([]c.ProviderHistorySession, error) {
+func (s *ChatService) listProviderHistoryInstance(ctx context.Context, config c.ProviderInstanceConfig, worktree *c.Worktree) ([]c.ProviderHistorySession, error) {
 	var account *string
 	if s.accounts != nil && c.ProviderSupportsAccounts(config.Kind) && !c.ProviderSharesLogin(config.Kind) {
 		var err error
-		account, err = s.accounts.ActiveAccountID(config.InstanceID)
+		account, err = s.accounts.WorktreeAccount(config.InstanceID, worktree.ID)
 		if err != nil {
 			return nil, err
 		}
 	}
-	adapter, err := s.historyAdapter(ctx, config, account, cwd)
+	adapter, err := s.historyAdapter(ctx, config, account, worktree.Path)
 	if err != nil {
 		return nil, err
 	}

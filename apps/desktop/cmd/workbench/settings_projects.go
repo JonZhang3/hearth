@@ -157,6 +157,7 @@ func (d *desktop) projectSettingsPage(ctx *n.Context, id string, width float32) 
 		}, error: s.failure}, width)
 	})
 
+	d.projectSettingsAccounts(ctx, id, width)
 	d.projectSettingsWorktrees(ctx, project, width, busy)
 	d.projectSettingsSSH(ctx, project, width, busy)
 	d.projectSettingsScripts(ctx, project, width, busy)
