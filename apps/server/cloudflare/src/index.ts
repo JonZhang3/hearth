@@ -5,6 +5,12 @@ import { DurableObject } from "cloudflare:workers";
 /** The port of the server, set in the Dockerfile. */
 const PORT = 7480;
 
+/**
+ * The paths that the server answers. Other requests end in the Worker: scanners ask
+ * for / and the like every few minutes, and would keep a container running for nothing.
+ */
+const PATHS = /^\/(healthz$|v1\/)/;
+
 /** How many containers share the requests. Cloudflare does not add any by itself. */
 const INSTANCES = 1;
 
@@ -87,6 +93,7 @@ export class Server extends DurableObject<Env> {
 
 export default {
 	fetch(request, env) {
+		if (!PATHS.test(new URL(request.url).pathname)) return new Response("not found\n", { status: 404 });
 		const instance = Math.floor(Math.random() * INSTANCES);
 		return env.SERVER.getByName(`server-${instance}`, { locationHint: LOCATION }).fetch(request);
 	},
