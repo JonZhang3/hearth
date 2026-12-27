@@ -2,6 +2,7 @@
 
 A service plugin connects an online service to every local agent: the official Skills for it, and its MCP server under one sign-in. [services.go](../apps/desktop/internal/plugins/services.go) lists them; Settings > Plugins shows them.
 
+- What a plugin says about itself is the service's own text, word for word and not translated: its line in the list, the introduction, the examples and the descriptions of its Skills. It comes from the plugin manifests and `SKILL.md` files in the service's repository; GitHub's from `server.json`, `README.md` and `docs/installation-guides/install-codex.md` of `github/github-mcp-server`. Hearth's own words are only about its own behavior.
 - GitHub publishes no Skills for its service, so its plugin has only the tools: `Repository` is empty, and everything below about Skills does not apply to it.
 - Hearth ships no Skills of a service. Connecting downloads the `skills` folder of the service's repository, and nothing else in it: no hooks, commands or MCP settings. The plugin is added only once the user signed in.
 - A plugin stays at the commit it was connected with until the user updates it. Its files are in `plugins/<plugin>/<first 12 characters of the commit>` in the data directory; the copy without the Skills that were turned off has a suffix after the commit. Runtime records the commit and a SHA-256 for each file, and keeps the version before it for going back. An update that adds scripts or `allowed-tools` is confirmed first.

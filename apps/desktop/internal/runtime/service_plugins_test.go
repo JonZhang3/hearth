@@ -139,7 +139,7 @@ func newServicePluginFixture(t *testing.T) *servicePluginFixture {
 	f.write(filepath.Join(f.origin, "hooks", "hooks.json"), "{}")
 	f.git("add", ".")
 	f.git("commit", "-qm", "one")
-	f.service = plugins.Service{ID: "demo", Name: "Demo", Category: plugins.CategoryCloud, Repository: "owner/demo", Skills: []string{"demo-skill"},
+	f.service = plugins.Service{ID: "demo", Name: "Demo", Category: plugins.CategoryCloud, Repository: "owner/demo", Skills: []plugins.Skill{{Name: "demo-skill"}},
 		Endpoint: oauth.URL + "/mcp", ReadOnlyQuery: url.Values{"read_only": {"true"}}, ReadOnlyTools: []string{"docs"}, AccountURL: oauth.URL + "/organizations"}
 	configs := []c.ProviderInstanceConfig{}
 	for _, kind := range []string{"claude", "codex", "opencode", "pi"} {

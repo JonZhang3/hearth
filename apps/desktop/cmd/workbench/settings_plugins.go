@@ -41,63 +41,6 @@ type pluginSettingsView struct {
 	reader       pluginSkillReader
 }
 
-// pluginCopy is what Hearth itself says about a plugin.
-type pluginCopy struct {
-	tagline, about string
-	examples       []string
-	skills         map[string]string // One line by Skill name.
-}
-
-func (d *desktop) pluginCopy(id string) pluginCopy {
-	tr := d.tr
-	switch id {
-	case "supabase":
-		return pluginCopy{
-			tagline: tr.SettingsPluginsServicesSupabaseTagline(), about: tr.SettingsPluginsServicesSupabaseAbout(),
-			examples: []string{tr.SettingsPluginsServicesSupabaseExamplesTables(), tr.SettingsPluginsServicesSupabaseExamplesLogs(), tr.SettingsPluginsServicesSupabaseExamplesSecurity()},
-			skills:   map[string]string{"supabase": tr.SettingsPluginsServicesSupabaseSkillsSupabase(), "supabase-postgres-best-practices": tr.SettingsPluginsServicesSupabaseSkillsPostgres()},
-		}
-	case "github":
-		return pluginCopy{
-			tagline: tr.SettingsPluginsServicesGithubTagline(), about: tr.SettingsPluginsServicesGithubAbout(),
-			examples: []string{tr.SettingsPluginsServicesGithubExamplesReview(), tr.SettingsPluginsServicesGithubExamplesChecks(), tr.SettingsPluginsServicesGithubExamplesIssues()},
-		}
-	case "cloudflare":
-		return pluginCopy{
-			tagline: tr.SettingsPluginsServicesCloudflareTagline(), about: tr.SettingsPluginsServicesCloudflareAbout(),
-			examples: []string{tr.SettingsPluginsServicesCloudflareExamplesDeploy(), tr.SettingsPluginsServicesCloudflareExamplesDns(), tr.SettingsPluginsServicesCloudflareExamplesErrors()},
-			skills: map[string]string{
-				"agents-sdk":                   tr.SettingsPluginsServicesCloudflareSkillsAgentsSdk(),
-				"artifacts":                    tr.SettingsPluginsServicesCloudflareSkillsArtifacts(),
-				"basin":                        tr.SettingsPluginsServicesCloudflareSkillsBasin(),
-				"cf-cli":                       tr.SettingsPluginsServicesCloudflareSkillsCfCli(),
-				"cloudflare":                   tr.SettingsPluginsServicesCloudflareSkillsCloudflare(),
-				"cloudflare-app-bootstrap":     tr.SettingsPluginsServicesCloudflareSkillsCloudflareAppBootstrap(),
-				"cloudflare-email-service":     tr.SettingsPluginsServicesCloudflareSkillsCloudflareEmailService(),
-				"cloudflare-one":               tr.SettingsPluginsServicesCloudflareSkillsCloudflareOne(),
-				"cloudflare-one-migrations":    tr.SettingsPluginsServicesCloudflareSkillsCloudflareOneMigrations(),
-				"durable-objects":              tr.SettingsPluginsServicesCloudflareSkillsDurableObjects(),
-				"flagship":                     tr.SettingsPluginsServicesCloudflareSkillsFlagship(),
-				"frameworks-on-cloudflare":     tr.SettingsPluginsServicesCloudflareSkillsFrameworksOnCloudflare(),
-				"gateway-workers":              tr.SettingsPluginsServicesCloudflareSkillsGatewayWorkers(),
-				"k2":                           tr.SettingsPluginsServicesCloudflareSkillsK2(),
-				"nextjs-on-cloudflare":         tr.SettingsPluginsServicesCloudflareSkillsNextjsOnCloudflare(),
-				"programmable-flow-protection": tr.SettingsPluginsServicesCloudflareSkillsProgrammableFlowProtection(),
-				"sandbox-migrate-to-next":      tr.SettingsPluginsServicesCloudflareSkillsSandboxMigrateToNext(),
-				"sandbox-next":                 tr.SettingsPluginsServicesCloudflareSkillsSandboxNext(),
-				"sandbox-stable":               tr.SettingsPluginsServicesCloudflareSkillsSandboxStable(),
-				"turnstile-spin":               tr.SettingsPluginsServicesCloudflareSkillsTurnstileSpin(),
-				"web-perf":                     tr.SettingsPluginsServicesCloudflareSkillsWebPerf(),
-				"workers-best-practices":       tr.SettingsPluginsServicesCloudflareSkillsWorkersBestPractices(),
-				"workers-development":          tr.SettingsPluginsServicesCloudflareSkillsWorkersDevelopment(),
-				"workers-profiling":            tr.SettingsPluginsServicesCloudflareSkillsWorkersProfiling(),
-				"wrangler":                     tr.SettingsPluginsServicesCloudflareSkillsWrangler(),
-			},
-		}
-	}
-	return pluginCopy{}
-}
-
 // enterPlugins refreshes the page when it opens. Runtime decides whether the
 // last look for new versions is recent enough.
 func (d *desktop) enterPlugins() {
@@ -413,7 +356,7 @@ func (d *desktop) pluginGroups(ctx *n.Context, width float32) {
 		label := d.pluginCategoryLabel(category)
 		var group []c.ServicePlugin
 		for _, plugin := range s.entries {
-			text := normalizeSearch(plugin.Name + " " + d.pluginCopy(plugin.ID).tagline + " " + label)
+			text := normalizeSearch(plugin.Name + " " + plugin.Tagline + " " + label)
 			if plugin.Category == category && (s.filter == "all" || plugin.Added()) && strings.Contains(text, query) {
 				group = append(group, plugin)
 			}
@@ -463,8 +406,8 @@ func (d *desktop) pluginRow(ctx *n.Context, plugin c.ServicePlugin, width float3
 					n.Text(ctx, tr.SettingsPluginsUpdateAvailable()).SingleLine().Shrink(0).FontSize(t.CaptionFontSize()).TextColor(t.Tokens.Color("primary-text"))
 				}
 			})
-			tagline := n.Text(ctx, d.pluginCopy(plugin.ID).tagline).FillWidth().SingleLine().TextColor(t.Tokens.Color("muted-foreground"))
-			t.TooltipIfTruncated(ctx, tagline, tagline, d.pluginCopy(plugin.ID).tagline)
+			tagline := n.Text(ctx, plugin.Tagline).FillWidth().Wrap().MaxLines(2).Ellipsis("…").TextColor(t.Tokens.Color("muted-foreground"))
+			t.TooltipIfTruncated(ctx, tagline, tagline, plugin.Tagline)
 		})
 		d.pluginStatus(ctx, plugin)
 	})

@@ -54,7 +54,6 @@ func (d *desktop) pluginBlock(ctx *n.Context, key, title string, content func())
 // pluginPage shows one plugin and everything the user can do with it.
 func (d *desktop) pluginPage(ctx *n.Context, plugin c.ServicePlugin, width float32) {
 	s, t, tr := &d.settings.plugins, d.theme, d.tr
-	copy := d.pluginCopy(plugin.ID)
 	n.Column(ctx.Key("plugin-" + plugin.ID)).FillWidth().Gap(28).Children(func() {
 		n.Column(ctx).FillWidth().Gap(20).Children(func() {
 			label := tr.SettingsSectionsPlugins()
@@ -72,8 +71,8 @@ func (d *desktop) pluginPage(ctx *n.Context, plugin c.ServicePlugin, width float
 			d.pluginProblem(ctx, plugin)
 		})
 		d.pluginBlock(ctx, "about", tr.SettingsPluginsAbout(), func() {
-			n.Text(ctx, copy.about).FillWidth().Wrap().FixedLineHeight(t.UIFontSize * 1.7)
-			d.pluginExamples(ctx, plugin, copy.examples)
+			n.Text(ctx, plugin.About).FillWidth().Wrap().FixedLineHeight(t.UIFontSize * 1.7)
+			d.pluginExamples(ctx, plugin)
 		})
 		d.pluginBlock(ctx, "server", tr.SettingsPluginsServer(), func() { d.pluginServer(ctx, plugin) })
 		if len(plugin.Tools) > 0 {
@@ -91,7 +90,7 @@ func (d *desktop) pluginPage(ctx *n.Context, plugin c.ServicePlugin, width float
 		if plugin.Repository == "" {
 			return
 		}
-		d.pluginSkills(ctx, plugin, copy.skills)
+		d.pluginSkills(ctx, plugin)
 		n.Row(ctx.Key("source")).FillWidth().Gap(12).Wrap().AlignItems(n.Center).FontSize(t.CaptionFontSize()).TextColor(t.Tokens.Color("muted-foreground")).Children(func() {
 			if plugin.Version != nil {
 				if date, ok := pluginDate(*plugin.Version); ok {
@@ -313,6 +312,11 @@ func (d *desktop) pluginServer(ctx *n.Context, plugin c.ServicePlugin) {
 		d.pluginLabelRow(ctx, tr.SettingsPluginsAuthorization(), func() {
 			n.Text(ctx, tr.SettingsPluginsAuthorizationNeeded()).MinWidth(0).SingleLine()
 		})
+		if plugin.ReadOnlyOption {
+			d.pluginLabelRow(ctx, tr.SettingsPluginsReadOnly(), func() {
+				n.Text(ctx, tr.SettingsPluginsReadOnlyDefault()).MinWidth(0).SingleLine()
+			})
+		}
 		return
 	}
 	for i, account := range plugin.Accounts {
@@ -745,11 +749,11 @@ func (d *desktop) pluginOwnLine(entries []c.ServiceDuplicate) string {
 }
 
 // pluginExamples start a new Chat once the agents can do what they ask for.
-func (d *desktop) pluginExamples(ctx *n.Context, plugin c.ServicePlugin, examples []string) {
+func (d *desktop) pluginExamples(ctx *n.Context, plugin c.ServicePlugin) {
 	t := d.theme
 	usable := plugin.State == c.ServicePluginConnected && d.canStartChat()
 	n.Row(ctx).FillWidth().Gap(8).Wrap().Children(func() {
-		for _, example := range examples {
+		for _, example := range plugin.Examples {
 			fill := t.Tokens.Color("raised")
 			body := func() { n.Text(ctx, example).MinWidth(0).SingleLine() }
 			if !usable {
@@ -781,9 +785,8 @@ func (d *desktop) usePlugin(ctx *n.Context, text string) {
 // share one column.
 const pluginSkillRowHeight, pluginSkillNameWidth = 24, 190
 
-// pluginSkills lists the plugin's Skills. Their own descriptions are known once
-// they were downloaded; until then lines has what Hearth says about them.
-func (d *desktop) pluginSkills(ctx *n.Context, plugin c.ServicePlugin, lines map[string]string) {
+// pluginSkills lists the plugin's Skills.
+func (d *desktop) pluginSkills(ctx *n.Context, plugin c.ServicePlugin) {
 	s, t, tr := &d.settings.plugins, d.theme, d.tr
 	skills := plugin.Skills
 	if !s.allSkills && len(skills) > pluginSkillsShown {
@@ -792,7 +795,7 @@ func (d *desktop) pluginSkills(ctx *n.Context, plugin c.ServicePlugin, lines map
 	n.Column(ctx.Key("skills-part")).FillWidth().Gap(8).Children(func() {
 		d.pluginBlock(ctx, "skills", tr.SettingsSectionsSkills(), func() {
 			d.pluginRows(ctx, len(skills), func(i int) {
-				d.pluginSkill(ctx, plugin, skills[i], cmp.Or(skills[i].Description, lines[skills[i].Name]))
+				d.pluginSkill(ctx, plugin, skills[i])
 			})
 		})
 		if len(skills) == len(plugin.Skills) {
@@ -808,13 +811,12 @@ func (d *desktop) pluginSkills(ctx *n.Context, plugin c.ServicePlugin, lines map
 	})
 }
 
-// pluginSkill is one Skill of the plugin. Once the plugin was added it unfolds to
-// its whole description and its file. Before that there is only Hearth's line.
-func (d *desktop) pluginSkill(ctx *n.Context, plugin c.ServicePlugin, skill c.ServicePluginSkill, description string) {
+// pluginSkill is one Skill of the plugin. It unfolds to its whole description
+// and its file, which exists once the plugin was added.
+func (d *desktop) pluginSkill(ctx *n.Context, plugin c.ServicePlugin, skill c.ServicePluginSkill) {
 	s, t, tr := &d.settings.plugins, d.theme, d.tr
 	muted := t.Tokens.Color("muted-foreground")
-	folds := plugin.SkillsFolder != ""
-	open := folds && s.openSkills[skill.Name]
+	open := s.openSkills[skill.Name]
 	row := n.Column(ctx.Key(skill.Name)).FillWidth()
 	// The row moves between the height of one line and that of its content, as
 	// last measured. It clips only on the way, as that would cut the focus rings.
@@ -835,33 +837,27 @@ func (d *desktop) pluginSkill(ctx *n.Context, plugin c.ServicePlugin, skill c.Se
 		content := n.Column(ctx).FillWidth().Shrink(0).Gap(10)
 		content.Children(func() {
 			n.Row(ctx).FillWidth().MinWidth(0).Gap(12).AlignItems(n.Start).Children(func() {
-				var header n.Element
-				if !folds {
-					header = n.Row(ctx.Key("line"))
-				} else {
-					header = t.ButtonBase(ctx.Key("header"), false).Row().Justify(n.Start).Label(skill.Name).Expanded(open)
-				}
+				header := t.ButtonBase(ctx.Key("header"), false).Row().Justify(n.Start).Label(skill.Name).Expanded(open)
 				header.Grow(1).Basis(0).MinWidth(0).Gap(12).AlignItems(n.Start).Children(func() {
 					n.Icon(ctx, icons.Get("BookOpen02Icon", false)).Size(16, 16).Shrink(0).MarginY(4).TextColor(muted).AccessHidden(true)
 					name := n.Text(ctx, skill.Name).Width(pluginSkillNameWidth).Shrink(0).SingleLine().FixedLineHeight(pluginSkillRowHeight)
 					t.TooltipIfTruncated(ctx, name, name, skill.Name)
-					about := n.Text(ctx, description).Grow(1).Basis(0).MinWidth(0).FixedLineHeight(pluginSkillRowHeight).TextColor(muted)
-					if open || moving || !folds {
+					about := n.Text(ctx, skill.Description).Grow(1).Basis(0).MinWidth(0).FixedLineHeight(pluginSkillRowHeight).TextColor(muted)
+					if open || moving {
 						about.Wrap()
 					} else {
 						about.SingleLine()
 					}
 				})
-				if !folds {
-					return
-				}
 				toggled := header.Clicked()
 				n.Row(ctx).Shrink(0).Height(pluginSkillRowHeight).Gap(12).AlignItems(n.Center).Children(func() {
 					if len(skill.Shadowed) > 0 {
 						note := n.Text(ctx, tr.SettingsPluginsShadowed()).SingleLine().FontSize(t.CaptionFontSize()).TextColor(t.Tokens.Color("warning-foreground"))
 						t.Tooltip(ctx, note, tr.SettingsPluginsShadowedDescription(formatChatToolSummary(tr.Locale, skill.Shadowed)))
 					}
-					d.pluginSkillSwitch(ctx, plugin.ID, skill)
+					if plugin.Added() {
+						d.pluginSkillSwitch(ctx, plugin.ID, skill)
+					}
 					icon := "ArrowRight01Icon"
 					if open {
 						icon = "ArrowDown01Icon"
@@ -879,7 +875,7 @@ func (d *desktop) pluginSkill(ctx *n.Context, plugin c.ServicePlugin, skill c.Se
 					s.openSkills[skill.Name] = !open
 				}
 			})
-			if !open && !moving {
+			if plugin.SkillsFolder == "" || !open && !moving {
 				return
 			}
 			n.Row(ctx.Key("file")).FillWidth().MinWidth(0).PaddingStart(28).Gap(12).AlignItems(n.Center).Children(func() {

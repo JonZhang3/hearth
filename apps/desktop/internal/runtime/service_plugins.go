@@ -913,6 +913,7 @@ func (p *ServicePlugins) view(ctx context.Context, service plugins.Service) c.Se
 	record, added := p.added[service.ID]
 	check := p.checks[service.ID]
 	view := c.ServicePlugin{ID: service.ID, Name: service.Name, Category: service.Category, Developer: service.Developer, License: service.License,
+		Tagline: service.Tagline, About: service.About, Examples: service.Examples,
 		Repository: service.Repository, Endpoint: service.Endpoint, State: c.ServicePluginAvailable, Failure: p.failures[service.ID], ReadOnlyOption: service.ReadOnlyOption(), Revokes: service.RevokeURL != "", Own: p.ownServers(service.ID, record.own), Skills: []c.ServicePluginSkill{}}
 	var job servicePluginJob
 	if running := p.jobs[service.ID]; running != nil {
@@ -926,8 +927,8 @@ func (p *ServicePlugins) view(ctx context.Context, service plugins.Service) c.Se
 	}
 	if !added {
 		view.State = mcpFirst(job.state, view.State)
-		for _, name := range service.Skills {
-			view.Skills = append(view.Skills, c.ServicePluginSkill{Name: name, Enabled: true})
+		for _, skill := range service.Skills {
+			view.Skills = append(view.Skills, c.ServicePluginSkill{Name: skill.Name, Description: skill.Description, Enabled: true})
 		}
 	} else {
 		view.AddingAccount = job.state != "" && job.account == ""

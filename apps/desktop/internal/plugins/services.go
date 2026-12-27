@@ -24,10 +24,15 @@ type Service struct {
 	Category  string
 	Developer string
 	License   string
+	// Tagline, About and Examples are the service's own words, from its plugin or
+	// its MCP server's repository. They are shown as they are, in English.
+	Tagline  string
+	About    string
+	Examples []string // What to ask an agent.
 	// Repository is the GitHub repository whose "skills" folder is downloaded.
 	Repository string
 	// Skills are shown before the plugin is downloaded.
-	Skills []string
+	Skills []Skill
 	// Endpoint is the address of the MCP server. It stays the same, as the
 	// sign-in belongs to it: limits are added when a request is forwarded.
 	Endpoint string
@@ -57,6 +62,9 @@ type Service struct {
 	// the user connected there, whether or not a Codex plugin brings it.
 	CodexApps []string
 }
+
+// Skill is one of a service's Skills, with the description of its SKILL.md.
+type Skill struct{ Name, Description string }
 
 // CodeSignIn is a sign-in for which the user types a code on the service's page
 // (RFC 8628). It needs no secret, which Hearth could not keep.
@@ -121,8 +129,11 @@ func (s Service) Serves(address string, command []string) bool {
 
 var services = []Service{{
 	ID: "supabase", Name: "Supabase", Category: CategoryCloud, Developer: "Supabase", License: "MIT",
+	Tagline:       "Access your Supabase projects and perform tasks like managing tables, fetching config, and querying data.",
+	About:         "Official Supabase plugin in the vendor-neutral Open Plugin format with bundled Supabase skills and MCP access for project management, database work, auth, storage, and Postgres best practices.",
+	Examples:      []string{"Set up Supabase Auth and protected routes for my app", "Review my Supabase schema and RLS policies for security issues", "Optimize my Postgres queries and indexes using Supabase best practices"},
 	Repository:    "supabase-community/supabase-plugin",
-	Skills:        []string{"supabase", "supabase-postgres-best-practices"},
+	Skills:        supabaseSkills,
 	Endpoint:      "https://mcp.supabase.com/mcp",
 	ReadOnlyQuery: url.Values{"read_only": {"true"}},
 	AccountURL:    "https://api.supabase.com/v1/organizations",
@@ -130,11 +141,11 @@ var services = []Service{{
 	CodexApps:     []string{"asdk_app_69d3e5ee6a708191baa733f7b8931995"},
 }, {
 	ID: "cloudflare", Name: "Cloudflare", Category: CategoryCloud, Developer: "Cloudflare", License: "Apache-2.0",
+	Tagline:    "Build, test, and deploy applications on Cloudflare with platform guidance Skills and the Cloudflare MCP server.",
+	About:      "Build, review, and operate on Cloudflare with guidance for Workers, Durable Objects, Agents SDK, Cloudflare One, Wrangler, web performance, Turnstile, and more, plus the Cloudflare Code Mode MCP server for live account, API, and documentation workflows.",
+	Examples:   []string{"Deploy this project to Cloudflare Workers", "Which Cloudflare storage fits this app: D1, KV, R2 or Durable Objects?", "List my Cloudflare zones and Workers and flag anything that needs attention"},
 	Repository: "cloudflare/skills",
-	Skills: []string{"agents-sdk", "artifacts", "basin", "cf-cli", "cloudflare", "cloudflare-app-bootstrap", "cloudflare-email-service",
-		"cloudflare-one", "cloudflare-one-migrations", "durable-objects", "flagship", "frameworks-on-cloudflare", "gateway-workers", "k2",
-		"nextjs-on-cloudflare", "programmable-flow-protection", "sandbox-migrate-to-next", "sandbox-next", "sandbox-stable", "turnstile-spin",
-		"web-perf", "workers-best-practices", "workers-development", "workers-profiling", "wrangler"},
+	Skills:     cloudflareSkills,
 	// What it may do depends on what the user grants while signing in, and the
 	// service asks for more when a call needs it.
 	Endpoint:      "https://mcp.cloudflare.com/mcp",
@@ -144,6 +155,9 @@ var services = []Service{{
 }, {
 	// GitHub publishes no Skills for it.
 	ID: "github", Name: "GitHub", Category: CategoryCode, Developer: "GitHub",
+	Tagline:  "Connect AI assistants to GitHub - manage repos, issues, PRs, and workflows through natural language.",
+	About:    "The GitHub MCP Server connects AI tools directly to GitHub's platform. This gives AI agents, assistants, and chatbots the ability to read repositories and code files, manage issues and PRs, analyze code, and automate workflows. All through natural language interactions.",
+	Examples: []string{"List my GitHub repositories", "List open pull requests in [owner/repo]", "Show me recent workflow runs in [owner/repo]"},
 	Endpoint: "https://api.githubcopilot.com/mcp/",
 	// The usual tools, and those for the runs and logs of Actions.
 	Headers:         map[string]string{"X-MCP-Toolsets": "default,actions"},
