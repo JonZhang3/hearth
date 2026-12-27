@@ -221,7 +221,8 @@ func disabledSkillFixture(t *testing.T) (*ChatService, *SQLiteStorage, string, m
 			t.Fatal(err)
 		}
 	}
-	env := map[string]string{"HOME": home, "PATH": os.Getenv("PATH")}
+	// Claude takes its home from USERPROFILE on Windows.
+	env := map[string]string{"HOME": home, "USERPROFILE": home, "PATH": os.Getenv("PATH")}
 	service := &ChatService{skills: &SkillCatalog{storage: storage, home: home, environment: func() map[string]string { return env }}}
 	return service, storage, off, env
 }
@@ -928,7 +929,11 @@ func TestSkillUsageSurvivesAppendedAndDeletedSessions(t *testing.T) {
 			t.Fatalf("a Skill installed now was added %s", added)
 		}
 	}
-	for _, item := range [][2]string{{"10", `cat '` + spacedFile + `'`}, {"11", "cat " + strings.ReplaceAll(spacedFile, " ", `\ `)}} {
+	escaped := "cat " + strings.ReplaceAll(spacedFile, " ", `\ `)
+	if runtime.GOOS == "windows" { // A backslash escapes no space there.
+		escaped = `type "` + spacedFile + `"`
+	}
+	for _, item := range [][2]string{{"10", `cat '` + spacedFile + `'`}, {"11", escaped}} {
 		day, command := item[0], item[1]
 		encoder, _ := zstd.NewWriter(nil)
 		path := filepath.Join(filepath.Dir(rollout), day+".jsonl.zst")

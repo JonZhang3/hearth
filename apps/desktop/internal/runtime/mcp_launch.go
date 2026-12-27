@@ -758,7 +758,7 @@ func (launch *mcpLaunch) editClaudeSettings(cwd string, env map[string]string, e
 		return err
 	}
 	if file != "" {
-		if file, err = filepath.EvalSymlinks(file); err != nil {
+		if file, err = realpath.Resolve(file); err != nil {
 			return mcpError("MCP_CONFIG_INVALID")
 		}
 		anchorClaudeSettings(settings, filepath.Dir(file))
