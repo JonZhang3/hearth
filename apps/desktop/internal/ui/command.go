@@ -39,8 +39,11 @@ type CommandOptions struct {
 	Disabled, Loop, NoFilter         bool
 	// NoInput drops the search field for a short fixed list. An invisible
 	// focus owner keeps arrow, Home/End and Enter navigation.
-	NoInput              bool
-	PreferFirstResult    bool
+	NoInput           bool
+	PreferFirstResult bool
+	// Initial stays the active option until the user moves or searches, also
+	// when its item arrives late. Until then Enter chooses nothing.
+	Initial              string
 	MinHeight, MaxHeight float32
 	// ListAtEdge gives the scrollbar its own gutter at the panel edge.
 	ListAtEdge bool
@@ -173,6 +176,12 @@ func (t *Theme) Command(ctx *n.Context, state *CommandState, query *string, item
 				state.Selected = active[0]
 			}
 		}
+		if o.Initial != "" && !state.navigated && *query == "" {
+			state.Selected = ""
+			if slices.Contains(active, o.Initial) {
+				state.Selected = o.Initial
+			}
+		}
 		move := func(delta int) {
 			if len(active) == 0 {
 				return
@@ -206,7 +215,7 @@ func (t *Theme) Command(ctx *n.Context, state *CommandState, query *string, item
 				chosen = state.Selected
 			}
 		}
-		state.navigated = state.navigated || navigated
+		state.navigated = state.navigated || navigated && len(active) > 0
 		withInset(o.BeforeList)
 		// Above this size the results already fill the picker's viewport.
 		virtual := o.Virtualize && len(visible) > 32

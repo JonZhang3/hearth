@@ -232,7 +232,7 @@ func (d *desktop) runSourceAction(s *sourceWorktree, method string, in c.SourceC
 		s.generationRevision++
 	case "git.branch":
 		switch in.Action {
-		case "switch", "checkout-tracking", "create", "rename", "merge", "rebase":
+		case "switch", c.SourceControlChatSwitch, "checkout-tracking", "create", "rename", "merge", "rebase":
 			s.generationRevision++
 		}
 	case "git.remote":
@@ -258,6 +258,8 @@ func (d *desktop) runSourceAction(s *sourceWorktree, method string, in c.SourceC
 				switch {
 				case s.refs.dialog.pending:
 					s.refs.dialog.failure = d.tr.ExplainError(err, "userErrors.git")
+				case s.refs.switcher.pending:
+					s.refs.switcher.failure = d.sourceSwitchFailure(err)
 				case s.commitOpen:
 					s.commitFailure = d.tr.ExplainError(err, "userErrors.git")
 				default:
@@ -510,7 +512,6 @@ func (d *desktop) sourcePanel(ctx *n.Context, worktree string) {
 			}
 		})
 	})
-	d.sourceRefDialog(ctx, s)
 	t.ContextMenuExit(ctx, &s.commitActionsMenu)
 }
 

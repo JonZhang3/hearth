@@ -2925,6 +2925,11 @@ func TestChatSwitchesItsWorktreeOnlyWhenNothingIsLost(t *testing.T) {
 	}
 	status("running")
 	refused("GIT_SWITCH_CHAT_RUNNING", string(base))
+	// A switch of the Worktree itself, for no Chat, waits for all of them.
+	params, _ := json.Marshal(c.SourceControlRequest{WorktreeID: main, Action: c.SourceControlChatSwitch, Branch: "refs/heads/feature"})
+	if _, err := source.Handle(t.Context(), c.Request{Method: "git.branch", Params: params}); !errors.As(err, &failure) || failure.Code != "GIT_SWITCH_CHAT_RUNNING" || git("branch", "--show-current") != "main" {
+		t.Fatalf("the branch was switched under a working Chat: %v", err)
+	}
 	status("idle")
 	release, err := storage.holdChats(t.Context(), main, id)
 	if err != nil {

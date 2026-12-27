@@ -280,17 +280,6 @@ func (d *desktop) sourceGenerationSettingsRows() []settingRow {
 	}
 }
 
-// statusPrimary picks Commit or Push for Chat details from the last validated Git state.
-func (s *sourceWorktree) statusPrimary(count int) (push, disabled bool) {
-	status := s.status
-	push = count == 0 && status.Upstream != nil
-	blocked := s.busy || s.generating || s.statusFailure.Text != "" || status.Operation != "none"
-	if push {
-		return true, blocked || status.Ahead <= 0 || status.Behind != 0
-	}
-	return false, blocked || count == 0
-}
-
 func (s *sourceWorktree) openCommitDialog() {
 	s.commitDialogMessage = ""
 	s.commitIncludeUnstaged = n.CheckOn

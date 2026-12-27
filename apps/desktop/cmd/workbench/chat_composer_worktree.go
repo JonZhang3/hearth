@@ -486,27 +486,17 @@ func (d *desktop) composerBranchItems(ctx *n.Context, p *composerWorktreePicker,
 		listed[option.branch] = true
 		add("worktree:"+option.worktree.ID, group, option.branch, "", p.bound && option.worktree.ID != p.worktreeID, option.name, option.path)
 	}
-	local := map[string]bool{}
-	for _, ref := range rows {
-		if ref.Kind != "local" {
-			continue
-		}
-		local[ref.Name] = true
-		if listed[ref.Name] {
-			continue
+	// A branch that a Worktree here has checked out is listed above.
+	eachSwitchableBranch(rows, func(ref c.SourceControlBranch) {
+		if ref.Kind == "local" && listed[ref.Name] {
+			return
 		}
 		detail := ""
 		if ref.Occupied {
 			detail = tr.SourceControlCheckedOut()
 		}
 		add("branch:"+ref.FullName, others, ref.Name, detail, ref.Occupied)
-	}
-	// A remote branch is worked on in the local one of its name, listed above.
-	for _, ref := range rows {
-		if ref.Kind == "remote" && !local[composerLocalBranch(ref.FullName)] {
-			add("branch:"+ref.FullName, others, ref.Name, "", false)
-		}
-	}
+	})
 	return items, headings, chosen
 }
 

@@ -54,6 +54,7 @@ type sourceRefs struct {
 	comparisonRequest                    uint64
 	comparisonPending                    bool
 	dialog                               sourceRefDialog
+	switcher                             sourceBranchSwitch
 	commitList, branchList, remoteList   n.ListState
 }
 
