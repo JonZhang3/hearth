@@ -1,14 +1,18 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"path"
 	"sort"
 	"strings"
+	"time"
 	"unicode/utf8"
 
+	md "github.com/JonZhang3/hearth/apps/desktop/internal/markdown"
 	c "github.com/JonZhang3/hearth/internal/contracts"
 	core "github.com/JonZhang3/hearth/internal/core"
+	"github.com/egoist/mygo"
 	n "github.com/egoist/mygo/ui"
 	"github.com/yuin/goldmark/v2/ast"
 )
@@ -27,6 +31,52 @@ type chatMarkdownReference struct {
 	start, end int
 	skill      string
 	context    *c.ChatFileContext
+}
+
+func (ref *chatMarkdownReference) isChat() bool {
+	return ref.context != nil && ref.context.Kind == c.ChatContextChat
+}
+
+// maskMarkdown replaces every character with a letter of the same length in
+// UTF-8 and UTF-16, so that text means nothing to Markdown while offsets stay.
+func maskMarkdown(text string) string {
+	return strings.Map(func(r rune) rune {
+		switch utf8.RuneLen(r) {
+		case 1:
+			return 'x'
+		case 2:
+			return 'é'
+		case 4:
+			return '𝑥'
+		}
+		return '中'
+	}, text)
+}
+
+// parseReferencedMarkdown parses a message with its references. Titles of Chats
+// are free text, in which a pair of backticks or stars would otherwise take the
+// reference apart. Paths and skills keep their rules.
+func parseReferencedMarkdown(parser *md.Parser, source string, raw json.RawMessage, prior *chatMarkdownContent, streaming bool) (*chatMarkdownContent, []chatMarkdownReference, error) {
+	references := markdownReferences(source, raw)
+	var masked strings.Builder
+	last := 0
+	for i := range references {
+		if ref := &references[i]; ref.isChat() {
+			masked.WriteString(source[last:ref.start])
+			masked.WriteString(maskMarkdown(source[ref.start:ref.end]))
+			last = ref.end
+		}
+	}
+	if last == 0 {
+		content, err := parseChatMarkdownContent(parser, source, prior, streaming)
+		return content, references, err
+	}
+	masked.WriteString(source[last:])
+	content, err := parseChatMarkdownContent(parser, masked.String(), nil, false)
+	if content != nil {
+		content.source, content.safeAppend = source, false
+	}
+	return content, references, err
 }
 
 func markdownReferences(source string, raw json.RawMessage) []chatMarkdownReference {
@@ -85,7 +135,11 @@ func markdownTextParts(part chatMarkdownPart, node *ast.Text, refs []chatMarkdow
 		if ref.context != nil {
 			token = "@" + ref.context.Label
 		}
-		if value[left:right] != token {
+		parsed := token
+		if ref.isChat() {
+			parsed = maskMarkdown(token)
+		}
+		if value[left:right] != parsed {
 			continue
 		}
 		if left > cursor {
@@ -107,6 +161,10 @@ func (d *desktop) markdownText(ctx *n.Context, state *chatMarkdownState, part ch
 			}
 			return
 		}
+		if ref.isChat() {
+			d.chatInlineChat(ctx, state, ref.context)
+			return
+		}
 		if ref.context != nil {
 			file := ref.context
 			if file.Kind == "file" {
@@ -124,4 +182,77 @@ func (d *desktop) markdownText(ctx *n.Context, state *chatMarkdownState, part ch
 		n.RichText(ctx, n.Span{Text: "\uFFFC", ObjectWidth: token.Width, ObjectHeight: token.Height - token.Descent, ObjectDescent: token.Descent}).
 			Label(ref.skill).DrawObjects(func(p *n.Painter, _ int, r n.Rect) { token.Draw(p, r, r.Y+r.H-token.Descent) })
 	})
+}
+
+// chatReferenceState is what is known of the Chat a sent message references.
+type chatReferenceState struct {
+	known bool
+	chat  *c.ChatReferenceMatch // nil once the Chat was archived or deleted
+}
+
+// chatReferenceState looks up a referenced Chat, which the person can archive or
+// delete at any time. A mounted reference looks again as the window rebuilds.
+func (d *desktop) chatReferenceState(owner n.Element, thread string) chatReferenceState {
+	type check struct {
+		at      time.Time
+		running bool
+	}
+	state := n.Local(owner, "chat-reference", func() check { return check{} })
+	if d.client != nil && !state.running && time.Since(state.at) > attachmentSourceCheck {
+		state.running = true
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+			defer cancel()
+			var chat *c.ChatReferenceMatch
+			err := d.client.Request(ctx, c.ChatReferenceStateMethod, map[string]string{"threadId": thread}, &chat)
+			mygo.RunOnMain(func() {
+				state.running, state.at = false, time.Now()
+				if err != nil {
+					return
+				}
+				previous := d.chat.references[thread]
+				if d.chat.references == nil {
+					d.chat.references = map[string]chatReferenceState{}
+				}
+				d.chat.references[thread] = chatReferenceState{known: true, chat: chat}
+				if d.window != nil && (!previous.known || (previous.chat == nil) != (chat == nil)) {
+					d.window.Invalidate()
+				}
+			})
+		}()
+	}
+	return d.chat.references[thread]
+}
+
+// chatInlineChat draws a reference to another Chat in a sent message. Clicking it
+// opens that Chat; one that is gone is dimmed and does nothing.
+func (d *desktop) chatInlineChat(ctx *n.Context, state *chatMarkdownState, reference *c.ChatFileContext) {
+	t := d.theme
+	link := n.Text(ctx, "").Role(n.RoleLink).Label(reference.Label)
+	source := d.chatReferenceState(link, reference.ThreadID)
+	surface, foreground, icon := t.Tokens.Color("secondary"), t.Tokens.Color("foreground"), t.Tokens.Color("muted-foreground")
+	if state.bubble {
+		surface, foreground = t.Tokens.Color("user-bubble-chip"), t.Tokens.Color("user-bubble-foreground")
+	}
+	if source.known && source.chat == nil {
+		foreground, icon = t.Tokens.Color("faint-foreground"), t.Tokens.Color("faint-foreground")
+		link.AccessDisabled(true).Cursor(n.CursorDefault)
+		t.Tooltip(ctx, link, d.tr.ChatReferenceUnavailable())
+	} else {
+		link.Focusable().Cursor(t.ActionCursor(false)).FocusRingColor(t.Tokens.Color("ring"))
+		if link.Hovered() || link.FocusVisible() {
+			surface = surface.MixOklab(foreground, .06)
+		}
+		t.Tooltip(ctx, link, reference.Label)
+	}
+	art := d.composerChatObject(reference.Label, surface, foreground, icon, 300)
+	// The box stays within the line's own text, so the line keeps its height.
+	const descent = 2
+	link.Children(func() {
+		n.RichText(ctx, n.Span{Text: "\uFFFC", ObjectWidth: art.Width, ObjectHeight: art.Height - descent, ObjectDescent: descent}).
+			AccessHidden(true).DrawObjects(func(p *n.Painter, _ int, r n.Rect) { art.Draw(p, r, r.Y+r.H-descent) })
+	})
+	if link.Clicked() && source.chat != nil {
+		d.openSidebarChat(c.ChatSummary{Kind: "chat", ThreadID: source.chat.ThreadID, WorktreeID: source.chat.WorktreeID})
+	}
 }

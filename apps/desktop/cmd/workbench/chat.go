@@ -55,6 +55,7 @@ type chatAreaState struct {
 	parser           md.Parser
 	images           chatImageCache
 	websites         map[string]*chatWebsiteResource
+	references       map[string]chatReferenceState // by the Chat's Thread
 	externalFolders  map[string][]string
 	pathNavigation   uint64
 	linkDirectories  map[[2]string]*chatDirectoryInfo

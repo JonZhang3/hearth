@@ -5,9 +5,12 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"slices"
+	"strings"
 	"time"
 
 	c "github.com/JonZhang3/hearth/internal/contracts"
+	"github.com/JonZhang3/hearth/internal/core"
 )
 
 // chatHistoryRow is one listed Chat. A provider Chat is projected from the
@@ -55,6 +58,63 @@ func (s *SQLiteStorage) listChatHistory(ctx context.Context, input c.ChatListRea
 	query += ` ORDER BY chat.sort_at DESC, chat.id DESC LIMIT ?`
 	args = append(args, size)
 	return s.queryChatHistory(ctx, query, args...)
+}
+
+// chatReferenceLimit bounds the Chats offered for a reference.
+const chatReferenceLimit = 30
+
+// chatReferenceSelect reads this computer's Chats that a message can reference:
+// started, not archived, and neither a side Chat nor an agent's own.
+const chatReferenceSelect = `SELECT t.thread_id, chat.worktree_id, coalesce(json_extract(t.snapshot_json, '$.title'), ''), chat.sort_at
+	FROM chats chat JOIN chat_threads t ON t.thread_id = chat.active_thread_id
+	JOIN worktrees w ON w.id = chat.worktree_id JOIN project_host_bindings b ON b.id = w.binding_id
+	WHERE chat.kind = 'provider' AND chat.state = 'active' AND b.host_key = 'local'
+	AND coalesce(json_extract(t.snapshot_json, '$.createdBy'), '') NOT IN ('side', 'agent')`
+
+// searchChatReferences finds Chats by the words of their titles: those of the
+// asking Chat's Project first, each group newest first.
+func (s *SQLiteStorage) searchChatReferences(ctx context.Context, input c.ChatReferenceSearchInput) ([]c.ChatReferenceMatch, error) {
+	matches, err := s.queryChatReferences(ctx, ` AND t.thread_id <> ?
+		ORDER BY chat.project_id = (SELECT project_id FROM worktrees WHERE id = ?) DESC, chat.sort_at DESC, chat.id DESC`, input.ThreadID, input.WorktreeID)
+	if err != nil {
+		return nil, err
+	}
+	// SQLite folds the case of ASCII only, so titles are matched here.
+	words := core.QuickSearchTokens(input.Query)
+	matches = slices.DeleteFunc(matches, func(match c.ChatReferenceMatch) bool {
+		title := strings.ToLower(match.Title)
+		return slices.ContainsFunc(words, func(word string) bool { return !strings.Contains(title, word) })
+	})
+	return matches[:min(len(matches), chatReferenceLimit)], nil
+}
+
+// readChatReference reads the Chat a reference names, or nil when it can no
+// longer be opened. A reference keeps the Thread it was made for, so the Chat is
+// found by its identity even after an edit gave it another Thread.
+func (s *SQLiteStorage) readChatReference(ctx context.Context, thread string) (*c.ChatReferenceMatch, error) {
+	matches, err := s.queryChatReferences(ctx, ` AND chat.id = (SELECT chat_id FROM chat_threads WHERE thread_id = ?)`, thread)
+	if err != nil || len(matches) == 0 {
+		return nil, err
+	}
+	return &matches[0], nil
+}
+
+func (s *SQLiteStorage) queryChatReferences(ctx context.Context, condition string, args ...any) ([]c.ChatReferenceMatch, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	rows, err := s.conn.QueryContext(ctx, chatReferenceSelect+condition, args...)
+	if err != nil {
+		return nil, err
+	}
+	matches := []c.ChatReferenceMatch{}
+	for rows.Next() {
+		var match c.ChatReferenceMatch
+		if err = rows.Scan(&match.ThreadID, &match.WorktreeID, &match.Title, &match.SortAt); err != nil {
+			break
+		}
+		matches = append(matches, match)
+	}
+	return matches, errors.Join(err, rows.Err(), rows.Close())
 }
 
 // readTerminalChat reads one agent Terminal session, or nil when tab is no

@@ -21,7 +21,18 @@ import (
 )
 
 const mcpFrameLimit = 8 << 20
-const mcpProxyBindings = 128
+
+// mcpProxyBindings is how many servers all running agents can use together.
+// Each Chat has its own binding per server, and an idle one costs no connection.
+const mcpProxyBindings = 1024
+
+// All agents share these. Requests that find no free slot wait in the queue.
+const (
+	mcpProxyRequests = 32
+	mcpProxyControls = 4
+	mcpProxyStreams  = 32
+	mcpProxyQueue    = 128
+)
 
 type mcpProxy struct {
 	owner                                       *McpSettings
@@ -66,11 +77,11 @@ func newMcpProxy(owner *McpSettings) (*mcpProxy, error) {
 	transport.Proxy = nil
 	transport.MaxIdleConns = 32
 	transport.MaxIdleConnsPerHost = 4
-	transport.MaxConnsPerHost = 40
+	transport.MaxConnsPerHost = mcpProxyRequests + mcpProxyControls + mcpProxyStreams
 	transport.ResponseHeaderTimeout = 30 * time.Second
 	proxy := &mcpProxy{owner: owner, host: address.Addr().String(), routes: map[string]*mcpProxyBinding{},
 		client:   &http.Client{Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
-		requests: make(chan struct{}, 4), controls: make(chan struct{}, 4), streams: make(chan struct{}, 32), readers: make(chan struct{}, 40), queue: make(chan struct{}, 32)}
+		requests: make(chan struct{}, mcpProxyRequests), controls: make(chan struct{}, mcpProxyControls), streams: make(chan struct{}, mcpProxyStreams), readers: make(chan struct{}, 40), queue: make(chan struct{}, mcpProxyQueue)}
 	proxy.server = &http.Server{Handler: proxy, ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 32 << 10}
 	go func() { _ = proxy.server.Serve(address) }()
 	return proxy, nil
@@ -80,11 +91,7 @@ func newMcpProxy(owner *McpSettings) (*mcpProxy, error) {
 func (p *mcpProxy) add(session, provider string, scope mcpLaunchScope, records []mcpManagedRecord, env map[string]string) (map[string]mcpSessionBinding, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	sessions := map[string]bool{}
-	for _, binding := range p.routes {
-		sessions[binding.session] = true
-	}
-	if p.closed || len(p.routes)+len(records) > mcpProxyBindings || len(sessions) >= 32 && !sessions[session] {
+	if p.closed || len(p.routes)+len(records) > mcpProxyBindings {
 		return nil, mcpError("MCP_LIMIT_EXCEEDED")
 	}
 	bindings := map[string]mcpSessionBinding{}

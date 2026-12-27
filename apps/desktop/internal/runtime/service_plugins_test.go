@@ -297,25 +297,13 @@ func (f *servicePluginFixture) post(launch mcpLaunch, body string) (int, string)
 // postTo sends it to the server the agent has under alias.
 func (f *servicePluginFixture) postTo(launch mcpLaunch, alias, body string) (int, string) {
 	f.t.Helper()
-	i := slices.Index(launch.arguments, "--mcp-config")
-	if i < 0 {
-		f.t.Fatalf("the agent has no tools: %q", launch.arguments)
-	}
 	if strings.Contains(strings.Join(launch.arguments, " "), "fixture-token") {
 		f.t.Fatal("the agent was given the user's sign-in")
 	}
-	var config struct {
-		Servers map[string]struct {
-			URL     string
-			Headers map[string]string
-		} `json:"mcpServers"`
-	}
-	if err := json.Unmarshal([]byte(launch.arguments[i+1]), &config); err != nil {
-		f.t.Fatal(err)
-	}
-	server, ok := config.Servers[alias]
+	servers, _ := claudeLaunchServers(f.t, launch.arguments)
+	server, ok := servers[alias]
 	if !ok {
-		f.t.Fatalf("the agent has no server %s: %v", alias, slices.Sorted(maps.Keys(config.Servers)))
+		f.t.Fatalf("the agent has no server %s: %v", alias, slices.Sorted(maps.Keys(servers)))
 	}
 	request, _ := http.NewRequestWithContext(f.t.Context(), http.MethodPost, server.URL, strings.NewReader(body))
 	request.Header.Set("Accept", "application/json, text/event-stream")
@@ -1141,8 +1129,10 @@ func TestServicePluginAndTheUsersOwnServers(t *testing.T) {
 	// user's, or both.
 	gets := func() (plugin, mine bool) {
 		t.Helper()
-		arguments := strings.Join(f.launchClaude().arguments, " ")
-		return strings.Contains(arguments, `"hearth_demo"`), !strings.Contains(arguments, `{"serverName":"mine"}`)
+		arguments := f.launchClaude().arguments
+		servers, _ := claudeLaunchServers(t, arguments)
+		_, plugin = servers["hearth_demo"]
+		return plugin, !strings.Contains(strings.Join(arguments, " "), `{"serverName":"mine"}`)
 	}
 	browser := f.browser
 	f.browser = func(string) error { return errors.New("no browser") }
@@ -1254,6 +1244,7 @@ func TestInstalledProvidersUseOneServerPerService(t *testing.T) {
 				arguments := append(slices.Clone(launch.arguments), prompt...)
 				if kind == "codex" {
 					arguments = slices.Clone(prompt)
+					maps.Copy(env, launch.codexSecrets)
 					for _, value := range launch.codex {
 						arguments = append(arguments, "--config", value)
 					}
@@ -1396,11 +1387,13 @@ func TestInstalledCodexUsesThePluginOrItsApp(t *testing.T) {
 	// those of an app that has nothing to do with it.
 	offered := func() (app, unrelated bool) {
 		t.Helper()
-		launch, err := f.mcp.prepareLaunch(t.Context(), cfg, cwd, maps.Clone(f.env), nil)
+		env := maps.Clone(f.env)
+		launch, err := f.mcp.prepareLaunch(t.Context(), cfg, cwd, env, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
 		defer launch.cleanup()
+		maps.Copy(env, launch.codexSecrets)
 		arguments := append(slices.Clone(prompt), "--config", "model_providers.fixture.requires_openai_auth=true")
 		for _, value := range launch.codex {
 			arguments = append(arguments, "--config", value)
@@ -1411,7 +1404,7 @@ func TestInstalledCodexUsesThePluginOrItsApp(t *testing.T) {
 		sent.Reset()
 		mu.Unlock()
 		cmd := exec.CommandContext(ctx, binary, append(arguments, "hi")...)
-		cmd.Dir, cmd.Env = cwd, probeEnvironmentEntries(f.env)
+		cmd.Dir, cmd.Env = cwd, probeEnvironmentEntries(env)
 		out, _ := cmd.CombinedOutput() // The model refuses the prompt.
 		mu.Lock()
 		defer mu.Unlock()

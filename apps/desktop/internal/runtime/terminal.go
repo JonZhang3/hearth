@@ -638,6 +638,7 @@ func (s *TerminalService) launchProviderTerminal(ctx context.Context, key termin
 	for _, override := range launch.codex {
 		args = append(args, "--config", override)
 	}
+	maps.Copy(env, launch.codexSecrets)
 	providerEnv := append(probeEnvironmentEntries(env), terminalTabVariable+"="+key.tab)
 	if s.hooks != nil {
 		var hookEnv []string

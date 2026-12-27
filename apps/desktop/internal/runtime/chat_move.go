@@ -49,8 +49,9 @@ func (service *ChatService) MoveEmptyTab(input c.ChatEmptyTabMoveInput) (*c.Chat
 			hosts = append(hosts, executionHostKey(binding.Host))
 			// The desktop holds an unsent Chat wherever it will run, but its
 			// attachments are files here, which no SSH host can read.
-			if id == input.TargetWorktreeID && binding.Host.Kind != "local" && chatDocumentHasAttachments(thread.DraftDocument) {
-				return nil, sshPromptError("CHAT_MOVE_ATTACHMENTS_BOUND", "Remove the attachments before moving this Chat to an SSH host.")
+			// The same goes for this computer's Chats that the draft references.
+			if id == input.TargetWorktreeID && binding.Host.Kind != "local" && (chatDocumentHasAttachments(thread.DraftDocument) || chatDocumentReferencesChats(thread.DraftDocument)) {
+				return nil, sshPromptError("CHAT_MOVE_ATTACHMENTS_BOUND", "Remove the attachments and referenced Chats before moving this Chat to an SSH host.")
 			}
 		}
 		if native, err := service.storage.readChatNativeSession(thread.ID); err != nil {

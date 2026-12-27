@@ -541,6 +541,22 @@ func (s *SQLiteStorage) recoverAttachmentPublication(dir *os.Root, threadDir, re
 	return dir.Remove(receipt)
 }
 
+// agentLaunchDirectory holds the private files of running agents' launches. It
+// is empty, which stands for the system's temporary directory, without storage.
+func (s *SQLiteStorage) agentLaunchDirectory() string {
+	if s == nil {
+		return ""
+	}
+	return filepath.Join(filepath.Dir(s.path), "agent-launch")
+}
+
+// RemoveAgentLaunchFiles deletes what agents of an earlier Runtime left, which
+// a crash keeps from cleaning up. Call it before any agent starts, while this
+// process holds the data directory's lock.
+func (s *SQLiteStorage) RemoveAgentLaunchFiles() error {
+	return os.RemoveAll(s.agentLaunchDirectory())
+}
+
 // RecoverChatAttachments removes staging directories left by an interrupted import.
 // The Runtime must hold the exclusive data-root lock. Scan failures are reported
 // together so one unreadable Thread cannot prevent cleanup for others.

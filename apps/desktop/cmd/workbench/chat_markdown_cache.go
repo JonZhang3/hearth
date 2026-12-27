@@ -193,9 +193,8 @@ func (d *desktop) prepareNearbyReplies(view *chatView, rows []chatTurnRow, histo
 	go func() {
 		for i := range pending {
 			r := &pending[i]
-			if content, err := parseChatMarkdownContent(&d.chat.parser, r.text, nil, false); err == nil {
-				r.content = content
-				r.references = markdownReferences(r.text, r.document)
+			if content, references, err := parseReferencedMarkdown(&d.chat.parser, r.text, r.document, nil, false); err == nil {
+				r.content, r.references = content, references
 			}
 		}
 		mygo.RunOnMain(func() {

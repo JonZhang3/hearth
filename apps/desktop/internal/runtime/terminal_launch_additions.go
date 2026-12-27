@@ -21,19 +21,21 @@ func terminalLaunchAdditions(kind string, openCode2 bool) []c.TerminalLaunchAddi
 	switch kind {
 	case "codex":
 		additions = append(additions,
-			add("mcp", "arg", "--config mcp_servers.<name>={enabled=…,url=…,http_headers=…}", true),
+			add("mcp", "arg", "--config mcp_servers.<name>={enabled=…,url=…,bearer_token_env_var=…}", true),
+			add("mcp", "env", "HEARTH_MCP_TOKEN_<n>=…", true),
 			add("mcp", "arg", "--config apps.<id>.enabled=false", true),
 			add("skills", "arg", "--config skills.config=[…]", true),
-			add("browser", "arg", "--config mcp_servers."+browser+"={url=…,http_headers=…}", false))
+			add("browser", "arg", "--config mcp_servers."+browser+"={url=…,bearer_token_env_var=…}", false),
+			add("browser", "env", "HEARTH_MCP_TOKEN_<n>=…", false))
 		for _, event := range codexLaunchEvents {
 			additions = append(additions, add("status", "arg", "--config hooks."+event[0]+"=[…]", false))
 		}
 		additions = append(additions, add("status", "arg", "--config hooks.state={…}", false))
 	case "claude":
 		additions = append(additions,
-			add("mcp", "arg", "--mcp-config {…}", true),
+			add("mcp", "arg", "--mcp-config …", true),
 			add("skills", "arg", "--plugin-dir …", true),
-			add("browser", "arg", "--mcp-config {\"mcpServers\":{\""+browser+"\":…}}", false),
+			add("browser", "arg", "--mcp-config …", false),
 			// Skills and hooks join the user's own --settings, which Claude reads once.
 			add("status", "arg", "--settings {…}", false))
 	case "opencode":

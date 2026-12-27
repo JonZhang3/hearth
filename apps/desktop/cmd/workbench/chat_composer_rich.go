@@ -28,7 +28,25 @@ func (d *desktop) saveComposerDocument(view *chatView, text string, raw json.Raw
 	d.scheduleChatComposerSave(view)
 }
 
-func (d *desktop) replaceComposerSuggestion(view *chatView, text string, file *c.ChatPathMatch, skill, command string) {
+// composerFileReference makes the reference that a path from the menu adds.
+func composerFileReference(match c.ChatPathMatch) *c.ChatFileContext {
+	label := "File: "
+	if match.Kind == "directory" {
+		label = "Directory: "
+	}
+	return &c.ChatFileContext{ID: uuid.NewString(), Kind: "file", Label: match.Path, Text: label + match.Path, PathKind: match.Kind}
+}
+
+// composerChatReference makes the reference that a Chat from the menu adds. Its
+// title becomes a single line, since a reference does not span two.
+func composerChatReference(match c.ChatReferenceMatch) *c.ChatFileContext {
+	reference := c.NewChatReference(uuid.NewString(), match.ThreadID, strings.Join(strings.Fields(match.Title), " "))
+	return &reference
+}
+
+// replaceComposerSuggestion puts what was chosen from the menu in place of the
+// text that opened it: plain text, a file or Chat reference, or a skill.
+func (d *desktop) replaceComposerSuggestion(view *chatView, text string, reference *c.ChatFileContext, skill, command string) {
 	menu := &view.composerMenu
 	editor := &view.composerRich.editor
 	if editor.doc == nil {
@@ -48,17 +66,12 @@ func (d *desktop) replaceComposerSuggestion(view *chatView, text string, file *c
 	}
 	draft := view.draft.Snapshot()
 	ref := composerReference{}
-	if file != nil {
+	if reference != nil {
 		refs := core.ReadChatDocument(draft.Text, draft.Document)
-		if core.UTF16Length(file.Path) > 512 || len(refs.Contexts) >= 100 {
+		if core.UTF16Length(reference.Label) > 512 || len(refs.Contexts) >= 100 {
 			return
 		}
-		label := "File: "
-		if file.Kind == "directory" {
-			label = "Directory: "
-		}
-		ref.file = c.ChatFileContext{ID: uuid.NewString(), Kind: "file", Label: file.Path, Text: label + file.Path, PathKind: file.Kind}
-		ref.token = "@" + file.Path
+		ref.file, ref.token = *reference, "@"+reference.Label
 	} else if skill != "" {
 		if core.UTF16Length(skill) > 256 {
 			return
@@ -126,29 +139,7 @@ func (d *desktop) composerInlineObject(label, icon string, svg *n.SVG, color n.C
 	if svg != nil {
 		available -= iconSize + iconGap
 	}
-	// Richtext measures objects during shaping and IME callbacks, when the
-	// build context is no longer valid. Measure with the same explicit font
-	// and size used by the painter.
-	measure := func(text string) (*n.TextLayout, float32) {
-		layout := n.ShapeText(text, labelFont, 0)
-		width, _ := layout.Size()
-		return layout, width
-	}
-	layout, width := measure(label)
-	if available > size && width > available {
-		chars := []rune(label)
-		lo, hi := 0, len(chars)
-		for lo < hi {
-			mid := (lo + hi + 1) / 2
-			_, w := measure(string(chars[:mid]) + "…")
-			if w <= available {
-				lo = mid
-			} else {
-				hi = mid - 1
-			}
-		}
-		layout, width = measure(string(chars[:lo]) + "…")
-	}
+	layout, width := inlineLabel(label, labelFont, available)
 	if svg != nil {
 		width += iconSize + iconGap
 	}
@@ -179,6 +170,68 @@ func (d *desktop) composerInlineObject(label, icon string, svg *n.SVG, color n.C
 			x += iconSize + iconGap
 		}
 		p.TextLayout(layout, x, labelY, labelColor)
+	}}
+}
+
+// inlineLabel shapes the label of an inline object, shortened to the available
+// width. Richtext measures objects during shaping and IME callbacks, when the
+// build context is no longer valid, so it takes the font the painter uses.
+func inlineLabel(label string, font n.Font, available float32) (*n.TextLayout, float32) {
+	measure := func(text string) (*n.TextLayout, float32) {
+		layout := n.ShapeText(text, font, 0)
+		width, _ := layout.Size()
+		return layout, width
+	}
+	layout, width := measure(label)
+	if available > font.Size && width > available {
+		chars := []rune(label)
+		lo, hi := 0, len(chars)
+		for lo < hi {
+			mid := (lo + hi + 1) / 2
+			_, w := measure(string(chars[:mid]) + "…")
+			if w <= available {
+				lo = mid
+			} else {
+				hi = mid - 1
+			}
+		}
+		layout, width = measure(string(chars[:lo]) + "…")
+	}
+	return layout, width
+}
+
+// chatReferenceIcon marks a Chat wherever one can be referenced.
+const chatReferenceIcon = "Chat01Icon"
+
+// composerChatObject draws a reference to another Chat: a pill of the given
+// surface with the Chat icon and the title in the text's own font and baseline.
+// The pill is taller than the text it takes up, so a line with one keeps its
+// height.
+func (d *desktop) composerChatObject(title string, surface, foreground, icon n.Color, maxWidth float32) composerObjectArt {
+	const (
+		padX    = 8 // between the pill's edge and its content
+		iconGap = 5
+		margin  = 4 // between the pill and the text around it
+		radius  = 6
+		// inkCenter is how far the middle of the glyphs is above the baseline, as
+		// a share of the font size. Chinese characters and capitals share it, while
+		// the middle of a font's line box depends on the font.
+		inkCenter = .37
+	)
+	size := d.theme.UIFontSize
+	height := size + 6
+	layout, width := inlineLabel(title, n.Font{Family: d.theme.UIFont, Size: size}, maxWidth-2*padX-size-iconGap)
+	labelBaseline := float32(0)
+	if lines := layout.Lines(); len(lines) != 0 {
+		labelBaseline = lines[0].Baseline
+	}
+	svg := icons.Get(chatReferenceIcon, false)
+	return composerObjectArt{Width: width + size + iconGap + 2*(padX+margin), Height: size, Draw: func(p *n.Painter, r n.Rect, baseline float32) {
+		center := baseline - inkCenter*size
+		pill := n.Rect{X: r.X + margin, Y: center - height/2, W: r.W - 2*margin, H: height}
+		p.Fill(pill, surface, radius)
+		p.Icon(svg, n.Rect{X: pill.X + padX, Y: center - size/2, W: size, H: size}, icon)
+		p.TextLayout(layout, pill.X+padX+size+iconGap, baseline-labelBaseline, foreground)
 	}}
 }
 
