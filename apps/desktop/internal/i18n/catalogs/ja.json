@@ -1836,7 +1836,7 @@
   "settings.plugins.removeRevoke": "認可も取り消すには、{name} の設定で Hearth を削除してください。",
   "settings.plugins.removeTitle": "{name} を削除しますか？",
   "settings.plugins.removeToolsDescription": "ログアウトし、進行中のチャットでもツールがすぐに使えなくなります。",
-  "settings.plugins.repositories.all": "すべてのリポジトリ（{count} 件）",
+  "settings.plugins.repositories.all": "すべてのリポジトリ · {count} 件",
   "settings.plugins.repositories.choose": "リポジトリを選択",
   "settings.plugins.repositories.count": "{count} 件",
   "settings.plugins.repositories.failed": "読み込めませんでした",

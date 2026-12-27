@@ -14,11 +14,12 @@ import (
 // With more repositories than pluginResourcesSearch the user can search them.
 // Their list scrolls once it is higher than pluginResourcesHeight, so that the
 // rest of the page stays close.
-const pluginResourcesSearch, pluginResourcesHeight = 10, 308
+const pluginResourcesSearch, pluginResourcesHeight = 10, 340
 
-// The rows of the list. All but the first owner keep a distance to the
-// repositories above.
-const pluginResourceRowHeight, pluginResourceOwnerGap = 28, 8
+// pluginResourceRowHeight is the height of every row, with the line above it.
+// The rows keep pluginResourceGutter free on both sides, for the background of
+// the one below the pointer and for the scrollbar.
+const pluginResourceRowHeight, pluginResourceGutter = 38, 14
 
 // pluginResourceList is the folded or open list of one account.
 type pluginResourceList struct {
@@ -81,6 +82,9 @@ func (d *desktop) pluginResources(ctx *n.Context, plugin c.ServicePlugin, accoun
 						list.open = !list.open
 					}
 				})
+				if list.open && resourceItems(resources.Groups) > pluginResourcesSearch {
+					d.pluginResourceSearch(ctx, list)
+				}
 			}
 			if signedIn && d.pluginAccountButton(ctx, tr.SettingsPluginsRepositoriesChoose(), "ArrowUpRight01Icon", false) {
 				_ = mygo.Shell.OpenExternal(plugin.ResourcesURL)
@@ -89,16 +93,36 @@ func (d *desktop) pluginResources(ctx *n.Context, plugin c.ServicePlugin, accoun
 		if resources == nil {
 			return
 		}
-		// What unfolds is cut off at its edges, so it leaves room for focus rings.
-		n.Column(ctx).Margin(0, -4, 0, -4).Children(func() {
+		// What unfolds is cut off at its edges, so it leaves room for focus rings
+		// and the scrollbar.
+		n.Column(ctx).Margin(0, -pluginResourceGutter, 0, -pluginResourceGutter).Children(func() {
 			t.Disclosure(ctx, &list.disclosure, list.open, func() {
-				// The list stands below the count.
-				n.Column(ctx).FillWidth().Gap(12).Padding(pluginRowGap, 4, 4, pluginLabelWidth+16+4).Children(func() {
-					d.pluginResourceGroups(ctx, list, resources.Groups)
+				n.Column(ctx).FillWidth().Padding(pluginRowGap, 0, 0, 0).Children(func() {
+					d.pluginResourceGroups(ctx, list, account.Name, resources.Groups)
 				})
 			})
 		})
 	})
+}
+
+// resourceItems counts the repositories that have a name to show.
+func resourceItems(groups []c.ServiceResourceGroup) int {
+	count := 0
+	for _, group := range groups {
+		count += len(group.Items)
+	}
+	return count
+}
+
+// pluginResourceSearch is the field that narrows the list down.
+func (d *desktop) pluginResourceSearch(ctx *n.Context, list *pluginResourceList) {
+	label := d.tr.SettingsPluginsRepositoriesSearch()
+	d.theme.InputGroup(ctx.Key("search"), u.InputGroupOptions{Label: label}, func(g *u.InputGroupContent) {
+		g.Addon(u.InlineStart, func() { n.Icon(ctx, icons.Get("Search01Icon", false)).Size(16, 16).AccessHidden(true) }).PaddingStart(10)
+		if g.Input(&list.query, u.FieldOptions{Label: label, Placeholder: label}).Changed() {
+			list.scroll.ScrollTo(0, n.Start)
+		}
+	}).Width(200).Shrink(1).MarginY(-2) // The row keeps the height of its button.
 }
 
 // pluginResourceCount tells how many repositories there are, and whether new
@@ -110,68 +134,58 @@ func (d *desktop) pluginResourceCount(count int, all bool) string {
 	return d.tr.SettingsPluginsRepositoriesCount(count)
 }
 
-// pluginResourceGroups lists the repositories by owner.
-func (d *desktop) pluginResourceGroups(ctx *n.Context, list *pluginResourceList, groups []c.ServiceResourceGroup) {
+// pluginResourceGroups lists the repositories that the account with that name can
+// reach, by owner.
+func (d *desktop) pluginResourceGroups(ctx *n.Context, list *pluginResourceList, account string, groups []c.ServiceResourceGroup) {
 	t, tr := d.theme, d.tr
-	items := 0
-	for _, group := range groups {
-		items += len(group.Items)
-	}
 	query := ""
-	if items > pluginResourcesSearch {
-		label := tr.SettingsPluginsRepositoriesSearch()
-		t.InputGroup(ctx.Key("search"), u.InputGroupOptions{Label: label}, func(g *u.InputGroupContent) {
-			g.Addon(u.InlineStart, func() { n.Icon(ctx, icons.Get("Search01Icon", false)).Size(16, 16).AccessHidden(true) }).PaddingStart(12)
-			if g.Input(&list.query, u.FieldOptions{Label: label, Placeholder: label}).Changed() {
-				list.scroll.ScrollTo(0, n.Start)
-			}
-		})
+	if resourceItems(groups) > pluginResourcesSearch {
 		query = normalizeSearch(list.query)
 	}
 	// A row is an owner, one of their repositories, or how many were not read.
 	type row struct {
 		key     string
-		height  float32
 		content func(ctx *n.Context)
 	}
 	var rows []row
-	height := float32(0)
-	add := func(key string, rowHeight float32, content func(ctx *n.Context)) {
-		rows = append(rows, row{key, rowHeight, content})
-		height += rowHeight
-	}
 	for _, group := range groups {
 		found := group.Items
 		if query != "" {
 			found = slices.DeleteFunc(slices.Clone(found), func(item c.ServiceResource) bool {
-				return !strings.Contains(normalizeSearch(group.Owner+"/"+item.Name), query)
+				return !strings.Contains(normalizeSearch(group.Owner+"/"+item.Name+" "+item.Description), query)
 			})
 			if len(found) == 0 {
 				continue
 			}
 		}
-		ownerHeight := float32(pluginResourceRowHeight)
-		if len(rows) > 0 {
-			ownerHeight += pluginResourceOwnerGap
+		// A single owner has nothing to add to the line above the list, unless it is
+		// another one than the account.
+		if len(groups) > 1 || group.Owner != account || group.Suspended {
+			rows = append(rows, row{group.Owner, func(ctx *n.Context) { d.pluginResourceOwner(ctx, group) }})
 		}
-		add(group.Owner, ownerHeight, func(ctx *n.Context) { d.pluginResourceOwner(ctx, group) })
 		for _, item := range found {
-			add(group.Owner+"/"+item.Name, pluginResourceRowHeight, func(ctx *n.Context) { d.pluginResource(ctx, item) })
+			rows = append(rows, row{group.Owner + "/" + item.Name, func(ctx *n.Context) { d.pluginResource(ctx, item) }})
 		}
 		if left := group.Total - len(group.Items); left > 0 && query == "" {
-			add(group.Owner+"/", pluginResourceRowHeight, func(ctx *n.Context) {
+			rows = append(rows, row{group.Owner + "/", func(ctx *n.Context) {
 				n.Text(ctx, tr.SettingsPluginsRepositoriesUnlisted(left)).SingleLine().TextColor(t.Tokens.Color("muted-foreground"))
-			})
+			}})
 		}
 	}
 	if len(rows) == 0 {
-		n.Text(ctx, tr.SettingsPluginsRepositoriesNoResults()).TextColor(t.Tokens.Color("muted-foreground"))
+		n.Column(ctx).PaddingX(pluginResourceGutter).Gap(pluginRowGap).Children(func() {
+			t.Separator(ctx, false, true)
+			n.Text(ctx, tr.SettingsPluginsRepositoriesNoResults()).TextColor(t.Tokens.Color("muted-foreground"))
+		})
 		return
 	}
-	view := n.List(ctx.Key("list"), &list.scroll, len(rows)).FillWidth().Height(min(height, pluginResourcesHeight)).Role(n.RoleList).Label(tr.SettingsPluginsRepositoriesTitle()).
+	view := n.List(ctx.Key("list"), &list.scroll, len(rows)).FillWidth().Height(min(float32(len(rows)*pluginResourceRowHeight), pluginResourcesHeight)).Role(n.RoleList).Label(tr.SettingsPluginsRepositoriesTitle()).
 		ItemKey(func(i int) any { return rows[i].key }).
 		Rows(func(r n.ListRow) {
-			n.Row(ctx).FillWidth().MinWidth(0).Height(rows[r.Index].height).Gap(6).AlignItems(n.End).Children(func() { rows[r.Index].content(ctx) })
+			n.Column(ctx).FillWidth().Height(pluginResourceRowHeight).PaddingX(pluginResourceGutter).Children(func() {
+				t.Separator(ctx, false, true)
+				n.Row(ctx).FillWidth().MinWidth(0).Grow(1).AlignItems(n.Center).Children(func() { rows[r.Index].content(ctx) })
+			})
 		})
 	u.DialogScrollEdges(view, t.Tokens.Color("sunken"))
 }
@@ -179,40 +193,46 @@ func (d *desktop) pluginResourceGroups(ctx *n.Context, list *pluginResourceList,
 // pluginResourceOwner is the line above the repositories of a user or an
 // organization.
 func (d *desktop) pluginResourceOwner(ctx *n.Context, group c.ServiceResourceGroup) {
-	n.Row(ctx).FillWidth().MinWidth(0).Height(pluginResourceRowHeight).Gap(8).AlignItems(n.Center).TextColor(d.theme.Tokens.Color("muted-foreground")).Children(func() {
-		n.Text(ctx, group.Owner).MinWidth(0).SingleLine().Role(n.RoleHeading).Level(3)
-		status := d.pluginResourceCount(group.Total, group.All)
-		if group.Suspended {
-			status = d.tr.SettingsPluginsRepositoriesSuspended()
-		}
-		n.Text(ctx, "·").AccessHidden(true)
-		n.Text(ctx, status).Shrink(0).SingleLine().FontFeatures("tnum")
-	})
+	muted := d.theme.Tokens.Color("muted-foreground")
+	n.Text(ctx, group.Owner).MinWidth(0).SingleLine().FontWeight(500).Role(n.RoleHeading).Level(3)
+	status := d.pluginResourceCount(group.Total, group.All)
+	if group.Suspended {
+		status = d.tr.SettingsPluginsRepositoriesSuspended()
+	}
+	n.Row(ctx).Grow(1)
+	n.Text(ctx, status).Shrink(0).SingleLine().FontFeatures("tnum").TextColor(muted)
 }
 
 // pluginResource is one repository. It opens its page.
 func (d *desktop) pluginResource(ctx *n.Context, item c.ServiceResource) {
-	t := d.theme
-	n.Row(ctx).FillWidth().MinWidth(0).Height(pluginResourceRowHeight).Gap(6).AlignItems(n.Center).Children(func() {
-		if item.URL == "" {
-			n.Text(ctx, item.Name).MinWidth(0).SingleLine()
-		} else {
-			link := t.ButtonBase(ctx.Key("open"), false).MinWidth(0).Label(item.Name).Role(n.RoleLink)
-			hovered := link.Hovered()
-			link.Children(func() {
-				text := n.Text(ctx, item.Name).MinWidth(0).SingleLine()
-				if hovered {
-					text.Underline().UnderlineOffset(4)
-				}
-			})
-			if link.Clicked() {
-				_ = mygo.Shell.OpenExternal(item.URL)
+	t, tr := d.theme, d.tr
+	muted := t.Tokens.Color("muted-foreground")
+	label := item.Name
+	if item.Private {
+		label += ", " + tr.SettingsPluginsRepositoriesPrivate()
+	}
+	row := t.ButtonBase(ctx.Key("open"), item.URL == "").DimDisabled(false).Row().Justify(n.Start).Label(label).Role(n.RoleLink)
+	row.Grow(1).Basis(0).MinWidth(0).Margin(3, -8).Padding(4, 8).Radius(u.RadiusLG).Gap(12).AlignItems(n.Center)
+	hovered := row.Hovered() && item.URL != ""
+	if hovered {
+		row.Background(t.Tokens.Color("state-hover"))
+	}
+	row.Children(func() {
+		n.Icon(ctx, icons.Get("Book02Icon", false)).Size(16, 16).Shrink(0).TextColor(muted).AccessHidden(true)
+		n.Row(ctx).Width(pluginSkillNameWidth).Shrink(0).Gap(4).AlignItems(n.Center).Children(func() {
+			name := n.Text(ctx, item.Name).MinWidth(0).SingleLine()
+			t.TooltipIfTruncated(ctx, name, name, item.Name)
+			if hovered {
+				n.Icon(ctx, icons.Get("ArrowUpRight01Icon", false)).Size(16, 16).Shrink(0).TextColor(muted).AccessHidden(true)
 			}
-		}
+		})
+		about := n.Text(ctx, item.Description).Grow(1).Basis(0).MinWidth(0).SingleLine().TextColor(muted)
+		t.TooltipIfTruncated(ctx, about, about, item.Description)
 		if item.Private {
-			label := d.tr.SettingsPluginsRepositoriesPrivate()
-			lock := n.Icon(ctx, icons.Get("SquareLock01Icon", false)).Size(14, 14).Shrink(0).TextColor(t.Tokens.Color("muted-foreground")).Label(label)
-			t.Tooltip(ctx, lock, label)
+			n.Text(ctx, tr.SettingsPluginsRepositoriesPrivate()).Shrink(0).SingleLine().TextColor(muted)
 		}
 	})
+	if row.Clicked() {
+		_ = mygo.Shell.OpenExternal(item.URL)
+	}
 }

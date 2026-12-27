@@ -810,7 +810,7 @@ func TestServicePluginSignInWithCode(t *testing.T) {
 			}
 			_, _ = fmt.Fprintf(w, `{"total_count":101,"repositories":[%s]}`, strings.Join(names, ","))
 		case "/user/installations/3/repositories":
-			_, _ = io.WriteString(w, `{"total_count":1,"repositories":[{"name":"hello","html_url":"https://github.com/octocat/hello"}]}`)
+			_, _ = io.WriteString(w, `{"total_count":1,"repositories":[{"name":"hello","description":"My first one","html_url":"https://github.com/octocat/hello"}]}`)
 		case "/mcp":
 			if r.Header.Get("X-Toolsets") != "all" {
 				t.Errorf("a request without the service's header: %v", r.Header)
@@ -856,7 +856,7 @@ func TestServicePluginSignInWithCode(t *testing.T) {
 		t.Fatalf("with repositories: %+v", account)
 	}
 	groups := account.Resources.Groups
-	if own := groups[0]; own.Owner != "octocat" || own.All || !slices.Equal(own.Items, []c.ServiceResource{{Name: "hello", URL: "https://github.com/octocat/hello"}}) {
+	if own := groups[0]; own.Owner != "octocat" || own.All || !slices.Equal(own.Items, []c.ServiceResource{{Name: "hello", Description: "My first one", URL: "https://github.com/octocat/hello"}}) {
 		t.Fatalf("the user's own repositories: %+v", own)
 	}
 	if all := groups[1]; all.Owner != "acme" || !all.All || all.Total != 101 || len(all.Items) != 101 || all.Items[0] != (c.ServiceResource{Name: "Alpha"}) || !all.Items[1].Private {

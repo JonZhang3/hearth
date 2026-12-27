@@ -1836,7 +1836,7 @@
   "settings.plugins.removeRevoke": "To withdraw the authorization too, remove Hearth in {name}’s settings.",
   "settings.plugins.removeTitle": "Remove {name}?",
   "settings.plugins.removeToolsDescription": "You will be signed out, and running chats stop using its tools at once.",
-  "settings.plugins.repositories.all": "All repositories ({count})",
+  "settings.plugins.repositories.all": "All repositories · {count}",
   "settings.plugins.repositories.choose": "Choose repositories",
   "settings.plugins.repositories.count": "{count}",
   "settings.plugins.repositories.failed": "Couldn’t load",

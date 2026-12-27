@@ -152,9 +152,10 @@ type ServiceResourceGroup struct {
 
 // ServiceResource is, for example, one repository.
 type ServiceResource struct {
-	Name    string `json:"name"`
-	URL     string `json:"url,omitempty"`
-	Private bool   `json:"private,omitempty"`
+	Name        string `json:"name"`
+	Description string `json:"description,omitempty"`
+	URL         string `json:"url,omitempty"`
+	Private     bool   `json:"private,omitempty"`
 }
 
 // ChatPluginsRequest names the Chat whose plugins to list.

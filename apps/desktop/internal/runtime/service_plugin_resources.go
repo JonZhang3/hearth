@@ -146,9 +146,10 @@ func readGitHubRepositories(ctx context.Context, user, token string) ([]c.Servic
 			var list struct {
 				Total        int `json:"total_count"`
 				Repositories []struct {
-					Name    string
-					URL     string `json:"html_url"`
-					Private bool
+					Name        string
+					Description string
+					URL         string `json:"html_url"`
+					Private     bool
 				}
 			}
 			if err := read(fmt.Sprintf("/installations/%d/repositories", installation.ID), page, &list); err != nil {
@@ -156,7 +157,7 @@ func readGitHubRepositories(ctx context.Context, user, token string) ([]c.Servic
 			}
 			group.Total = list.Total
 			for _, repository := range list.Repositories[:min(left, len(list.Repositories))] {
-				item := c.ServiceResource{Name: repository.Name, Private: repository.Private}
+				item := c.ServiceResource{Name: repository.Name, Description: repository.Description, Private: repository.Private}
 				if address, err := url.Parse(repository.URL); err == nil && mcpSecureURL(address) {
 					item.URL = repository.URL
 				}

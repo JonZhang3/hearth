@@ -1836,7 +1836,7 @@
   "settings.plugins.removeRevoke": "如需同時撤銷授權，請在 {name} 的設定中移除 Hearth。",
   "settings.plugins.removeTitle": "移除 {name}？",
   "settings.plugins.removeToolsDescription": "將登出，進行中的對話也會立即停止使用它的工具。",
-  "settings.plugins.repositories.all": "全部儲存庫（{count} 個）",
+  "settings.plugins.repositories.all": "全部儲存庫 · {count} 個",
   "settings.plugins.repositories.choose": "選擇儲存庫",
   "settings.plugins.repositories.count": "{count} 個",
   "settings.plugins.repositories.failed": "未能讀取",

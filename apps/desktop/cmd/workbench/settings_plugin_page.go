@@ -416,10 +416,16 @@ func (d *desktop) pluginAccount(ctx *n.Context, plugin c.ServicePlugin, i int) {
 			}
 		})
 	})
-	d.pluginResources(ctx, plugin, account)
-	if !plugin.ReadOnlyOption {
-		return
+	if plugin.ReadOnlyOption {
+		d.pluginReadOnly(ctx, plugin, i)
 	}
+	d.pluginResources(ctx, plugin, account)
+}
+
+// pluginReadOnly is the switch that keeps an account from changing anything.
+func (d *desktop) pluginReadOnly(ctx *n.Context, plugin c.ServicePlugin, i int) {
+	s, t, tr := &d.settings.plugins, d.theme, d.tr
+	account := plugin.Accounts[i]
 	d.pluginLabelRow(ctx, tr.SettingsPluginsReadOnly(), func() {
 		n.Text(ctx, tr.SettingsPluginsReadOnlyDescription(plugin.Name)).Grow(1).Basis(0).MinWidth(0).Wrap().TextColor(t.Tokens.Color("muted-foreground"))
 		readOnly := account.Access == c.ServiceAccessRead
