@@ -151,7 +151,8 @@ func (d *desktop) pluginResourceGroups(ctx *n.Context, list *pluginResourceList,
 	// A row is an owner, one of their repositories, or how many were not read.
 	type row struct {
 		key     string
-		level   int // How many times it is indented.
+		level   int  // How many times it is indented.
+		owner   bool // Stays at the top while its repositories scroll.
 		content func(ctx *n.Context)
 	}
 	var rows []row
@@ -169,14 +170,14 @@ func (d *desktop) pluginResourceGroups(ctx *n.Context, list *pluginResourceList,
 		// A single owner has nothing to add to the line above the list, unless it is
 		// another one than the account.
 		if len(groups) > 1 || group.Owner != account || group.Suspended {
-			rows = append(rows, row{group.Owner, level, func(ctx *n.Context) { d.pluginResourceOwner(ctx, group) }})
+			rows = append(rows, row{group.Owner, level, true, func(ctx *n.Context) { d.pluginResourceOwner(ctx, group) }})
 			level++
 		}
 		for _, item := range found {
-			rows = append(rows, row{group.Owner + "/" + item.Name, level, func(ctx *n.Context) { d.pluginResource(ctx, item) }})
+			rows = append(rows, row{group.Owner + "/" + item.Name, level, false, func(ctx *n.Context) { d.pluginResource(ctx, item) }})
 		}
 		if left := group.Total - len(group.Items); left > 0 && query == "" {
-			rows = append(rows, row{group.Owner + "/", level, func(ctx *n.Context) {
+			rows = append(rows, row{group.Owner + "/", level, false, func(ctx *n.Context) {
 				n.Text(ctx, tr.SettingsPluginsRepositoriesUnlisted(left)).SingleLine().TextColor(t.Tokens.Color("muted-foreground"))
 			}})
 		}
@@ -188,15 +189,32 @@ func (d *desktop) pluginResourceGroups(ctx *n.Context, list *pluginResourceList,
 		})
 		return
 	}
+	background := t.Tokens.Color("sunken")
+	list.scroll.Header = func(i int) bool { return rows[i].owner }
 	view := n.List(ctx.Key("list"), &list.scroll, len(rows)).FillWidth().Height(min(float32(len(rows)*pluginResourceRowHeight), pluginResourcesHeight)).Role(n.RoleList).Label(tr.SettingsPluginsRepositoriesTitle()).
 		ItemKey(func(i int) any { return rows[i].key }).
 		Rows(func(r n.ListRow) {
-			n.Column(ctx).FillWidth().Height(pluginResourceRowHeight).Padding(0, pluginResourceGutter, 0, pluginResourceGutter+float32(rows[r.Index].level)*pluginIndent).Children(func() {
-				t.Separator(ctx, false, true)
-				n.Row(ctx).FillWidth().MinWidth(0).Grow(1).AlignItems(n.Center).Children(func() { rows[r.Index].content(ctx) })
+			row := rows[r.Index]
+			line := n.Column(ctx).FillWidth().Height(pluginResourceRowHeight).Padding(0, pluginResourceGutter, 0, pluginResourceGutter+float32(row.level)*pluginIndent)
+			if row.owner {
+				line.Background(background)
+			}
+			line.Children(func() {
+				// An owner brings the line below it along.
+				if r.Index == 0 || !rows[r.Index-1].owner {
+					t.Separator(ctx.Key("above"), false, true)
+				}
+				n.Row(ctx).FillWidth().MinWidth(0).Grow(1).AlignItems(n.Center).Children(func() { row.content(ctx) })
+				if row.owner && r.Index < len(rows)-1 {
+					t.Separator(ctx.Key("below"), false, true)
+				}
 			})
 		})
-	u.DialogScrollEdges(view, t.Tokens.Color("sunken"))
+	if rows[0].owner {
+		u.ScrollEndEdge(view, background)
+	} else {
+		u.DialogScrollEdges(view, background)
+	}
 }
 
 // pluginResourceOwner is the line above the repositories of a user or an
