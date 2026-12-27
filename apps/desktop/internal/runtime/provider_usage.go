@@ -226,8 +226,7 @@ func (s *ProviderUsage) Invalidate(instance string) {
 		if key.instance != instance {
 			return false
 		}
-		_, _ = s.events.Publish(c.RuntimeEvent{Type: "provider.accountUsage.updated", ProviderUsage: &c.ProviderAccountUsage{
-			ProviderInstanceID: value.ProviderInstanceID, Provider: value.Provider, AccountID: value.AccountID, Status: c.ProviderUsageUnread, UpdatedAt: time.Now().UTC()}})
+		s.announce(c.ProviderAccountUsage{ProviderInstanceID: value.ProviderInstanceID, Provider: value.Provider, AccountID: value.AccountID, Status: c.ProviderUsageUnread, UpdatedAt: time.Now().UTC()})
 		return true
 	})
 	maps.DeleteFunc(s.codexLimits, func(key providerUsageKey, _ map[string]any) bool { return key.instance == instance })
@@ -452,12 +451,20 @@ func (s *ProviderUsage) beginFetch(target providerUsageTarget, age time.Duration
 	return task.done
 }
 
+// announce tells the desktop about a reading. A background read reaches the
+// desktop no other way, so a lost one leaves its usage missing or out of date.
+func (s *ProviderUsage) announce(value c.ProviderAccountUsage) {
+	if _, err := s.events.Publish(c.RuntimeEvent{Type: "provider.accountUsage.updated", ProviderUsage: &value}); err != nil {
+		log.Printf("Provider usage of %s was not announced: %v", value.ProviderInstanceID, err)
+	}
+}
+
 // publish requires the quota mutex so event order matches cache order.
 func (s *ProviderUsage) publish(value c.ProviderAccountUsage) {
 	key := providerQuotaKey(value.ProviderInstanceID, value.AccountID)
 	previous := s.cache[key]
 	s.cache[key] = value
-	_, _ = s.events.Publish(c.RuntimeEvent{Type: "provider.accountUsage.updated", ProviderUsage: &value})
+	s.announce(value)
 	now := time.Now()
 	resets, exhausted := ProviderUsageExhausted(value, now)
 	reached := providerUsageHadRoom(previous, now) && !s.selected[key]
