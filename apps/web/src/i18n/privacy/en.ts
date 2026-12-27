@@ -9,7 +9,7 @@ const en = {
   description: "What Hearth stores on your computer, and which services the app and this website connect to.",
   updated: "Last updated: December 27, 2026",
   intro:
-    "You can use Hearth without a Hearth account. Neither the app nor this website contains analytics, ads or tracking, and we do not receive your chats or your code. Some data does go to other services, and this page says which.",
+    "You can use Hearth without a Hearth account. The app contains no analytics, ads or tracking. This website only counts visits, without cookies. We do not receive your chats or your code. Some data does go to other services, and this page says which.",
   sections: [
     {
       title: "On your computer",
@@ -41,6 +41,7 @@ const en = {
       title: "This website",
       items: [
         "Cloudflare delivers this website. To do so and to fend off attacks, it processes your IP address and the details of each request, and it shows us totals, such as the number of requests. We keep no visitor log of our own. See the privacy policy of {cloudflare}.",
+        "Cloudflare Web Analytics counts the visits. A small script in each page sends Cloudflare the page’s address, the page you came from and how fast the page loaded. We see totals of these, also by country, browser, operating system and type of device. Cloudflare says that it uses no cookies for this and does not recognize individual visitors by their IP address or browser.",
         "The home page asks GitHub for the latest version, and downloads come from GitHub, so GitHub sees your IP address. See the privacy statement of {github}.",
         "If you choose a language, a cookie remembers it for a year. If you choose a theme, your browser stores it. We set no other cookies.",
         "Your browser works out which installer fits your system. We do not receive the result.",
