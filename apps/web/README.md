@@ -13,7 +13,7 @@ Needs Node.js 22.18 or later and pnpm, which switches to the version in `package
 | Build and run the Worker locally | `pnpm preview` |
 | Build and deploy | `pnpm run deploy` |
 
-Set `VITE_SITE_URL` to the site's origin, such as `https://example.com`, when building for production. Without it, the page leaves out what needs an absolute address: the preview image, the canonical address and the links between languages for search engines.
+The site's address is `siteURL` in `src/lib/site.ts`. Search engines and link previews get it in every page and in the sitemap, which the build writes. `public/robots.txt` repeats it.
 
 `pnpm deploy` without `run` is a command of pnpm itself. `pnpm run deploy` uses the Cloudflare account that `pnpm cf auth login` signed in to. The Worker's name and settings are in `cloudflare.config.ts`.
 

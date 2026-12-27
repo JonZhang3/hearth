@@ -3,6 +3,7 @@ import { tanstackStart } from "@tanstack/react-start/plugin/vite";
 import react from "@vitejs/plugin-react";
 import { defineConfig } from "vite";
 import { locales } from "./src/i18n/locales.ts";
+import { siteURL } from "./src/lib/site.ts";
 
 export default defineConfig({
   server: { port: 7490 },
@@ -16,6 +17,7 @@ export default defineConfig({
         { path: `/${locale}` },
         { path: `/${locale}/privacy` },
       ]),
+      sitemap: { enabled: true, host: siteURL },
       prerender: {
         enabled: true,
         autoStaticPathsDiscovery: false,

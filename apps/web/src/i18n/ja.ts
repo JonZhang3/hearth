@@ -1,9 +1,9 @@
 import type { Messages } from "./en";
 
 export default {
-  title: "Hearth · ネイティブな AI ワークスペース",
+  title: "Hearth · Codex、Claude Code、OpenCode を並行して実行",
   description:
-    "Codex、Claude Code など 5 つのエージェントを 1 つのウィンドウで使い、複数のタスクを同時に進められます。無料のオープンソースで、macOS、Windows、Linux に対応しています。",
+    "コーディングエージェントのためのオープンソースのデスクトップアプリ。Codex、Claude Code、OpenCode、Pi、Antigravity を並行して実行し、チャット、ターミナル、変更、ブラウザを 1 つのウィンドウで扱えます。macOS、Windows、Linux に対応。",
   header: {
     workspace: "ワークスペース",
     parallel: "並行タスク",

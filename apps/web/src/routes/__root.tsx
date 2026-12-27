@@ -1,6 +1,5 @@
 import { HeadContent, Outlet, Scripts, createRootRoute, useLocation } from "@tanstack/react-router";
 import type { ReactNode } from "react";
-import logo from "../assets/logo.svg";
 import { notFoundMessages } from "../i18n";
 import { type Locale, isLocale } from "../i18n/locales";
 import { themeScript } from "../lib/theme";
@@ -11,7 +10,9 @@ export const Route = createRootRoute({
     meta: [{ charSet: "utf-8" }, { name: "viewport", content: "width=device-width, initial-scale=1" }],
     links: [
       { rel: "stylesheet", href: styles },
-      { rel: "icon", href: logo, type: "image/svg+xml" },
+      // Search engines want a square picture that keeps its address.
+      { rel: "icon", href: "/favicon.ico", sizes: "96x96" },
+      { rel: "apple-touch-icon", href: "/apple-touch-icon.png" },
     ],
   }),
   shellComponent: Document,

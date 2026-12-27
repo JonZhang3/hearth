@@ -4,9 +4,9 @@
  * lines can also be joined, and names in braces are filled in by fill().
  */
 const en = {
-  title: "Hearth · A native workspace for AI agents",
+  title: "Hearth · Run Codex, Claude Code, OpenCode in parallel",
   description:
-    "Use Codex, Claude Code and three more agents in one window, and keep several tasks moving at once. Free and open source, for macOS, Windows and Linux.",
+    "An open source desktop app for Codex, Claude Code, OpenCode, Pi and Antigravity. Run agents in parallel, with chats, terminals, diffs and a browser in one window. For macOS, Windows and Linux.",
   header: {
     workspace: "Workspace",
     parallel: "Parallel tasks",
