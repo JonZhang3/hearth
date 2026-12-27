@@ -22,3 +22,6 @@ func acquireFile(file *os.File) error {
 	} // ERROR_LOCK_VIOLATION
 	return err
 }
+
+// releaseFile leaves the release to Close: children do not inherit the handle.
+func releaseFile(*os.File) error { return nil }
