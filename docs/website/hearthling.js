@@ -24,7 +24,9 @@
   const remote = $("#remote");
   const cable = $(".cable");
   const hardware = $(".hardware .art");
-  const tools = [...document.querySelectorAll(".sample")];
+  const handoff = $(".handoff");
+  const browser = $(".browser-window");
+  const tools = [...document.querySelectorAll("#tools .sample")];
   const faq = $(".pondering");
   const logo = $("#download img");
   const steps = ["compose", "run", "annotate", "review"];
@@ -55,7 +57,6 @@
     switched = -5000,
     question = -5000,
     tool = 0;
-  let toggle = $(".extensions button");
   let previous,
     from,
     position,
@@ -101,16 +102,6 @@
       const box = rect(tools[tool]);
 
       const h = Math.min(size, box.height * 0.27 * tourScale);
-      if (tool === 3) {
-        const control = rect(toggle);
-        const small = Math.min(h, (w - control.right) * 1.06);
-        return seat(
-          "switch",
-          { x: control.right + small * 0.51, y: control.top + small * 0.51 },
-          small,
-          toggle,
-        );
-      }
       return seat(
         "hide",
         { x: mix(box.left, box.right, tool === 1 ? 0.24 : 0.74), y: box.top + 1 },
@@ -118,6 +109,8 @@
         "hide" + tool,
       );
     }
+    const page = rect(browser);
+    if (page.top < vh * 0.62) return seat("browse", { x: mix(page.left, page.right, 0.2), y: page.top + 1 }, size);
     const demo = rect(flow);
     if (!remote.inert && demo.top < line) {
       // Keep the connection and the companion on one clock while this step is active.
@@ -149,6 +142,9 @@
     }
     if (rect(branches).top < (compact ? vh * 0.77 : vh * 0.68))
       return seat("pull", anchors(branches, 0.5, 108 / 390), (rect(branches).width * branchHeight) / 500);
+    const card = rect(handoff);
+    if (card.top < vh * 0.42)
+      return seat("hide", { x: mix(card.left, card.right, 0.8), y: card.top + 1 }, size, "hide-handoff");
     if (rect(agents).top < vh * 0.74) {
       const pad = agents.querySelector('[aria-pressed="true"] .keycap');
       const h = Math.min(size * 0.92, rect(pad).width * 0.56 * tourScale);
@@ -484,7 +480,7 @@
       rest = at("rest");
     const nap = rest ? smooth((age - 3950) / 520) : 0;
     const waving = at("farewell");
-    const inspect = at("annotate"),
+    const inspect = at("annotate") || at("browse"),
       review = at("review");
     const hide = at("hide");
     const smiling = p.air > 0.4 || waving || (rest && nap < 0.2) || (review && stamped);
@@ -571,15 +567,6 @@
       lean += lift(age / 780) * 42;
       lookX = -39;
       lookY = 31;
-    }
-    if (at("switch")) {
-      const tap = lift((now - switched - 280) / 465);
-      lean = -22 - 35 * tap;
-      lookX = -46;
-      lookY = 24;
-      left = 64 + 38 * tap;
-      spread = 45 + 110 * tap;
-      p.angle = -4;
     }
     if (at("mac")) {
       lookX = 38;
@@ -742,8 +729,7 @@
     } else if (performance.now() - jump > 920) jump = performance.now();
   });
   tools.forEach((el, index) =>
-    el.addEventListener("click", (event) => {
-      if (index === 3 && event.target.closest("button")) toggle = event.target.closest("button");
+    el.addEventListener("click", () => {
       tool = index;
       switched = performance.now();
     }),

@@ -7,6 +7,18 @@
       name="description"
       content="Hearth 是一个原生 AI 工作台。在一个地方管理多个智能体，让不同的任务同时推进。"
     />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Hearth" />
+    <meta property="og:title" content="Hearth · 原生构建的 AI 工作台" />
+    <meta property="og:description" content="在一个窗口里使用 Codex、Claude Code 等五个智能体，让不同的任务同时推进。免费开源，支持 macOS、Windows 和 Linux。" />
+    <!-- Link previews need an absolute address. Replace it once the site has its own domain. -->
+    <meta
+      property="og:image"
+      content="https://raw.githubusercontent.com/JonZhang3/hearth/main/docs/website/share.png"
+    />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta name="twitter:card" content="summary_large_image" />
     <title>Hearth · 你的 AI 工作台</title>
     <link rel="icon" href="../../apps/desktop/internal/assets/logo-animated.svg" />
     <link rel="stylesheet" href="style.css" />
@@ -561,11 +573,12 @@
             <p>在一个地方管理多个智能体，<br />让不同的任务同时推进。</p>
             <div class="actions">
               <a class="btn dark" href="#download"
-                ><svg><use href="#ws-Download01" /></svg>Download</a
+                ><svg><use href="#ws-Download01" /></svg>下载</a
               ><a class="btn secondary" href="https://github.com/JonZhang3/hearth" target="_blank" rel="noopener"
-                >View on Github <svg aria-hidden="true"><use href="#external" /></svg
+                >在 GitHub 上查看 <svg aria-hidden="true"><use href="#external" /></svg
               ></a>
             </div>
+            <p class="terms">免费开源 · macOS、Windows、Linux</p>
           </div>
           <button class="stage" aria-label="和小火苗 Hearthling 打招呼">
             <svg class="art" viewBox="0 0 600 510" fill="none" aria-hidden="true">
@@ -1003,29 +1016,70 @@
         <script src="workspace.js"></script>
       </section>
       <section class="providers" aria-labelledby="provider-title">
-        <h2 id="provider-title">熟悉的搭档，<br />随时切换。</h2>
-        <div class="agents" role="group" aria-label="选择智能体示例">
-          <button aria-pressed="false">
-            <span class="keycap" aria-hidden="true"
-              ><i></i><img src="icons/codex-color.svg" alt="" class="codex-color" /></span
-            >Codex
-          </button>
-          <button aria-pressed="true">
-            <span class="keycap" aria-hidden="true"
-              ><i></i><img src="icons/claude-code.svg" alt="" class="claude-code" /></span
-            >Claude Code
-          </button>
-          <button aria-pressed="false">
-            <span class="keycap" aria-hidden="true"
-              ><i></i><img src="icons/opencode.svg" alt="" class="opencode" /></span
-            >OpenCode
-          </button>
-          <button aria-pressed="false">
-            <span class="keycap" aria-hidden="true"
-              ><i></i><img src="icons/pi.svg" alt="" class="pi" /></span
-            >Pi
-          </button>
+        <div class="provider-bar">
+          <h2 id="provider-title">换个搭档，<br />接着聊。</h2>
+          <div class="agents" role="group" aria-label="选择智能体，查看交接示例">
+            <button aria-pressed="false">
+              <span class="keycap" aria-hidden="true"
+                ><i></i><img src="icons/codex-color.svg" alt="" class="codex-color" /></span
+              >Codex
+            </button>
+            <button aria-pressed="true">
+              <span class="keycap" aria-hidden="true"
+                ><i></i><img src="icons/claude-code.svg" alt="" class="claude-code" /></span
+              >Claude Code
+            </button>
+            <button aria-pressed="false">
+              <span class="keycap" aria-hidden="true"
+                ><i></i><img src="icons/opencode.svg" alt="" class="opencode" /></span
+              >OpenCode
+            </button>
+            <button aria-pressed="false">
+              <span class="keycap" aria-hidden="true"
+                ><i></i><img src="icons/pi.svg" alt="" class="pi" /></span
+              >Pi
+            </button>
+            <button aria-pressed="false">
+              <span class="keycap" aria-hidden="true"
+                ><i></i><img src="icons/antigravity.png" alt="" class="antigravity" /></span
+              >Antigravity
+            </button>
+          </div>
         </div>
+        <div class="cards pair">
+          <article>
+            <h3>对话一起交接</h3>
+            <p>同一个对话里换智能体，之前的消息、运行过的命令和改过的文件都会告诉下一位。</p>
+            <div class="sample warm">
+              <div class="paper-window handoff" aria-live="polite">
+                <strong class="from"><img src="icons/codex-color.svg" alt="" /><span>Codex</span></strong>
+                <p>已经定位到问题：搜索结果没有按相关度排序。</p>
+                <div class="divider">已从 <span class="from">Codex</span> 切换到 <span class="to">Claude Code</span></div>
+                <strong class="to"><img src="icons/claude-code.svg" alt="" /><span>Claude Code</span></strong>
+                <p>接着处理。先改排序，再补上测试。</p>
+              </div>
+            </div>
+          </article>
+          <article>
+            <h3>额度看得见</h3>
+            <p>剩余额度和重置时间直接显示。工作账户和个人账户分开管理，新任务用哪个由你决定。</p>
+            <div class="sample">
+              <div class="paper-window quota">
+                <div>
+                  <img src="icons/claude-code.svg" alt="" />工作账户
+                  <span class="meter low" style="--left: 12%"></span><small>剩余 12%</small>
+                </div>
+                <div>
+                  <img src="icons/claude-code.svg" alt="" />个人账户
+                  <span class="meter" style="--left: 64%"></span><small>剩余 64%</small>
+                </div>
+                <div class="divider">5 小时额度</div>
+                <div class="faint">工作账户将在 1 小时 20 分后重置</div>
+              </div>
+            </div>
+          </article>
+        </div>
+        <p class="extensions-note">MCP 服务和 Skills 也在 Hearth 里集中管理。</p>
       </section>
 
       <section class="wrap split parallel" id="features">
@@ -1130,7 +1184,7 @@
             <button aria-pressed="false">
               <span
                 ><svg><use href="#terminal" /></svg>终端<span class="step-detail">与预览</span></span
-              ><small>在终端启动项目，点开本地地址，直接在工作台里看效果。</small>
+              ><small>选一条项目命令启动，点开本地地址，直接在工作台里看效果。</small>
             </button>
             <button aria-pressed="false">
               <span
@@ -1145,7 +1199,7 @@
             <button aria-pressed="false">
               <span
                 ><svg><use href="#ws-ServerStack01" /></svg>远程<span class="step-detail">工作区</span></span
-              ><small>通过 SSH 打开远程项目，在同一个窗口里浏览文件、运行命令、检查改动。</small>
+              ><small>通过 SSH 打开远程项目。智能体和终端直接在远程主机上运行，断开连接也不会停下。</small>
             </button>
           </div>
           <div class="story-device">
@@ -1337,83 +1391,103 @@
           </div>
         </div>
       </section>
+      <section id="browser" class="wrap split" aria-labelledby="browser-title">
+        <div class="pitch">
+          <h2 id="browser-title">改完，<br />自己打开看看。</h2>
+          <p>
+            智能体可以直接操作内置浏览器：打开页面、点击、填表、截图，检查改动是否真的有效。页面就在旁边的标签页里，你也可以随时操作。
+          </p>
+          <ol class="browser-log">
+            <li>打开 localhost:5173/login</li>
+            <li>填写邮箱和密码</li>
+            <li>点击“登录”</li>
+            <li>截图，确认已经登录</li>
+          </ol>
+        </div>
+        <!-- The markup shows the finished run. tour.js replays it whenever it scrolls into view. -->
+        <div class="sample warm browser-demo" data-step="4" aria-hidden="true">
+          <div class="browser-window">
+            <div class="address"><svg><use href="#ws-Globe02" /></svg>localhost:5173<span>/login</span></div>
+            <div class="web-page">
+              <div class="login">
+                <strong>登录 Atlas</strong>
+                <div class="field"><span>jo@example.com</span></div>
+                <div class="field"><span>••••••••</span></div>
+                <div class="submit">登录</div>
+              </div>
+              <div class="welcome">
+                <strong>你好，Jo</strong>
+                <div>周末去哪儿走走？</div>
+                <span></span><span></span>
+              </div>
+              <svg class="cursor" viewBox="0 0 24 24"><path d="m5 3 14 8-6.5 1.6L9 19Z" /></svg>
+            </div>
+          </div>
+        </div>
+      </section>
       <section id="tools" class="wrap">
-        <h2>顺手的小工具。</h2>
-        <div class="tool-grid">
+        <h2>用着顺手。</h2>
+        <div class="cards">
           <article>
-            <h3>文件与编辑</h3>
-            <p>在项目文件之间切换，随时回到刚才的草稿。</p>
-            <div class="sample files-demo">
-              <div class="paper-window">
-                <div class="file-tabs">
-                  <button aria-pressed="true">
-                    <svg><use href="#ws-FileCode" /></svg>Notes.md</button
-                  ><button aria-pressed="false">Routes.ts</button>
-                </div>
-                <div class="note">
-                  <strong>Atlas · 更新计划</strong>
-                  <div>优化路线搜索</div>
-                  <div>添加键盘快捷键</div>
-                </div>
-                <pre hidden><b>export const</b> routes = [
-  <em>"/explore"</em>,
-  <em>"/favorites"</em>
-]</pre>
+            <h3>恢复已有会话</h3>
+            <p>之前在命令行里聊到一半的会话，可以在这里继续。</p>
+            <div class="sample warm">
+              <div class="paper-window rows">
+                <div>修复登录页 <small>终端 · 昨天</small></div>
+                <div>升级依赖 <small>终端 · 周一</small></div>
+                <div class="action">恢复会话 <svg><use href="#ws-ArrowRight01" /></svg></div>
               </div>
             </div>
           </article>
           <article>
-            <h3>项目命令</h3>
-            <p>从常用脚本里选一个，直接运行。</p>
-            <div class="sample commands">
-              <div class="paper-window">
-                <button data-log="localhost:5173">
-                  <svg><use href="#ws-Play" /></svg>dev <span>pnpm dev</span>
-                </button>
-                <button data-log="5 passed">
-                  <svg><use href="#ws-Play" /></svg>test <span>pnpm test</span>
-                </button>
-                <button data-log="dist/index.html">
-                  <svg><use href="#ws-Play" /></svg>build <span>pnpm build</span>
-                </button>
+            <h3>消息排队</h3>
+            <p>任务还在运行，也能先写好下一条。</p>
+            <div class="sample">
+              <div class="paper-window rows">
+                <div class="faint"><i class="dot busy"></i>正在修改 3 个文件</div>
+                <div><span class="faint">1</span>再补一个测试</div>
+                <div><span class="faint">2</span>更新 README</div>
               </div>
             </div>
           </article>
           <article>
-            <h3>资源监控</h3>
-            <p>点开状态栏，查看 CPU 和内存占用。</p>
-            <div class="sample resources">
-              <div class="paper-window" id="usage">
-                <div>
-                  <svg><use href="#ws-FolderOpen" /></svg>Atlas <span>2.1%　160.2 MiB</span>
-                </div>
-                <div>
-                  <svg><use href="#ws-FolderOpen" /></svg>Orbit <span>1.1%　126.2 MiB</span>
-                </div>
+            <h3>侧聊</h3>
+            <p>随时追问，不打断正在进行的任务。</p>
+            <div class="sample">
+              <div class="paper-window rows">
+                <div>这个函数为什么要加锁？</div>
+                <div class="faint"><i class="dot busy"></i>主对话继续运行</div>
               </div>
-              <button aria-expanded="true" aria-controls="usage">
-                <svg><use href="#ws-CpuIcon" /></svg>3.2%　·　286.4 MiB
-                <svg><use href="#ws-ArrowDown01" /></svg>
-              </button>
             </div>
           </article>
           <article>
-            <h3>MCP 扩展</h3>
-            <p>为智能体接入需要的工具，按需启用。</p>
-            <div class="sample extensions">
-              <div class="paper-window">
-                <div>
-                  <svg><use href="#ws-Globe02" /></svg>浏览器
-                  <button role="switch" aria-label="演示浏览器工具开关" aria-checked="true"></button>
-                </div>
-                <div>
-                  <svg><use href="#ws-SourceCode" /></svg>GitHub
-                  <button role="switch" aria-label="演示 GitHub 工具开关" aria-checked="false"></button>
-                </div>
-                <div>
-                  <svg><use href="#ws-Folders" /></svg>文件系统
-                  <button role="switch" aria-label="演示文件系统工具开关" aria-checked="true"></button>
-                </div>
+            <h3>回退与分叉</h3>
+            <p>回到之前的消息重新开始，或另开一条思路。</p>
+            <div class="sample">
+              <div class="paper-window rows">
+                <div><svg><use href="#branch" /></svg>分叉到新聊天</div>
+                <div><svg><use href="#ws-Refresh01" /></svg>回退到此处</div>
+              </div>
+            </div>
+          </article>
+          <article>
+            <h3>放心离开</h3>
+            <p>完成或需要你时发出通知，运行期间防止电脑自动休眠。</p>
+            <div class="sample">
+              <div class="paper-window rows">
+                <div><i class="dot"></i>等待批准 <small>修复登录页</small></div>
+                <div><i class="dot done"></i>已完成 <small>升级依赖</small></div>
+                <div class="faint">运行时防止自动休眠</div>
+              </div>
+            </div>
+          </article>
+          <article>
+            <h3>iOS 模拟器</h3>
+            <p>在对话旁预览和操作 App。需要 Mac 和 Xcode。</p>
+            <div class="sample warm">
+              <div class="phone">
+                <strong>附近路线</strong>
+                <span></span><span></span><span></span>
               </div>
             </div>
           </article>
@@ -1449,8 +1523,26 @@
             </p>
           </details>
           <details>
+            <summary>和 Codex、Claude 的官方桌面应用有什么不同？</summary>
+            <p>
+              官方桌面应用主要围绕自家的智能体。Hearth
+              把不同厂商的智能体放在同一个窗口里，共用项目、文件、终端和改动，也可以在一个对话里换另一个智能体接着做。
+            </p>
+          </details>
+          <details>
             <summary>支持哪些智能体？</summary>
-            <p>目前支持 Codex、Claude Code、OpenCode 和 Pi。可用的模型和工具取决于智能体及其服务商。</p>
+            <p>目前支持 Codex、Claude Code、OpenCode、Pi 和 Antigravity CLI。可用的模型和工具取决于智能体及其服务商。</p>
+          </details>
+          <details>
+            <summary>换智能体时，哪些内容会带过去？</summary>
+            <p>
+              之前的消息、最近运行的命令和改过的文件名会交给新的智能体。切换后，之前的消息不能再编辑或回退。目前只能在本地项目的对话里切换，并且需要等当前任务结束，SSH
+              项目和侧聊不支持。
+            </p>
+          </details>
+          <details>
+            <summary>命令行里已有的会话能继续吗？</summary>
+            <p>可以。Hearth 会列出当前项目目录下可以恢复的智能体会话，选择一个就能接着聊。</p>
           </details>
           <details>
             <summary>能沿用已有的账号和订阅吗？</summary>
@@ -1498,7 +1590,7 @@
           </details>
           <details>
             <summary>能连接远程服务器吗？</summary>
-            <p>可以。配置 SSH 连接后，就能在工作台里打开远程项目、浏览文件和运行命令。</p>
+            <p>可以。配置 SSH 连接后，就能在工作台里打开远程项目、浏览文件和运行命令。智能体和终端直接在远程主机上运行，断开连接后也会继续。使用前需要在那台主机上安装并登录智能体。</p>
           </details>
           <details>
             <summary>支持哪些操作系统？</summary>
@@ -1517,7 +1609,7 @@
           <div class="download-picker">
             <div class="download-bar btn dark" hidden>
               <button type="button" aria-expanded="false">
-                <svg aria-hidden="true"><use href="#ws-Download01" /></svg><span>Download</span>
+                <svg aria-hidden="true"><use href="#ws-Download01" /></svg><span>下载</span>
                 <svg class="download-chevron" aria-hidden="true"><use href="#ws-ArrowDown01" /></svg>
               </button>
             </div>
@@ -1579,6 +1671,11 @@
                 >ARM64</a
               >
             </div>
+          </div>
+          <div class="install">
+            <p>也可以用命令行安装</p>
+            <div><span>macOS、Linux</span><code>curl -fsSL https://github.com/JonZhang3/hearth/releases/latest/download/install.sh | sh</code></div>
+            <div><span>Windows</span><code>irm https://github.com/JonZhang3/hearth/releases/latest/download/install.ps1 | iex</code></div>
           </div>
         </div>
       </section>

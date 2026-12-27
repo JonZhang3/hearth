@@ -22,10 +22,12 @@
   width: min(100%, 138vh);
 }
 .workbench {
-  --surface: #fbf9f5;
-  --chrome: #f2eee6;
-  --edge: #0000000c;
-  --dim: #777670;
+  /* The colors of the app's default light theme. */
+  --surface: #ffffff;
+  --chrome: #f7f7f7;
+  --edge: #1717171a;
+  --dim: #666666;
+  --primary: #ca3500;
   font-size: 1.19cqw;
   font-weight: 400;
   position: relative;
@@ -34,7 +36,7 @@
   grid-template-columns: 20.65% 1fr;
   grid-template-rows: 1fr 1.6em;
   background: var(--chrome);
-  color: #1e201f;
+  color: #171717;
   overflow: hidden;
   border-radius: 17px;
   box-shadow:
@@ -121,7 +123,7 @@
 .workbench aside .history {
   width: auto;
   margin-left: 1em;
-  color: #716f69;
+  color: var(--dim);
   height: 2.1em;
   font-size: 0.95em;
 }
@@ -129,8 +131,8 @@
 .ws-head button[aria-pressed="true"] {
   background: white;
   box-shadow:
-    0 1px 3px #0000000c,
-    inset 0 0 0 0.5px #0001;
+    0 1px 2px #0000000f,
+    0 0 0 0.7px #17171724;
   color: var(--fg);
   border-radius: 0.56em;
 }
@@ -173,6 +175,8 @@
   font-size: 0.94em;
 }
 .ws-body .ws-head {
+  background: var(--surface);
+  border-bottom: 1px solid var(--edge);
   gap: 0.12em;
   padding: 0 0.3em;
   min-width: 0;
@@ -222,7 +226,7 @@
   height: 1em;
   margin-left: 0.15em;
   vertical-align: -0.1em;
-  border-right: 2px solid #e57542;
+  border-right: 2px solid var(--primary);
 }
 .ws-activity {
   margin: 0 0 1em 0.32em;
@@ -250,13 +254,13 @@
 .ws-chat .ws-bubble {
   border-radius: 1.14em;
   padding: 0.72em 1em;
-  background: #f6e6dc;
+  background: #faebe6;
   margin: 0 0 3.25em auto;
   width: fit-content;
 }
 .ws-transcript button {
   font: 1em var(--mono);
-  color: #dd4d18;
+  color: var(--primary);
   gap: 0.3em;
 }
 .workbench i {
@@ -296,9 +300,13 @@
   text-overflow: ellipsis;
 }
 .ws-entry span.end {
-  background: #f5f5f3;
+  background: var(--primary);
+  color: white;
   border-radius: 100%;
-  padding: 0 0.45em;
+  width: 1.9em;
+  height: 1.9em;
+  justify-content: center;
+  flex: none;
 }
 .workbench .ws-context {
   color: var(--dim);
@@ -335,7 +343,7 @@
   padding-left: 3.8em;
 }
 .ws-files button.leaf {
-  color: #a35907;
+  color: #8f5a00;
 }
 .ws-files .end,
 .ws-changes .end {
@@ -369,10 +377,10 @@
 .workbench ins,
 .workbench del {
   text-decoration: none;
-  color: #13803b;
+  color: #1d7f49;
 }
 .workbench del {
-  color: #da2722;
+  color: #bd1743;
 }
 .ws-diff button[aria-expanded="true"] svg {
   transform: rotate(90deg);
@@ -393,18 +401,18 @@
   padding-right: 1em;
 }
 .patch .added {
-  background: #e3ecdd;
-  border-color: #168531;
+  background: #e4f1e9;
+  border-color: #1d7f49;
 }
 .patch .removed {
-  background: #f9e5de;
-  border-color: #ce3323;
+  background: #f9e6eb;
+  border-color: #bd1743;
 }
 .patch span {
   display: inline-block;
   width: 2.9em;
   padding-right: 0.7em;
-  color: #8b8681;
+  color: #808080;
   text-align: right;
   user-select: none;
 }
@@ -417,13 +425,13 @@
   text-decoration: none;
 }
 .ws-terminal {
-  color: #11680e;
+  color: #22863a;
   padding: 0.3em 0.5em;
   line-height: 1.27;
   overflow-wrap: anywhere;
 }
 .ws-terminal span {
-  color: #007280;
+  color: #1b7c83;
 }
 .ws-terminal code,
 .ws-terminal pre {
@@ -435,7 +443,7 @@
   color: var(--fg);
 }
 .ws-terminal pre span {
-  color: #1559be;
+  color: #0366d6;
 }
 .ws-terminal button {
   gap: 0.45em;
