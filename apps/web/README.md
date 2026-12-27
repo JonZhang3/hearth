@@ -15,7 +15,7 @@ Needs Node.js 22.18 or later and pnpm, which switches to the version in `package
 
 The site's address is `siteURL` in `src/lib/site.ts`. Search engines and link previews get it in every page and in the sitemap, which the build writes. `public/robots.txt` repeats it.
 
-`pnpm deploy` without `run` is a command of pnpm itself. `pnpm run deploy` uses the Cloudflare account that `pnpm cf auth login` signed in to. The Worker's name and settings are in `cloudflare.config.ts`.
+`pnpm deploy` without `run` is a command of pnpm itself. `pnpm run deploy` uses the Cloudflare account that `pnpm cf auth login` signed in to. The Worker's name, domain and settings are in `cloudflare.config.ts`. Nothing deploys on its own, not even a merge.
 
 ## Structure
 

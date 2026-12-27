@@ -54,18 +54,10 @@ function Privacy() {
         <h1>{title}</h1>
         <p className="updated">{updated}</p>
         <p>{intro}</p>
-        {sections.map(({ title, text, items, end }) => (
+        {sections.map(({ title, text }) => (
           <section key={title}>
             <h2>{title}</h2>
-            {text && <p>{fillNodes(text, links)}</p>}
-            {items && (
-              <ul>
-                {items.map((item) => (
-                  <li key={item}>{fillNodes(item, links)}</li>
-                ))}
-              </ul>
-            )}
-            {end && <p>{end}</p>}
+            <p>{fillNodes(text, links)}</p>
           </section>
         ))}
       </main>

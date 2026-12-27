@@ -1,56 +1,33 @@
 /**
  * The privacy page in English, which also sets the shape of the other languages.
  * Names in braces become links, see routes/$locale.privacy.tsx. The texts describe
- * the released app: check them whenever the app or the site connects to something
- * new, and change the date.
+ * the released app in short: check them whenever the app or the site connects to
+ * something new, and change the date.
  */
 const en = {
   title: "Privacy",
   description: "What Hearth stores on your computer, and which services the app and this website connect to.",
   updated: "Last updated: December 27, 2026",
   intro:
-    "You can use Hearth without a Hearth account. Neither the app nor this website contains analytics, ads or tracking, and we do not receive your chats or your code. Some data does go to other services, and this page says which.",
+    "You can use Hearth without a Hearth account. Your chats and code are not sent to us, and the app contains no analytics, ads or tracking.",
   sections: [
     {
       title: "On your computer",
-      items: [
-        "Chats, settings, terminal history and the data of the built-in browser are in the folder .hearth in your home folder.",
-        "The files of chats without a project are in Documents/Hearth, and the Git worktrees that Hearth creates are in hearth/work in your home folder.",
-        "Secrets for MCP servers are encrypted with a key in your system’s keychain, or in a local file if the system has none.",
-        "When you work over SSH, Hearth also stores data in .hearth/remote on that host.",
-      ],
-      end: "Deleting these folders removes the data for good, including changes in a worktree that you have not committed. The agents also keep files of their own in other places.",
+      text: "Chats, settings and files stay on your computer. When you work over SSH, some data is also stored on that host. Secrets for MCP servers are encrypted.",
     },
     {
-      title: "Agents and models",
-      text: "Your messages, and what an agent reads while it works, such as files and command output, go to the model provider you use with that agent. Hearth also has these models write chat titles, commit messages and suggested messages. MCP servers, other tools and remote hosts receive what is sent to them. The privacy terms of each service apply.",
-    },
-    {
-      title: "Connections the app makes",
-      text: "Hearth connects to these services by itself, or when you open something. Like any server, they see your IP address.",
-      items: [
-        "GitHub, about once a day, to look for a new version of Hearth.",
-        "npm, Homebrew and pi.dev, to look for new versions of the agents. You can turn this off in the settings.",
-        "The providers of your agents, to show the remaining usage of your accounts. You can turn off the automatic refresh in the settings.",
-        "GitHub, for the pictures of repository owners and commit authors. This can send the repository’s name and a commit’s ID, also for private repositories, with your GitHub sign-in if there is one.",
-        "The Git repositories of your Skills, to look for updates when you open the Skills settings.",
-        "Websites that you open in the built-in browser. Hearth also loads the titles, icons and images of websites that a chat or a document links to. Searches in the address bar go to Google.",
-      ],
+      title: "What goes to other services",
+      text: "Your messages, and what an agent reads while it works, go to the model provider, MCP servers and other tools that you use. The app also connects to services such as GitHub to look for updates and to show your remaining usage, profile pictures and previews of links. This can include the name of a repository. Searches in the address bar of the built-in browser go to Google. The privacy terms of each service apply.",
     },
     {
       title: "This website",
-      items: [
-        "Cloudflare delivers this website. To do so and to fend off attacks, it processes your IP address and the details of each request, and it shows us totals, such as the number of requests. We keep no visitor log of our own. See the privacy policy of {cloudflare}.",
-        "The home page asks GitHub for the latest version, and downloads come from GitHub, so GitHub sees your IP address. See the privacy statement of {github}.",
-        "If you choose a language, a cookie remembers it for a year. If you choose a theme, your browser stores it. We set no other cookies.",
-        "Your browser works out which installer fits your system. We do not receive the result.",
-      ],
+      text: "Cloudflare delivers this website and counts the visits with Cloudflare Web Analytics, which uses no cookies. Downloads and version information come from GitHub. Both services see your IP address, see the privacy pages of {cloudflare} and {github}. We only use a cookie to remember the language you choose.",
     },
     {
       title: "Contact",
-      text: "Hearth is an open source project, maintained by {maintainer}. If you have a question about privacy, open an issue on {issues}. Issues are public, so please leave out personal data. When this page changes, so does the date at the top.",
+      text: "Hearth is an open source project, maintained by {maintainer}. If you have a question about privacy, open an issue on {issues}. Issues are public, so please leave out personal data.",
     },
-  ] as { title: string; text?: string; items?: string[]; end?: string }[],
+  ],
 };
 
 export type PrivacyTexts = typeof en;
