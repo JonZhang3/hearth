@@ -1,0 +1,8 @@
+node_modules
+dist
+.tanstack
+# Types and local state written by cf.
+.cloudflare
+# Local values for vite and cf.
+.env*
+.dev.vars*

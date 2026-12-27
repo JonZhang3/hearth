@@ -211,6 +211,17 @@ a.btn.dark {
   isolation: isolate;
   outline-offset: -40px;
 }
+/* The artwork reaches over the window below, whose tabs must stay clickable there. */
+.stage {
+  pointer-events: none;
+}
+.stage:after {
+  content: "";
+  position: absolute;
+  inset: 0 12% 22%;
+  pointer-events: auto;
+  cursor: pointer;
+}
 .stage:before,
 .blueprint:before {
   content: "";
