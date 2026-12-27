@@ -93,6 +93,12 @@ func (s *McpSettings) currentRecord(record mcpManagedRecord) mcpManagedRecord {
 	return record
 }
 
+// pluginCall describes a call of a plugin's tool to those outside the proxy.
+func (p *mcpProxy) pluginCall(binding *mcpProxyBinding, message mcpPluginMessage) mcpToolCall {
+	return mcpToolCall{record: p.owner.currentRecord(binding.record), provider: binding.provider, scope: binding.scope,
+		session: message.session, tool: message.tool, arguments: message.arguments}
+}
+
 // permitTool decides about a call before it goes to the service. It returns the
 // writer for the service's answer, or nil if it refused the call itself.
 func (p *mcpProxy) permitTool(ctx context.Context, w http.ResponseWriter, binding *mcpProxyBinding, message mcpPluginMessage) http.ResponseWriter {
@@ -124,8 +130,7 @@ func (p *mcpProxy) permitTool(ctx context.Context, w http.ResponseWriter, bindin
 	}()
 	allowed := make(chan bool, 1)
 	go func() {
-		allowed <- p.owner.askTool != nil && p.owner.askTool(ctx, mcpToolQuestion{record: record, provider: binding.provider, scope: binding.scope,
-			session: message.session, tool: message.tool, arguments: message.arguments})
+		allowed <- p.owner.askTool != nil && p.owner.askTool(ctx, p.pluginCall(binding, message))
 	}()
 	beat := time.NewTicker(mcpWaitBeat)
 	defer beat.Stop()

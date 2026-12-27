@@ -47,7 +47,9 @@ type McpSettings struct {
 	// loaded yet.
 	connections []mcpManagedRecord
 	// askTool lets the user decide about one call of a plugin's tool.
-	askTool func(context.Context, mcpToolQuestion) bool
+	askTool func(context.Context, mcpToolCall) bool
+	// usedTool hears of each call of a plugin's tool that goes to the service.
+	usedTool func(mcpToolCall)
 }
 
 type mcpEditor struct {

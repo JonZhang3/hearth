@@ -17,11 +17,12 @@ import (
 const chatServicesInterval = 3 * time.Second
 
 // chatServicesWatch follows the services of the Chat whose details card is on
-// screen.
+// screen, and the plugins it used.
 type chatServicesWatch struct {
-	// target owns services.
+	// target owns services and plugins.
 	target   c.ChatResourcesRequest
 	services []c.ChatService
+	plugins  []c.ChatPlugin
 	readAt   time.Time
 	// stopping holds the services being stopped and those that have stopped.
 	stopping map[string]bool
@@ -60,7 +61,7 @@ func (d *desktop) followChatServices() {
 		return
 	}
 	if !sameChat(w.target, target) {
-		w.target, w.services = target, nil
+		w.target, w.services, w.plugins = target, nil, nil
 		if w.timer != nil {
 			w.timer.Stop()
 			w.timer = nil
@@ -74,6 +75,11 @@ func (d *desktop) followChatServices() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		services, err := d.client.ChatServices(ctx, target)
+		var used []c.ChatPlugin
+		var usedErr error
+		if target.ThreadID != "" {
+			used, usedErr = d.client.ChatPlugins(ctx, target.ThreadID)
+		}
 		mygo.RunOnMain(func() {
 			w.fetching = false
 			if !sameChat(w.target, target) {
@@ -90,6 +96,10 @@ func (d *desktop) followChatServices() {
 					d.window.Invalidate()
 				}
 			}
+			if usedErr == nil && !slices.Equal(w.plugins, used) {
+				w.plugins = used
+				d.window.Invalidate()
+			}
 			var timer *time.Timer
 			timer = time.AfterFunc(chatServicesInterval, func() {
 				mygo.RunOnMain(func() {
@@ -99,7 +109,7 @@ func (d *desktop) followChatServices() {
 					w.timer = nil
 					if _, ok := d.chatServicesDemand(); !ok {
 						// Shown again later, the card waits for a fresh list.
-						w.target, w.services = c.ChatResourcesRequest{}, nil
+						w.target, w.services, w.plugins = c.ChatResourcesRequest{}, nil, nil
 						return
 					}
 					d.followChatServices()
@@ -200,7 +210,6 @@ func (d *desktop) fitChatService(ctx *n.Context, service c.ChatService, elapsed 
 // chatServiceDetails lists the background tasks of the Chat in its details
 // card.
 func (d *desktop) chatServiceDetails(ctx *n.Context) {
-	d.followChatServices()
 	w, t, tr := &d.chatServices, d.theme, d.tr
 	target, ok := d.chatServicesDemand()
 	if !ok || !sameChat(target, w.target) || len(w.services) == 0 {

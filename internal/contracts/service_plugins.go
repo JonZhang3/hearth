@@ -123,6 +123,21 @@ type ServicePluginAccount struct {
 	Access string `json:"access"`
 }
 
+// ChatPluginsRequest names the Chat whose plugins to list.
+type ChatPluginsRequest struct {
+	ThreadID string `json:"threadId"`
+}
+
+// ChatPlugin is an account of a plugin that a Chat used.
+type ChatPlugin struct {
+	ID      string               `json:"id"` // Of the plugin.
+	Name    string               `json:"name"`
+	Account ServicePluginAccount `json:"account"`
+	// Number tells the accounts of the plugin apart, counted from 1. It is 0 if
+	// this is the only one.
+	Number int `json:"number,omitempty"`
+}
+
 type ServicePluginVersion struct {
 	Commit string `json:"commit"`
 	Date   string `json:"date"`

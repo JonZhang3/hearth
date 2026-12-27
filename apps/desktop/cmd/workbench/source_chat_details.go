@@ -277,6 +277,8 @@ func (d *desktop) sourceChatDetails(ctx *n.Context, worktree string, p chatDetai
 		d.chatAgentGroups(ctx.Key("agents"), tab.WorktreeID, main.snapshot.Thread.ID, main.snapshot.Agents)
 	}
 	if !remote {
+		d.followChatServices()
+		d.chatPluginDetails(ctx.Key("plugins"))
 		d.chatServiceDetails(ctx.Key("services"))
 	}
 }

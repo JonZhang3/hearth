@@ -1627,6 +1627,9 @@ func (t Translator) ChatDetailsOpenRepository() string {
 func (t Translator) ChatDetailsOpenTerminal() string {
 	return catalog.Format(t.Locale, "chatDetails.openTerminal", map[string]any{})
 }
+func (t Translator) ChatDetailsPlugins() string {
+	return catalog.Format(t.Locale, "chatDetails.plugins", map[string]any{})
+}
 func (t Translator) ChatDetailsRemoved() string {
 	return catalog.Format(t.Locale, "chatDetails.removed", map[string]any{})
 }
@@ -5586,6 +5589,9 @@ func (t Translator) SettingsPluginsAccountsRemove() string {
 }
 func (t Translator) SettingsPluginsAccountsRemoveDescription() string {
 	return catalog.Format(t.Locale, "settings.plugins.accounts.removeDescription", map[string]any{})
+}
+func (t Translator) SettingsPluginsAccountsSigningIn() string {
+	return catalog.Format(t.Locale, "settings.plugins.accounts.signingIn", map[string]any{})
 }
 func (t Translator) SettingsPluginsAccountsUnnamed(number string) string {
 	return catalog.Format(t.Locale, "settings.plugins.accounts.unnamed", map[string]any{"number": number})

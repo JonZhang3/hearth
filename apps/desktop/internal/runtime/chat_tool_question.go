@@ -13,7 +13,7 @@ import (
 // askTool shows the question about a plugin's tool in the Chat that wants to use
 // it, and waits for the answer or the end of the call. shown is false if it is
 // not known which running Chat that is.
-func (service *ChatService) askTool(ctx context.Context, question mcpToolQuestion) (allowed, shown bool) {
+func (service *ChatService) askTool(ctx context.Context, question mcpToolCall) (allowed, shown bool) {
 	threadID, execution := service.toolExecution(question)
 	if execution == nil {
 		return false, false
@@ -53,7 +53,7 @@ func (service *ChatService) askTool(ctx context.Context, question mcpToolQuestio
 // toolExecution finds the running Chat that made a call. OpenCode serves all its
 // Chats from one process, so there only a sole running Chat, or one whose
 // conversation the call names, is certain.
-func (service *ChatService) toolExecution(question mcpToolQuestion) (string, *chatExecution) {
+func (service *ChatService) toolExecution(question mcpToolCall) (string, *chatExecution) {
 	service.mu.Lock()
 	defer service.mu.Unlock()
 	if id := question.scope.threadID; id != "" {

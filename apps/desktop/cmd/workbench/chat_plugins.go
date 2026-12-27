@@ -1,0 +1,79 @@
+package main
+
+import (
+	"strconv"
+
+	"github.com/JonZhang3/hearth/apps/desktop/internal/assets"
+	"github.com/JonZhang3/hearth/apps/desktop/internal/icons"
+	u "github.com/JonZhang3/hearth/apps/desktop/internal/ui"
+	c "github.com/JonZhang3/hearth/internal/contracts"
+	n "github.com/egoist/mygo/ui"
+)
+
+// chatPluginDetails lists the plugins the Chat used in its details card, and
+// whether they are still connected. A row opens the plugin's page, where the
+// user can connect it again.
+func (d *desktop) chatPluginDetails(ctx *n.Context) {
+	w, t, tr := &d.chatServices, d.theme, d.tr
+	target, ok := d.chatServicesDemand()
+	if !ok || !sameChat(target, w.target) || len(w.plugins) == 0 {
+		return
+	}
+	muted := t.Tokens.Color("muted-foreground")
+	d.chatDetailsSeparator(ctx)
+	n.Row(ctx).FillWidth().Height(chatDetailsRowHeight).PaddingX(14).AlignItems(n.Center).Children(func() {
+		n.Text(ctx, tr.ChatDetailsPlugins()).SingleLine().Grow(1).MinWidth(0).TextColor(muted).Role(n.RoleHeading)
+	})
+	for _, plugin := range w.plugins {
+		row := n.Row(ctx.Key(plugin.Account.ID)).FillWidth().Shrink(0).Height(chatDetailsRowHeight).PaddingX(14).Gap(6).AlignItems(n.Center)
+		icon, state, color := d.pluginAccountState(plugin.Account.State)
+		label, account := plugin.Name, ""
+		if plugin.Number > 0 {
+			if account = plugin.Account.Name; account == "" {
+				account = tr.SettingsPluginsAccountsUnnamed(strconv.Itoa(plugin.Number))
+			}
+			label += " (" + account + ")"
+		}
+		if d.chatPressableRow(row, label+", "+state) {
+			d.showPlugin(ctx, plugin.ID)
+		}
+		row.Children(func() {
+			mark, brand := assets.ServiceIcon(plugin.ID, t.Tokens.Color("foreground"))
+			if mark == nil {
+				mark, brand = icons.Get("PuzzleIcon", false), t.Tokens.Color("icon")
+			}
+			n.Icon(ctx, mark).Size(16, 16).Shrink(0).TextColor(brand).AccessHidden(true)
+			name := n.Text(ctx, plugin.Name).SingleLine().MinWidth(0)
+			if account == "" {
+				name.Grow(1)
+			} else {
+				name.Shrink(0)
+				// The account gives way to the state.
+				n.Text(ctx, account).SingleLine().Grow(1).Basis(0).MinWidth(0).TextColor(muted)
+			}
+			d.pluginState(ctx, icon, state, color)
+		})
+		if account != "" {
+			t.TooltipWithOptions(ctx.Key("tip-"+plugin.Account.ID), row, label, u.TooltipOptions{})
+		}
+	}
+}
+
+// pluginAccountState tells how an account of a plugin is doing: an icon, a word
+// and the color of both.
+func (d *desktop) pluginAccountState(state string) (icon, label, color string) {
+	tr := d.tr
+	switch state {
+	case c.ServicePluginConnected:
+		return "Tick02Icon", tr.SettingsPluginsAccountsConnected(), "success"
+	case c.ServicePluginLimited:
+		return "Alert02Icon", tr.SettingsPluginsPermissionMissing(), "warning-foreground"
+	case c.ServicePluginNoRepositories:
+		return "Alert02Icon", tr.SettingsPluginsRepositoriesNone(), "warning-foreground"
+	case c.ServicePluginSignInRequired:
+		return "Alert02Icon", tr.SettingsPluginsAccountsExpired(), "warning-foreground"
+	case c.ServicePluginSigningIn:
+		return "", tr.SettingsPluginsAccountsSigningIn(), "muted-foreground"
+	}
+	return "", tr.SettingsPluginsAccountsDisconnected(), "muted-foreground"
+}

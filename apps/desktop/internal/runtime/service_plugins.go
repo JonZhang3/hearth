@@ -108,7 +108,7 @@ func NewServicePlugins(ctx context.Context, services []plugins.Service, storage 
 		connections = append(connections, connectionServers(service, record)...)
 	}
 	mcp.AttachConnections(connections)
-	mcp.askTool = p.ask
+	mcp.askTool, mcp.usedTool = p.ask, p.noteUse
 	p.removeUnusedFolders()
 	skills.services = p
 	return p, nil
@@ -189,6 +189,8 @@ func (p *ServicePlugins) Handle(ctx context.Context, request c.Request) (any, er
 		return p.approvals(), nil
 	case "plugins.answer":
 		return nil, p.answer(request.Params)
+	case "plugins.used":
+		return p.used(ctx, request.Params)
 	}
 	var in c.ServicePluginRequest
 	if err := json.Unmarshal(request.Params, &in); err != nil {
@@ -910,22 +912,9 @@ func (p *ServicePlugins) view(ctx context.Context, service plugins.Service) c.Se
 		// One connected account is enough to use the plugin.
 		view.State = c.ServicePluginDisconnected
 		for _, connection := range record.connections {
-			account := c.ServicePluginAccount{ID: connection.id, Name: connection.accountName, Access: connection.access, State: c.ServicePluginSignInRequired}
-			server, state := p.mcp.connection(ctx, connection.id)
-			if state == "unauthorized" {
-				account.State = c.ServicePluginDisconnected
-			} else if server.OAuth != nil && state == "authorized" {
-				account.State = c.ServicePluginConnected
-			}
-			if account.State == c.ServicePluginConnected || account.State == c.ServicePluginSignInRequired && view.State != c.ServicePluginConnected {
-				view.State = account.State
-			}
-			if job.account == connection.id {
-				account.State = c.ServicePluginSigningIn
-			} else if account.State == c.ServicePluginConnected && server.needsPermission() {
-				account.State = c.ServicePluginLimited
-			} else if account.State == c.ServicePluginConnected && uninstalled[connection.id] {
-				account.State = c.ServicePluginNoRepositories
+			account, signIn := p.account(ctx, connection, job.account == connection.id, uninstalled[connection.id])
+			if signIn == c.ServicePluginConnected || signIn == c.ServicePluginSignInRequired && view.State != c.ServicePluginConnected {
+				view.State = signIn
 			}
 			view.Accounts = append(view.Accounts, account)
 		}
@@ -933,6 +922,28 @@ func (p *ServicePlugins) view(ctx context.Context, service plugins.Service) c.Se
 		view.Skills = p.skillViews(ctx, service, record)
 	}
 	return view
+}
+
+// account describes one account. signIn is whether its sign-in holds, which its
+// state does not tell while the user signs in again or has more to do.
+func (p *ServicePlugins) account(ctx context.Context, connection serviceConnection, signingIn, uninstalled bool) (account c.ServicePluginAccount, signIn string) {
+	server, state := p.mcp.connection(ctx, connection.id)
+	signIn = c.ServicePluginSignInRequired
+	if state == "unauthorized" {
+		signIn = c.ServicePluginDisconnected
+	} else if server.OAuth != nil && state == "authorized" {
+		signIn = c.ServicePluginConnected
+	}
+	account = c.ServicePluginAccount{ID: connection.id, Name: connection.accountName, Access: connection.access, State: signIn}
+	switch {
+	case signingIn:
+		account.State = c.ServicePluginSigningIn
+	case signIn == c.ServicePluginConnected && server.needsPermission():
+		account.State = c.ServicePluginLimited
+	case signIn == c.ServicePluginConnected && uninstalled:
+		account.State = c.ServicePluginNoRepositories
+	}
+	return account, signIn
 }
 
 func (p *ServicePlugins) skillViews(ctx context.Context, service plugins.Service, record servicePluginRecord) []c.ServicePluginSkill {

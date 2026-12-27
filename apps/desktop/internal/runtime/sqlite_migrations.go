@@ -35,6 +35,7 @@ var sqliteMigrations = []sqliteMigration{
 	{version: 8, apply: migrateServicePlugins},
 	{version: 9, apply: migrateServicePluginTools},
 	{version: 10, apply: migrateServiceAccounts},
+	{version: 11, apply: migrateChatPluginUses},
 }
 
 // migrateServiceAccounts lets a plugin have several accounts, which are the

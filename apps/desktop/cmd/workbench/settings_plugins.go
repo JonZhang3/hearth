@@ -111,11 +111,12 @@ func (d *desktop) enterPlugins() {
 }
 
 // recheckPlugins follows what the user did on a service's page meanwhile, such
-// as choosing repositories.
+// as choosing repositories, while its state is on screen.
 func (d *desktop) recheckPlugins() {
-	waiting := slices.ContainsFunc(d.settings.plugins.entries, func(plugin c.ServicePlugin) bool {
+	waiting := d.settings.open && d.settings.section == "plugins" && slices.ContainsFunc(d.settings.plugins.entries, func(plugin c.ServicePlugin) bool {
 		return slices.ContainsFunc(plugin.Accounts, func(account c.ServicePluginAccount) bool { return account.State == c.ServicePluginNoRepositories })
 	})
+	waiting = waiting || slices.ContainsFunc(d.chatServices.plugins, func(plugin c.ChatPlugin) bool { return plugin.Account.State == c.ServicePluginNoRepositories })
 	if waiting {
 		go func() { _ = d.client.Request(context.Background(), "plugins.checkUpdates", map[string]any{}, nil) }()
 	}
@@ -233,11 +234,16 @@ func (d *desktop) openPlugin(plugin c.ServicePlugin) {
 	delete(d.settings.scroll, "plugins/"+plugin.ID)
 }
 
-// reconnectPlugin opens the page of a plugin and signs in to an account again.
-func (d *desktop) reconnectPlugin(ctx *n.Context, plugin, account string) {
+// showPlugin opens the settings at a plugin's page.
+func (d *desktop) showPlugin(ctx *n.Context, plugin string) {
 	d.selectSettingsSection("plugins", "")
 	d.showSettings(ctx)
 	d.openPlugin(c.ServicePlugin{ID: plugin})
+}
+
+// reconnectPlugin opens the page of a plugin and signs in to an account again.
+func (d *desktop) reconnectPlugin(ctx *n.Context, plugin, account string) {
+	d.showPlugin(ctx, plugin)
 	d.changePlugin("connect", c.ServicePluginRequest{ID: plugin, Account: account}, nil)
 }
 
@@ -312,11 +318,13 @@ func (d *desktop) pluginStatus(ctx *n.Context, plugin c.ServicePlugin) {
 	}
 }
 
-// pluginState is an icon with a word in the same color.
+// pluginState is a word, with an icon in the same color if there is one.
 func (d *desktop) pluginState(ctx *n.Context, icon, label, color string) {
 	t := d.theme
 	n.Row(ctx.Key("status")).Shrink(0).Gap(4).AlignItems(n.Center).TextColor(t.Tokens.Color(color)).Children(func() {
-		n.Icon(ctx, icons.Get(icon, false)).Size(16, 16).AccessHidden(true)
+		if icon != "" {
+			n.Icon(ctx, icons.Get(icon, false)).Size(16, 16).AccessHidden(true)
+		}
 		n.Text(ctx, label).SingleLine()
 	})
 }

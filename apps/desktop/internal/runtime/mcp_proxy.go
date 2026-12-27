@@ -296,6 +296,9 @@ func (p *mcpProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				if waited, ok := w.(*mcpWaitingWriter); ok {
 					defer waited.finish()
 				}
+				if p.owner.usedTool != nil {
+					p.owner.usedTool(p.pluginCall(binding, plugin))
+				}
 			}
 		}
 	}

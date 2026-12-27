@@ -548,6 +548,68 @@ func TestServicePluginAccounts(t *testing.T) {
 	}
 }
 
+// A Chat shows the accounts its agent used, the last one first, with the state
+// they are in now.
+func TestServicePluginsAChatUsed(t *testing.T) {
+	t.Parallel()
+	f := newServicePluginFixture(t)
+	seedSQLiteWorktrees(t, f.storage, "worktree")
+	for _, id := range []string{"chat", "other"} {
+		seedSQLiteThread(t, f.storage, "worktree", id, map[string]any{})
+	}
+	f.skills.chats = &ChatService{storage: f.storage, live: map[string]*chatExecution{}}
+	f.connect()
+	f.mu.Lock()
+	f.account = "Zoo"
+	f.mu.Unlock()
+	f.call("connect", c.ServicePluginRequest{})
+	f.plugins.workers.Wait()
+	launch, err := f.mcp.prepareLaunchScoped(t.Context(), c.ProviderInstanceConfig{InstanceID: "claude", Kind: "claude", LaunchArgs: []string{}}, f.home, map[string]string{"HOME": f.home}, nil, nil,
+		mcpLaunchScope{threadID: "chat"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(launch.cleanup)
+	expect := func(thread string, want ...string) {
+		t.Helper()
+		raw, _ := json.Marshal(c.ChatPluginsRequest{ThreadID: thread})
+		value, err := f.plugins.Handle(t.Context(), c.Request{Method: "plugins.used", Params: raw})
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := []string{}
+		for _, plugin := range value.([]c.ChatPlugin) {
+			got = append(got, fmt.Sprintf("%s %s %d %s", plugin.ID, plugin.Account.Name, plugin.Number, plugin.Account.State))
+		}
+		if !slices.Equal(got, want) {
+			t.Fatalf("%s used %q, want %q", thread, got, want)
+		}
+	}
+	use := func(alias, method string) {
+		t.Helper()
+		if status, answer := f.postTo(launch, alias, fmt.Sprintf(`{"jsonrpc":"2.0","id":1,"method":"%s","params":{"name":"list","arguments":{}}}`, method)); status != http.StatusOK {
+			t.Fatalf("%s: %d %s", alias, status, answer)
+		}
+	}
+
+	use("hearth_demo_acme", "tools/list") // Every agent does this at its start.
+	expect("chat")
+	use("hearth_demo_acme", "tools/call")
+	use("hearth_demo_zoo", "tools/call")
+	expect("chat", "demo Zoo 2 connected", "demo Acme 1 connected")
+	use("hearth_demo_acme", "tools/call")
+	expect("chat", "demo Acme 1 connected", "demo Zoo 2 connected")
+	expect("other")
+
+	f.mu.Lock()
+	f.refused["Zoo"] = true
+	f.mu.Unlock()
+	f.plugins.CheckAccounts(t.Context())
+	expect("chat", "demo Acme 1 connected", "demo Zoo 2 sign_in_required")
+	f.call("removeAccount", c.ServicePluginRequest{Account: f.view().Accounts[0].ID})
+	expect("chat", "demo Zoo 0 sign_in_required")
+}
+
 // Only the service can tell that a sign-in expired. Being offline while the token
 // has to be renewed does not make the user sign in again.
 func TestServicePluginSignInExpires(t *testing.T) {
@@ -626,7 +688,7 @@ func TestServicePluginAsksForMissingPermission(t *testing.T) {
 			t.Cleanup(launch.cleanup)
 			how, asked, _ := strings.Cut(limited, " ")
 			if asked != "" {
-				f.mcp.askTool = func(context.Context, mcpToolQuestion) bool { return true }
+				f.mcp.askTool = func(context.Context, mcpToolCall) bool { return true }
 				f.call("setToolPermission", c.ServicePluginRequest{Tool: "list", Permission: c.ServiceToolAsk})
 			}
 			f.mu.Lock()
@@ -953,7 +1015,7 @@ func TestServicePluginToolQuestionInChat(t *testing.T) {
 	chats := &ChatService{storage: f.storage, events: bus, live: map[string]*chatExecution{"chat": {logicalTurn: "turn", input: c.ChatSendInput{ThreadID: "chat"}, providerInstanceID: "opencode", done: make(chan struct{})}}}
 	f.skills.chats = chats
 	for name, scope := range map[string]mcpLaunchScope{"its own launch": {threadID: "chat"}, "a shared one": {sharedProvider: true}} {
-		question := mcpToolQuestion{record: mcpManagedRecord{Name: "Demo"}, provider: "opencode", scope: scope, tool: "change", arguments: json.RawMessage(`{"key":"value"}`)}
+		question := mcpToolCall{record: mcpManagedRecord{Name: "Demo"}, provider: "opencode", scope: scope, tool: "change", arguments: json.RawMessage(`{"key":"value"}`)}
 		// ask starts a question and returns its card, and a way to answer it.
 		ask := func(ctx context.Context) (<-chan bool, func(string) error) {
 			result := make(chan bool, 1)

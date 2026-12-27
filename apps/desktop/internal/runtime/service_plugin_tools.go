@@ -325,8 +325,8 @@ func (p *ServicePlugins) saveServers(ctx context.Context, service plugins.Servic
 	return nil
 }
 
-// mcpToolQuestion is a call that waits for the user.
-type mcpToolQuestion struct {
+// mcpToolCall is a call of a plugin's tool.
+type mcpToolCall struct {
 	record mcpManagedRecord
 	// provider is the instance the call comes from, scope the Chat if that is
 	// known, and session the agent's own name for the conversation if it told.
@@ -337,12 +337,12 @@ type mcpToolQuestion struct {
 }
 
 // title names the plugin, the account if there are several, and the tool.
-func (q mcpToolQuestion) title() string {
+func (q mcpToolCall) title() string {
 	return q.record.Name + ": " + q.record.Tools.title(q.tool)
 }
 
 // details are the arguments, laid out to be read.
-func (q mcpToolQuestion) details() string {
+func (q mcpToolCall) details() string {
 	var out bytes.Buffer
 	if json.Indent(&out, q.arguments, "", "  ") != nil || out.String() == "{}" || out.String() == "null" {
 		return ""
@@ -358,7 +358,7 @@ type servicePluginAsk struct {
 
 // ask lets the user decide about one call, in its Chat or, where that cannot
 // show the question, in a dialog. It waits for the answer or the end of ctx.
-func (p *ServicePlugins) ask(ctx context.Context, question mcpToolQuestion) bool {
+func (p *ServicePlugins) ask(ctx context.Context, question mcpToolCall) bool {
 	if chats := p.skills.chats; chats != nil {
 		if allowed, shown := chats.askTool(ctx, question); shown {
 			return allowed

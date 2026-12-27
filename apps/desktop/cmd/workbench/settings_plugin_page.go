@@ -366,19 +366,14 @@ func (d *desktop) pluginAccount(ctx *n.Context, plugin c.ServicePlugin, i int) {
 				d.pluginBrowserWait(ctx, plugin.ID)
 				return
 			case c.ServicePluginConnected:
-				d.pluginState(ctx, "Tick02Icon", tr.SettingsPluginsAccountsConnected(), "success")
 				label, icon, action = tr.SettingsPluginsDisconnect(), "LinkOffIcon", "disconnect"
 			case c.ServicePluginLimited:
-				d.pluginState(ctx, "Alert02Icon", tr.SettingsPluginsPermissionMissing(), "warning-foreground")
 				label = tr.SettingsPluginsGrant()
 			case c.ServicePluginNoRepositories:
-				d.pluginState(ctx, "Alert02Icon", tr.SettingsPluginsRepositoriesNone(), "warning-foreground")
 				label, icon, action = tr.SettingsPluginsRepositoriesChoose(), "ArrowUpRight01Icon", "install"
-			case c.ServicePluginSignInRequired:
-				d.pluginState(ctx, "Alert02Icon", tr.SettingsPluginsAccountsExpired(), "warning-foreground")
-			default:
-				n.Text(ctx, tr.SettingsPluginsAccountsDisconnected()).SingleLine().TextColor(t.Tokens.Color("muted-foreground"))
 			}
+			mark, state, color := d.pluginAccountState(account.State)
+			d.pluginState(ctx, mark, state, color)
 			run := func(action string) {
 				if action == "install" {
 					_ = mygo.Shell.OpenExternal(plugin.InstallURL)

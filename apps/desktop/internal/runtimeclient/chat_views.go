@@ -162,6 +162,13 @@ func (client *Client) ChatServices(ctx context.Context, input c.ChatResourcesReq
 	return result, err
 }
 
+// ChatPlugins lists the plugins a Chat used, the last one first.
+func (client *Client) ChatPlugins(ctx context.Context, threadID string) ([]c.ChatPlugin, error) {
+	var result []c.ChatPlugin
+	err := client.Request(ctx, "plugins.used", c.ChatPluginsRequest{ThreadID: threadID}, &result)
+	return result, err
+}
+
 func (client *Client) StopChatServices(ctx context.Context, input c.ChatResourcesRequest) error {
 	return client.Request(ctx, "chatView.stopServices", input, nil)
 }
