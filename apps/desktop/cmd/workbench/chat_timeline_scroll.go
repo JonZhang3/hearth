@@ -35,13 +35,21 @@ func (g chatTimelineGeometry) nearEnd(list *n.ListState, slack float64) bool {
 	return list.AtEnd() || g.ready && g.contentGap() <= max(1, slack)
 }
 
-// chatTimelineAhead is how many viewports beyond the reader content loads.
+// chatTimelineAhead is how many viewports beyond the reader images load.
 const chatTimelineAhead = 1.5
 
-// nearStart reports whether the reader is close enough to the first loaded row
-// to read the page before it.
-func (g chatTimelineGeometry) nearStart() bool {
-	return g.ready && g.offset < g.height*chatTimelineAhead
+// chatHistoryAhead is how many viewports before either end of the loaded
+// history the next page is read, so it is there before a fast scroll arrives.
+const chatHistoryAhead = 8
+
+// nearLoadedStart reports whether to read the page before the first loaded row.
+func (g chatTimelineGeometry) nearLoadedStart() bool {
+	return g.ready && g.offset < g.height*chatHistoryAhead
+}
+
+// nearLoadedEnd reports whether to read the page after the last loaded row.
+func (g chatTimelineGeometry) nearLoadedEnd() bool {
+	return g.ready && g.rowTop(g.count)-g.offset-g.height < g.height*chatHistoryAhead
 }
 
 func (g chatTimelineGeometry) contentGap() float64 {
@@ -331,7 +339,7 @@ func (v *chatView) resumeFollowing() {
 
 // noteTimelineInput records intent; the layout confirms whether the main list
 // actually moved. A wheel event over a nested scroll may never reach it.
-func (v *chatView) noteTimelineInput(event n.InputEvent) int {
+func (v *chatView) noteTimelineInput(event n.InputEvent) {
 	s := &v.scroll
 	switch event.Kind {
 	case n.InputPointerDown:
@@ -339,12 +347,12 @@ func (v *chatView) noteTimelineInput(event n.InputEvent) int {
 			v.cancelTimelineJump()
 			s.pointerDown, s.inputPending = true, false
 		}
-		return 0
+		return
 	case n.InputPointerUp:
 		if event.Button == 0 {
 			s.pointerDown = false
 		}
-		return 0
+		return
 	}
 	direction := 0
 	switch {
@@ -375,7 +383,6 @@ func (v *chatView) noteTimelineInput(event n.InputEvent) int {
 		v.reading.Navigate()
 		s.awaitTimelineMovement(direction, event.Time)
 	}
-	return direction
 }
 
 func (s *chatTimelineScroll) awaitTimelineMovement(direction int, at time.Time) {

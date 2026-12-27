@@ -247,10 +247,9 @@ func (d *desktop) chatTimelineMinimap(ctx *n.Context, view *chatView, projection
 		default:
 			return false
 		}
-		direction := view.noteTimelineInput(event)
+		view.noteTimelineInput(event)
 		m.openID = ""
 		geometry.scrollTo(target, false)
-		d.maybeLoadNewerChat(view, projection.window, direction)
 		return true
 	}
 	rail.HandleInput(offsetKey).Children(func() {
