@@ -1,9 +1,9 @@
 import type { Messages } from "./en";
 
 export default {
-  title: "Hearth · 複数の AI エージェントを 1 つのワークスペースで",
+  title: "Hearth · 仕事を AI に任せよう",
   description:
-    "Codex、Claude Code、OpenCode などの AI エージェントを 1 つのウィンドウで使い、文書作成、調査、資料整理、ソフトウェア開発など複数の仕事を同時に進められます。無料のオープンソースで、macOS、Windows、Linux に対応しています。",
+    "文書の作成、調べもの、ファイルの整理、サイト作りを AI に任せられます。Hearth は Codex や Claude Code などの AI を 1 つのウィンドウにまとめ、いくつもの仕事を同時に進めます。無料で、macOS、Windows、Linux に対応しています。",
   header: {
     workspace: "ワークスペース",
     parallel: "並行タスク",
@@ -16,8 +16,8 @@ export default {
     themes: { system: "システム", light: "ライト", dark: "ダーク" },
   },
   hero: {
-    tagline: "ネイティブな AI ワークスペース。",
-    text: "複数のエージェントを 1 か所で管理し、\nいくつものタスクを同時に進められます。",
+    tagline: "仕事を AI に任せよう。",
+    text: "文書の作成も、調べものも、サイト作りも、\n同時に進められます。",
     repository: "GitHub で見る",
     terms: "対応 OS · macOS、Windows、Linux",
     greet: "小さな炎 Hearthling にあいさつする",

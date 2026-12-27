@@ -4,9 +4,9 @@
  * lines can also be joined, and names in braces are filled in by fill().
  */
 const en = {
-  title: "Hearth · One workspace for your AI agents",
+  title: "Hearth · Hand your work to AI",
   description:
-    "Use Codex, Claude Code, OpenCode and other AI agents in one window for writing, research, files and software, and keep several tasks moving at once. Free and open source, for macOS, Windows and Linux.",
+    "Write documents, do research, sort files or build a website: hand it to AI. Hearth brings Codex, Claude Code and other AI into one window, where they work on several things at once. Free, for macOS, Windows and Linux.",
   header: {
     workspace: "Workspace",
     parallel: "Parallel tasks",
@@ -19,8 +19,8 @@ const en = {
     themes: { system: "System", light: "Light", dark: "Dark" },
   },
   hero: {
-    tagline: "A native workspace for AI agents.",
-    text: "Manage several agents in one place\nand keep every task moving.",
+    tagline: "Hand your work to AI.",
+    text: "Write, research, organize or build,\nseveral things at the same time.",
     repository: "View on GitHub",
     terms: "Available for · macOS, Windows, Linux",
     greet: "Say hello to Hearthling, the little flame",

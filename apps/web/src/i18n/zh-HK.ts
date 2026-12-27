@@ -1,9 +1,9 @@
 import type { Messages } from "./en";
 
 export default {
-  title: "Hearth · 多個 AI 智能體，一個工作台",
+  title: "Hearth · 把工作交給 AI",
   description:
-    "在一個視窗裡使用 Codex、Claude Code、OpenCode 等 AI 智能體，寫文件、做研究、整理資料、開發軟件，多項工作同時推進。免費開源，支援 macOS、Windows 和 Linux。",
+    "寫文件、找資料、整理檔案、做網站，都可以交給 AI。Hearth 把 Codex、Claude Code 等 AI 放在同一個視窗裡，幾件事可以同時進行。免費，支援 macOS、Windows 和 Linux。",
   header: {
     workspace: "工作台",
     parallel: "並行任務",
@@ -16,8 +16,8 @@ export default {
     themes: { system: "跟隨系統", light: "淺色", dark: "深色" },
   },
   hero: {
-    tagline: "原生打造的 AI 工作台。",
-    text: "在一個地方管理多個智能體，\n讓不同的任務同時推進。",
+    tagline: "把工作交給 AI。",
+    text: "寫文件、找資料、做網站，\n幾件事可以同時進行。",
     repository: "在 GitHub 上查看",
     terms: "同時支援 · macOS、Windows、Linux",
     greet: "和小火苗 Hearthling 打招呼",
