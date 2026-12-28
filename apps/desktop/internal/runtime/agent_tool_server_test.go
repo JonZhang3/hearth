@@ -214,9 +214,10 @@ func TestAgentSecretsStayOutOfArguments(t *testing.T) {
 	instances := []c.ProviderInstanceConfig{
 		{Kind: "claude", InstanceID: "claude", DisplayName: "Claude", BinaryPath: "claude", Enabled: true},
 		{Kind: "codex", InstanceID: "codex", DisplayName: "Codex", BinaryPath: "codex", Enabled: true},
+		{Kind: "grok", InstanceID: "grok", DisplayName: "Grok Build", BinaryPath: "grok", Enabled: true},
 	}
 	settings := mcpFixture(t, home, slices.Clone(instances)...)
-	if err := os.WriteFile(settings.configPath, []byte("[mcp.servers.docs]\nurl = \"https://docs.example.com/mcp\"\nproviders = {claude = true, codex = true}\n"), 0600); err != nil {
+	if err := os.WriteFile(settings.configPath, []byte("[mcp.servers.docs]\nurl = \"https://docs.example.com/mcp\"\nproviders = {claude = true, codex = true, grok = true}\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	chats := &ChatService{mcp: settings, storage: settings.storage, browserHost: func(context.Context, c.BrowserAgentRequest) c.BrowserAgentResult { return c.BrowserAgentResult{} }}
@@ -271,7 +272,8 @@ func TestAgentSecretsStayOutOfArguments(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := terminals.attachTerminalBrowser(&launch, config, home, home, env, terminalKey{tab: config.Kind}); err != nil {
+		launch.grokPlugins = config.Kind == "grok"
+		if err := terminals.attachTerminalBrowser(t.Context(), &launch, config, home, home, env, terminalKey{tab: config.Kind}); err != nil {
 			t.Fatal(err)
 		}
 		if config.Kind == "codex" {
@@ -286,7 +288,15 @@ func TestAgentSecretsStayOutOfArguments(t *testing.T) {
 			launch.cleanup()
 			continue
 		}
-		files = checkClaude("Claude Terminal", launch, 2)
+		if config.Kind == "grok" {
+			if err := launch.addGrokPlugin(settings.storage.agentLaunchDirectory()); err != nil {
+				t.Fatal(err)
+			}
+			// The plugin's file has the form of Claude's.
+			i := slices.Index(launch.arguments, "--plugin-dir")
+			launch.arguments[i], launch.arguments[i+1] = "--mcp-config", filepath.Join(launch.arguments[i+1], ".mcp.json")
+		}
+		files = checkClaude(config.DisplayName+" Terminal", launch, 2)
 		// A crash runs no cleanup, so the next start removes the files.
 		if err := settings.storage.RemoveAgentLaunchFiles(); err != nil {
 			t.Fatal(err)

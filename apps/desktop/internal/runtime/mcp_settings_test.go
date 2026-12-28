@@ -1388,7 +1388,7 @@ func TestTerminalBrowserKeepsUserServers(t *testing.T) {
 		home, project := filepath.Join(root, "home"), filepath.Join(root, "project")
 		env := map[string]string{"HOME": home, "USERPROFILE": home}
 		name := func() string {
-			return mcpLaunch{}.terminalBrowserName(c.ProviderInstanceConfig{Kind: kind}, project, home, env)
+			return mcpLaunch{}.terminalBrowserName(t.Context(), c.ProviderInstanceConfig{Kind: kind}, project, home, env)
 		}
 		if got := name(); got != c.HearthBrowserMCPServer {
 			t.Fatalf("%s: a free name was not used: %s", kind, got)

@@ -1,12 +1,15 @@
 package runtime
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 
+	"github.com/JonZhang3/hearth/apps/desktop/internal/runtime/providers"
+	c "github.com/JonZhang3/hearth/internal/contracts"
 	"github.com/google/uuid"
 )
 
@@ -74,4 +77,36 @@ func grokSessionTitle(directory, session string) string {
 		}
 	}
 	return ""
+}
+
+// grokTakesPlugins tells whether this Grok loads the MCP servers of a plugin that its
+// arguments name. The unified build runs sessions in a service of its own, which takes
+// only the hooks of such a plugin.
+func grokTakesPlugins(ctx context.Context, config c.ProviderInstanceConfig, cwd string, env map[string]string) bool {
+	version, err := providers.RunProbeCommand(ctx, config.BinaryPath, []string{"--version"}, providers.ProbeCommandOptions{Cwd: cwd, Env: probeEnvironmentEntries(env), Kind: config.Kind})
+	return err == nil && !strings.Contains(version.Stdout, "[unified]")
+}
+
+// addGrokPlugin gives a Terminal's Grok the MCP servers of the launch, in a plugin that
+// lasts as long as the launch does.
+func (launch *mcpLaunch) addGrokPlugin(directory string) error {
+	servers := map[string]any{}
+	for _, server := range launch.acpServers {
+		headers := map[string]string{}
+		for _, header := range server["headers"].([]map[string]string) {
+			headers[header["name"]] = header["value"]
+		}
+		servers[server["name"].(string)] = map[string]any{"type": server["type"], "url": server["url"], "headers": headers}
+	}
+	if len(servers) == 0 {
+		return nil
+	}
+	dir, err := launch.privateFiles(directory, "hearth-grok-*", map[string]any{
+		"plugin.json": map[string]string{"name": "hearth", "version": "1.0.0", "description": "Hearth"},
+		".mcp.json":   map[string]any{"mcpServers": servers},
+	})
+	if err == nil {
+		launch.arguments = append(launch.arguments, "--plugin-dir", dir)
+	}
+	return err
 }

@@ -57,9 +57,10 @@ func terminalLaunchAdditions(kind string, openCode2 bool) []c.TerminalLaunchAddi
 			add("status", "arg", "--add-dir …", false),
 			add("status", "env", "AGY_CLI_OSC7501=on", false))
 	case "grok":
-		// The browser is not connected to its Terminals yet.
 		additions = append(additions,
 			add("skills", "arg", "--rules …", true),
+			// Its unified build takes no MCP servers for one launch.
+			add("browser", "arg", "--plugin-dir …", true),
 			add("status", "arg", "--session-id …", false))
 	default:
 		return nil

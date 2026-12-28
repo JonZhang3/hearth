@@ -614,8 +614,14 @@ func (s *TerminalService) launchProviderTerminal(ctx context.Context, key termin
 			return err
 		}
 	}
-	if err := s.attachTerminalBrowser(&launch, config, options.Dir, home, env, key); err != nil {
+	launch.grokPlugins = config.Kind == "grok" && grokTakesPlugins(ctx, config, options.Dir, env)
+	if err := s.attachTerminalBrowser(ctx, &launch, config, options.Dir, home, env, key); err != nil {
 		return err
+	}
+	if launch.grokPlugins {
+		if err := launch.addGrokPlugin(s.storage.agentLaunchDirectory()); err != nil {
+			return err
+		}
 	}
 	if s.hooks != nil {
 		if err := s.hooks.attachLaunch(config.Kind, options.Dir, &launch, env); err != nil {

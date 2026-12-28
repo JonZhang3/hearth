@@ -20,8 +20,8 @@ import (
 
 // terminalBrowserName picks a name none of the user's own servers take, since
 // registering theirs again would replace it for the session.
-func (launch mcpLaunch) terminalBrowserName(config c.ProviderInstanceConfig, cwd, home string, env map[string]string) string {
-	names, err := terminalServerNames(config.Kind, cwd, home, env, launch.arguments)
+func (launch mcpLaunch) terminalBrowserName(ctx context.Context, config c.ProviderInstanceConfig, cwd, home string, env map[string]string) string {
+	names, err := terminalServerNames(ctx, config, cwd, home, env, launch.arguments)
 	if err != nil {
 		log.Printf("Hearth Browser MCP name discovery failed for a %s Terminal: %v", config.Kind, err)
 		return c.HearthBrowserMCPServer + "_" + uuid.NewString()[:8]
@@ -30,9 +30,13 @@ func (launch mcpLaunch) terminalBrowserName(config c.ProviderInstanceConfig, cwd
 }
 
 // terminalServerNames reads the Provider's settings files. Its CLI can list
-// the servers too, but takes seconds that every Terminal would wait for.
-func terminalServerNames(kind, cwd, home string, env map[string]string, args []string) (mcpNativeNames, error) {
-	switch kind {
+// the servers too, but takes seconds that every Terminal would wait for. Only
+// Grok's answers at once.
+func terminalServerNames(ctx context.Context, config c.ProviderInstanceConfig, cwd, home string, env map[string]string, args []string) (mcpNativeNames, error) {
+	switch config.Kind {
+	case "grok":
+		servers, err := grokServers(ctx, config, cwd, env)
+		return mcpNativeNames{configured: servers}, err
 	case "claude":
 		servers, err := readMcpClaudeServers(cwd, env, args)
 		return mcpNativeNames{configured: servers}, err
@@ -71,9 +75,9 @@ func terminalServerNames(kind, cwd, home string, env map[string]string, args []s
 	return mcpNativeNames{}, nil
 }
 
-func (s *TerminalService) attachTerminalBrowser(launch *mcpLaunch, config c.ProviderInstanceConfig, cwd, home string, env map[string]string, key terminalKey) error {
-	// Antigravity and Grok Terminals do not have the browser tools yet.
-	if s.chats == nil || s.chats.browserHost == nil || config.Kind == "antigravity" || config.Kind == "grok" ||
+func (s *TerminalService) attachTerminalBrowser(ctx context.Context, launch *mcpLaunch, config c.ProviderInstanceConfig, cwd, home string, env map[string]string, key terminalKey) error {
+	// Antigravity Terminals do not have the browser tools yet.
+	if s.chats == nil || s.chats.browserHost == nil || config.Kind == "antigravity" || (config.Kind == "grok" && !launch.grokPlugins) ||
 		(config.Kind == "opencode" && (config.ServerURL != nil || slices.Contains(launch.arguments, "attach"))) {
 		return nil
 	}
@@ -84,7 +88,7 @@ func (s *TerminalService) attachTerminalBrowser(launch *mcpLaunch, config c.Prov
 		return err
 	}
 	address, auth := session.address("browser"), session.headers()
-	name := launch.terminalBrowserName(config, cwd, home, env)
+	name := launch.terminalBrowserName(ctx, config, cwd, home, env)
 	server := mcp.NewServer(&mcp.Implementation{Name: "hearth-browser", Version: "1"}, &mcp.ServerOptions{Instructions: terminalBrowserInstruction})
 	for _, tool := range tools {
 		server.AddTool(&mcp.Tool{Name: tool.Name, Description: tool.Description, InputSchema: tool.Schema}, func(ctx context.Context, request *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
@@ -155,6 +159,8 @@ func (s *TerminalService) attachTerminalBrowser(launch *mcpLaunch, config c.Prov
 			return err
 		}
 		launch.arguments = append(launch.arguments, "--extension", path)
+	case "grok":
+		launch.acpServers = append(launch.acpServers, acpServer(name, address, auth))
 	default:
 		return errors.New("Unsupported Terminal Provider")
 	}
