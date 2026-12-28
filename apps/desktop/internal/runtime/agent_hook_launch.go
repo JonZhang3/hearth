@@ -3,7 +3,6 @@ package runtime
 import (
 	"bytes"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"log"
 	"os"
@@ -82,20 +81,22 @@ func (h *AgentHooks) attachLaunch(kind, cwd string, launch *mcpLaunch, env map[s
 	return nil
 }
 
-// antigravityFolder holds the hooks of Antigravity's Terminals. It has no launch
-// setting for hooks, but reads those of each folder in its workspace. Its TUI
+// antigravityFolder holds the hooks and the browser of Antigravity's Terminals. It
+// has no launch setting for hooks or MCP servers, but reads those of each folder in
+// its workspace. The folder is the same for all Terminals, so it holds no secret. Its TUI
 // reports its activity in its output (terminalStatusOSC); the hooks name its
 // session. SessionStart runs only for a new one, with its first message, so Stop
 // names one that the user resumed.
 //
-// A session remembers the folder, also outside Hearth, where the hook does nothing.
+// A session remembers the folder, also outside Hearth, where the hook and
+// the browser do nothing.
 func (h *AgentHooks) antigravityFolder() (string, error) {
+	executable, err := os.Executable()
+	if err != nil {
+		return "", err
+	}
 	var command string
 	if runtime.GOOS == "windows" {
-		executable, err := os.Executable()
-		if err != nil {
-			return "", err
-		}
 		command = `@"` + executable + `" ` + AgentHookMode + " antigravity"
 	} else {
 		script, err := h.commandScript("antigravity")
@@ -106,12 +107,17 @@ func (h *AgentHooks) antigravityFolder() (string, error) {
 	}
 	hook := []any{map[string]any{"type": "command", "command": command, "timeout": 10}}
 	folder := filepath.Join(h.root, "antigravity")
+	files := antigravityBrowserFiles(folder, executable)
+	files["hooks.json"] = mcpJSON(map[string]any{hookMarker: map[string]any{"SessionStart": hook, "Stop": hook}})
+	files["rules/hearth.md"] = antigravityFolderRule(folder)
 	h.installMu.Lock()
 	defer h.installMu.Unlock()
-	return folder, errors.Join(
-		writeChangedFile(filepath.Join(folder, ".agents", "hooks.json"), mcpJSON(map[string]any{hookMarker: map[string]any{"SessionStart": hook, "Stop": hook}})),
-		writeChangedFile(filepath.Join(folder, ".agents", "rules", "hearth.md"), antigravityFolderRule(folder)),
-	)
+	for name, content := range files {
+		if err := writeChangedFile(filepath.Join(folder, ".agents", filepath.FromSlash(name)), content); err != nil {
+			return "", err
+		}
+	}
+	return folder, nil
 }
 
 // claudeHook is the hook each event of a Claude launch runs. Claude passes a

@@ -639,6 +639,11 @@ func (s *TerminalService) launchProviderTerminal(ctx context.Context, key termin
 		// settings, and stays after it closes.
 		args = append([]string{"--standalone"}, args...)
 	}
+	if config.Kind == "antigravity" && antigravityMayShare(ctx, config, options.Dir, env, args) {
+		// The shared server it may use otherwise starts the MCP servers and hooks
+		// with its own environment, which can be another Terminal's.
+		args = append([]string{"--no-server"}, args...)
+	}
 	if config.Kind == "codex" {
 		for _, override := range slices.Backward(codex.HomeOverrides(env["CODEX_HOME"])) {
 			args = append([]string{"--config", override}, args...)

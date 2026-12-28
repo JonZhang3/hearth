@@ -17,7 +17,9 @@ const browserRoutingInstruction = "For requests to use Hearth Browser, use Heart
 
 // A Terminal Agent has no Hearth system prompt, so its MCP server introduces
 // the browser before routing to it.
-const terminalBrowserInstruction = "This terminal runs inside the Hearth app. These tools control Hearth Browser, Hearth's in-app browser. When the user asks to open, view or use a web page, or mentions the in-app or built-in browser, use these tools instead of shell commands such as open or another browser. " + browserRoutingInstruction
+const terminalBrowserInstruction = "This terminal runs inside the Hearth app. " + browserToolsInstruction
+
+const browserToolsInstruction = "These tools control Hearth Browser, Hearth's in-app browser. When the user asks to open, view or use a web page, or mentions the in-app or built-in browser, use these tools instead of shell commands such as open or another browser. " + browserRoutingInstruction
 
 const browserUnavailableInstruction = "The Hearth Browser tools are unavailable in this Chat. If the user asks to use the in-app browser or the current Hearth browser tab, say it is unavailable. Use another browser or desktop automation only if the user asks for it."
 

@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/JonZhang3/hearth/apps/desktop/internal/runtime/providers"
 	c "github.com/JonZhang3/hearth/internal/contracts"
 )
 
@@ -292,4 +293,27 @@ func syncSkillCopies(folder string, skills map[string]string) error {
 		}
 	}
 	return nil
+}
+
+// antigravityElsewhereFlag is an argument that runs conversations in the shared
+// server or on another machine.
+var antigravityElsewhereFlag = regexp.MustCompile(`^--?(server|remote-agent)(=true)?$`)
+
+// antigravityElsewhere tells whether the arguments run the conversations of a
+// Terminal in another process, which has none of the Terminal's environment.
+func antigravityElsewhere(args []string) bool {
+	return slices.ContainsFunc(args, func(arg string) bool {
+		return arg == "agentview" || antigravityElsewhereFlag.MatchString(arg)
+	})
+}
+
+// antigravityMayShare tells whether this Antigravity, started with args, may use a
+// server that it shares with other terminals. That exists since 1.6.0, and older
+// versions refuse the flag that turns it off.
+func antigravityMayShare(ctx context.Context, config c.ProviderInstanceConfig, cwd string, env map[string]string, args []string) bool {
+	if antigravityElsewhere(args) || slices.Contains(args, "--no-server") {
+		return false
+	}
+	version, err := providers.RunProbeCommand(ctx, config.BinaryPath, []string{"--version"}, providers.ProbeCommandOptions{Cwd: cwd, Env: probeEnvironmentEntries(env), Kind: config.Kind})
+	return err == nil && versionAtLeast(&version.Stdout, "1.6.0")
 }
