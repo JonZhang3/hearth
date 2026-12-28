@@ -75,6 +75,22 @@ func (s *TerminalService) commandText(key scriptRunKey) (string, bool) {
 	return output, true
 }
 
+// releaseCommand drops a finished command's Terminal and the output it keeps.
+func (s *TerminalService) releaseCommand(key scriptRunKey) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	pane := s.commands[key]
+	if pane == nil {
+		return
+	}
+	select {
+	case <-pane.term.Done():
+		pane.close()
+		delete(s.commands, key)
+	default:
+	}
+}
+
 // startCommand runs a Project command as the Worktree's process for that
 // command, independently of any view. An exited run is replaced; a live one
 // is an error, since a Worktree runs each command once at a time.

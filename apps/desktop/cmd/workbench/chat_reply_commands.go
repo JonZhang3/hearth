@@ -195,15 +195,14 @@ func (d *desktop) replyCommandRow(ctx *n.Context, state *chatMarkdownState, comm
 	n.Row(ctx.Key("command-run")).MaxWidthPercent(100).MinHeight(commandRowHeight).Margin(commandRowMargin, 0, 0, 0).Padding(0, 0, 0, 14).Gap(commandLineGap).AlignItems(n.Center).Children(func() {
 		commandConnector(ctx, t.Tokens.Color("muted-foreground").Alpha(.45))
 		// Stopping a command ends its Terminal, so nothing is left to show.
-		if !run.Stopped {
+		if !run.Stopped && !run.OutputReleased {
 			// The icon's own margin is part of the gap to the line.
 			const iconInset = 2
 			if t.Button(ctx.Key("output"), u.ButtonOptions{Label: tr.ChatCommandViewOutput(), Variant: u.ButtonGhost, Size: "sm", Disabled: !ran, Children: func() {
 				n.Icon(ctx, icons.Get("ComputerTerminal01Icon", false)).Size(14, 14).AccessHidden(true)
 				n.Text(ctx, tr.ChatCommandViewOutput()).SingleLine()
 			}}).Padding(0, 6, 0, commandLineGap-iconInset).Margin(0, 0, 0, -commandLineGap).Shrink(0).Clicked() {
-				tab := d.commandOutputTab(state.worktree, run)
-				d.openViewTab(state.worktree, func(current *c.ChatView) (*c.ChatView, error) { return core.OpenViewSidebarTab(current, tab) })
+				d.openReplyCommandOutput(state.worktree, run)
 			}
 		}
 		switch {
@@ -228,6 +227,24 @@ func (d *desktop) replyCommandRow(ctx *n.Context, state *chatMarkdownState, comm
 			}
 		}
 	})
+}
+
+// openReplyCommandOutput shows the Terminal of a reply's command beside its
+// Chat. Closing that Tab releases the output of a finished command.
+func (d *desktop) openReplyCommandOutput(worktree string, run c.ScriptRun) {
+	tab := d.commandOutputTab(worktree, run)
+	d.openViewTab(worktree, func(current *c.ChatView) (*c.ChatView, error) { return core.OpenViewSidebarTab(current, tab) })
+}
+
+// resultRun finds the run whose result a Chat message carried to the agent,
+// while its output can still be shown.
+func (s *commandRunsState) resultRun(worktree, message string) (c.ScriptRun, bool) {
+	for _, run := range s.runs[worktree] {
+		if run.ResultMessageID == message && !run.OutputReleased {
+			return run, true
+		}
+	}
+	return c.ScriptRun{}, false
 }
 
 // commandResult reads the command result that an entry's message handed to the
@@ -265,8 +282,9 @@ func chatCommandResultRow(row chatTurnRow) bool {
 }
 
 // chatCommandResult names the command that the reply below it answers and how
-// it ended, tied to that reply by a line.
-func (d *desktop) chatCommandResult(ctx *n.Context, id string, result c.CommandResult) {
+// it ended, tied to that reply by a line. An arrow opens the command's Terminal
+// for as long as that is kept.
+func (d *desktop) chatCommandResult(ctx *n.Context, id, worktree, message string, result c.CommandResult) {
 	const (
 		// lineLeft puts the line above the reply's first letter.
 		lineLeft = 7
@@ -293,5 +311,13 @@ func (d *desktop) chatCommandResult(ctx *n.Context, id string, result c.CommandR
 			outcome, tone = tr.ChatResponseExitCode()+" "+fmt.Sprint(result.ExitCode), "destructive"
 		}
 		n.Text(ctx, outcome).SingleLine().Margin(0, 0, 0, 10).Shrink(0).FontSize(t.UIFontSize - 1.2).FontFeatures("tnum").TextColor(t.Tokens.Color(tone))
+		if run, kept := d.commandRuns.resultRun(worktree, message); kept {
+			open := t.Button(ctx.Key("output"), u.ButtonOptions{Label: tr.ChatCommandViewOutput(), Variant: u.ButtonGhost, Size: "icon-xs", Children: func() {
+				n.Icon(ctx, icons.Get("ArrowRight01Icon", false)).Size(14, 14).AccessHidden(true)
+			}}).Margin(0, 0, 0, 4).Shrink(0)
+			if t.Tooltip(ctx, open, tr.ChatCommandViewOutput()).Clicked() {
+				d.openReplyCommandOutput(worktree, run)
+			}
+		}
 	})
 }

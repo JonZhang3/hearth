@@ -56,7 +56,7 @@ func (s *ScriptService) Handle(ctx context.Context, request c.Request) (any, err
 		}
 	}
 	switch request.Method {
-	case "script.run.list", "script.run.start", "script.run.stop", "script.run.handOver", "script.run.stopAll":
+	case "script.run.list", "script.run.start", "script.run.stop", "script.run.handOver", "script.run.release", "script.run.stopAll":
 		return s.handleRun(ctx, request)
 	case "script.run.ports":
 		id, err := c.ParseChatViewGetInput(request.Params)

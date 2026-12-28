@@ -3,6 +3,7 @@ package runtime
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net"
 	"os"
 	"path/filepath"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	c "github.com/JonZhang3/hearth/internal/contracts"
+	"github.com/JonZhang3/hearth/internal/core"
 )
 
 // A Worktree runs each command once at a time, with no view open: running it
@@ -326,6 +328,12 @@ func TestCommandRunsOnTheHostThatOwnsTheWorktree(t *testing.T) {
 	if runs := host.runs.list("worktree"); len(desktop.runs.list("worktree")) != 0 || !slices.ContainsFunc(runs, func(run c.ScriptRun) bool { return run.ThreadID == "chat" }) {
 		t.Fatal("the host does not know the Chat its command belongs to", runs)
 	}
+	// The desktop knows when nobody looks at the output, which the host keeps.
+	key := scriptRunKey{"worktree", c.ReplyCommandID("chat", "message", 0, reply.Command)}
+	waitUntil(t, "the host's command ended", func() bool { return host.runs.get(key).State == "exited" })
+	if err := desktop.releaseOutput(ctx, key); err != nil || !host.runs.get(key).OutputReleased {
+		t.Fatal("the host kept the output", host.runs.get(key), err)
+	}
 }
 
 func fileExists(path string) bool {
@@ -459,6 +467,93 @@ func TestReplyCommandHandsItsResultToTheAgent(t *testing.T) {
 		t.Fatalf("the lost result was not handed over again: %+v", result)
 	}
 	settled(lost, c.ScriptHandoverSent)
+}
+
+// The output of a reply's command can be long, so it must not stay in memory
+// for good, nor go while the person still looks at it.
+func TestReplyCommandOutputGoesOnceNobodyLooks(t *testing.T) {
+	t.Parallel()
+	if goruntime.GOOS == "windows" {
+		t.Skip("the commands are written for a POSIX shell")
+	}
+	f := newSwitchFixture(t, switchStandIns[0])
+	views := sqliteChatViews(t, f.storage)
+	terminals := NewTerminalService(f.storage, views, &RetiredTerminalTabs{})
+	t.Cleanup(terminals.Close)
+	events, err := NewRuntimeEventBus("test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	scripts := NewScriptService(f.storage)
+	scripts.AttachRuns(terminals, events)
+	scripts.AttachChats(f.service)
+
+	position := 0
+	// finish runs a command to its end, with its Terminal open or not.
+	finish := func(open bool) scriptRunKey {
+		t.Helper()
+		position++
+		command := fmt.Sprintf("echo %d", position)
+		key := scriptRunKey{"ws", c.ReplyCommandID("chat", "message", position, command)}
+		if open {
+			changeView(t, views, func(view *c.ChatView) (*c.ChatView, error) {
+				tab := &c.TerminalTab{ViewTabBase: c.ViewTabBase{ID: c.ScriptRunTabID(key.script), Kind: "terminal", Title: command, CreatedAt: chatNow()},
+					ActivePaneID: c.ScriptRunPaneID, Layout: c.TerminalLayoutNode{Kind: "leaf", PaneID: c.ScriptRunPaneID},
+					Panes: []c.TerminalPaneConfig{{ID: c.ScriptRunPaneID, Target: c.TerminalExecutionTarget{Kind: "local"}, Cwd: c.TerminalCwd{Kind: "worktree"}, CreatedAt: chatNow()}}}
+				return core.InsertViewTab(view, tab, "")
+			})
+		}
+		params, _ := json.Marshal(c.ScriptRunInput{WorktreeID: key.worktree, ScriptID: key.script, Reply: &c.ReplyCommand{ThreadID: "chat", Command: command}})
+		if _, err := scripts.Handle(t.Context(), c.Request{Method: "script.run.start", Params: params}); err != nil {
+			t.Fatal(err)
+		}
+		waitUntil(t, "the command ended", func() bool { return scripts.runs.get(key).Handover == c.ScriptHandoverSent })
+		if run := scripts.runs.get(key); run.ResultMessageID == "" {
+			t.Fatal("the reply cannot be traced to its command", run)
+		}
+		return key
+	}
+	// kept reports whether the output is there, as the run tells it.
+	kept := func(key scriptRunKey) bool {
+		t.Helper()
+		_, there := terminals.commandText(key)
+		return there && !scripts.runs.get(key).OutputReleased
+	}
+
+	stop := scripts.releaseOutputAfter(time.Hour, events, views)
+	unopened, opened := finish(false), finish(true)
+	changeView(t, views, func(view *c.ChatView) (*c.ChatView, error) {
+		return core.RemoveViewTab(view, c.ScriptRunTabID(opened.script))
+	})
+	waitUntil(t, "a closed Terminal's output was gone", func() bool { return !kept(opened) })
+	if !kept(unopened) {
+		t.Fatal("output nobody opened went before its time")
+	}
+	stop()
+
+	const keep = 200 * time.Millisecond
+	t.Cleanup(scripts.releaseOutputAfter(keep, events, views))
+	unopened, opened = finish(false), finish(true)
+	waitUntil(t, "output nobody opened was gone", func() bool { return !kept(unopened) })
+	time.Sleep(2 * keep)
+	if !kept(opened) {
+		t.Fatal("output went while its Terminal was open")
+	}
+}
+
+// changeView changes the view that Worktree "ws" presents.
+func changeView(t *testing.T, views *ChatViewStore, change func(*c.ChatView) (*c.ChatView, error)) {
+	t.Helper()
+	view, err := views.GetActiveView("ws")
+	if err == nil {
+		view, err = change(view)
+	}
+	if err == nil {
+		_, err = views.UpdateWorktree(view)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
 }
 
 // Masking is the last guard before a command's output leaves the computer. It

@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"errors"
 	"strings"
 	"time"
 
@@ -35,25 +36,35 @@ func replyCommandTitle(command string) string {
 	return string(runes)
 }
 
+// readResult reads what the agent gets of a finished command, or nothing when
+// its Terminal is gone, as when the person stopped it.
+func (r *scriptRuns) readResult(key scriptRunKey, command string, code int) *c.CommandResult {
+	output, kept := r.terminals.commandText(key)
+	if !kept {
+		return nil
+	}
+	// Masking comes before cutting, which could split a secret.
+	output, masked := maskSecrets(strings.TrimSpace(output), terminalShellEnvironment())
+	return &c.CommandResult{
+		Kind: c.CommandResultKind, Note: commandResultNote, Command: command, ExitCode: code,
+		// The clone does not keep all of a long output in memory.
+		Output: strings.Clone(shortenOutput(output)), SecretsMasked: masked,
+	}
+}
+
 // handOver gives a finished command's result to the agent of the Chat whose
 // reply it came from. A busy Chat gets it after the current Turn. Unless the
 // person already agreed, a result waits for them when its output held what
 // looks like a secret, when they interrupted the command, or when the Chat has
 // a plan to decide on, which a new message would dismiss.
-func (s *ScriptService) handOver(run c.ScriptRun, reply c.ReplyCommand, agreed bool) (*c.ScriptRun, error) {
-	output, kept := s.runs.terminals.commandText(scriptRunKey{run.WorktreeID, run.ScriptID})
-	if !kept || s.chats == nil {
-		return s.runs.settleHandover(run, c.ScriptHandoverFailed), sshPromptError(c.ScriptNotRunningCode, "The command's output is gone.")
+func (s *ScriptService) handOver(run c.ScriptRun, result c.CommandResult, agreed bool) (*c.ScriptRun, error) {
+	if s.chats == nil {
+		return s.runs.settleHandover(run, c.ScriptHandoverFailed), errors.New("Chats are unavailable")
 	}
-	// Masking comes before cutting, which could split a secret.
-	output, run.SecretsMasked = maskSecrets(strings.TrimSpace(output), terminalShellEnvironment())
-	if !agreed && (run.SecretsMasked || *run.ExitCode == commandInterruptedCode || s.chats.planPending(run.ThreadID)) {
+	if !agreed && (result.SecretsMasked || result.ExitCode == commandInterruptedCode || s.chats.planPending(run.ThreadID)) {
 		return s.runs.settleHandover(run, c.ScriptHandoverHeld), nil
 	}
-	content, err := c.FormatChatSystemMessage(c.CommandResult{
-		Kind: c.CommandResultKind, Note: commandResultNote, Command: reply.Command, ExitCode: *run.ExitCode,
-		Output: shortenOutput(output), SecretsMasked: run.SecretsMasked,
-	})
+	content, err := c.FormatChatSystemMessage(result)
 	if err == nil {
 		message := uuid.NewString()
 		// The Turn can fail before StartTurn returns.
@@ -81,19 +92,18 @@ func (s *ScriptService) confirmHandover(key scriptRunKey) (*c.ScriptRun, error) 
 		return r.get(key), nil
 	}
 	run.Handover = c.ScriptHandoverSending
-	sending, reply := *run, r.replies[key]
+	sending, result := *run, r.results[key]
 	r.mu.Unlock()
 	r.publish(sending)
-	return s.handOver(sending, reply, true)
+	return s.handOver(sending, result, true)
 }
 
 // carryResult records which Chat message takes a run's result to the agent.
 func (r *scriptRuns) carryResult(run c.ScriptRun, message string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	key := scriptRunKey{run.WorktreeID, run.ScriptID}
-	if current := r.runs[key]; current != nil && current.StartedAt == run.StartedAt {
-		r.messages[key] = message
+	if current := r.runs[scriptRunKey{run.WorktreeID, run.ScriptID}]; current != nil && current.StartedAt == run.StartedAt {
+		current.ResultMessageID = message
 	}
 }
 
@@ -102,13 +112,12 @@ func (r *scriptRuns) carryResult(run c.ScriptRun, message string) {
 // before its agent is ready, and learns only later that it cannot be sent.
 func (r *scriptRuns) handoverLost(message string) {
 	r.mu.Lock()
-	for key, carried := range r.messages {
-		if carried != message {
+	for _, run := range r.runs {
+		if run.ResultMessageID != message {
 			continue
 		}
-		delete(r.messages, key)
-		r.runs[key].Handover = c.ScriptHandoverFailed
-		lost := *r.runs[key]
+		run.ResultMessageID, run.Handover = "", c.ScriptHandoverFailed
+		lost := *run
 		r.mu.Unlock()
 		r.publish(lost)
 		return
@@ -119,21 +128,22 @@ func (r *scriptRuns) handoverLost(message string) {
 // settleHandover records how handing over a run's result went, unless the
 // command has started again since or the Chat already failed to send it.
 func (r *scriptRuns) settleHandover(run c.ScriptRun, state c.ScriptHandover) *c.ScriptRun {
-	run.Handover = state
 	r.mu.Lock()
 	current := r.runs[scriptRunKey{run.WorktreeID, run.ScriptID}]
 	if current == nil || current.StartedAt != run.StartedAt {
 		r.mu.Unlock()
+		run.Handover = state
 		return &run
 	}
-	if current.Handover != c.ScriptHandoverSending {
-		run = *current
-		r.mu.Unlock()
-		return &run
+	changed := current.Handover == c.ScriptHandoverSending
+	if changed {
+		current.Handover = state
 	}
-	*current = run
+	run = *current
 	r.mu.Unlock()
-	r.publish(run)
+	if changed {
+		r.publish(run)
+	}
 	return &run
 }
 

@@ -940,7 +940,7 @@ func (d *desktop) renderChatTurnRow(ctx *n.Context, view *chatView, row chatTurn
 			}
 			d.chatProcessDisclosure(ctx, view, row.id, label, "", true, func() { d.chatMarkdown(ctx, view, *message) })
 		} else if result, ok := entry.commandResult(); ok {
-			d.chatCommandResult(ctx, row.id, result)
+			d.chatCommandResult(ctx, row.id, view.snapshot.Thread.WorktreeID, entry.message.ID, result)
 		} else if entry.message != nil {
 			var tail *chatResponseFooter
 			if footer, ok := footers[entry.message.ID]; ok {

@@ -32,6 +32,12 @@ type ScriptRun struct {
 	// SecretsMasked marks output in which something looked like a secret. The
 	// agent only ever gets it masked, and only once the person agrees.
 	SecretsMasked bool `json:"secretsMasked,omitempty"`
+	// ResultMessageID names the Chat message that carries the result to the
+	// agent.
+	ResultMessageID string `json:"resultMessageId,omitempty"`
+	// OutputReleased marks a finished run whose Terminal is gone, so its output
+	// can no longer be shown.
+	OutputReleased bool `json:"outputReleased,omitempty"`
 }
 
 // ScriptHandover is the state of giving a command's result to a Chat's agent.
@@ -163,7 +169,7 @@ type ScriptHostDirectory struct {
 // its Worktrees.
 func IsRemoteScriptMethod(method string) bool {
 	switch method {
-	case "script.run.start", "script.run.stop", "script.run.handOver", "script.run.stopAll", "script.run.list", "script.run.ports", "script.availability", "script.directory.check", "worktree.webServers":
+	case "script.run.start", "script.run.stop", "script.run.handOver", "script.run.release", "script.run.stopAll", "script.run.list", "script.run.ports", "script.availability", "script.directory.check", "worktree.webServers":
 		return true
 	}
 	return false
@@ -182,7 +188,7 @@ func parseRemoteScriptRequest(method string, data []byte) (json.RawMessage, erro
 		o.accept("workingDirectory", invalid)
 		input.WorkingDirectory = directory
 		value, err = input, o.err
-	case "script.run.stop", "script.run.handOver":
+	case "script.run.stop", "script.run.handOver", "script.run.release":
 		value, err = ParseScriptRunInput(data)
 	case "script.availability":
 		var input ScriptHostAvailabilityInput
@@ -213,7 +219,7 @@ func parseRemoteScriptResult(method string, data []byte) (any, error) {
 	switch method {
 	case "script.run.start":
 		return parseScriptRun(data)
-	case "script.run.stop", "script.run.handOver":
+	case "script.run.stop", "script.run.handOver", "script.run.release":
 		// Nothing had run.
 		if bytes.Equal(bytes.TrimSpace(data), []byte("null")) {
 			return nil, nil
