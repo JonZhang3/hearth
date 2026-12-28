@@ -12,8 +12,8 @@ import (
 )
 
 // ChatDraftWorktreeBound reports whether changing Worktree would leave the
-// draft pointing at context owned by a different Worktree. Other Chats and
-// plugins belong to no Worktree in particular, so referencing them binds nothing.
+// draft pointing at context owned by a different Worktree. Other Chats,
+// plugins and agents belong to no Worktree in particular, so referencing them binds nothing.
 func ChatDraftWorktreeBound(raw json.RawMessage) bool {
 	var draft struct {
 		Contexts      []c.ChatFileContext        `json:"contexts"`
@@ -33,7 +33,7 @@ func ChatDraftWorktreeBound(raw json.RawMessage) bool {
 	}
 	unbound := map[string]bool{}
 	for _, reference := range draft.Contexts {
-		if reference.Kind != c.ChatContextChat && reference.Kind != c.ChatContextPlugin {
+		if !reference.Named() {
 			return true
 		}
 		unbound[reference.ID] = true

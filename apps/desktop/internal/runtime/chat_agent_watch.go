@@ -110,26 +110,39 @@ func (s *ChatService) publishChatWatches(snapshot *c.ChatThreadSnapshot, managed
 	}
 }
 
-// publishAgentRequests republishes the Chats above a child once what the child
-// waits for changes: they show the request, and the user answers it there.
-func (s *ChatService) publishAgentRequests(snapshot *c.ChatThreadSnapshot) {
-	thread := snapshot.Thread
+// publishAgentRow republishes the Chats above a child once what their row for
+// it shows changes: what the child asks, which the user answers there, or the
+// tool call it is at.
+func (s *ChatService) publishAgentRow(thread c.ChatThread) {
 	if thread.CreatedBy != "agent" || thread.ParentThreadID == nil {
 		return
 	}
-	waiting := ""
-	if thread.Status == "running" {
-		for _, request := range snapshot.PendingInteractions {
-			waiting += request.ID + "\n"
+	shown := ""
+	if thread.Status == "running" && thread.LatestTurn != nil {
+		s.storage.mu.Lock()
+		requests, err := s.storage.pendingInteractionsLocked(thread.ID)
+		var doing *c.ChatActivity
+		if err == nil {
+			doing, err = s.storage.agentDoingLocked(thread.ID, thread.LatestTurn.TurnID)
+		}
+		s.storage.mu.Unlock()
+		if err != nil {
+			return
+		}
+		for _, request := range requests {
+			shown += request.ID + "\n"
+		}
+		if doing != nil {
+			shown += doing.ID
 		}
 	}
 	var previous any
-	if waiting == "" {
-		previous, _ = s.agentRequests.LoadAndDelete(thread.ID)
+	if shown == "" {
+		previous, _ = s.agentRows.LoadAndDelete(thread.ID)
 	} else {
-		previous, _ = s.agentRequests.Swap(thread.ID, waiting)
+		previous, _ = s.agentRows.Swap(thread.ID, shown)
 	}
-	if previous == nil && waiting == "" || previous == any(waiting) {
+	if previous == nil && shown == "" || previous == any(shown) {
 		return
 	}
 	seen := map[string]bool{thread.ID: true}

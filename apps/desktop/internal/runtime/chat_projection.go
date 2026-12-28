@@ -931,6 +931,13 @@ func (service *ChatService) projectProviderTurn(execution *chatExecution, provid
 		// Managed watches read the child's committed transcript. Native agent
 		// metadata changes still arrive through their own snapshot events.
 		service.publishStreamingAgentWatches(delta.Thread, delta.Sequence)
+		for _, a := range delta.Activities {
+			// Output of the call the row already shows changes nothing there.
+			if shown, _ := service.agentRows.Load(id); a.Kind == "tool" && (shown == nil || !strings.HasSuffix(shown.(string), a.ID)) {
+				service.publishAgentRow(delta.Thread)
+				break
+			}
+		}
 	} else if _, err = service.publish(id); err != nil {
 		return err
 	}

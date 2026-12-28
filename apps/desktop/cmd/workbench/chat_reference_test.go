@@ -42,15 +42,15 @@ func TestChatTitleWithMarkdownStaysOneReference(t *testing.T) {
 	}
 }
 
-// Text copied from one Composer into another keeps its references to Chats and
-// plugins, which any Worktree can use, but not those to files of the first one. A
+// Text copied from one Composer into another keeps its references to Chats,
+// plugins and agents, which any Worktree can use, but not those to files of the first one. A
 // side Chat or an SSH Chat has neither, so there they become text.
 func TestPastedChatReferencesFollowWhatTheAgentCanRead(t *testing.T) {
-	const body = "@Login fix and @main.go @GitHub"
+	const body = "@Login fix and @main.go @GitHub @Codex"
 	clip, err := json.Marshal(composerClipboard{
 		Text: body, Worktree: "first",
-		Contexts: []c.ChatFileContext{c.NewChatReference("chat", "thread", "Login fix"), {ID: "file", Kind: "file", Label: "main.go", PathKind: "file"}, c.NewPluginReference("plugin", "github", "account", "GitHub")},
-		Inline:   []core.ChatInline{{ContextID: "chat", Start: 0, End: 10}, {ContextID: "file", Start: 15, End: 23}, {ContextID: "plugin", Start: 24, End: 31}},
+		Contexts: []c.ChatFileContext{c.NewChatReference("chat", "thread", "Login fix"), {ID: "file", Kind: "file", Label: "main.go", PathKind: "file"}, c.NewPluginReference("plugin", "github", "account", "GitHub"), c.NewAgentReference("agent", "codex", "", "Codex")},
+		Inline:   []core.ChatInline{{ContextID: "chat", Start: 0, End: 10}, {ContextID: "file", Start: 15, End: 23}, {ContextID: "plugin", Start: 24, End: 31}, {ContextID: "agent", Start: 32, End: 38}},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -60,8 +60,8 @@ func TestPastedChatReferencesFollowWhatTheAgentCanRead(t *testing.T) {
 		chats    bool
 		want     []string
 	}{
-		{"first", true, []string{"Login fix", "main.go", "GitHub"}},
-		{"second", true, []string{"Login fix", "GitHub"}},
+		{"first", true, []string{"Login fix", "main.go", "GitHub", "Codex"}},
+		{"second", true, []string{"Login fix", "GitHub", "Codex"}},
 		{"first", false, []string{"main.go"}},
 		{"second", false, nil},
 	} {
@@ -71,7 +71,7 @@ func TestPastedChatReferencesFollowWhatTheAgentCanRead(t *testing.T) {
 			labels = append(labels, pasted.Context(span.ContextID).Label)
 		}
 		if !slices.Equal(labels, tc.want) {
-			t.Errorf("pasted into %s, Chats and plugins allowed %v: %v", tc.worktree, tc.chats, labels)
+			t.Errorf("pasted into %s, named references allowed %v: %v", tc.worktree, tc.chats, labels)
 		}
 	}
 }
@@ -106,6 +106,44 @@ func TestToolNamesOfPluginsInAChat(t *testing.T) {
 	} {
 		if got := chatApprovalRequestLabel(request); got != want {
 			t.Errorf("a request of %q shows %q, want %q", request, got, want)
+		}
+	}
+}
+
+// The menu names the model an agent would work with, which Runtime chooses, and
+// offers other models only by their own names. An agent that can't work is left out.
+func TestAgentsOfferedForAMessage(t *testing.T) {
+	provider := func(id, name, status string, models ...c.ProviderModel) c.ChatConfigurationProvider {
+		return c.ChatConfigurationProvider{InstanceID: id, Kind: id, DisplayName: name, Enabled: true, Snapshot: &c.ProviderSnapshot{Installed: true, Status: status, Models: models}}
+	}
+	entries := []c.ChatConfigurationProvider{
+		provider("codex", "Codex", "ready", c.ProviderModel{ID: "gpt-mini", Name: "GPT Mini"}, c.ProviderModel{ID: "gpt-max", Name: "GPT Max", IsDefault: true}),
+		provider("claude", "Claude Code", "ready", c.ProviderModel{ID: "opus", Name: "Opus", IsDefault: true}, c.ProviderModel{ID: "claude-haiku", Name: "Haiku"}),
+		provider("pi", "Pi", "unauthenticated", c.ProviderModel{ID: "haiku", Name: "Haiku"}),
+	}
+	own := c.ModelSelection{InstanceID: "claude", Model: "claude-haiku"}
+	for _, tc := range []struct {
+		preferred *c.ModelSelection
+		query     string
+		want      []string
+	}{
+		{nil, "", []string{"codex gpt-max", "claude claude-haiku"}},
+		{&c.ModelSelection{InstanceID: "codex", Model: "gpt-mini"}, "co", []string{"codex gpt-mini"}},
+		{&c.ModelSelection{InstanceID: "claude", Model: "opus"}, "claude", []string{"claude claude-haiku", "claude claude-haiku named"}},
+		{nil, "hai", []string{"claude claude-haiku named"}},
+		{nil, "ai", nil},
+		{nil, "max", []string{"codex gpt-max named"}},
+	} {
+		var got []string
+		for _, agent := range matchingAgents(entries, own, tc.preferred, tc.query) {
+			name := agent.entry.InstanceID + " " + agent.model.ID
+			if agent.named {
+				name += " named"
+			}
+			got = append(got, name)
+		}
+		if !slices.Equal(got, tc.want) {
+			t.Errorf("@%s offers %q, want %q", tc.query, got, tc.want)
 		}
 	}
 }

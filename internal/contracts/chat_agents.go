@@ -28,9 +28,24 @@ type ChatAgent struct {
 	// Requests how many there are. The child's own Chat takes the answer.
 	Request    *ChatActivity `json:"request,omitempty"`
 	Requests   int           `json:"requests,omitempty"`
+	Run        *ChatAgentRun `json:"run,omitempty"`
 	DetailMode string        `json:"detailMode"`
 	CreatedAt  string        `json:"createdAt"`
 	UpdatedAt  string        `json:"updatedAt"`
+}
+
+// ChatAgentRun is how a managed child's latest Turn goes or went, for the row
+// its parent shows. The child's own Chat has all of it.
+type ChatAgentRun struct {
+	TurnID      string  `json:"turnId"`
+	StartedAt   *string `json:"startedAt,omitempty"`
+	CompletedAt *string `json:"completedAt,omitempty"`
+	// Doing is the latest tool call of a child at work.
+	Doing *ChatActivity `json:"doing,omitempty"`
+	// Report is the start of what a finished child said last.
+	Report  string         `json:"report,omitempty"`
+	Failure *ChatActivity  `json:"failure,omitempty"`
+	Images  []ChatActivity `json:"images,omitempty"`
 }
 
 type ChatAgentPage struct {

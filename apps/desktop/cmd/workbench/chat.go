@@ -1012,10 +1012,6 @@ func (d *desktop) submitChat(view *chatView, mode c.ChatSendMode) {
 	messageID := uuid.NewString()
 	view.pendingSendID = messageID
 	thread := view.snapshot.Thread
-	if agent, ok := thread.AgentTurnState(); ok && agent.Phase == c.ChatAgentTurnWaiting && mode == c.ChatSendDirect {
-		// While the Turn only waits for its Agents, a message waits in the queue.
-		mode = c.ChatSendQueue
-	}
 	commandID := uuid.NewString()
 	createdAt := time.Now().UTC().Format(time.RFC3339Nano)
 	idle := thread.Status != "running" && thread.ActiveTurnID == nil && (thread.MessageQueue == nil || len(thread.MessageQueue.Items) == 0)

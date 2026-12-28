@@ -314,7 +314,8 @@ func runningChatConfiguration(thread c.ChatThread) (c.ChatThread, error) {
 
 // requestAgent creates the child an agent asked for with create_agent. It asks
 // the user first when the child could do more than this Chat may, once per Chat
-// and agent. An agent on the user's own list of models needs no question.
+// and agent. An agent on the user's own list of models, or one a message of the
+// Chat asks for, needs no question.
 func (s *ChatService) requestAgent(ctx context.Context, parent, title, prompt, agent, model, effort string) (any, error) {
 	snapshot, err := s.storage.ReadChatSnapshot(parent, 1, nil)
 	if err != nil {
@@ -350,6 +351,11 @@ func (s *ChatService) requestAgent(ctx context.Context, parent, title, prompt, a
 		permission := childPermission(thread, from, target.Snapshot)
 		request.Confirmed = permission.fits || slices.ContainsFunc(settings.AgentModels, func(m c.AgentModel) bool { return m.Model.InstanceID == selection.InstanceID })
 		if !request.Confirmed {
+			if request.Confirmed, err = s.storage.chatAsksForAgent(ctx, parent, selection.InstanceID); err != nil {
+				return nil, err
+			}
+		}
+		if !request.Confirmed {
 			if request.Confirmed, err = s.confirmAgent(ctx, parent, target, title, prompt, permission.mode); err != nil {
 				return nil, err
 			}
@@ -360,6 +366,17 @@ func (s *ChatService) requestAgent(ctx context.Context, parent, title, prompt, a
 		return nil, err
 	}
 	return s.handleAgent(ctx, c.Request{ID: uuid.NewString(), Method: "chat.agents.create", Params: params})
+}
+
+// chatAsksForAgent reports whether the user picked an agent with @ in a message
+// of the Chat. Taking that message back takes this permission back as well.
+func (s *SQLiteStorage) chatAsksForAgent(ctx context.Context, thread, instance string) (asks bool, err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	err = s.conn.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM chat_messages m, json_each(m.snapshot_json,'$.document.contexts') r
+		WHERE m.thread_id=? AND json_extract(m.snapshot_json,'$.role')='user'
+		AND json_extract(r.value,'$.kind')=? AND json_extract(r.value,'$.providerInstanceId')=?)`, thread, c.ChatContextAgent, instance).Scan(&asks)
+	return asks, err
 }
 
 // confirmAgent asks in the Chat whether an agent whose permissions don't match

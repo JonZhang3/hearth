@@ -2126,7 +2126,7 @@ func TestChatAgentResultsContinueTheirTurn(t *testing.T) {
 	}
 	if err := db.mutateChat("parent", func(thread *c.ChatThread, w *chatWrite) error {
 		child := "child"
-		recordAgentActivity(thread, w, c.ChatAgent{ID: child, Kind: "managed", ParentThreadID: "parent", ThreadID: &child, Status: "pending", UpdatedAt: chatNow()}, "task-child", "owner", false)
+		recordAgentActivity(thread, w, c.ChatAgent{ID: child, Kind: "managed", ParentThreadID: "parent", ThreadID: &child, Status: "pending", UpdatedAt: chatNow()}, "task-child", "owner", 1)
 		return nil
 	}); err != nil {
 		t.Fatal(err)
@@ -2354,8 +2354,7 @@ func TestWaitingChildReachesTheUsersChat(t *testing.T) {
 	}
 }
 
-// A Turn kept open for its Agents, with no Provider Turn running, still takes
-// the user's message, which waits in the queue, and Stop ends the Turn and
+// Stop ends a Turn kept open for its Agents, with no Provider Turn running, and
 // the Agents it started.
 func TestChatStopEndsWaitingAgentTurn(t *testing.T) {
 	t.Parallel()
@@ -2383,11 +2382,6 @@ func TestChatStopEndsWaitingAgentTurn(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if phase == c.ChatAgentTurnWaiting {
-				if _, err := service.StartTurn(c.ChatSendInput{ThreadID: "parent", CommandID: "follow-up", MessageID: "follow-up", CreatedAt: chatNow(), Content: "And the tests?", Mode: c.ChatSendDirect}); err != nil {
-					t.Fatal("the user could not send while the Turn waited for its Agents:", err)
-				}
-			}
 			if err := service.Interrupt(t.Context(), "parent"); err != nil {
 				t.Fatal(err)
 			}
@@ -2397,9 +2391,6 @@ func TestChatStopEndsWaitingAgentTurn(t *testing.T) {
 			}
 			if _, open := parent.Thread.AgentTurnState(); open || parent.Thread.Status != "interrupted" || parent.Thread.LatestTurn.State != "interrupted" || parent.Thread.LatestTurn.CompletedAt == nil {
 				t.Fatalf("Stop left the parent running: %+v", parent.Thread)
-			}
-			if q := parent.Thread.MessageQueue; phase == c.ChatAgentTurnWaiting && (q == nil || len(q.Items) != 1 || q.Items[0].MessageID != "follow-up") {
-				t.Fatal("the user's message was lost", q)
 			}
 			child, err := db.ReadChatSnapshot("child", 25, nil)
 			if err != nil {
@@ -2428,7 +2419,7 @@ func TestChatHistoricalAgentStopsWatch(t *testing.T) {
 	child := "detached"
 	agent := c.ChatAgent{ID: child, ParentThreadID: "parent", ThreadID: &child, Kind: "managed", UpdatedAt: chatNow()}
 	if err := db.mutateChat("parent", func(thread *c.ChatThread, w *chatWrite) error {
-		recordAgentActivity(thread, w, agent, "run", "", false)
+		recordAgentActivity(thread, w, agent, "run", "", 1)
 		return nil
 	}); err != nil {
 		t.Fatal(err)

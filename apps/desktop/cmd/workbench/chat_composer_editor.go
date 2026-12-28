@@ -10,7 +10,6 @@ import (
 	"github.com/JonZhang3/hearth/apps/desktop/internal/assets"
 	"github.com/JonZhang3/hearth/apps/desktop/internal/editorappearance"
 	"github.com/JonZhang3/hearth/apps/desktop/internal/fileicons"
-	"github.com/JonZhang3/hearth/apps/desktop/internal/icons"
 	u "github.com/JonZhang3/hearth/apps/desktop/internal/ui"
 	c "github.com/JonZhang3/hearth/internal/contracts"
 	core "github.com/JonZhang3/hearth/internal/core"
@@ -366,12 +365,9 @@ func (d *desktop) composerEditorOptions(state *composerEditor, label, placeholde
 			if !ok {
 				return 0, 0, nil
 			}
-			if ref.file.Kind == c.ChatContextChat || ref.file.Kind == c.ChatContextPlugin {
+			if ref.file.Named() {
 				surface, foreground := t.Tokens.Color("raised").MixOklab(t.Tokens.Color("foreground"), .07), t.Tokens.Color("foreground")
-				icon, color := icons.Get(chatReferenceIcon, false), t.Tokens.Color("muted-foreground")
-				if ref.file.Kind == c.ChatContextPlugin {
-					icon, color = d.pluginGlyph(ref.file.PluginID, foreground)
-				}
+				icon, color := d.referenceMark(&ref.file, foreground)
 				shape := d.composerPill(ref.file.Label, icon, surface, foreground, color, 300)
 				return shape.Width, shape.Height, shape.drawInEditor
 			}
@@ -472,8 +468,8 @@ func composerEditorClipboard(editor *composerEditor, worktree, command string, w
 
 // pastedReferences reads the references of text copied from a Hearth editor, or
 // nothing when the clipboard holds none for this body. Skills and files belong to
-// the Worktree they were copied in; other Chats and plugins can be referenced
-// from any.
+// the Worktree they were copied in; other Chats, plugins and agents can be
+// referenced from any.
 func pastedReferences(raw []byte, body, worktree string, chats bool) core.ChatDocument {
 	var clip composerClipboard
 	if len(raw) == 0 || len(raw) > 512*1024 || json.Unmarshal(raw, &clip) != nil || clip.Text != body || len(clip.Contexts) > 100 || len(clip.Inline) > 100 {
@@ -490,6 +486,8 @@ func pastedReferences(raw []byte, body, worktree string, chats bool) core.ChatDo
 			ref = c.NewChatReference(uuid.NewString(), ref.ThreadID, ref.Label)
 		case chats && ref.ValidPluginReference():
 			ref = c.NewPluginReference(uuid.NewString(), ref.PluginID, ref.PluginAccountID, ref.Label)
+		case chats && ref.ValidAgentReference():
+			ref = c.NewAgentReference(uuid.NewString(), ref.ProviderInstanceID, ref.ModelID, ref.Label)
 		case sameWorktree && ref.Kind == "file" && c.ValidFileRelativePath(ref.Label) && core.UTF16Length(ref.Label) <= 512 &&
 			(ref.PathKind == "file" || ref.PathKind == "directory"):
 			ref = *composerFileReference(c.ChatPathMatch{Path: ref.Label, Kind: ref.PathKind})

@@ -58,9 +58,11 @@ type ChatThread struct {
 	LastAcceptedAccountID *string `json:"lastAcceptedAccountId,omitempty"`
 	// LastAcceptedProviderID is the Provider instance of the last accepted
 	// message, which the Chat's Provider session belongs to.
-	LastAcceptedProviderID      *string         `json:"lastAcceptedProviderId,omitempty"`
-	TurnConfiguration           json.RawMessage `json:"turnConfiguration,omitempty"`
-	AgentTurn                   json.RawMessage `json:"agentTurn"`
+	LastAcceptedProviderID *string         `json:"lastAcceptedProviderId,omitempty"`
+	TurnConfiguration      json.RawMessage `json:"turnConfiguration,omitempty"`
+	AgentTurn              json.RawMessage `json:"agentTurn"`
+	// AgentRun is what a managed child's last finished Turn came to.
+	AgentRun                    *ChatAgentRun   `json:"agentRun,omitempty"`
 	ContextAttachmentReferences json.RawMessage `json:"contextAttachmentReferences,omitempty"`
 	Branch                      json.RawMessage `json:"branch,omitempty"`
 	EditDraft                   json.RawMessage `json:"editDraft,omitempty"`
@@ -763,6 +765,28 @@ func (reference ChatFileContext) ValidPluginReference() bool {
 		reference.Label != "" && len([]rune(reference.Label)) <= 512
 }
 
+// ChatContextAgent is the kind of a ChatFileContext that asks for an agent.
+const ChatContextAgent = "agent"
+
+// NewAgentReference makes the document entry that asks for an agent to work on a
+// message. Without a model the agent works with its default one.
+func NewAgentReference(id, instance, model, label string) ChatFileContext {
+	return ChatFileContext{ID: id, Kind: ChatContextAgent, Label: label, Text: "Agent: " + label, ProviderInstanceID: instance, ModelID: model}
+}
+
+// ValidAgentReference reports whether the entry can name an agent to another one.
+func (reference ChatFileContext) ValidAgentReference() bool {
+	return reference.Kind == ChatContextAgent && reference.ProviderInstanceID != "" && len(reference.ProviderInstanceID) <= 256 &&
+		len(reference.ModelID) <= 256 && reference.Label != "" && len([]rune(reference.Label)) <= 512
+}
+
+// Named reports whether the entry stands for something this computer has by its
+// name: another Chat, a plugin or an agent. It belongs to no Worktree, and its
+// label is free text, unlike a path.
+func (reference ChatFileContext) Named() bool {
+	return reference.Kind == ChatContextChat || reference.Kind == ChatContextPlugin || reference.Kind == ChatContextAgent
+}
+
 // Methods that find the Chats a message can reference. Only this computer's
 // Chats are found, so they are never routed to an SSH host.
 const (
@@ -786,17 +810,19 @@ type ChatReferenceMatch struct {
 }
 
 // ChatFileContext is the document entry for a Worktree path reference, a Browser
-// selection, another Chat, or a plugin.
+// selection, another Chat, a plugin, or an agent.
 type ChatFileContext struct {
-	ID                string                 `json:"id"`
-	Kind              string                 `json:"kind"`
-	Label             string                 `json:"label"`
-	Text              string                 `json:"text"`
-	PathKind          string                 `json:"pathKind,omitempty"`
-	ThreadID          string                 `json:"threadId,omitempty"` // The Chat that a "chat" reference names.
-	PluginID          string                 `json:"pluginId,omitempty"` // The plugin that a "plugin" reference names.
-	PluginAccountID   string                 `json:"pluginAccountId,omitempty"`
-	BrowserAnnotation *ChatBrowserAnnotation `json:"browserAnnotation,omitempty"`
+	ID                 string                 `json:"id"`
+	Kind               string                 `json:"kind"`
+	Label              string                 `json:"label"`
+	Text               string                 `json:"text"`
+	PathKind           string                 `json:"pathKind,omitempty"`
+	ThreadID           string                 `json:"threadId,omitempty"` // The Chat that a "chat" reference names.
+	PluginID           string                 `json:"pluginId,omitempty"` // The plugin that a "plugin" reference names.
+	PluginAccountID    string                 `json:"pluginAccountId,omitempty"`
+	ProviderInstanceID string                 `json:"providerInstanceId,omitempty"` // The agent that an "agent" reference names.
+	ModelID            string                 `json:"modelId,omitempty"`            // Empty for the agent's default model.
+	BrowserAnnotation  *ChatBrowserAnnotation `json:"browserAnnotation,omitempty"`
 }
 
 // ChatBrowserAnnotation is the portable part of a Browser selection attached to a draft.

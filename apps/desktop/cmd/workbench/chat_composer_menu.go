@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/JonZhang3/hearth/apps/desktop/internal/fileicons"
 	"github.com/JonZhang3/hearth/apps/desktop/internal/icons"
@@ -55,6 +56,7 @@ type chatComposerMenuState struct {
 	files                             []c.ChatPathMatch
 	chats                             []c.ChatReferenceMatch
 	plugins                           []c.ChatPlugin
+	agents                            []composerAgent
 	allFiles                          bool // "More files" was chosen for this query
 	skills                            []c.ChatResource
 	resourceKey                       composerResourceKey
@@ -101,6 +103,7 @@ type chatComposerAction struct {
 	selectItem                  func()
 	id, group, hint, badge, art string
 	plugin                      string // The plugin whose mark is the icon.
+	provider                    string // The kind of Provider whose mark is the icon.
 	trailing                    bool   // detail sits at the row's end and the label takes the rest
 	searchRank                  int
 }
@@ -139,7 +142,7 @@ func (s *chatComposerMenuState) close() {
 	}
 	s.pendingInit = nil
 	s.opened, s.trigger = false, 0
-	s.files, s.chats, s.plugins, s.allFiles = nil, nil, nil, false
+	s.files, s.chats, s.plugins, s.agents, s.allFiles = nil, nil, nil, nil, false
 	s.query, s.worktree, s.thread = "", "", ""
 	s.pointerSeen, s.focusRetry = false, false
 	s.keyboardScrollUntil = time.Time{}
@@ -206,9 +209,9 @@ func (d *desktop) updateComposerTrigger(view *chatView, anchor, caret int) {
 	}
 }
 
-// canReferenceChats reports whether the agent of view can read other Chats and
-// has the user's plugins: the one of a main Chat on this computer, where Hearth
-// keeps both.
+// canReferenceChats reports whether the agent of view can read other Chats, has
+// the user's plugins and can give work to other agents: the one of a main Chat on this computer, where Hearth
+// keeps all of them.
 func (d *desktop) canReferenceChats(view *chatView) bool {
 	if view == nil || view.snapshot == nil || view.snapshot.Thread.IsSideChat() || view.snapshot.Thread.CreatedBy == "agent" {
 		return false
@@ -217,8 +220,8 @@ func (d *desktop) canReferenceChats(view *chatView) bool {
 	return ok && host.Kind == "local"
 }
 
-// loadComposerReferences searches the plugins, files and Chats that match what
-// follows @. All arrive together, so that the menu does not shift under the
+// loadComposerReferences searches the agents, plugins, files and Chats that match
+// what follows @. All arrive together, so that the menu does not shift under the
 // pointer.
 func (d *desktop) loadComposerReferences(view *chatView) {
 	state := &view.composerMenu
@@ -235,7 +238,7 @@ func (d *desktop) loadComposerReferences(view *chatView) {
 		defer timer.Stop()
 		status := time.AfterFunc(300*time.Millisecond, func() {
 			mygo.RunOnMain(func() {
-				if ctx.Err() == nil && len(state.files)+len(state.chats)+len(state.plugins) == 0 {
+				if ctx.Err() == nil && len(state.files)+len(state.chats)+len(state.plugins)+len(state.agents) == 0 {
 					state.showPathLoading = true
 					d.window.Invalidate()
 				}
@@ -250,12 +253,18 @@ func (d *desktop) loadComposerReferences(view *chatView) {
 		var paths []c.ChatPathMatch
 		var chats []c.ChatReferenceMatch
 		var plugins []c.ChatPlugin
+		var preferred *c.ModelSelection
 		var chatsErr error
 		var searches sync.WaitGroup
 		if withChats {
 			searches.Go(func() { chatsErr = d.client.Request(ctx, c.ChatReferenceSearchMethod, search, &chats) })
 			// The rest of the menu works without the plugins.
 			searches.Go(func() { _ = d.client.Request(ctx, "plugins.usable", usable, &plugins) })
+			searches.Go(func() {
+				if settings, err := d.client.GetProviderApplicationSettings(ctx); err == nil && settings != nil {
+					preferred = settings.DefaultChatModel
+				}
+			})
 		}
 		err := d.client.Request(ctx, "chat.files.search", map[string]string{"threadId": thread, "query": query}, &paths)
 		searches.Wait()
@@ -267,6 +276,11 @@ func (d *desktop) loadComposerReferences(view *chatView) {
 			state.cancel = nil
 			state.files, state.chats, state.plugins, state.allFiles = paths, chats, matchingPlugins(plugins, query), false
 			state.loading, state.showPathLoading, state.failed = false, false, err != nil || chatsErr != nil
+			state.agents = nil
+			if withChats {
+				own := view.composerResourceKey()
+				state.agents = matchingAgents(d.chatHostCatalog(view), c.ModelSelection{InstanceID: own.provider, Model: own.model}, preferred, query)
+			}
 			if err != nil {
 				state.files = nil
 			}
@@ -346,6 +360,80 @@ func matchingPlugins(plugins []c.ChatPlugin, query string) []c.ChatPlugin {
 	})
 }
 
+// composerAgent is an agent that @ offers. The model is the one it would work
+// with, or one that the user looked for by its own name.
+type composerAgent struct {
+	entry c.ChatConfigurationProvider
+	model *c.ProviderModel
+	named bool
+}
+
+// Models are offered once enough of a name was typed to mean one of them, and only
+// a few: an agent can have hundreds.
+const (
+	composerModelQuery = 3
+	composerModelLimit = 5
+)
+
+// matchingAgents lists the agents that can work now and whose name starts with
+// query, then the models with a word that does. own is what the Chat works with
+// and preferred the default of the settings; Runtime chooses the model of an agent
+// that is asked for without one in the same order.
+func matchingAgents(entries []c.ChatConfigurationProvider, own c.ModelSelection, preferred *c.ModelSelection, query string) []composerAgent {
+	query = strings.ToLower(query)
+	var agents, models []composerAgent
+	for _, entry := range entries {
+		if !entry.Snapshot.Installed || entry.Snapshot.Status != "ready" {
+			continue
+		}
+		wanted := ""
+		if entry.InstanceID == own.InstanceID {
+			wanted = own.Model
+		} else if preferred != nil && preferred.InstanceID == entry.InstanceID {
+			wanted = preferred.Model
+		}
+		var first, usual, chosen *c.ProviderModel
+		for i := range entry.Snapshot.Models {
+			model := &entry.Snapshot.Models[i]
+			if model.Availability == "unavailable" {
+				continue
+			}
+			first = cmp.Or(first, model)
+			if model.IsDefault {
+				usual = cmp.Or(usual, model)
+			}
+			if model.ID == wanted {
+				chosen = model
+			}
+			if len([]rune(query)) >= composerModelQuery && len(models) < composerModelLimit && (wordStartsWith(model.Name, query) || wordStartsWith(model.ID, query)) {
+				models = append(models, composerAgent{entry, model, true})
+			}
+		}
+		if model := cmp.Or(chosen, usual, first); model != nil && strings.HasPrefix(strings.ToLower(entry.DisplayName), query) {
+			agents = append(agents, composerAgent{entry: entry, model: model})
+		}
+	}
+	return append(agents, models...)
+}
+
+// wordStartsWith reports whether any word of text starts with the lower-case query.
+func wordStartsWith(text, query string) bool {
+	text = strings.ToLower(text)
+	for at := 0; ; {
+		found := strings.Index(text[at:], query)
+		if found < 0 {
+			return false
+		}
+		at += found
+		before, _ := utf8.DecodeLastRuneInString(text[:at])
+		if at == 0 || !unicode.IsLetter(before) && !unicode.IsDigit(before) {
+			return true
+		}
+		_, size := utf8.DecodeRuneInString(text[at:])
+		at += size
+	}
+}
+
 // Files shown before "More files" when there is more than files to list: a few
 // of each before anything is typed, then more of what was searched for.
 const (
@@ -354,9 +442,9 @@ const (
 	composerChatsBeforeTyping = 3
 )
 
-// composerReferenceActions lists what @ can reference: plugins, files, then
-// Chats. Plugins are few and match only by the start of their name, so they come
-// first and hardly ever keep Return from picking a file.
+// composerReferenceActions lists what @ can reference: agents, plugins, files, then
+// Chats. Agents and plugins are few and match only by the start of a name, so they
+// come first and hardly ever keep Return from picking a file.
 func (d *desktop) composerReferenceActions(view *chatView) []chatComposerAction {
 	state := &view.composerMenu
 	files, chats := state.files, state.chats
@@ -365,14 +453,27 @@ func (d *desktop) composerReferenceActions(view *chatView) []chatComposerAction 
 		shown, chats = composerFilesBeforeTyping, chats[:min(len(chats), composerChatsBeforeTyping)]
 	}
 	filesGroup, more := "", false
-	if len(chats)+len(state.plugins) > 0 {
+	if len(chats)+len(state.plugins)+len(state.agents) > 0 {
 		filesGroup = "files" // Files alone need no heading.
 		// A single hidden file takes no more room than the row that shows it.
 		if more = !state.allFiles && len(files) > shown+1; more {
 			files = files[:shown]
 		}
 	}
-	items := make([]chatComposerAction, 0, len(state.plugins)+len(files)+len(chats)+1)
+	items := make([]chatComposerAction, 0, len(state.agents)+len(state.plugins)+len(files)+len(chats)+1)
+	for _, agent := range state.agents {
+		label, detail, model := agent.entry.DisplayName, agent.model.Name, ""
+		if agent.named {
+			label, detail, model = detail, label, agent.model.ID
+		}
+		reference := c.NewAgentReference(uuid.NewString(), agent.entry.InstanceID, model, label)
+		items = append(items, chatComposerAction{
+			id: "agent:" + agent.entry.InstanceID + ":" + model, group: "agents", label: label, detail: detail, provider: agent.entry.Kind,
+			selectItem: func() {
+				d.replaceComposerSuggestion(view, "@"+label+" ", &reference, "", "")
+			},
+		})
+	}
 	for _, plugin := range state.plugins {
 		// An account is a choice of its own only next to another one.
 		label, account := d.chatPluginLabel(plugin)
@@ -749,6 +850,8 @@ func (d *desktop) chatComposerActionDrawer(ctx *n.Context, view *chatView, compo
 					group = item.group
 					title := tr.ChatComposerGroupSkills()
 					switch group {
+					case "agents":
+						title = tr.ChatComposerGroupAgents()
 					case "plugins":
 						title = tr.ChatComposerGroupPlugins()
 					case "commands":
@@ -807,6 +910,10 @@ func (d *desktop) chatComposerActionDrawer(ctx *n.Context, view *chatView, compo
 							} else {
 								fileicons.Draw(ctx, item.reference.Path, t.Tokens.Dark)
 							}
+							return
+						}
+						if item.provider != "" {
+							d.agentMark(ctx, item.provider, 16)
 							return
 						}
 						if item.plugin != "" {

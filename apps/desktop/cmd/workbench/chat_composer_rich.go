@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"strings"
 
+	"github.com/JonZhang3/hearth/apps/desktop/internal/assets"
 	"github.com/JonZhang3/hearth/apps/desktop/internal/icons"
 	c "github.com/JonZhang3/hearth/internal/contracts"
 	core "github.com/JonZhang3/hearth/internal/core"
@@ -203,11 +204,27 @@ func inlineLabel(label string, font n.Font, available float32) (*n.TextLayout, f
 // chatReferenceIcon marks a Chat wherever one can be referenced.
 const chatReferenceIcon = "Chat01Icon"
 
-// composerPill draws a reference to another Chat or to a plugin: a pill of the
-// given surface with an icon and the title in the text's own font and baseline.
+// referenceMark is the picture of what a reference names and the color to draw it
+// in, which is transparent for a mark with colors of its own.
+func (d *desktop) referenceMark(reference *c.ChatFileContext, text n.Color) (n.ImageSource, n.Color) {
+	switch reference.Kind {
+	case c.ChatContextPlugin:
+		return d.pluginGlyph(reference.PluginID, text)
+	case c.ChatContextAgent:
+		if kind := d.providerInstanceKind(reference.ProviderInstanceID); kind != "" {
+			return assets.ProviderMark(kind, d.theme.Tokens.Dark), n.Transparent
+		}
+		return icons.Get("BotIcon", false), text
+	}
+	return icons.Get(chatReferenceIcon, false), d.theme.Tokens.Color("muted-foreground")
+}
+
+// composerPill draws a reference to another Chat, a plugin or an agent: a pill of
+// the given surface with its mark, colored as referenceMark says, and the title in
+// the text's own font and baseline.
 // The pill is taller than the text it takes up, so a line with one keeps its
 // height.
-func (d *desktop) composerPill(title string, svg *n.SVG, surface, foreground, icon n.Color, maxWidth float32) composerObjectArt {
+func (d *desktop) composerPill(title string, mark n.ImageSource, surface, foreground, icon n.Color, maxWidth float32) composerObjectArt {
 	const (
 		padX    = 8 // between the pill's edge and its content
 		iconGap = 5
@@ -229,7 +246,12 @@ func (d *desktop) composerPill(title string, svg *n.SVG, surface, foreground, ic
 		center := baseline - inkCenter*size
 		pill := n.Rect{X: r.X + margin, Y: center - height/2, W: r.W - 2*margin, H: height}
 		p.Fill(pill, surface, radius)
-		p.Icon(svg, n.Rect{X: pill.X + padX, Y: center - size/2, W: size, H: size}, icon)
+		box := n.Rect{X: pill.X + padX, Y: center - size/2, W: size, H: size}
+		if svg, ok := mark.(*n.SVG); ok && icon != n.Transparent {
+			p.Icon(svg, box, icon)
+		} else {
+			p.Image(mark, box, n.Contain)
+		}
 		p.TextLayout(layout, pill.X+padX+size+iconGap, baseline-labelBaseline, foreground)
 	}}
 }

@@ -34,10 +34,10 @@ type chatMarkdownReference struct {
 	context    *c.ChatFileContext
 }
 
-// named reports whether the label is free text, as the title of a Chat and the
-// account of a plugin are, and not a path or a skill's name.
+// named reports whether the label is free text, as the title of a Chat is, and
+// not a path or a skill's name.
 func (ref *chatMarkdownReference) named() bool {
-	return ref.context != nil && (ref.context.Kind == c.ChatContextChat || ref.context.Kind == c.ChatContextPlugin)
+	return ref.context != nil && ref.context.Named()
 }
 
 // maskMarkdown replaces every character with a letter of the same length in
@@ -165,9 +165,12 @@ func (d *desktop) markdownText(ctx *n.Context, state *chatMarkdownState, part ch
 			return
 		}
 		if ref.named() {
-			if ref.context.Kind == c.ChatContextPlugin {
+			switch ref.context.Kind {
+			case c.ChatContextPlugin:
 				d.chatInlinePlugin(ctx, state, ref.context)
-			} else {
+			case c.ChatContextAgent:
+				d.chatInlineAgent(ctx, state, ref.context)
+			default:
 				d.chatInlineChat(ctx, state, ref.context)
 			}
 			return
@@ -276,6 +279,17 @@ func (d *desktop) chatInlinePlugin(ctx *n.Context, state *chatMarkdownState, ref
 	if link.Clicked() {
 		d.showPlugin(ctx, reference.PluginID)
 	}
+}
+
+// chatInlineAgent draws an agent the user picked for a sent message.
+func (d *desktop) chatInlineAgent(ctx *n.Context, state *chatMarkdownState, reference *c.ChatFileContext) {
+	t := d.theme
+	surface, foreground := t.Tokens.Color("secondary"), t.Tokens.Color("foreground")
+	if state.bubble {
+		surface, foreground = t.Tokens.Color("user-bubble-chip"), t.Tokens.Color("user-bubble-foreground")
+	}
+	mark, color := d.referenceMark(reference, foreground)
+	d.chatInlinePill(ctx, n.Text(ctx, "").Label(reference.Label), d.composerPill(reference.Label, mark, surface, foreground, color, 300))
 }
 
 // chatInlinePill puts a pill into the line of text that link is part of. The box

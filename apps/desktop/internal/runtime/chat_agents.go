@@ -29,7 +29,64 @@ func managedAgent(parent string, t c.ChatThread) c.ChatAgent {
 	if t.ParentThreadID != nil && *t.ParentThreadID != parent {
 		a.ParentAgentID = t.ParentThreadID
 	}
+	if latest := t.LatestTurn; latest != nil {
+		run := c.ChatAgentRun{TurnID: latest.TurnID}
+		if t.AgentRun != nil && t.AgentRun.TurnID == latest.TurnID {
+			run = *t.AgentRun
+		}
+		run.StartedAt, run.CompletedAt = latest.StartedAt, latest.CompletedAt
+		a.Run = &run
+	}
 	return a
+}
+
+// agentDoingLocked returns the latest tool call of a child at work, or nil. It
+// keeps only what names the call.
+func (s *SQLiteStorage) agentDoingLocked(id, turn string) (*c.ChatActivity, error) {
+	var raw string
+	// The + keeps SQLite from collecting and sorting every tool call by kind: the
+	// newest rows come first in the index by ordinal.
+	err := s.conn.QueryRowContext(context.Background(), `SELECT snapshot_json FROM chat_activities WHERE thread_id=? AND +json_extract(snapshot_json,'$.kind')='tool'
+		AND json_extract(snapshot_json,'$.logicalTurnId')=? ORDER BY CAST(json_extract(snapshot_json,'$.ordinal') AS INTEGER) DESC LIMIT 1`, id, turn).Scan(&raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	var call c.ChatActivity
+	if err == nil {
+		err = json.Unmarshal([]byte(raw), &call)
+	}
+	if err != nil {
+		return nil, err
+	}
+	doing := &c.ChatActivity{ID: call.ID, ThreadID: call.ThreadID, TurnID: call.TurnID, Kind: call.Kind, EventType: call.EventType, BrowserTool: call.BrowserTool,
+		Status: "running", Title: shortChatToolCommand(call.Title), Payload: shortToolValues(call.Payload), CreatedAt: call.CreatedAt, UpdatedAt: call.UpdatedAt}
+	if tool := call.Tool; tool != nil {
+		doing.Tool = &c.ChatToolPresentation{Action: tool.Action, Actions: tool.Actions}
+		for i := range doing.Tool.Actions {
+			doing.Tool.Actions[i].Command = shortChatToolCommand(doing.Tool.Actions[i].Command)
+		}
+		for _, change := range tool.Changes {
+			doing.Tool.Changes = append(doing.Tool.Changes, c.ChatToolChange{Path: change.Path})
+		}
+	}
+	return doing, nil
+}
+
+// shortToolValues keeps the short texts of a tool call, such as its path or
+// query, and leaves out its larger input and output.
+func shortToolValues(values map[string]any) map[string]any {
+	short := map[string]any{}
+	for key, value := range values {
+		switch value := value.(type) {
+		case string:
+			if len(value) <= 500 {
+				short[key] = value
+			}
+		case map[string]any:
+			short[key] = shortToolValues(value)
+		}
+	}
+	return short
 }
 
 // Resolve descendants through persisted parent edges. UNION also stops on
@@ -72,7 +129,17 @@ func (s *SQLiteStorage) chatAgentsLocked(parent string) ([]c.ChatAgent, error) {
 		return nil, err
 	}
 	for i := range out {
-		if out[i].Kind != "managed" || out[i].Status != "running" {
+		if out[i].Kind != "managed" {
+			continue
+		}
+		// The task the child is at, or was at last, tells the parent's record that
+		// the child's current state belongs to.
+		err := s.conn.QueryRowContext(context.Background(), `SELECT command_id FROM chat_agent_commands WHERE thread_id=? AND kind='task'
+			ORDER BY status='pending',updated_at DESC,rowid DESC LIMIT 1`, out[i].ID).Scan(&out[i].AgentRunID)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return nil, err
+		}
+		if out[i].Status != "running" {
 			continue
 		}
 		requests, err := s.pendingInteractionsLocked(out[i].ID)
@@ -81,6 +148,13 @@ func (s *SQLiteStorage) chatAgentsLocked(parent string) ([]c.ChatAgent, error) {
 		}
 		if len(requests) > 0 {
 			out[i].Status, out[i].Request, out[i].Requests = "waiting", &requests[0], len(requests)
+			continue
+		}
+		if out[i].Run == nil {
+			continue
+		}
+		if out[i].Run.Doing, err = s.agentDoingLocked(out[i].ID, out[i].Run.TurnID); err != nil {
+			return nil, err
 		}
 	}
 	return out, nil
@@ -291,8 +365,12 @@ func (s *ChatService) promptAgent(parent *c.ChatThread, id, prompt, command stri
 		return result, err
 	}
 	err = s.storage.mutateChat(parent.ID, func(t *c.ChatThread, write *chatWrite) error {
+		var tasks int
+		if err := s.storage.conn.QueryRowContext(context.Background(), `SELECT COUNT(*) FROM chat_agent_commands WHERE thread_id=? AND kind='task'`, id).Scan(&tasks); err != nil {
+			return err
+		}
 		a := managedAgent(parent.ID, child.Thread)
-		recordAgentActivity(t, write, a, command, owner, true)
+		recordAgentActivity(t, write, a, command, owner, max(2, tasks))
 		return nil
 	})
 	if err == nil {
@@ -434,7 +512,7 @@ func (s *ChatService) createAgent(ctx context.Context, parent c.ChatThread, q ch
 		if owner != "" {
 			a.OriginTurnID = &owner
 		}
-		recordAgentActivity(current, write, a, command, owner, false)
+		recordAgentActivity(current, write, a, command, owner, 1)
 		return nil
 	})
 	if err != nil {
@@ -595,8 +673,9 @@ func (s *ChatService) agentDetail(ctx context.Context, a c.ChatAgent, agents []c
 
 // Keep a durable link at the turn that started or continued the child, even
 // when the child is renamed or detached.
-func recordAgentActivity(t *c.ChatThread, write *chatWrite, a c.ChatAgent, run, turn string, continued bool) {
-	write.Activities = append(write.Activities, c.ChatActivity{ID: uuid.NewString(), ThreadID: t.ID, TurnID: turn, LogicalTurnID: turn, Ordinal: t.NextOrdinal, Kind: "status", EventType: "chat.agent.execution", Status: "done", Title: a.Title, Payload: map[string]any{"runId": run, "agent": a, "continued": continued}, CreatedAt: a.UpdatedAt, UpdatedAt: a.UpdatedAt})
+// round counts the child's tasks from 1.
+func recordAgentActivity(t *c.ChatThread, write *chatWrite, a c.ChatAgent, run, turn string, round int) {
+	write.Activities = append(write.Activities, c.ChatActivity{ID: uuid.NewString(), ThreadID: t.ID, TurnID: turn, LogicalTurnID: turn, Ordinal: t.NextOrdinal, Kind: "status", EventType: "chat.agent.execution", Status: "done", Title: a.Title, Payload: map[string]any{"runId": run, "agent": a, "continued": round > 1, "round": round}, CreatedAt: a.UpdatedAt, UpdatedAt: a.UpdatedAt})
 	t.NextOrdinal++
 }
 

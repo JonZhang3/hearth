@@ -1117,7 +1117,7 @@ func TestAgentGivesWorkToAnotherAgent(t *testing.T) {
 	t.Parallel()
 	eachSwitch(t, func(t *testing.T, from, to switchStandIn) {
 		f := newSwitchFixture(t, from, to)
-		release := f.mark(from, "hold")
+		release, releaseChild := f.mark(from, "hold"), f.mark(to, "hold")
 		f.send("alpha")
 		waitUntil(t, from.name+" has the message", func() bool { return len(f.prompts(from)) == 1 })
 		tools := map[string]agentTool{"read_thread": threadReaderTool()}
@@ -1168,12 +1168,6 @@ func TestAgentGivesWorkToAnotherAgent(t *testing.T) {
 		if err := json.Unmarshal([]byte(second.text), &child); err != nil {
 			t.Fatal(err)
 		}
-		waitUntil(t, to.name+" has both tasks", func() bool { return len(f.prompts(to)) == 2 })
-		for _, prompt := range f.prompts(to) {
-			if prompt.Text != "bravo" && prompt.Text != "charlie" {
-				t.Fatalf("the child received more than its task: %q", prompt.Text)
-			}
-		}
 		snapshot, err := f.storage.ReadChatSnapshot(child.ID, 5, nil)
 		if err != nil {
 			t.Fatal(err)
@@ -1182,6 +1176,37 @@ func TestAgentGivesWorkToAnotherAgent(t *testing.T) {
 			t.Fatalf("the child runs %s with the permission %q", *thread.ProviderInstanceID, thread.RuntimeMode)
 		}
 		release()
+		waiting := awaitChat(t, f.storage, "the wait for the children", func(s *c.ChatThreadSnapshot) bool {
+			agent, open := s.Thread.AgentTurnState()
+			return open && agent.Phase == c.ChatAgentTurnWaiting
+		})
+		// The stand-in would also take a message for the Provider Turn that just
+		// ended, which a real Provider refuses.
+		waitUntil(t, "the end of the Provider Turn", func() bool {
+			f.service.mu.Lock()
+			defer f.service.mu.Unlock()
+			return f.service.live["chat"] == nil
+		})
+		// The parent answers the user meanwhile, in the same Turn.
+		if _, err := f.service.StartTurn(c.ChatSendInput{ThreadID: "chat", CommandID: "delta", MessageID: "delta", Content: "delta", CreatedAt: chatNow(), Mode: c.ChatSendDirect}); err != nil {
+			t.Fatal(err)
+		}
+		answered := awaitChat(t, f.storage, "the answer during the wait", func(s *c.ChatThreadSnapshot) bool {
+			agent, open := s.Thread.AgentTurnState()
+			return open && agent.Phase == c.ChatAgentTurnWaiting && len(f.prompts(from)) == 2
+		})
+		if answered.Thread.LatestTurn.TurnID != waiting.Thread.LatestTurn.TurnID || !slices.ContainsFunc(answered.Messages, func(m c.ChatMessage) bool {
+			return m.Content == "delta" && m.Status == "done" && m.LogicalTurnID == waiting.Thread.LatestTurn.TurnID
+		}) {
+			t.Fatal("the message left the Turn that waits for the children")
+		}
+		releaseChild()
+		waitUntil(t, to.name+" has both tasks", func() bool { return len(f.prompts(to)) == 2 })
+		for _, prompt := range f.prompts(to) {
+			if prompt.Text != "bravo" && prompt.Text != "charlie" {
+				t.Fatalf("the child received more than its task: %q", prompt.Text)
+			}
+		}
 		waitUntil(t, from.name+" has the results", func() bool {
 			var read string
 			for _, prompt := range f.prompts(from)[1:] {
@@ -1196,8 +1221,61 @@ func TestAgentGivesWorkToAnotherAgent(t *testing.T) {
 		if page, err := f.service.callAgentTool(t.Context(), "other", tools["read_thread"], json.RawMessage(mcpJSON(map[string]string{"threadId": child.ID}))); err == nil {
 			t.Fatalf("another Chat read the child: %s", page)
 		}
-		awaitChat(t, f.storage, "the end of the Turn", func(s *c.ChatThreadSnapshot) bool { return s.Thread.Status != "running" })
+		ended := awaitChat(t, f.storage, "the end of the Turn", func(s *c.ChatThreadSnapshot) bool { return s.Thread.Status != "running" })
+		for _, a := range ended.Agents {
+			if a.Run == nil || a.Run.StartedAt == nil || a.Run.CompletedAt == nil || !strings.HasPrefix(a.Run.Report, to.name+":") {
+				t.Fatalf("the parent doesn't show what the child came to: %+v", a.Run)
+			}
+		}
+		// Each record keeps its own task's result for when the child goes on.
+		for _, record := range ended.Activities {
+			if record.EventType != "chat.agent.execution" {
+				continue
+			}
+			agent, _ := record.Payload["agent"].(map[string]any)
+			run, _ := agent["run"].(map[string]any)
+			if report, _ := run["report"].(string); agent["status"] != "completed" || !strings.HasPrefix(report, to.name+":") {
+				t.Fatalf("the record doesn't keep what its task came to: %+v", record.Payload)
+			}
+		}
 	})
+}
+
+// Picking an agent with @ tells the Chat's agent about it, and is the user's yes
+// to an agent whose permission differs. Both are gone with the message.
+func TestPickedAgentNeedsNoQuestion(t *testing.T) {
+	t.Parallel()
+	standIn := func(kind string) switchStandIn {
+		return switchStandIns[slices.IndexFunc(switchStandIns, func(s switchStandIn) bool { return s.kind == kind })]
+	}
+	// What Claude Code does without a mode chosen is stricter than all of Codex's.
+	from, to := standIn("claude"), standIn("codex")
+	f := newSwitchFixture(t, from, to)
+	release := f.mark(from, "hold")
+	document, _ := json.Marshal(map[string]any{"contexts": []c.ChatFileContext{c.NewAgentReference("ref", to.id(), to.model, "Reviewer")}})
+	alpha := uuid.NewString()
+	if _, err := f.service.StartTurn(c.ChatSendInput{ThreadID: "chat", CommandID: uuid.NewString(), MessageID: alpha, Content: "alpha @Reviewer", Document: document, CreatedAt: chatNow()}); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, from.name+" has the message", func() bool { return len(f.prompts(from)) == 1 })
+	if text := f.prompts(from)[0].Text; !strings.Contains(text, fmt.Sprintf("agent: %q, model: %q", to.id(), to.model)) || !strings.Contains(text, "create_agent") {
+		t.Fatalf("the agent is not told whom the user picked:\n%s", text)
+	}
+	tools := agentTools()
+	create := tools[slices.IndexFunc(tools, func(tool agentTool) bool { return tool.Name == "create_agent" })]
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	if text, err := f.service.callAgentTool(ctx, "chat", create, json.RawMessage(mcpJSON(map[string]string{"title": "review", "prompt": "review", "agent": to.id()}))); err != nil {
+		t.Fatal(text, err)
+	}
+	release()
+	awaitChat(t, f.storage, "the end of the Turn", func(s *c.ChatThreadSnapshot) bool {
+		return s.Thread.Status != "running" && !f.service.working("chat")
+	})
+	f.rewind(alpha, 0)
+	if asks, err := f.storage.chatAsksForAgent(t.Context(), "chat", to.id()); err != nil || asks {
+		t.Fatalf("the permission outlived its message: %v %v", asks, err)
+	}
 }
 
 // A child must never get more permission than its parent without the user's

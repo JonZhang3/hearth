@@ -709,6 +709,9 @@ func (t Translator) ChatAgentsArchiveRunningTitle() string {
 func (t Translator) ChatAgentsArchiveTitle() string {
 	return catalog.Format(t.Locale, "chat.agents.archiveTitle", map[string]any{})
 }
+func (t Translator) ChatAgentsAttention(count int) string {
+	return catalog.Format(t.Locale, "chat.agents.attention", map[string]any{"count": count})
+}
 func (t Translator) ChatAgentsBackToParent() string {
 	return catalog.Format(t.Locale, "chat.agents.backToParent", map[string]any{})
 }
@@ -718,11 +721,8 @@ func (t Translator) ChatAgentsCancel() string {
 func (t Translator) ChatAgentsClearFinished() string {
 	return catalog.Format(t.Locale, "chat.agents.clearFinished", map[string]any{})
 }
-func (t Translator) ChatAgentsContinued() string {
-	return catalog.Format(t.Locale, "chat.agents.continued", map[string]any{})
-}
-func (t Translator) ChatAgentsCreated() string {
-	return catalog.Format(t.Locale, "chat.agents.created", map[string]any{})
+func (t Translator) ChatAgentsCount(count int) string {
+	return catalog.Format(t.Locale, "chat.agents.count", map[string]any{"count": count})
 }
 func (t Translator) ChatAgentsDetach() string {
 	return catalog.Format(t.Locale, "chat.agents.detach", map[string]any{})
@@ -735,6 +735,9 @@ func (t Translator) ChatAgentsDetachTitle() string {
 }
 func (t Translator) ChatAgentsDetailTitle() string {
 	return catalog.Format(t.Locale, "chat.agents.detailTitle", map[string]any{})
+}
+func (t Translator) ChatAgentsFinished(count int) string {
+	return catalog.Format(t.Locale, "chat.agents.finished", map[string]any{"count": count})
 }
 func (t Translator) ChatAgentsFinishedCount(count int) string {
 	return catalog.Format(t.Locale, "chat.agents.finishedCount", map[string]any{"count": count})
@@ -772,6 +775,9 @@ func (t Translator) ChatAgentsReadOnly() string {
 func (t Translator) ChatAgentsReasoning() string {
 	return catalog.Format(t.Locale, "chat.agents.reasoning", map[string]any{})
 }
+func (t Translator) ChatAgentsRound(count int) string {
+	return catalog.Format(t.Locale, "chat.agents.round", map[string]any{"count": count})
+}
 func (t Translator) ChatAgentsStatusCanceled() string {
 	return catalog.Format(t.Locale, "chat.agents.status.canceled", map[string]any{})
 }
@@ -795,6 +801,12 @@ func (t Translator) ChatAgentsStatusRunning() string {
 }
 func (t Translator) ChatAgentsStatusWaiting() string {
 	return catalog.Format(t.Locale, "chat.agents.status.waiting", map[string]any{})
+}
+func (t Translator) ChatAgentsStatusWaitingAnswer() string {
+	return catalog.Format(t.Locale, "chat.agents.status.waitingAnswer", map[string]any{})
+}
+func (t Translator) ChatAgentsStatusWaitingApproval() string {
+	return catalog.Format(t.Locale, "chat.agents.status.waitingApproval", map[string]any{})
 }
 func (t Translator) ChatAgentsSummaryOnly() string {
 	return catalog.Format(t.Locale, "chat.agents.summaryOnly", map[string]any{})
@@ -1375,8 +1387,8 @@ func (t Translator) ChatTerminalsEndConfirm() string {
 func (t Translator) ChatThinking() string {
 	return catalog.Format(t.Locale, "chat.thinking", map[string]any{})
 }
-func (t Translator) ChatWaitingForAgents() string {
-	return catalog.Format(t.Locale, "chat.waitingForAgents", map[string]any{})
+func (t Translator) ChatWaitingForAgents(count int) string {
+	return catalog.Format(t.Locale, "chat.waitingForAgents", map[string]any{"count": count})
 }
 func (t Translator) ChatWorked() string {
 	return catalog.Format(t.Locale, "chat.worked", map[string]any{})
@@ -1515,6 +1527,9 @@ func (t Translator) ChatComposerFastModeShort() string {
 }
 func (t Translator) ChatComposerFileLimit() string {
 	return catalog.Format(t.Locale, "chatComposer.fileLimit", map[string]any{})
+}
+func (t Translator) ChatComposerGroupAgents() string {
+	return catalog.Format(t.Locale, "chatComposer.groupAgents", map[string]any{})
 }
 func (t Translator) ChatComposerGroupChats() string {
 	return catalog.Format(t.Locale, "chatComposer.groupChats", map[string]any{})
