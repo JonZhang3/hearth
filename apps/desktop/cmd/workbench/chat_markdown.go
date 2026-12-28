@@ -55,6 +55,7 @@ type chatMarkdownState struct {
 	fade                     chatStreamFade
 	replyThread, replyID     string // the Chat and message whose commands can run; empty when none can
 	commands                 map[int]chatReplyCommand
+	startedCommand           string // the command just started, until the pointer leaves its button
 }
 
 // chatMessageInBubble reports whether the user wrote message. Notifications of

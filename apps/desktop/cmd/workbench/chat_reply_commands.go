@@ -86,26 +86,57 @@ func (d *desktop) markdownCommand(ctx *n.Context, state *chatMarkdownState, key 
 }
 
 // runReplyCommandButton runs a reply's command. It spins while the command
-// runs, which its row below can stop.
+// runs, and turns into the button that stops it under the pointer.
 func (d *desktop) runReplyCommandButton(ctx *n.Context, state *chatMarkdownState, command chatReplyCommand) {
 	t, tr := d.theme, d.tr
 	run, ran := d.commandRuns.runs[state.worktree][command.id]
-	busy := d.commandRuns.busy[state.worktree+":"+command.id]
 	live := ran && run.State != "exited"
+	// Nothing can be asked while Runtime answers or the command is stopping.
+	waiting := d.commandRuns.busy[state.worktree+":"+command.id] || run.State == "stopping"
 	if live && d.commandRuns.epochs[state.worktree] != d.worktreeConnectionEpoch(state.worktree) {
 		// The host was out of reach, and the command may have ended meanwhile.
 		d.loadWorktreeRuns(state.worktree)
 	}
-	button := t.Button(ctx.Key("run-command"), u.ButtonOptions{Label: tr.ChatCommandRun(), Variant: u.ButtonGhost, Size: "icon-xs", Disabled: live || busy, Children: func() {
-		if live || busy {
-			t.Spinner(ctx, tr.ScriptsStateRunning()).Size(14, 14)
-			return
-		}
-		n.Icon(ctx, icons.Get("PlayIcon", false)).Size(14, 14)
-	}})
-	if !t.Tooltip(ctx, button, tr.ChatCommandRun()).Clicked() {
-		return
+	label := tr.ChatCommandRun()
+	if live {
+		label = tr.ChatCommandStop()
 	}
+	control := n.Box(ctx.Key("run-command"))
+	hovered := control.Hovered()
+	// The click that started the command leaves the pointer on the button. It
+	// has to come back before it can stop the command, so a double click does
+	// not, and the spinner shows.
+	if !hovered && state.startedCommand == command.id {
+		state.startedCommand = ""
+	}
+	fresh := state.startedCommand == command.id
+	control.Children(func() {
+		button := t.Button(ctx, u.ButtonOptions{Label: label, Variant: u.ButtonGhost, Size: "icon-xs", Disabled: waiting, Children: func() {
+			switch {
+			case !live && !waiting:
+				n.Icon(ctx, icons.Get("PlayIcon", false)).Size(14, 14).AccessHidden(true)
+			case hovered && !waiting && !fresh:
+				n.Icon(ctx, icons.Filled("StopIcon")).Size(14, 14).TextColor(t.Tokens.Color("destructive")).AccessHidden(true)
+			default:
+				t.Spinner(ctx, "").Size(14, 14).AccessHidden(true)
+			}
+		}})
+		if !fresh {
+			t.Tooltip(ctx, button, label)
+		}
+		switch {
+		case !button.Clicked():
+		case !live:
+			state.startedCommand = command.id
+			d.startReplyCommand(state, command, button)
+		case !fresh:
+			d.sendCommand(c.ScriptRunInput{WorktreeID: state.worktree, ScriptID: command.id}, d.client.StopScriptRun, tr.ErrorTitlesStopCommand())
+		}
+	})
+}
+
+// startReplyCommand runs a command and keeps its button in place.
+func (d *desktop) startReplyCommand(state *chatMarkdownState, command chatReplyCommand, button n.Element) {
 	// The row that appears must not move what the reader looks at.
 	if state.hold != nil {
 		state.hold(button)
@@ -120,7 +151,7 @@ func (d *desktop) runReplyCommandButton(ctx *n.Context, state *chatMarkdownState
 	}
 	s.replies[state.replyID][command.id] = true
 	input := c.ScriptRunInput{WorktreeID: state.worktree, ScriptID: command.id, Reply: &command.command}
-	d.sendCommand(input, d.client.StartScriptRun, tr.ErrorTitlesRunCommand())
+	d.sendCommand(input, d.client.StartScriptRun, d.tr.ErrorTitlesRunCommand())
 }
 
 // replyCommandRow follows a command once it has run: its output, how it ended
@@ -133,7 +164,6 @@ func (d *desktop) replyCommandRow(ctx *n.Context, state *chatMarkdownState, comm
 		return
 	}
 	t, tr := d.theme, d.tr
-	live := run.State != "exited"
 	input := c.ScriptRunInput{WorktreeID: state.worktree, ScriptID: command.id}
 	note := func(text, color string) {
 		n.Text(ctx, text).SingleLine().MinWidth(0).FontSize(t.UIFontSize - 1.2).TextColor(t.Tokens.Color(color)).FontFeatures("tnum").Unselectable()
@@ -152,13 +182,6 @@ func (d *desktop) replyCommandRow(ctx *n.Context, state *chatMarkdownState, comm
 		switch {
 		case run.State == "stopping":
 			note(tr.ScriptsStateStopping(), "muted-foreground")
-		case live:
-			stop := t.Button(ctx.Key("stop"), u.ButtonOptions{Label: tr.ChatCommandStop(), Variant: u.ButtonGhost, Size: "icon-xs", Disabled: busy || !ran, Children: func() {
-				n.Icon(ctx, icons.Filled("StopIcon")).Size(14, 14)
-			}})
-			if t.Tooltip(ctx, stop, tr.ChatCommandStop()).Clicked() {
-				d.sendCommand(input, d.client.StopScriptRun, tr.ErrorTitlesStopCommand())
-			}
 		case run.Stopped:
 			note(tr.ScriptsStateStopped(), "muted-foreground")
 		case run.ExitCode != nil && *run.ExitCode != 0:
