@@ -18,7 +18,14 @@ const migrationLock = 7480
 
 // openDatabase connects and brings the schema up to date.
 func openDatabase(ctx context.Context, address string) (*pgxpool.Pool, error) {
-	pool, err := pgxpool.New(ctx, address)
+	config, err := pgxpool.ParseConfig(address)
+	if err != nil {
+		return nil, err
+	}
+	// Without prepared statements: a transaction pooler, such as Supabase's on port
+	// 6543, may run each transaction on another connection, which does not know them.
+	config.ConnConfig.DefaultQueryExecMode = pgx.QueryExecModeCacheDescribe
+	pool, err := pgxpool.NewWithConfig(ctx, config)
 	if err != nil {
 		return nil, err
 	}

@@ -88,7 +88,7 @@ To try it locally, write `HEARTH_DATABASE_URL=…` to `.dev.vars`, with an addre
 
 - Cloudflare does not add containers under load by itself. `INSTANCES` and `SIZE` in [index.ts](cloudflare/src/index.ts) set how many share the requests and how large they are. Each opens up to four connections to the database, or as many as `pool_max_conns` in its address says.
 - The address in `routes` of [wrangler.jsonc](cloudflare/wrangler.jsonc) is Hearth's own. Its domain has to be in the Cloudflare account that you deploy to, and Cloudflare then sets up DNS and the certificate.
-- Hearth's database is at Neon, in Singapore. `LOCATION` in index.ts asks for containers close to it: change it together with the region of the database, which Neon cannot move later. The service uses the address of Neon's pooler, with `-pooler` in its host.
+- Hearth's database is at Supabase, in Tokyo. `LOCATION` in index.ts asks for containers close to it: change it together with the region of the database. The address is that of the transaction pooler, on port 6543, so the server uses no prepared statements. Nothing else may rely on a connection staying the same between transactions either.
 
 ## Tests
 
