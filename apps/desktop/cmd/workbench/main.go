@@ -134,6 +134,7 @@ type desktop struct {
 	sidebarChats                    sidebarChatState
 	quickOpen                       quickOpenState
 	keymap                          shortcutState
+	zoomCommandAt                   time.Time // when a zoom command last ran
 	menu                            applicationMenu
 	sidebarProviders                sidebarProviderUpdatesState
 	providerUsage                   providerUsageView
@@ -888,6 +889,7 @@ func (d *desktop) render(ctx *n.Context) {
 		}
 		d.quickOpenDialog(ctx)
 		d.chatSwitcherOverlay(ctx)
+		d.zoomLabel(ctx)
 		d.renderToasts(ctx, d.window, &d.toaster, true)
 	})
 	d.syncApplicationMenu()

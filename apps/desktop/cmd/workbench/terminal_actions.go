@@ -319,6 +319,7 @@ func (d *desktop) detachTerminal(tab *c.TerminalTab, view *desktopTerminal) {
 		d.theme.Apply(ctx)
 		d.dispatchDetachedShortcuts(ctx, view)
 		d.renderTerminalView(ctx, tab, view)
+		d.zoomLabel(ctx)
 		d.renderToasts(ctx, view.window, &toaster, false)
 	})})
 	view.window = window
