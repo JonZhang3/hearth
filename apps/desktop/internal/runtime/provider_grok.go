@@ -211,6 +211,13 @@ func grokPlanUse(billing map[string]any) (used any, period string, reset any) {
 	return used, period, reset
 }
 
+// grokTextEffort is the effort nearest to a model's that Grok's command line takes. It
+// refuses those below low and above xhigh, which a session offers for some models.
+func grokTextEffort(effort string) string {
+	level := slices.Index(grokEfforts, effort)
+	return grokEfforts[min(max(level, slices.Index(grokEfforts, "low")), slices.Index(grokEfforts, "xhigh"))]
+}
+
 // generateGrokText asks Grok for one answer without tools or project files. Grok saves
 // a session for it, which is deleted. It remembers each folder it ran in, so every
 // request uses the same one.
@@ -232,7 +239,7 @@ func generateGrokText(ctx context.Context, config c.ProviderInstanceConfig, sele
 	args := []string{"--prompt-file", file.Name(), "--output-format", "json", "--system-prompt-override", system, "--tools", "todo_write", "--max-turns", "1",
 		"--no-memory", "--no-subagents", "--no-plan", "--disable-web-search", "--model", selection.Model}
 	if effort := core.GetReasoningEffort(selection); effort != "" {
-		args = append(args, "--reasoning-effort", effort)
+		args = append(args, "--reasoning-effort", grokTextEffort(effort))
 	}
 	output, err := runProviderTextOutput(ctx, config.BinaryPath, cwd, env, args, "")
 	var answer struct{ Text, SessionID string }

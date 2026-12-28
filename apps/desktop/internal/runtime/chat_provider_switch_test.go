@@ -252,6 +252,7 @@ def fail(id, code, message): out(jsonrpc='2.0', id=id, error={'code':code, 'mess
 if 'mcp' in sys.argv: print('[]'); sys.exit(0)
 if 'delete' in sys.argv: delete(sys.argv[-1]); sys.exit(0)
 if '--prompt-file' in sys.argv:
+    if '--reasoning-effort' in sys.argv and sys.argv[sys.argv.index('--reasoning-effort') + 1] not in ('low', 'medium', 'high', 'xhigh'): sys.exit(1)
     # Print mode saves a session too.
     session = create()
     text = take(session, open(sys.argv[sys.argv.index('--prompt-file') + 1]).read())

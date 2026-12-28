@@ -533,9 +533,11 @@ func TestGrokTextLeavesNoSession(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	answer, err := generateGrokText(t.Context(), *config, &c.ModelSelection{Model: agent.model}, filepath.Join(f.root, "storage.db"), map[string]string{"GROK_HOME": home, "PATH": os.Getenv("PATH")}, "Name it", "this")
-	if err != nil || answer != "grok:this" {
-		t.Fatalf("answered %q: %v", answer, err)
+	for _, options := range []map[string]any{nil, {"reasoningEffort": "minimal"}, {"reasoningEffort": "max"}} {
+		answer, err := generateGrokText(t.Context(), *config, &c.ModelSelection{Model: agent.model, Options: options}, filepath.Join(f.root, "storage.db"), map[string]string{"GROK_HOME": home, "PATH": os.Getenv("PATH")}, "Name it", "this")
+		if err != nil || answer != "grok:this" {
+			t.Fatalf("with %v, answered %q: %v", options, answer, err)
+		}
 	}
 	if left, _ := os.ReadDir(filepath.Join(home, "sessions", "worktree")); len(left) != 0 {
 		t.Fatalf("left the sessions %v", left)
