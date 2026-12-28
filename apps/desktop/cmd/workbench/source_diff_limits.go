@@ -96,7 +96,7 @@ func (v *sourceDiffView) oneAtATime() bool {
 	}
 	lines, bytes := 0, 0
 	for _, entry := range v.entries {
-		file := v.files[v.fileKey(entry.GitDiffSource)]
+		file := v.files[sourceDiffFileKey(entry.GitDiffSource)]
 		if file == nil {
 			continue
 		}
@@ -121,7 +121,7 @@ func (v *sourceDiffView) keepOneOpen() bool {
 	}
 	closed := false
 	for _, entry := range v.entries {
-		key := v.fileKey(entry.GitDiffSource)
+		key := sourceDiffFileKey(entry.GitDiffSource)
 		file := v.files[key]
 		if file == nil || !file.open || key == kept {
 			continue

@@ -40,6 +40,7 @@ func (service *ChatService) projectProviderTurn(execution *chatExecution, provid
 		Plan         json.RawMessage       `json:"plan"`
 		TaskState    json.RawMessage       `json:"taskState"`
 		Files        []c.SourceControlDiff `json:"files"`
+		Edits        []fileEdit            `json:"edits"`
 		Diff         *string               `json:"diff"`
 		Delta        string                `json:"delta"`
 		Item         map[string]any        `json:"item"`
@@ -202,15 +203,22 @@ func (service *ChatService) projectProviderTurn(execution *chatExecution, provid
 			return err
 		}
 	}
+	edits, edited, err := execution.recordEdits(params.Edits)
+	if err != nil {
+		return err
+	}
 	terminal := false
 	var delta c.ChatUpdatedEvent
-	err := service.storage.mutateChatWithDelta(id, func(thread *c.ChatThread, write *chatWrite) error {
+	err = service.storage.mutateChatWithDelta(id, func(thread *c.ChatThread, write *chatWrite) error {
 		if execution.actionQuestions {
 			if event.Method != "provider.question" && event.Method != "serverRequest/resolved" {
 				return errors.New("Unexpected Provider event during Composer action")
 			}
 		} else if thread.LatestTurn == nil || thread.LatestTurn.TurnID != execution.logicalTurn {
 			return errors.New("Provider event no longer belongs to the current Chat Turn")
+		}
+		if edited {
+			execution.writeTurnFiles(thread, write, edits, now)
 		}
 		switch event.Method {
 		case "claude.denied":
@@ -375,10 +383,6 @@ func (service *ChatService) projectProviderTurn(execution *chatExecution, provid
 		case "turn/diff/updated", "provider.turnDiff":
 			if netDiff {
 				execution.recordNetDiff(thread, write, evidence, now)
-			}
-		case "provider.editedFiles":
-			if provider != "codex" {
-				return execution.recordEditedPaths(thread, write, params.Files, now)
 			}
 		case "guardianWarning", "model/rerouted":
 			var body map[string]any
@@ -748,11 +752,6 @@ func (service *ChatService) projectProviderTurn(execution *chatExecution, provid
 					if params.Item["backgroundStatus"] == "running" {
 						params.Item["backgroundSession"] = sessionID
 					}
-					for _, change := range activity.Tool.Changes {
-						if err := execution.recordEditedPaths(thread, write, []c.SourceControlDiff{{Path: change.Path}}, now); err != nil {
-							return err
-						}
-					}
 				}
 			}
 			if tool := execution.browserSource.tool(provider, params.Item); tool != "" {
@@ -768,18 +767,22 @@ func (service *ChatService) projectProviderTurn(execution *chatExecution, provid
 			}
 			write.Activities = append(write.Activities, *activity)
 			if provider == "codex" && event.Method == "item/completed" && kind == "fileChange" && params.Item["status"] == "completed" {
-				var files []c.SourceControlDiff
+				var files []fileEdit
 				for _, raw := range historyRows(params.Item["changes"]) {
 					change := accountObject(raw)
 					path := chatProviderString(change, "path")
 					move := chatProviderString(chatProviderObject(change, "kind"), "move_path", "movePath")
-					file := c.SourceControlDiff{Path: path}
+					file := fileEdit{Path: path}
 					if move != "" {
 						file.Path, file.PreviousPath = move, path
 					}
 					files = append(files, file)
 				}
-				return execution.recordEditedPaths(thread, write, files, now)
+				evidence, changed, err := execution.recordEdits(files)
+				if changed {
+					execution.writeTurnFiles(thread, write, evidence, now)
+				}
+				return err
 			}
 		case "item/fileChange/patchUpdated", "item/commandExecution/terminalInteraction", "item/fileChange/outputDelta", "item/commandExecution/outputDelta":
 			if activity := execution.activities[params.ItemID]; activity != nil && event.Method != "item/fileChange/patchUpdated" {

@@ -892,6 +892,11 @@ func (s *SQLiteStorage) mutateChatWithDelta(id string, mutate func(*c.ChatThread
 			if err := s.replaceTurnEvidenceLocked(id, write.EvidenceTurnID, write.Evidence); err != nil {
 				return err
 			}
+			if len(write.Evidence) > 0 {
+				if err := s.expireTurnEvidenceLocked(id, write.EvidenceTurnID); err != nil {
+					return err
+				}
+			}
 		}
 		for _, message := range write.Messages {
 			if message.ThreadID != id {

@@ -68,7 +68,7 @@ type chatExecution struct {
 	nativeTurnID       string
 	codexEnd           *codexTurnEnd // Protected by mu.
 	turnHasDiff        bool
-	turnEdited         map[string]string
+	turnEdited         map[string]*turnFile
 	claudeSuggestion   *claudeSuggestion // Set by a Claude process that reports suggestions.
 	suggestionDeclined bool              // The user no longer waits for one. Guarded by ChatService.mu.
 

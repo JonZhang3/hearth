@@ -185,6 +185,44 @@ func applyClaudeResult(a *c.ChatActivity, content any, metadata map[string]any) 
 	a.Tool.Changes = []c.ChatToolChange{{Path: path, Diff: diff.String()}}
 }
 
+// claudeFileEdits are the files that a tool call changed. Claude tells what a file held
+// before; its patch is for display only, with spaces in place of tabs.
+func claudeFileEdits(name string, input, metadata map[string]any) []fileEdit {
+	if providerToolActions["claude"][name] != "edit" {
+		return nil
+	}
+	text := func(key string) *string {
+		if value, ok := metadata[key].(string); ok {
+			return &value
+		}
+		return nil
+	}
+	edit := fileEdit{Path: chatProviderString(metadata, "filePath", "notebook_path"), Before: text("originalFile")}
+	if edit.Path == "" {
+		edit.Path = chatProviderString(input, "file_path", "notebook_path")
+	}
+	was, is := chatProviderString(metadata, "oldString"), text("newString")
+	if edit.Before == nil && (metadata["type"] == "create" || is != nil && was == "") {
+		edit.Before = new("") // A new file.
+	}
+	switch {
+	case name == "NotebookEdit":
+		edit.Before, edit.After = text("original_file"), text("updated_file")
+	case name == "Write":
+		edit.After = text("content")
+	case edit.Before != nil && is != nil && strings.Contains(*edit.Before, was):
+		if *is == "" && !strings.HasSuffix(was, "\n") && strings.Contains(*edit.Before, was+"\n") {
+			was += "\n" // Claude removes the line, not only its text.
+		}
+		count := 1
+		if metadata["replaceAll"] == true {
+			count = -1
+		}
+		edit.After = new(strings.Replace(*edit.Before, was, *is, count))
+	}
+	return []fileEdit{edit}
+}
+
 func claudeGroupSummary(event map[string]any) *c.ChatToolGroupSummary {
 	title := chatProviderString(event, "summary")
 	if title == "" {

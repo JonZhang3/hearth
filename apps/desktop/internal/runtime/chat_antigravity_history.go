@@ -166,9 +166,7 @@ func (t *historyTranscript) decodeAntigravityHistory(updates []map[string]any, d
 			if a.Status != "done" {
 				continue
 			}
-			for _, diff := range antigravityDiffs(update) {
-				t.recordHistoryEdit(&diffRows, turn, stamp, chatProviderString(diff, "path"))
-			}
+			t.recordHistoryEdits(&diffRows, turn, stamp, antigravityFileEdits(update)...)
 		}
 	}
 }

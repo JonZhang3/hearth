@@ -163,7 +163,7 @@ func (p *chatProviderTurn) runClaude(parent context.Context) error {
 	tasks := p.previousTaskSnapshot()
 	visibleTasks := map[string]bool{}
 	projectedTools := map[string]bool{}
-	pendingResults := map[string]map[string]any{}
+	pendingResults := map[string]claudePendingResult{}
 	backgroundCalls := map[string]string{}
 	agentAliases := map[string]string{}
 	// UserPromptSubmit can finish before init identifies the process session.
@@ -584,9 +584,9 @@ func (p *chatProviderTurn) runClaude(parent context.Context) error {
 						}
 					default:
 						toolCalls[id] = item
-						if prior := pendingResults[id]; prior != nil {
-							prior["command"], prior["input"] = item["name"], item["input"]
-							err = p.emit("item/completed", map[string]any{"item": prior}, "")
+						if prior, ok := pendingResults[id]; ok {
+							prior.item["command"], prior.item["input"] = item["name"], item["input"]
+							err = p.claudeToolResult(prior.item, item, prior.metadata)
 							delete(pendingResults, id)
 						} else if !projectedTools[id] {
 							err = p.emit("item/started", map[string]any{"item": map[string]any{"id": id, "type": "tool", "command": item["name"], "input": item["input"], "activityPhase": item["activityPhase"]}}, "")
@@ -631,12 +631,12 @@ func (p *chatProviderTurn) runClaude(parent context.Context) error {
 				value := map[string]any{"id": id, "type": "tool", "command": tool["name"], "input": tool["input"], "result": item["content"], "claudeResult": claudeToolMetadata(metadata), "status": claudeResultStatus(item, metadata)}
 				if tool == nil {
 					value["command"] = "tool_result"
-					pendingResults[id] = value
+					pendingResults[id] = claudePendingResult{value, metadata}
 				}
 				if task := chatProviderString(metadata, "backgroundTaskId"); task != "" {
 					backgroundCalls[task] = id
 				}
-				if err = p.emit("item/completed", map[string]any{"item": value}, ""); err != nil {
+				if err = p.claudeToolResult(value, tool, metadata); err != nil {
 					return err
 				}
 				if item["is_error"] == true {
@@ -809,6 +809,18 @@ func claudeChatInput(input []codex.TurnInput) ([]map[string]any, error) {
 		}
 	}
 	return blocks, nil
+}
+
+// claudePendingResult is the result of a tool call that Claude has not told about yet.
+type claudePendingResult struct{ item, metadata map[string]any }
+
+// claudeToolResult shows how a tool call ended, and records the files it changed.
+func (p *chatProviderTurn) claudeToolResult(item, tool, metadata map[string]any) error {
+	fields := map[string]any{"item": item}
+	if item["status"] == "done" {
+		fields["edits"] = claudeFileEdits(chatProviderString(tool, "name"), chatProviderObject(tool, "input"), metadata)
+	}
+	return p.emit("item/completed", fields, "")
 }
 
 type claudeChatTask struct{ ID, Content, Status string }

@@ -18,12 +18,13 @@ func (d *desktop) sourceIcon(ctx *n.Context, label, icon string, disabled bool) 
 	return t.Tooltip(ctx, t.Button(ctx, u.ButtonOptions{Label: label, Variant: u.ButtonGhost, Size: "icon-sm", Disabled: disabled, Children: func() { n.Icon(ctx, icons.Get(icon, false)).Size(16, 16) }}).FocusRingOffset(-2), label)
 }
 
-func (d *desktop) sourceSummary(ctx *n.Context, s *sourceWorktree) {
-	t, tr, r := d.theme, d.tr, &s.refs
+// chooseSourceComparison compares the Worktree with the branch chosen for this view, else
+// with the default branch of its remote or its upstream, once those are known.
+func (d *desktop) chooseSourceComparison(s *sourceWorktree) {
+	r := &s.refs
 	d.loadSourceBranches(s)
 	d.loadSourceRemotes(s)
-	d.loadSourceSettings()
-	if r.comparisonTarget == "" {
+	if r.comparisonTarget == "" && s.status != nil {
 		preferred := d.data.Session.Sidebar.SourceControl.TargetBranch
 		if preferred == nil {
 			for _, remote := range r.remotes {
@@ -42,6 +43,12 @@ func (d *desktop) sourceSummary(ctx *n.Context, s *sourceWorktree) {
 			}
 		}
 	}
+}
+
+func (d *desktop) sourceSummary(ctx *n.Context, s *sourceWorktree) {
+	t, tr, r := d.theme, d.tr, &s.refs
+	d.chooseSourceComparison(s)
+	d.loadSourceSettings()
 	tokens := t.Tokens
 	branch := tr.SourceControlDetachedHead()
 	if s.status.Branch != nil {

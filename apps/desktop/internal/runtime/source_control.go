@@ -900,21 +900,25 @@ func exportSourcePatch(ctx context.Context, root *os.Root, in c.SourceControlReq
 	switch {
 	case in.Collection == "staged":
 		calls = append(calls, append(slices.Clone(base), "--cached", "--"))
-	case in.Collection == "uncommitted":
+	case in.Collection == "uncommitted" || in.Collection == "unstaged":
 		status, err := readSourceStatus(ctx, dir)
 		if err != nil {
 			return unavailable("failed")
 		}
-		baseline := ""
-		if status.Head != nil {
-			baseline = *status.Head
-		} else if empty, err := sourceGit(ctx, dir, "hash-object", "-t", "tree", "--stdin"); err == nil {
-			baseline = strings.TrimSpace(empty)
+		args := slices.Clone(base) // Without a revision, Git compares with the index.
+		if in.Collection == "uncommitted" {
+			baseline := ""
+			if status.Head != nil {
+				baseline = *status.Head
+			} else if empty, err := sourceGit(ctx, dir, "hash-object", "-t", "tree", "--stdin"); err == nil {
+				baseline = strings.TrimSpace(empty)
+			}
+			if baseline == "" {
+				return unavailable("failed")
+			}
+			args = append(args, baseline)
 		}
-		if baseline == "" {
-			return unavailable("failed")
-		}
-		calls = append(calls, append(slices.Clone(base), baseline, "--"))
+		calls = append(calls, append(args, "--"))
 		for _, entry := range status.Entries {
 			if entry.Area == "conflict" {
 				return unavailable("conflict")

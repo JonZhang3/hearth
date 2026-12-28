@@ -1,8 +1,10 @@
 package runtime
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -275,29 +277,70 @@ func TestSourceControlCollectionPatchAppliesBothLayersAndUntracked(t *testing.T)
 	git("add", "--", "tracked.txt")
 	write("tracked.txt", "staged\nworking\n")
 	write("[literal].txt", "new\n")
-	export, err := exportSourcePatch(ctx, root, c.SourceControlRequest{Collection: "uncommitted"})
-	if err != nil || export.State != "ready" {
-		t.Fatalf("export: %#v, %v", export, err)
+	apply := func(dir, collection string) {
+		t.Helper()
+		export, err := exportSourcePatch(ctx, root, c.SourceControlRequest{Collection: collection})
+		if err != nil || export.State != "ready" {
+			t.Fatalf("export: %#v, %v", export, err)
+		}
+		patch := filepath.Join(t.TempDir(), "export.patch")
+		if err := os.WriteFile(patch, []byte(export.Patch), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := sourceGit(ctx, dir, "apply", "--", patch); err != nil {
+			t.Fatalf("apply %s: %v\n%s", collection, err, export.Patch)
+		}
 	}
-	clone := filepath.Join(t.TempDir(), "clone")
-	git("clone", "-c", "core.autocrlf=false", "--", root.Name(), clone)
-	patch := filepath.Join(t.TempDir(), "export.patch")
-	if err := os.WriteFile(patch, []byte(export.Patch), 0600); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := sourceGit(ctx, clone, "apply", "--", patch); err != nil {
-		t.Fatalf("apply: %v\n%s", err, export.Patch)
-	}
-	for name, want := range map[string]string{"tracked.txt": "staged\nworking\n", "[literal].txt": "new\n"} {
-		got, err := os.ReadFile(filepath.Join(clone, name))
-		if err != nil || string(got) != want {
-			t.Fatalf("%s = %q (%v)", name, got, err)
+	// The staged and the unstaged patch together make the same change as the whole one.
+	for _, collections := range [][]string{{"uncommitted"}, {"staged", "unstaged"}} {
+		clone := filepath.Join(t.TempDir(), "clone")
+		git("clone", "-c", "core.autocrlf=false", "--", root.Name(), clone)
+		for _, collection := range collections {
+			apply(clone, collection)
+		}
+		for name, want := range map[string]string{"tracked.txt": "staged\nworking\n", "[literal].txt": "new\n"} {
+			got, err := os.ReadFile(filepath.Join(clone, name))
+			if err != nil || string(got) != want {
+				t.Fatalf("%v: %s = %q (%v)", collections, name, got, err)
+			}
 		}
 	}
 	write("oversized.txt", strings.Repeat("a payload line\n", 450000))
-	export, err = exportSourcePatch(ctx, root, c.SourceControlRequest{Collection: "uncommitted"})
+	export, err := exportSourcePatch(ctx, root, c.SourceControlRequest{Collection: "uncommitted"})
 	if err != nil || export.State != "unavailable" || export.Reason != "tooLarge" || export.Patch != "" {
 		t.Fatalf("oversized export must explain the limit without returning a partial patch: %s %s (%v)", export.State, export.Reason, err)
+	}
+}
+
+func TestSavedCommittedDiffShowsItsWholeGroup(t *testing.T) {
+	t.Parallel()
+	const saved = `{"id":"tab","kind":"git-diff","title":"a.txt","status":"ready","createdAt":"2026-12-01T00:00:00Z","worktreeId":"worktree","source":{"kind":"committed","target":"refs/remotes/origin/main","path":"a.txt"}}`
+	tab, err := c.ParseGitDiffTab([]byte(saved))
+	if err != nil || tab.Collection == nil || *tab.Collection != "committed" {
+		t.Fatalf("tab = %+v, %v", tab, err)
+	}
+}
+
+func TestSourceHistoryLeavesOutTheCommitsOfTheTarget(t *testing.T) {
+	t.Parallel()
+	ctx, root, git, write := sourceTestRepo(t)
+	git("branch", "target")
+	var want []string
+	for _, text := range []string{"one\n", "two\n"} {
+		write("tracked.txt", text)
+		git("commit", "-am", "change")
+		want = append([]string{strings.TrimSpace(git("rev-parse", "HEAD"))}, want...)
+	}
+	history, err := sourceHistory(ctx, root.Name(), c.SourceControlRequest{Target: "refs/heads/target"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, commit := range history.Items {
+		got = append(got, commit.ID)
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("commits = %v, want %v", got, want)
 	}
 }
 
@@ -568,49 +611,129 @@ func TestSourceTurnEvidencePreservesUnchangedAndSharedBlobs(t *testing.T) {
 	store, _ := sqliteFixture(t)
 	seedSQLiteWorktrees(t, store, "worktree")
 	seedSQLiteThread(t, store, "worktree", "thread", nil)
+	seedSQLiteThread(t, store, "worktree", "other", nil)
 	stable := c.SourceControlDiff{Path: "stable.txt", State: "text", Modified: strings.Repeat("unchanged\n", 2048)}
 	changed := c.SourceControlDiff{Path: "changed.txt", State: "text", Modified: "previous"}
 	removed := c.SourceControlDiff{Path: "removed.txt", State: "text", Modified: "removed"}
-	save := func(turn string, files ...c.SourceControlDiff) {
+	save := func(thread string, files ...c.SourceControlDiff) {
 		t.Helper()
 		evidence, err := prepareTurnEvidence(files)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := store.mutateChat("thread", func(_ *c.ChatThread, write *chatWrite) error {
-			write.EvidenceTurnID, write.Evidence = turn, evidence
+		if err := store.mutateChat(thread, func(_ *c.ChatThread, write *chatWrite) error {
+			write.EvidenceTurnID, write.Evidence = "turn", evidence
 			return nil
 		}); err != nil {
 			t.Fatal(err)
 		}
 	}
-	save("turn", stable, changed, removed)
-	save("shared-turn", changed)
+	save("thread", stable, changed, removed)
+	save("other", changed)
 	sqliteExec(t, store, `CREATE TEMP TRIGGER preserve_stable_evidence BEFORE DELETE ON chat_turn_evidence
 		WHEN OLD.path='stable.txt' BEGIN SELECT RAISE(ABORT,'unchanged evidence was removed'); END;
 		CREATE TEMP TRIGGER preserve_stable_update BEFORE UPDATE ON chat_turn_evidence
 		WHEN OLD.path='stable.txt' BEGIN SELECT RAISE(ABORT,'unchanged evidence was overwritten'); END`)
 	updated := changed
 	updated.Modified = "updated"
-	save("turn", stable, updated)
+	save("thread", stable, updated)
 	for _, want := range []struct {
-		turn string
-		file c.SourceControlDiff
-	}{{"turn", stable}, {"turn", updated}, {"shared-turn", changed}} {
-		src := c.GitDiffSource{ThreadID: "thread", TurnID: &want.turn, Path: want.file.Path}
+		thread string
+		file   c.SourceControlDiff
+	}{{"thread", stable}, {"thread", updated}, {"other", changed}} {
+		src := c.GitDiffSource{ThreadID: want.thread, TurnID: new("turn"), Path: want.file.Path}
 		files, found, err := store.readStoredTurnEvidence(ctx, "worktree", src, false)
 		if err != nil || !found || len(files) != 1 || files[0].Modified != want.file.Modified {
-			t.Fatalf("Diff body at %s/%s became unavailable: %v", want.turn, want.file.Path, err)
+			t.Fatalf("Diff body at %s/%s became unavailable: %v", want.thread, want.file.Path, err)
 		}
 	}
 	src := c.GitDiffSource{ThreadID: "thread", TurnID: new("turn"), Path: removed.Path}
 	if files, _, err := store.readStoredTurnEvidence(ctx, "worktree", src, false); err != nil || len(files) != 0 {
 		t.Fatalf("removed path remained in the latest evidence: %v, %v", files, err)
 	}
-	save("shared-turn", updated)
+	save("other", updated)
 	if count := sqliteCount(t, store, `SELECT count(*) FROM chat_turn_evidence_blobs
 		WHERE NOT EXISTS(SELECT 1 FROM chat_turn_evidence WHERE chat_turn_evidence.hash=chat_turn_evidence_blobs.hash)`); count != 0 {
 		t.Fatal("removed evidence left unreferenced bodies on disk")
+	}
+}
+
+// A long Chat must not store the content of every turn: only the latest turn that changed
+// files can be opened, and those before it keep their files and line counts. This holds for
+// turns that ran here and for those of an imported session.
+func TestOnlyTheLatestTurnKeepsItsDiffs(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	store, _ := sqliteFixture(t)
+	seedSQLiteWorktrees(t, store, "worktree")
+	diffs := func(turn string) []c.SourceControlDiff {
+		return []c.SourceControlDiff{
+			{Path: "a.txt", State: "text", Modified: turn, Additions: new(3), Deletions: new(1)},
+			{Path: "b.txt", State: "patch", Patch: turn, PreviousPath: "old.txt", Additions: new(2), Deletions: new(0)},
+			{Path: "unknown.txt", State: "missing"},
+		}
+	}
+	const imported = "6a2f4d0e-6f0b-4c39-9a53-0f6f7c1c2b11"
+	for _, thread := range []string{"live", imported} {
+		seedSQLiteThread(t, store, "worktree", thread, nil)
+		if thread == imported {
+			sqliteExec(t, store, `INSERT INTO provider_history_imports(provider_instance_id,provider_account_id,native_session_id,thread_id,synchronized_at,native_updated_at)
+				VALUES('claude','','session',?,'2026-01-01T00:00:00Z','2026-01-01T00:00:00Z')`, thread)
+			history := historyTranscript{turnDiffs: map[string][]c.SourceControlDiff{}}
+			for _, turn := range []string{"first", "second", "third"} {
+				history.turnDiffs[turn] = diffs(turn)
+				history.activity("tool", "turn-diff:"+turn, turn, chatNow(), "done", map[string]any{})
+				history.activities[len(history.activities)-1].EventType = c.ChatTurnDiffUpdated
+			}
+			// Reading the session again must not change the result.
+			for range 2 {
+				if err := store.transaction(func() error {
+					return store.writeHistoryProjectionsLocked(ctx, historyBinding{threadID: thread, id: "session", instance: "claude"}, history)
+				}); err != nil {
+					t.Fatal(err)
+				}
+			}
+		} else {
+			// A turn without changes comes last and must not end the Diffs before it.
+			for _, turn := range []string{"first", "second", "third", "unchanged"} {
+				var files []c.SourceControlDiff
+				if turn != "unchanged" {
+					files = diffs(turn)
+				}
+				evidence, err := prepareTurnEvidence(files)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := store.mutateChat(thread, func(_ *c.ChatThread, write *chatWrite) error {
+					write.EvidenceTurnID, write.Evidence = turn, evidence
+					return nil
+				}); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		for _, turn := range []string{"first", "second", "third"} {
+			src := c.GitDiffSource{ThreadID: thread, TurnID: &turn}
+			files, _, err := store.readStoredTurnEvidence(ctx, "worktree", src, true)
+			if err != nil || len(files) != 3 || *files[0].Additions != 3 || *files[0].Deletions != 1 || files[1].PreviousPath != "old.txt" || files[2].State != "missing" {
+				t.Fatalf("%s: the summary of the %s turn is incomplete: %+v, %v", thread, turn, files, err)
+			}
+			src.Path = "a.txt"
+			opened, _, err := store.readStoredTurnEvidence(ctx, "worktree", src, false)
+			if err != nil || len(opened) != 1 || opened[0].Path != src.Path || opened[0].State != files[0].State {
+				t.Fatalf("%s: the %s turn opens as %+v, %v", thread, turn, opened, err)
+			}
+			if latest := turn == "third"; latest != (opened[0].Modified == turn) || !latest && (files[0].State != c.SourceControlDiffExpired || files[1].State != c.SourceControlDiffExpired) {
+				t.Fatalf("%s: the %s turn holds %+v", thread, turn, opened)
+			}
+		}
+	}
+	if turn, err := store.latestChangedTurn(ctx, imported); err != nil || turn != "third" {
+		t.Fatalf("the latest turn that changed files is %q, %v", turn, err)
+	}
+	// Both Chats share the contents of the third turn, the unknown file and the expired files.
+	if count := sqliteCount(t, store, "SELECT count(*) FROM chat_turn_evidence_blobs"); count != 4 {
+		t.Fatalf("%d bodies are stored", count)
 	}
 }
 
@@ -733,35 +856,251 @@ func TestTurnNetDiffSupersedesAcknowledgedEdits(t *testing.T) {
 	t.Parallel()
 	e := &chatExecution{turnRoot: t.TempDir(), logicalTurn: "turn", activities: map[string]*c.ChatActivity{}}
 	thread := &c.ChatThread{ID: "chat"}
-	report := func(aggregate bool, files ...c.SourceControlDiff) *chatWrite {
+	edit := func(files ...fileEdit) *chatWrite {
 		t.Helper()
 		w := new(chatWrite)
-		if aggregate {
-			items, err := prepareTurnEvidence(files)
-			if err != nil {
-				t.Fatal(err)
-			}
-			e.recordNetDiff(thread, w, items, chatNow())
-		} else if err := e.recordEditedPaths(thread, w, files, chatNow()); err != nil {
+		items, changed, err := e.recordEdits(files)
+		if err != nil {
 			t.Fatal(err)
+		}
+		if changed {
+			e.writeTurnFiles(thread, w, items, chatNow())
 		}
 		return w
 	}
-	report(false, c.SourceControlDiff{Path: filepath.Join(e.turnRoot, "before")})
-	w := report(false, c.SourceControlDiff{Path: "after", PreviousPath: "before"}, c.SourceControlDiff{Path: "after"}, c.SourceControlDiff{Path: "../outside"})
+	aggregate := func(files ...c.SourceControlDiff) *chatWrite {
+		t.Helper()
+		w := new(chatWrite)
+		items, err := prepareTurnEvidence(files)
+		if err != nil {
+			t.Fatal(err)
+		}
+		e.recordNetDiff(thread, w, items, chatNow())
+		return w
+	}
+	edit(fileEdit{Path: filepath.Join(e.turnRoot, "before")})
+	w := edit(fileEdit{Path: "after", PreviousPath: "before"}, fileEdit{Path: "after"}, fileEdit{Path: "../outside"})
 	if len(w.Evidence) != 1 || w.Evidence[0].path != "after" {
 		t.Fatalf("wrong rename evidence: %+v", w.Evidence)
 	}
-	w = report(true, c.SourceControlDiff{Path: "net", State: "patch", Patch: "@@ -1 +1 @@\n-old\n+new\n"})
+	w = aggregate(c.SourceControlDiff{Path: "net", State: "patch", Patch: "@@ -1 +1 @@\n-old\n+new\n"})
 	if len(w.Evidence) != 1 || w.Evidence[0].path != "net" {
 		t.Fatal("net diff retained intermediate edits")
 	}
-	w = report(true)
+	w = aggregate()
 	if w.EvidenceTurnID != "turn" || len(w.Evidence) != 0 {
 		t.Fatal("empty net diff did not withdraw the stored evidence")
 	}
-	if w = report(false, c.SourceControlDiff{Path: "after"}); w.EvidenceTurnID != "" {
+	if w = edit(fileEdit{Path: "after"}); w.EvidenceTurnID != "" {
 		t.Fatal("late acknowledgment restored a reverted edit")
+	}
+}
+
+// A tool call and a file too large to be stored whole are shown by a patch, so it must be
+// small and exact.
+func TestUnifiedDiffHoldsOnlyTheChangedParts(t *testing.T) {
+	t.Parallel()
+	var before, after strings.Builder
+	for i := range 5000 {
+		line := fmt.Sprintf("line %d\n", i+1)
+		before.WriteString(line)
+		switch i + 1 {
+		case 10:
+			line = "ten\n"
+		case 14:
+			line = ""
+		case 4999:
+			line += "more\n"
+		case 5000:
+			line = "line 5000"
+		}
+		after.WriteString(line)
+	}
+	want := "@@ -7,11 +7,10 @@\n line 7\n line 8\n line 9\n-line 10\n+ten\n line 11\n line 12\n line 13\n-line 14\n line 15\n line 16\n line 17\n" +
+		"@@ -4997,4 +4996,5 @@\n line 4997\n line 4998\n line 4999\n-line 5000\n+more\n+line 5000\n\\ No newline at end of file\n"
+	if got := unifiedDiff(before.String(), after.String(), 1, 1); got != want {
+		t.Fatalf("got\n%s", got)
+	}
+	// Texts without a common line are one change, however long they are.
+	other := strings.ReplaceAll(before.String(), "line", "row")
+	if original, ok := undoTextEdits(other, patchTextEdits(unifiedDiff(before.String(), other, 1, 1))); !ok || original != before.String() {
+		t.Fatal("the patch of a rewritten file does not lead back to the old text")
+	}
+	large := strings.Repeat("unchanged\n", sourceDiffLimit/len("unchanged\n"))
+	file := turnFile{before: new(large + "old\n"), after: new(large + "new\n")}
+	if got := file.diff("a"); len(got) != 1 || got[0].State != "patch" || got[0].Original != "" || len(got[0].Patch) > 100 || *got[0].Additions != 1 || *got[0].Deletions != 1 {
+		t.Fatal("a large file is not stored as a patch")
+	}
+}
+
+// Agents tell a change in their own ways, as their CLIs report it here. A past turn must
+// show exactly what it changed in a file, whatever the number and order of its edits, and
+// say that it does not know rather than show a wrong change.
+func TestTurnShowsTheNetChangeOfReportedEdits(t *testing.T) {
+	t.Parallel()
+	decode := func(raw string) map[string]any {
+		t.Helper()
+		var value map[string]any
+		if err := json.Unmarshal([]byte(raw), &value); err != nil {
+			t.Fatal(err)
+		}
+		return value
+	}
+	claude := func(name, result string) []fileEdit { return claudeFileEdits(name, nil, decode(result)) }
+	antigravity := func(diff string) []fileEdit { return antigravityFileEdits(decode(`{"content":[` + diff + `]}`)) }
+	grok := func(diff string) []fileEdit { return grokFileEdits(decode(`{"content":[` + diff + `]}`)) }
+	deleted := func(text *string) []fileEdit {
+		call := decode(`{"_meta":{"x.ai/tool":{"kind":"delete","name":"Delete"}},"rawInput":{"path":"a"}}`)
+		call["deletedText"] = text
+		return grokFileEdits(call)
+	}
+	pi := func(args, details string, before *string) []fileEdit {
+		return []fileEdit{piFileEdit(decode(args), map[string]any{"details": decode(details)}, before)}
+	}
+	// step is an edit and what the file holds when it is reported.
+	type step struct {
+		edits []fileEdit
+		disk  string
+	}
+	for name, test := range map[string]struct {
+		steps             []step
+		original, changed string
+		state             string // "text" unless given; "none" if the turn left no change.
+	}{
+		"Claude edits twice": {
+			steps: []step{
+				{claude("Edit", `{"filePath":"a","oldString":"b","newString":"\tB","originalFile":"a\n\tb\nc\nd\n","structuredPatch":[{}]}`), ""},
+				{claude("Edit", `{"filePath":"a","oldString":"c","newString":"","originalFile":"a\n\t\tB\nc\nd\n","structuredPatch":[{}]}`), ""},
+			},
+			original: "a\n\tb\nc\nd\n", changed: "a\n\t\tB\nd\n",
+		},
+		"Claude replaces everywhere": {
+			steps:    []step{{claude("Edit", `{"filePath":"a","oldString":"x","newString":"y","originalFile":"x x\nx","replaceAll":true}`), ""}},
+			original: "x x\nx", changed: "y y\ny",
+		},
+		"Claude creates a file and edits it": {
+			steps: []step{
+				{claude("Write", `{"type":"create","filePath":"a","content":"one\n","structuredPatch":[],"originalFile":null}`), ""},
+				{claude("Edit", `{"filePath":"a","oldString":"one","newString":"two","originalFile":"one\n"}`), ""},
+			},
+			changed: "two\n",
+		},
+		"Claude leaves out a large file": {
+			steps: []step{{claude("Edit", `{"filePath":"a","oldString":"x","newString":"y","originalFile":null}`), ""}},
+			state: "missing",
+		},
+		"Claude edits a notebook": {
+			steps:    []step{{claude("NotebookEdit", `{"notebook_path":"a","original_file":"{1}","updated_file":"{2}"}`), ""}},
+			original: "{1}", changed: "{2}",
+		},
+		"Antigravity creates a file and edits it": {
+			steps: []step{
+				{antigravity(`{"type":"diff","path":"a","newText":"one\n"}`), ""},
+				{antigravity(`{"type":"diff","path":"a","oldText":"one\n","newText":"one\ntwo\n"}`), ""},
+			},
+			changed: "one\ntwo\n",
+		},
+		"Antigravity adds the last line end": {
+			steps:    []step{{antigravityFileEdits(decode(`{"rawInput":{"Path":"a","Content":"new\nend\n","Overwrite":true},"content":[{"type":"diff","path":"a","oldText":"old\nend","newText":"new\nend"}]}`)), ""}},
+			original: "old\nend", changed: "new\nend\n",
+		},
+		"Antigravity undoes its edit": {
+			steps: []step{
+				{antigravity(`{"type":"diff","path":"a","oldText":"one\n","newText":"two\n"}`), ""},
+				{antigravity(`{"type":"diff","path":"a","oldText":"two\n","newText":"one\n"}`), ""},
+			},
+			state: "none",
+		},
+		"Grok replaces a part of a line and removes another": {
+			steps: []step{
+				{grok(`{"type":"diff","path":"a","oldText":"two","newText":"2","_meta":{"details":[{"old_string":"two","old_line":2,"new_string":"2","new_line":2,"context_before":"one\n","context_after":"three\n","line_prefix":"line "}]}}`), "one\r\nline 2 end\r\nthree\r\nfour\r\n"},
+				{grok(`{"type":"diff","path":"a","oldText":"three\n","newText":"","_meta":{"details":[{"old_string":"three\n","old_line":3,"new_string":"","new_line":3,"context_before":"one\nline 2 end\n","context_after":"","line_prefix":""}]}}`), "one\r\nline 2 end\r\nfour\r\n"},
+			},
+			original: "one\nline two end\nthree\nfour\n", changed: "one\nline 2 end\nfour\n",
+		},
+		"Grok replaces in several places": {
+			steps:    []step{{grok(`{"type":"diff","path":"a","oldText":"x","newText":"yy\nz","_meta":{"details":[{"old_string":"x","old_line":2,"new_string":"yy\nz","new_line":2,"context_before":"a\n","context_after":"b\nyy\nz\n","line_prefix":""},{"old_string":"x","old_line":5,"new_string":"yy\nz","new_line":5,"context_before":"yy\nz\nb\n","context_after":"c\n","line_prefix":""}]}}`), "a\nyy\nz\nb\nyy\nz\nc\n"}},
+			original: "a\nx\nb\nx\nc\n", changed: "a\nyy\nz\nb\nyy\nz\nc\n",
+		},
+		"Grok overwrites a file": {
+			steps:    []step{{grok(`{"type":"diff","path":"a","oldText":"old\nend","newText":"new\n"}`), "new\n"}},
+			original: "old\nend", changed: "new\n",
+		},
+		"Grok deletes a file": {
+			steps:    []step{{deleted(new("gone\nnow\n")), ""}},
+			original: "gone\nnow\n",
+		},
+		"Grok deleted a file before it was read": {
+			steps: []step{{deleted(nil), ""}},
+			state: "missing",
+		},
+		// Two calls at once: the first report finds the change of the second on the disk.
+		"Grok edits a file twice at once": {
+			steps: []step{
+				{grok(`{"type":"diff","path":"a","_meta":{"details":[{"old_string":"one","new_string":"1\n1","new_line":1}]}}`), "1\n1\n2\n"},
+				{grok(`{"type":"diff","path":"a","_meta":{"details":[{"old_string":"two","new_string":"2","new_line":3}]}}`), "1\n1\n2\n"},
+			},
+			original: "one\ntwo\n", changed: "1\n1\n2\n",
+		},
+		"Another program changed the file since": {
+			steps: []step{{grok(`{"type":"diff","path":"a","_meta":{"details":[{"old_string":"one","new_string":"1","new_line":1}]}}`), "formatted\n1\n"}},
+			state: "missing",
+		},
+		"Pi edits a file without a line feed at its end": {
+			steps:    []step{{pi(`{"path":"a"}`, `{"patch":"--- a\n+++ a\n@@ -1,2 +1,2 @@\n one\n-two\n\\ No newline at end of file\n+2\n"}`, nil), "one\n2\n"}},
+			original: "one\ntwo", changed: "one\n2\n",
+		},
+		"Pi overwrites a file": {
+			steps:    []step{{pi(`{"path":"a","content":"new\n"}`, `{}`, new("old\n")), "new\n"}},
+			original: "old\n", changed: "new\n",
+		},
+		"Pi writes what the file already held": {
+			steps: []step{{pi(`{"path":"a","content":"same\n"}`, `{}`, new("same\r\n")), "same\n"}},
+			state: "none",
+		},
+		"Pi writes over a file and edits it": {
+			steps: []step{
+				{pi(`{"path":"a","content":"new\n"}`, `{}`, nil), "new\n"},
+				{pi(`{"path":"a"}`, `{"patch":"@@ -1 +1 @@\n-new\n+newer\n"}`, nil), "newer\n"},
+			},
+			state: "missing", // What the first write replaced is not known.
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			db, _ := sqliteFixture(t)
+			seedSQLiteWorktrees(t, db, "ws")
+			seedSQLiteThread(t, db, "ws", "chat", nil)
+			e := &chatExecution{turnRoot: t.TempDir(), logicalTurn: "turn", activities: map[string]*c.ChatActivity{}}
+			for _, step := range test.steps {
+				if err := os.WriteFile(filepath.Join(e.turnRoot, "a"), []byte(step.disk), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				evidence, _, err := e.recordEdits(step.edits)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := db.mutateChat("chat", func(thread *c.ChatThread, write *chatWrite) error {
+					e.writeTurnFiles(thread, write, evidence, chatNow())
+					return nil
+				}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			files, _, err := db.readStoredTurnEvidence(t.Context(), "ws", c.GitDiffSource{ThreadID: "chat", TurnID: new("turn"), Path: "a"}, false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if test.state == "none" {
+				if len(files) != 0 {
+					t.Fatalf("a change is left: %+v", files)
+				}
+				return
+			}
+			if len(files) != 1 || files[0].State != cmp.Or(test.state, "text") || files[0].Original != test.original || files[0].Modified != test.changed {
+				t.Fatalf("got %+v", files)
+			}
+		})
 	}
 }
 

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -93,7 +94,9 @@ func turnPatchPath(value, prefix string) string {
 
 func (s *SourceControlService) readTurnDiff(ctx context.Context, in c.SourceControlRequest) (any, error) {
 	src := in.Source
-	if src.ThreadID == "" || src.TurnID == nil || *src.TurnID == "" || src.ActivityID == "" {
+	list := in.Collection == "turn"
+	latest := list && src.TurnID == nil // The tab follows the Chat instead of naming a turn.
+	if src.ThreadID == "" || !latest && (src.TurnID == nil || *src.TurnID == "" || src.ActivityID == "") {
 		return nil, errors.New("Chat turn identity required")
 	}
 	storage := s.files.storage
@@ -106,12 +109,22 @@ func (s *SourceControlService) readTurnDiff(ctx context.Context, in c.SourceCont
 	if thread.WorktreeID != in.WorktreeID {
 		return nil, errors.New("Chat does not belong to this Worktree")
 	}
-	list := in.Collection == "turn"
+	if latest {
+		turn, err := storage.latestChangedTurn(ctx, src.ThreadID)
+		if err != nil || turn == "" {
+			return []c.SourceControlDiffEntry{}, err
+		}
+		src.TurnID, src.ActivityID = &turn, "turn:"+turn
+	}
 	persisted, found, err := storage.readStoredTurnEvidence(ctx, in.WorktreeID, src, list)
 	if err != nil {
 		return nil, err
 	}
 	if found {
+		// A Chat continued from an earlier message can have nothing but expired turns.
+		if latest && !slices.ContainsFunc(persisted, func(file c.SourceControlDiff) bool { return file.State != c.SourceControlDiffExpired }) {
+			return []c.SourceControlDiffEntry{}, nil
+		}
 		if list {
 			return sourceTurnEntries(src, persisted), nil
 		}
@@ -200,7 +213,7 @@ func (s *SourceControlService) readTurnSummaries(ctx context.Context, in c.Sourc
 			summary.State = "ready"
 			summary.Files = files
 			for i := range files {
-				if files[i].State != "text" && files[i].State != "patch" {
+				if !slices.Contains([]string{"text", "patch", c.SourceControlDiffExpired}, files[i].State) {
 					summary.State = "partial"
 				}
 				if files[i].State == "binary" {

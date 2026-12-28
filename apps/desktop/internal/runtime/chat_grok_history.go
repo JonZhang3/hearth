@@ -213,9 +213,7 @@ func (t *historyTranscript) decodeGrokHistory(updates []map[string]any) {
 			if a.Status != "done" {
 				continue
 			}
-			for _, path := range grokEditedFiles(name, update) {
-				t.recordHistoryEdit(&diffRows, turn, stamp, path)
-			}
+			t.recordHistoryEdits(&diffRows, turn, stamp, grokFileEdits(update)...)
 		}
 	}
 }
