@@ -20,6 +20,10 @@ type Preferences struct {
 	// profile ID, since a host has its own Providers and permissions.
 	HostChatSelections map[string]HostChatSelections `json:"hostChatSelections,omitempty"`
 
+	// AgentModels is the model last used with each agent picked with @, by its
+	// Provider instance.
+	AgentModels map[string]AgentModelPreference `json:"agentModels,omitempty"`
+
 	ProviderModels               map[string]ProviderModelPreference `json:"providerModels,omitempty"`
 	Theme                        string                             `json:"theme"`
 	Language                     string                             `json:"language"`
@@ -66,6 +70,13 @@ type ChatSelectionPreference struct {
 type HostChatSelections struct {
 	LastProvider string                             `json:"lastProvider"`
 	Selections   map[string]ChatSelectionPreference `json:"selections"`
+}
+
+// AgentModelPreference is a model an agent was asked to work with. The effort is
+// empty if the user left it to the default.
+type AgentModelPreference struct {
+	ModelID         string `json:"modelId"`
+	ReasoningEffort string `json:"reasoningEffort,omitempty"`
 }
 
 // ProviderModelPreference is presentation-only; persisted Chat selections are unchanged.

@@ -769,15 +769,15 @@ func (reference ChatFileContext) ValidPluginReference() bool {
 const ChatContextAgent = "agent"
 
 // NewAgentReference makes the document entry that asks for an agent to work on a
-// message. Without a model the agent works with its default one.
-func NewAgentReference(id, instance, model, label string) ChatFileContext {
-	return ChatFileContext{ID: id, Kind: ChatContextAgent, Label: label, Text: "Agent: " + label, ProviderInstanceID: instance, ModelID: model}
+// message. Without a model or an effort the agent works with its default one.
+func NewAgentReference(id, instance, model, effort, label string) ChatFileContext {
+	return ChatFileContext{ID: id, Kind: ChatContextAgent, Label: label, Text: "Agent: " + label, ProviderInstanceID: instance, ModelID: model, ReasoningEffort: effort}
 }
 
 // ValidAgentReference reports whether the entry can name an agent to another one.
 func (reference ChatFileContext) ValidAgentReference() bool {
 	return reference.Kind == ChatContextAgent && reference.ProviderInstanceID != "" && len(reference.ProviderInstanceID) <= 256 &&
-		len(reference.ModelID) <= 256 && reference.Label != "" && len([]rune(reference.Label)) <= 512
+		len(reference.ModelID) <= 256 && len(reference.ReasoningEffort) <= 64 && reference.Label != "" && len([]rune(reference.Label)) <= 512
 }
 
 // Named reports whether the entry stands for something this computer has by its
@@ -822,6 +822,7 @@ type ChatFileContext struct {
 	PluginAccountID    string                 `json:"pluginAccountId,omitempty"`
 	ProviderInstanceID string                 `json:"providerInstanceId,omitempty"` // The agent that an "agent" reference names.
 	ModelID            string                 `json:"modelId,omitempty"`            // Empty for the agent's default model.
+	ReasoningEffort    string                 `json:"reasoningEffort,omitempty"`    // Empty for the default effort of the agent's model.
 	BrowserAnnotation  *ChatBrowserAnnotation `json:"browserAnnotation,omitempty"`
 }
 

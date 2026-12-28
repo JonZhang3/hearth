@@ -368,7 +368,8 @@ func (d *desktop) composerEditorOptions(state *composerEditor, label, placeholde
 			if ref.file.Named() {
 				surface, foreground := t.Tokens.Color("raised").MixOklab(t.Tokens.Color("foreground"), .07), t.Tokens.Color("foreground")
 				icon, color := d.referenceMark(&ref.file, foreground)
-				shape := d.composerPill(ref.file.Label, icon, surface, foreground, color, 300)
+				name, detail := d.agentLabel(&ref.file)
+				shape := d.composerPill(name, detail, icon, surface, foreground, color, 300)
 				return shape.Width, shape.Height, shape.drawInEditor
 			}
 			label, icon, color, pill := ref.skill, composerSkillIcon(ref.skill), t.Tokens.Color("skill-foreground"), t.Tokens.Color("skill-surface")
@@ -487,7 +488,7 @@ func pastedReferences(raw []byte, body, worktree string, chats bool) core.ChatDo
 		case chats && ref.ValidPluginReference():
 			ref = c.NewPluginReference(uuid.NewString(), ref.PluginID, ref.PluginAccountID, ref.Label)
 		case chats && ref.ValidAgentReference():
-			ref = c.NewAgentReference(uuid.NewString(), ref.ProviderInstanceID, ref.ModelID, ref.Label)
+			ref = c.NewAgentReference(uuid.NewString(), ref.ProviderInstanceID, ref.ModelID, ref.ReasoningEffort, ref.Label)
 		case sameWorktree && ref.Kind == "file" && c.ValidFileRelativePath(ref.Label) && core.UTF16Length(ref.Label) <= 512 &&
 			(ref.PathKind == "file" || ref.PathKind == "directory"):
 			ref = *composerFileReference(c.ChatPathMatch{Path: ref.Label, Kind: ref.PathKind})

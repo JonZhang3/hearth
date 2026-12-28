@@ -219,12 +219,25 @@ func (d *desktop) referenceMark(reference *c.ChatFileContext, text n.Color) (n.I
 	return icons.Get(chatReferenceIcon, false), d.theme.Tokens.Color("muted-foreground")
 }
 
+// agentLabel splits the label of a picked agent into its name and what was chosen
+// for it.
+func (d *desktop) agentLabel(reference *c.ChatFileContext) (name, detail string) {
+	for _, entry := range d.chat.catalog {
+		if entry.InstanceID == reference.ProviderInstanceID && reference.ModelID != "" {
+			if chosen, ok := strings.CutPrefix(reference.Label, entry.DisplayName+" "); ok {
+				return entry.DisplayName, chosen
+			}
+		}
+	}
+	return reference.Label, ""
+}
+
 // composerPill draws a reference to another Chat, a plugin or an agent: a pill of
 // the given surface with its mark, colored as referenceMark says, and the title in
-// the text's own font and baseline.
+// the text's own font and baseline. detail follows the title in a quieter color.
 // The pill is taller than the text it takes up, so a line with one keeps its
 // height.
-func (d *desktop) composerPill(title string, mark n.ImageSource, surface, foreground, icon n.Color, maxWidth float32) composerObjectArt {
+func (d *desktop) composerPill(title, detail string, mark n.ImageSource, surface, foreground, icon n.Color, maxWidth float32) composerObjectArt {
 	const (
 		padX    = 8 // between the pill's edge and its content
 		iconGap = 5
@@ -242,6 +255,12 @@ func (d *desktop) composerPill(title string, mark n.ImageSource, surface, foregr
 	if lines := layout.Lines(); len(lines) != 0 {
 		labelBaseline = lines[0].Baseline
 	}
+	quiet, gap, titleWidth := layout, float32(5), width
+	if detail != "" {
+		var detailWidth float32
+		quiet, detailWidth = inlineLabel(detail, n.Font{Family: d.theme.UIFont, Size: size}, maxWidth-2*padX-size-iconGap-width-gap)
+		width += gap + detailWidth
+	}
 	return composerObjectArt{Width: width + size + iconGap + 2*(padX+margin), Height: size, Draw: func(p *n.Painter, r n.Rect, baseline float32) {
 		center := baseline - inkCenter*size
 		pill := n.Rect{X: r.X + margin, Y: center - height/2, W: r.W - 2*margin, H: height}
@@ -253,6 +272,9 @@ func (d *desktop) composerPill(title string, mark n.ImageSource, surface, foregr
 			p.Image(mark, box, n.Contain)
 		}
 		p.TextLayout(layout, pill.X+padX+size+iconGap, baseline-labelBaseline, foreground)
+		if detail != "" {
+			p.TextLayout(quiet, pill.X+padX+size+iconGap+titleWidth+gap, baseline-labelBaseline, foreground.Alpha(.65))
+		}
 	}}
 }
 

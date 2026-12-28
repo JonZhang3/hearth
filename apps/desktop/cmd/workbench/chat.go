@@ -1081,6 +1081,7 @@ func (d *desktop) submitChat(view *chatView, mode c.ChatSendMode) {
 					runs = fresh.Thread.WorktreeID
 				}
 				d.promoteChatLanding(threadID, runs)
+				d.rememberAgentModels(body, document)
 			}
 			if !accepted {
 				view.dropPendingSend()

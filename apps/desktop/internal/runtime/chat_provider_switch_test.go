@@ -1252,13 +1252,13 @@ func TestPickedAgentNeedsNoQuestion(t *testing.T) {
 	from, to := standIn("claude"), standIn("codex")
 	f := newSwitchFixture(t, from, to)
 	release := f.mark(from, "hold")
-	document, _ := json.Marshal(map[string]any{"contexts": []c.ChatFileContext{c.NewAgentReference("ref", to.id(), to.model, "Reviewer")}})
+	document, _ := json.Marshal(map[string]any{"contexts": []c.ChatFileContext{c.NewAgentReference("ref", to.id(), to.model, "high", "Reviewer")}})
 	alpha := uuid.NewString()
 	if _, err := f.service.StartTurn(c.ChatSendInput{ThreadID: "chat", CommandID: uuid.NewString(), MessageID: alpha, Content: "alpha @Reviewer", Document: document, CreatedAt: chatNow()}); err != nil {
 		t.Fatal(err)
 	}
 	waitUntil(t, from.name+" has the message", func() bool { return len(f.prompts(from)) == 1 })
-	if text := f.prompts(from)[0].Text; !strings.Contains(text, fmt.Sprintf("agent: %q, model: %q", to.id(), to.model)) || !strings.Contains(text, "create_agent") {
+	if text := f.prompts(from)[0].Text; !strings.Contains(text, fmt.Sprintf("agent: %q, model: %q, effort: %q", to.id(), to.model, "high")) || !strings.Contains(text, "create_agent") {
 		t.Fatalf("the agent is not told whom the user picked:\n%s", text)
 	}
 	tools := agentTools()

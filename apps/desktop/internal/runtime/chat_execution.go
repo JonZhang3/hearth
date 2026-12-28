@@ -1365,7 +1365,7 @@ const chatPluginFallback = "If a plugin does not have relevant callable capabili
 
 // chatAgentInstruction introduces the agents a message asks for. Codex delegates
 // only what it was explicitly asked to, so it says that this is such a request.
-const chatAgentInstruction = "This request explicitly asks for the agents below. Give each its part of the work with the create_agent tool, passing agent and model as listed, or with send_agent_input when it already works for this conversation. Then go on with what it reports."
+const chatAgentInstruction = "This request explicitly asks for the agents below. Give each its part of the work with the create_agent tool, passing agent, model and effort as listed, or with send_agent_input when it already works for this conversation. Then go on with what it reports."
 
 // chatProviderPrompt applies the same separation of visible text and attached
 // context as the original Chat dispatcher. plugins describes those the message picks
@@ -1405,6 +1405,9 @@ func chatProviderPrompt(input c.ChatSendInput, plugins *ServicePlugins, agent c.
 			asked := fmt.Sprintf("- %q, agent: %q", reference.Label, reference.ProviderInstanceID)
 			if reference.ModelID != "" {
 				asked += fmt.Sprintf(", model: %q", reference.ModelID)
+			}
+			if reference.ReasoningEffort != "" {
+				asked += fmt.Sprintf(", effort: %q", reference.ReasoningEffort)
 			}
 			if !slices.Contains(agents, asked) {
 				agents = append(agents, asked)

@@ -67,7 +67,7 @@ func (service *ChatService) agentModelNote(ctx context.Context, thread c.ChatThr
 			"The user explicitly asks for this delegation: when a task, or a separable part of it, clearly matches what a model suits, give it to that model with create_agent, passing agent, model and effort as listed. " +
 			"Do the work yourself when you are that model or nothing matches. What the user says in this chat comes first."
 		for _, model := range settings.AgentModels {
-			payload.Models = append(payload.Models, entry{model.Model.InstanceID, model.Model.Model, core.GetReasoningEffort(&model.Model), model.UseFor})
+			payload.Models = append(payload.Models, entry{model.Model.InstanceID, model.Model.Model, cmp.Or(core.GetReasoningEffort(&model.Model), core.GetModelVariant(&model.Model)), model.UseFor})
 		}
 	}
 	note, err = c.FormatChatSystemMessage(payload)
@@ -211,6 +211,7 @@ func (view ProviderSelectionView) agentSelection(parent c.ModelSelection, settin
 		return none, fmt.Errorf("%s offers no model now", entry.agentName())
 	}
 	selection := c.ModelSelection{InstanceID: entry.InstanceID, Model: chosen.ID}
+	effortOption, efforts := core.EffortLevels(chosen)
 	// The user's own settings for this model bring its other options along.
 	sources := []c.ModelSelection{parent}
 	for _, listed := range settings.AgentModels {
@@ -220,22 +221,22 @@ func (view ProviderSelectionView) agentSelection(parent c.ModelSelection, settin
 		sources = append(sources, *settings.DefaultChatModel)
 	}
 	for _, source := range sources {
-		if source.InstanceID == selection.InstanceID && source.Model == selection.Model && (effort == "" || core.GetReasoningEffort(&source) == effort) {
+		if source.InstanceID == selection.InstanceID && source.Model == selection.Model && (effort == "" || source.Options[effortOption] == effort) {
 			selection.Options = maps.Clone(source.Options)
 			break
 		}
 	}
 	if effort != "" {
-		if !slices.Contains(chosen.ReasoningEfforts, effort) {
-			if len(chosen.ReasoningEfforts) == 0 {
+		if !slices.Contains(efforts, effort) {
+			if len(efforts) == 0 {
 				return none, fmt.Errorf("The model %s takes no effort", chosen.ID)
 			}
-			return none, fmt.Errorf("The model %s takes the efforts %s", chosen.ID, strings.Join(chosen.ReasoningEfforts, ", "))
+			return none, fmt.Errorf("The model %s takes the efforts %s", chosen.ID, strings.Join(efforts, ", "))
 		}
 		if selection.Options == nil {
 			selection.Options = map[string]any{}
 		}
-		selection.Options[core.ReasoningEffortOptionID] = effort
+		selection.Options[effortOption] = effort
 	}
 	return core.NormalizeModelSelection(selection, *chosen), nil
 }
@@ -503,7 +504,8 @@ func (s *ChatService) listAgentModels(parent, query string) (*agentModelCatalog,
 					agent.More++
 					continue
 				}
-				option := agentModelOption{Model: model.ID, Default: model.IsDefault, Efforts: model.ReasoningEfforts}
+				_, efforts := core.EffortLevels(&model)
+				option := agentModelOption{Model: model.ID, Default: model.IsDefault, Efforts: efforts}
 				if model.Name != model.ID {
 					option.Name = model.Name
 				}
