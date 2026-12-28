@@ -267,6 +267,8 @@ type agentResult struct {
 	Rest string `json:"rest,omitempty"`
 	// Images are the files the child generated, which its words may not name.
 	Images []string `json:"images,omitempty"`
+	// ImagesNote goes with images, which the parent's row shows only in small.
+	ImagesNote string `json:"imagesNote,omitempty"`
 	// Workspace is there for a child that worked in a Worktree of its own.
 	Workspace *agentResultWorkspace `json:"workspace,omitempty"`
 }
@@ -279,6 +281,9 @@ type agentResultWorkspace struct {
 // agentWorkspaceNote goes with a result whose work is not in the parent's
 // Worktree yet, as only the parent brings it there.
 const agentWorkspaceNote = "This work is not in your worktree. Review it, commit any uncommitted files in the agent's worktree, then merge its branch into yours unless the user wants it kept apart. Archive the agent afterwards."
+
+// agentImagesNote leaves showing an image to the parent, so it appears once.
+const agentImagesNote = "The user has only seen a thumbnail of these. Show each image the user asked for once in your reply, as a Markdown image."
 
 // agentReportLimit bounds in bytes the reports a parent gets at once. The parent
 // can read a child's conversation for more.
@@ -347,6 +352,9 @@ func (s *SQLiteStorage) agentResultLocked(child *c.ChatThread, turn, outcome str
 		// The picture itself stays with the child's Chat.
 		image.Payload = map[string]any{"savedPath": image.Payload["savedPath"], "revisedPrompt": image.Payload["revisedPrompt"]}
 		run.Images = append(run.Images, image)
+	}
+	if len(result.Images) > 0 {
+		result.ImagesNote = agentImagesNote
 	}
 	return result, run, rows.Err()
 }
