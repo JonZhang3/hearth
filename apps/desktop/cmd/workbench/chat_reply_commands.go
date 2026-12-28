@@ -58,8 +58,15 @@ func (d *desktop) replyCommand(state *chatMarkdownState, key int, language, sour
 // line is centered.
 const commandLineHeight = 24
 
-// commandRowHeight is the least height of the row below a command.
-const commandRowHeight = 28
+const (
+	// commandRowHeight is the least height of the row below a command, which
+	// starts commandRowMargin below the block.
+	commandRowHeight = 28
+	commandRowMargin = 2
+	// commandLineGap parts both ends of the connecting line from what they
+	// point at.
+	commandLineGap = 4
+)
 
 // markdownCommand shows a block of commands: as wide as its text, with the
 // buttons at the end of the first line. Text too wide for the message scrolls
@@ -158,10 +165,12 @@ func (d *desktop) startReplyCommand(state *chatMarkdownState, command chatReplyC
 }
 
 // commandConnector draws the line that ties a run's row to the command above:
-// down from its block and, with a round corner, to the middle of the row.
+// down from its block and, with a round corner, to the middle of the row, with
+// the same gap at both ends.
 func commandConnector(ctx *n.Context, color n.Color) {
 	const radius = 6
-	n.Box(ctx).Size(12, commandRowHeight/2+.5).AlignSelf(n.Start).Shrink(0).AccessHidden(true).Draw(func(p *n.Painter, r n.Rect) {
+	const top = commandLineGap - commandRowMargin
+	n.Box(ctx).Size(12, commandRowHeight/2+.5-top).Margin(top, 0, 0, 0).AlignSelf(n.Start).Shrink(0).AccessHidden(true).Draw(func(p *n.Painter, r n.Rect) {
 		// Only the bottom left corner of the outline lies within the box.
 		p.Clip(r, 0, func() {
 			p.Stroke(n.Rect{X: r.X, Y: r.Y - 2*radius, W: r.W + 2*radius, H: r.H + 2*radius}, color, radius, 1)
@@ -183,14 +192,16 @@ func (d *desktop) replyCommandRow(ctx *n.Context, state *chatMarkdownState, comm
 	note := func(text, color string) {
 		n.Text(ctx, text).SingleLine().MinWidth(0).FontSize(t.UIFontSize - 1.2).TextColor(t.Tokens.Color(color)).FontFeatures("tnum").Unselectable()
 	}
-	n.Row(ctx.Key("command-run")).MaxWidthPercent(100).MinHeight(commandRowHeight).Padding(0, 0, 0, 14).Gap(6).AlignItems(n.Center).Children(func() {
+	n.Row(ctx.Key("command-run")).MaxWidthPercent(100).MinHeight(commandRowHeight).Margin(commandRowMargin, 0, 0, 0).Padding(0, 0, 0, 14).Gap(commandLineGap).AlignItems(n.Center).Children(func() {
 		commandConnector(ctx, t.Tokens.Color("muted-foreground").Alpha(.45))
 		// Stopping a command ends its Terminal, so nothing is left to show.
 		if !run.Stopped {
+			// The icon's own margin is part of the gap to the line.
+			const iconInset = 2
 			if t.Button(ctx.Key("output"), u.ButtonOptions{Label: tr.ChatCommandViewOutput(), Variant: u.ButtonGhost, Size: "sm", Disabled: !ran, Children: func() {
 				n.Icon(ctx, icons.Get("ComputerTerminal01Icon", false)).Size(14, 14).AccessHidden(true)
 				n.Text(ctx, tr.ChatCommandViewOutput()).SingleLine()
-			}}).PaddingX(6).Margin(0, 0, 0, -4).Shrink(0).Clicked() {
+			}}).Padding(0, 6, 0, commandLineGap-iconInset).Margin(0, 0, 0, -commandLineGap).Shrink(0).Clicked() {
 				tab := d.commandOutputTab(state.worktree, run)
 				d.openViewTab(state.worktree, func(current *c.ChatView) (*c.ChatView, error) { return core.OpenViewSidebarTab(current, tab) })
 			}
