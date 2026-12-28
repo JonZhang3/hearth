@@ -41,6 +41,7 @@ type sourceDiffView struct {
 	findInputFocus                               bool
 	settlingFocus                                string
 	focusHeight                                  float32
+	settlingInset                                float64 // How much of the settling file is above the view.
 	turnRevision                                 string
 	loading, refreshPending, copying             bool
 	entries                                      []c.SourceControlDiffEntry
@@ -227,7 +228,7 @@ func (v *sourceDiffView) applyPendingFocus() {
 		if key := sourceDiffFileKey(entry.GitDiffSource); key == v.pendingFocus {
 			v.files[key].open = true
 			v.list.ScrollTo(i, n.Start)
-			v.settlingFocus, v.focusHeight = key, 0
+			v.settlingFocus, v.focusHeight, v.settlingInset = key, 0, 0
 			v.pendingFocus = ""
 			return
 		}
@@ -330,6 +331,10 @@ func (d *desktop) reloadSourceDiff(v *sourceDiffView) {
 					for i, src := range entries {
 						if sourceDiffFileKey(src.GitDiffSource) == v.prefs.Anchor {
 							v.list.RestoreScrollAnchor(i, v.prefs.Inset)
+							// The place inside a file exists only once its content is there.
+							if v.files[v.prefs.Anchor].open {
+								v.settlingFocus, v.focusHeight, v.settlingInset = v.prefs.Anchor, 0, v.prefs.Inset
+							}
 							break
 						}
 					}
@@ -759,7 +764,7 @@ func (d *desktop) sourceDiff(ctx *n.Context, tab *c.GitDiffTab) {
 				d.saveSourceDiff(v)
 			}
 		}
-		if row, inset, ready := v.list.ScrollAnchor(); ready && row < len(v.entries) {
+		if row, inset, ready := v.list.ScrollAnchor(); ready && row < len(v.entries) && v.settlingFocus == "" {
 			key := sourceDiffFileKey(v.entries[row].GitDiffSource)
 			if key != v.prefs.Anchor || inset != v.prefs.Inset {
 				v.prefs.Anchor, v.prefs.Inset = key, inset
@@ -781,11 +786,14 @@ func (d *desktop) sourceDiff(ctx *n.Context, tab *c.GitDiffTab) {
 			f := v.files[key]
 			fileRow := item.Element().FillWidth().MinWidth(0)
 			// An estimated jump mounts the row. Re-anchor after its real
-			// height is known, unless the user starts scrolling first.
-			if v.settlingFocus == key && f.open && (f.result != nil || f.failure.Text != "") {
+			// height is known, unless the user starts scrolling or folds it first.
+			if v.settlingFocus == key && !f.open {
+				v.settlingFocus = ""
+			}
+			if v.settlingFocus == key && (f.result != nil || f.failure.Text != "") {
 				height := fileRow.Bounds().H
 				if height > 42 && height == v.focusHeight {
-					v.list.ScrollTo(i, n.Start)
+					v.list.RestoreScrollAnchor(i, v.settlingInset)
 					v.settlingFocus = ""
 				} else {
 					v.focusHeight = height

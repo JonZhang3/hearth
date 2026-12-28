@@ -101,7 +101,7 @@ func (d *desktop) rescopeSourceDiff(v *sourceDiffView, tab *c.GitDiffTab) {
 // showSourceDiffScope starts the view of newly loaded changes at its top. A file that was
 // shown before keeps its content until the new one has loaded.
 func (v *sourceDiffView) showSourceDiffScope() {
-	v.list = n.ListState{}
+	v.list.ScrollTo(0, n.Start)
 	for _, file := range v.files {
 		file.open, file.hunkIndex = v.expandAll, -1
 		file.findInput, file.reveal = "", nil

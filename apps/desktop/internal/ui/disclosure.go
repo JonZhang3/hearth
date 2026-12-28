@@ -77,9 +77,9 @@ func (t *Theme) disclosure(c *n.Context, s *DisclosureState, open, sidebar bool,
 		c.AnimationFrame()
 	}
 	wrapper := n.Column(c).FillWidth().Clip().Opacity(s.progress).IgnoreInput(!open).AccessHidden(!open)
-	// Content that is open from the start has its own height until it is measured. A height
-	// of zero would show it folded for a frame.
-	if s.height > 0 || s.progress < 1 {
+	// The measured height is a frame old, so only an animation uses it. Content that is
+	// fully open has its own height.
+	if s.progress < 1 {
 		wrapper.Height(s.height * s.progress)
 	}
 	wrapper.Children(func() {
