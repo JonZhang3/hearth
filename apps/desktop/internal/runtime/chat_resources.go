@@ -29,7 +29,7 @@ const (
 // ForgetInheritedChat drops the markers of a Terminal that Hearth itself was
 // started from. Call it before starting any process.
 func ForgetInheritedChat() {
-	for _, name := range []string{terminalTabVariable, chatThreadVariable, "CLAUDECODE", "CODEX_THREAD_ID", "OPENCODE_SESSION_ID"} {
+	for _, name := range []string{terminalTabVariable, chatThreadVariable, browserBridgeAddress, browserBridgeToken, "CLAUDECODE", "CODEX_THREAD_ID", "OPENCODE_SESSION_ID"} {
 		_ = os.Unsetenv(name)
 	}
 }

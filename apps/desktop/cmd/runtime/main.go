@@ -61,6 +61,9 @@ func run() error {
 		r.RunAgentHook(os.Args[2])
 		return nil
 	}
+	if len(os.Args) >= 2 && os.Args[1] == r.BrowserBridgeMode {
+		return r.RunBrowserBridge(os.Args[2:])
+	}
 	var options runtimeOptions
 	flag.StringVar(&options.root, "data-root", "", "absolute application data directory")
 	flag.StringVar(&options.workRoot, "work-root", "", "absolute managed Worktree directory")
