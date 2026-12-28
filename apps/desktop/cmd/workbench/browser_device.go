@@ -50,6 +50,8 @@ type browserDeviceState struct {
 	menu, zoomMenu u.ContextMenuState
 	areaW, areaH   float32
 	pageZoom       float64
+	// interfaceZoom is the zoom of the window that shows the page, 0 before one has.
+	interfaceZoom  float64
 	ready, reapply bool
 	retried        bool
 	call           int
@@ -161,11 +163,38 @@ func (p *browserPage) browserDeviceRenderMetrics() b.ViewportMetrics {
 	return metrics
 }
 
+// surfaceZoom is how many units of the page's view one unit of the interface
+// covers. A native view, as on macOS, lays its page out in the window's DIPs, so
+// the page has to zoom with the interface. An offscreen page is drawn into the
+// zoomed interface and needs nothing.
+func (p *browserPage) surfaceZoom() float64 {
+	if p.page == nil || p.page.Surface == nil || p.device.interfaceZoom == 0 {
+		return 1
+	}
+	return p.device.interfaceZoom
+}
+
+// syncInterfaceZoom keeps the page in step with the zoom of its window.
+func (p *browserPage) syncInterfaceZoom(zoom float32) {
+	if p.device.interfaceZoom == float64(zoom) {
+		return
+	}
+	p.device.interfaceZoom = float64(zoom)
+	p.syncPageZoom(false)
+	if s := p.annotation; s != nil && s.canvas != nil && s.canvas.guest != nil && s.canvas.guest.page != nil {
+		s.canvas.guest.page.Send(b.Zoom, "", s.capturedTab.Zoom*p.surfaceZoom())
+	}
+}
+
 func (p *browserPage) syncPageZoom(force bool) {
 	if p.page == nil {
 		return
 	}
 	zoom := p.tab.Zoom
+	if p.tab.Viewport.Mode != browserDeviceMode {
+		// A device keeps its own layout size; its metrics scale it instead.
+		zoom *= p.surfaceZoom()
+	}
 	if force || p.device.pageZoom != zoom {
 		if p.device.pageZoom != zoom {
 			p.clearBrowserPointer()
@@ -177,7 +206,8 @@ func (p *browserPage) syncPageZoom(force bool) {
 
 // Unmounted tabs retain a usable guest surface without taking window focus.
 func (p *browserPage) updateBrowserAgentSurface() {
-	width, height := int(p.device.areaW), int(p.device.areaH)
+	zoom := float32(p.surfaceZoom())
+	width, height := int(p.device.areaW*zoom), int(p.device.areaH*zoom)
 	if width < 1 || height < 1 {
 		width, height = 1024, 768
 	}
@@ -194,6 +224,7 @@ func (p *browserPage) browserDeviceUpdate() (b.ViewportMetrics, bool) {
 			metrics = b.ViewportMetrics{Width: p.tab.Viewport.Width, Height: p.tab.Viewport.Height, Scale: 1}
 		}
 	}
+	metrics.Scale *= p.surfaceZoom()
 	return metrics, p.device.reapply || metrics != p.device.applied
 }
 

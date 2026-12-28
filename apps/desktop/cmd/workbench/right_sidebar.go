@@ -421,7 +421,7 @@ func (d *desktop) renderRightSidebar(ctx *n.Context, widths app.ShellWidths, f r
 		} else {
 			tools.Width(d.rightSidebar.panelWidth)
 		}
-		tools.Children(func() { d.rightSidebarTools(ctx, v, max(0, d.windowStartInset()-f.start)) })
+		tools.Children(func() { d.rightSidebarTools(ctx, v, max(0, d.windowStartInset(ctx)-f.start)) })
 	})
 }
 

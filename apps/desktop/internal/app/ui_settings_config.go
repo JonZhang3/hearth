@@ -94,6 +94,14 @@ var uiSettings = func() []uiSetting {
 			}
 			return ok
 		}},
+		{appearance, "zoom", func(p *Preferences) any { return int64(p.Zoom) }, func(p *Preferences, v any) bool {
+			percent, ok := v.(int64)
+			ok = ok && design.ValidZoom(int(percent))
+			if ok {
+				p.Zoom = int(percent)
+			}
+			return ok
+		}},
 		boolSetting(appearance, "pointer_cursor", func(p *Preferences) *bool { return &p.PointerCursor }),
 		boolSetting(appearance, "wrap_code_blocks", func(p *Preferences) *bool { return &p.WrapCodeBlocks }),
 		boolSetting(appearance, "show_hearthling", func(p *Preferences) *bool { return &p.ShowHearthling }),

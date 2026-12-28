@@ -74,7 +74,7 @@ func (d *desktop) createAnnotationCanvas(ctx context.Context, s *browserAnnotati
 		child.guest = &browserPage{page: guest}
 		s.canvas = child
 		s.capturedTab = p.tab
-		guest.Send(b.Zoom, "", p.tab.Zoom)
+		guest.Send(b.Zoom, "", p.tab.Zoom*p.surfaceZoom())
 		d.window.Invalidate()
 		return opened{p, child, d.annotationConfig()}, nil
 	})

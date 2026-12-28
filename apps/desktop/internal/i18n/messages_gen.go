@@ -7093,6 +7093,9 @@ func (t Translator) SettingsUiFontSizeDescription() string {
 func (t Translator) SettingsUiFontSizeTitle() string {
 	return catalog.Format(t.Locale, "settings.uiFontSize.title", map[string]any{})
 }
+func (t Translator) SettingsZoomTitle() string {
+	return catalog.Format(t.Locale, "settings.zoom.title", map[string]any{})
+}
 func (t Translator) ShortcutsCancel() string {
 	return catalog.Format(t.Locale, "shortcuts.cancel", map[string]any{})
 }
@@ -7206,6 +7209,15 @@ func (t Translator) ShortcutsCommandsGroupSplitDown() string {
 }
 func (t Translator) ShortcutsCommandsGroupSplitRight() string {
 	return catalog.Format(t.Locale, "shortcuts.commands.group_splitRight", map[string]any{})
+}
+func (t Translator) ShortcutsCommandsInterfaceZoomIn() string {
+	return catalog.Format(t.Locale, "shortcuts.commands.interface_zoomIn", map[string]any{})
+}
+func (t Translator) ShortcutsCommandsInterfaceZoomOut() string {
+	return catalog.Format(t.Locale, "shortcuts.commands.interface_zoomOut", map[string]any{})
+}
+func (t Translator) ShortcutsCommandsInterfaceZoomReset() string {
+	return catalog.Format(t.Locale, "shortcuts.commands.interface_zoomReset", map[string]any{})
 }
 func (t Translator) ShortcutsCommandsNavigationQuickOpen() string {
 	return catalog.Format(t.Locale, "shortcuts.commands.navigation_quickOpen", map[string]any{})

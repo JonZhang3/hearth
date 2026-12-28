@@ -34,7 +34,9 @@ type shortcutState struct {
 	terminalFocusSeen bool
 	// editorFocusSeen does the same for a code editor whose text can change.
 	editorFocusSeen bool
-	switcher        chatSwitcherState
+	// browserFocusSeen does the same for a browser Tab, its toolbar included.
+	browserFocusSeen bool
+	switcher         chatSwitcherState
 	// guest is the command table last sent to the browser engine, and
 	// pendingGuest the window commands it routed, run in the next frame.
 	guest        []guestShortcut
@@ -51,6 +53,9 @@ type windowCommand struct {
 	// editsText marks a key that changes the text in a code editor, such as
 	// Command-] for Indent. The focused editor keeps it.
 	editsText bool
+	// yieldsToBrowser marks a key a browser command also uses, as zooming the
+	// interface and a page do. The focused browser keeps it.
+	yieldsToBrowser bool
 }
 
 type guestShortcut struct {
@@ -86,7 +91,7 @@ func (d *desktop) syncShortcutPreferences() {
 	for _, command := range shortcuts.Commands() {
 		d.keymap.chords[command.ID] = shortcuts.Keys(shortcuts.Effective(command.ID, p, d.keymap.overrides))
 		if (command.Scope == shortcuts.App || command.Scope == shortcuts.Workbench) && command.Editable && !d.menuOwnsKey(command.ID) {
-			d.keymap.window = append(d.keymap.window, windowCommand{command.ID, shortcuts.AvoidsTerminal(command.ID, p, d.keymap.overrides), editsEditorText(d.keymap.chords[command.ID])})
+			d.keymap.window = append(d.keymap.window, windowCommand{command.ID, shortcuts.AvoidsTerminal(command.ID, p, d.keymap.overrides), editsEditorText(d.keymap.chords[command.ID]), shortcuts.YieldsToBrowser(command.ID, p, d.keymap.overrides)})
 		}
 	}
 	d.updateMenuShortcuts()
@@ -146,6 +151,9 @@ func (d *desktop) syncGuestShortcuts() {
 	var lines []string
 	for _, command := range shortcuts.Commands() {
 		if !command.Editable || command.Scope != shortcuts.App && command.Scope != shortcuts.Workbench && command.Scope != shortcuts.Browser {
+			continue
+		}
+		if shortcuts.YieldsToBrowser(command.ID, shortcuts.Current(), d.keymap.overrides) {
 			continue
 		}
 		for _, chord := range d.keymap.chords[command.ID] {
@@ -232,7 +240,8 @@ func (d *desktop) matchesShortcut(id shortcuts.CommandID, mods n.Modifiers, key 
 func (d *desktop) dispatchWindowShortcuts(ctx *n.Context) {
 	terminalFocused := d.keymap.terminalFocusSeen
 	editorFocused := d.keymap.editorFocusSeen
-	d.keymap.terminalFocusSeen, d.keymap.editorFocusSeen = false, false
+	browserFocused := d.keymap.browserFocusSeen
+	d.keymap.terminalFocusSeen, d.keymap.editorFocusSeen, d.keymap.browserFocusSeen = false, false, false
 	pending := d.keymap.pendingGuest
 	d.keymap.pendingGuest = nil
 	chosen := d.keymap.pendingMenu
@@ -249,7 +258,7 @@ func (d *desktop) dispatchWindowShortcuts(ctx *n.Context) {
 		d.settleChatSwitch(d.keymap.switcher.held)
 	}
 	for _, command := range d.keymap.window {
-		if terminalFocused && command.avoidsTerminal || editorFocused && command.editsText {
+		if terminalFocused && command.avoidsTerminal || editorFocused && command.editsText || browserFocused && command.yieldsToBrowser {
 			continue
 		}
 		if command.id == shortcuts.SettingsShortcuts && (ctx.FocusTakesText() || terminalFocused) {
@@ -293,6 +302,9 @@ func (d *desktop) runWindowShortcut(ctx *n.Context, id shortcuts.CommandID, inde
 			d.selectSettingsSection("shortcuts", "")
 			ctx.Invalidate()
 		}
+		return
+	case shortcuts.InterfaceZoomIn, shortcuts.InterfaceZoomOut, shortcuts.InterfaceZoomReset:
+		d.runInterfaceZoom(id)
 		return
 	case shortcuts.ThemeCycle:
 		if d.preferences != nil {

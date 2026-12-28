@@ -382,7 +382,7 @@ func (m *chatMarkdownMedia) imagePixels(d *desktop, now time.Time, width float32
 		}
 	}
 	// Stable size buckets avoid reloading an image while dragging the sidebar.
-	return min(2048, max(128, int(math.Ceil(float64(width)*m.scale/128))*128))
+	return min(2048, max(128, int(math.Ceil(float64(width)*m.scale*float64(d.interfaceZoom())/128))*128))
 }
 
 // chatMarkdownImageRoom is the largest an image on its own line shows.

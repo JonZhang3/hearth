@@ -82,15 +82,16 @@ func (d *desktop) onboardingPage(ctx *n.Context) {
 		})
 	}
 	window, height := ctx.Size()
+	titleBar := windowTitleBarHeight(ctx)
 	picture := min(window*onboardingPictureShare, window-onboardingStepsWidth)
 	// The frame is the workbench's, which takes the page's place in the end.
-	n.Row(ctx).Fill().Padding(windowTitleBarHeight, 0, 0, 0).Background(t.Tokens.Color("canvas")).Children(func() {
+	n.Row(ctx).Fill().Padding(titleBar, 0, 0, 0).Background(t.Tokens.Color("canvas")).Children(func() {
 		n.Box(ctx).Width(picture).Shrink(0).FillHeight().Children(func() {
-			d.onboardingPicture(ctx, n.Rect{Y: windowTitleBarHeight, W: picture, H: height - windowTitleBarHeight})
+			d.onboardingPicture(ctx, n.Rect{Y: titleBar, W: picture, H: height - titleBar})
 		})
 		inset := u.WorkbenchPanelInset(window)
 		top := inset
-		if windowTitleBarHeight > 0 {
+		if hasWindowTitleBar {
 			top = 0
 		}
 		n.Box(ctx).Grow(1).MinWidth(0).FillHeight().Padding(top, inset, inset, 0).Children(func() {
@@ -116,7 +117,7 @@ func (d *desktop) onboardingPage(ctx *n.Context) {
 		})
 	})
 	// The window has no title bar of its own to drag.
-	n.Box(ctx.Key("drag")).Absolute().Top(0).Left(0).Right(0).Height(max(windowTitleBarHeight, 36)).DragWindow()
+	n.Box(ctx.Key("drag")).Absolute().Top(0).Left(0).Right(0).Height(max(titleBar, 36)).DragWindow()
 }
 
 func (d *desktop) onboardingTitle(ctx *n.Context, title, description string) {

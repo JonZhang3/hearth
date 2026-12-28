@@ -163,8 +163,8 @@ func (d *desktop) hearthMenu() *mygo.MenuItem {
 	}}
 }
 
-// viewMenu leaves out Reload and page zoom: they act only on web content, and
-// would take Command-R, Command-+ and Command-- from the panels that use them.
+// viewMenu leaves out Reload, which acts only on web content and would take
+// Command-R from the panels that use it. Its zoom items act on the interface.
 func (d *desktop) viewMenu() *mygo.MenuItem {
 	items := []*mygo.MenuItem{
 		d.menuCommand(shortcuts.ToggleSidebar),
@@ -182,6 +182,10 @@ func (d *desktop) viewMenu() *mygo.MenuItem {
 		d.menuCommand(shortcuts.ChatNext),
 		d.menuCommand(shortcuts.TabPrevious),
 		d.menuCommand(shortcuts.TabNext),
+		mygo.Separator(),
+		d.menuCommand(shortcuts.InterfaceZoomReset),
+		d.menuCommand(shortcuts.InterfaceZoomIn),
+		d.menuCommand(shortcuts.InterfaceZoomOut),
 		mygo.Separator(),
 	)
 	if developmentBuild == "1" {
@@ -348,6 +352,11 @@ func (d *desktop) dispatchDetachedShortcuts(ctx *n.Context, view *desktopTermina
 	if pressed(shortcuts.FileSaveAll) {
 		d.saveAllFiles()
 	}
+	for _, id := range []shortcuts.CommandID{shortcuts.InterfaceZoomIn, shortcuts.InterfaceZoomOut, shortcuts.InterfaceZoomReset} {
+		if pressed(id) {
+			d.runInterfaceZoom(id)
+		}
+	}
 }
 
 func (d *desktop) runInNextFrame(run func(*n.Context)) {
@@ -452,7 +461,8 @@ func (d *desktop) syncApplicationMenu() {
 	for id, item := range d.menu.commands {
 		enabled := true
 		switch id {
-		case shortcuts.SettingsToggle, shortcuts.SettingsShortcuts, shortcuts.QuickOpen:
+		case shortcuts.SettingsToggle, shortcuts.SettingsShortcuts, shortcuts.QuickOpen,
+			shortcuts.InterfaceZoomIn, shortcuts.InterfaceZoomOut, shortcuts.InterfaceZoomReset:
 			enabled = !modal
 		case shortcuts.NewChat, shortcuts.NewTerminal, shortcuts.NewBrowser, shortcuts.ProjectOpen,
 			shortcuts.ToggleSidebar, shortcuts.ChatPrevious, shortcuts.ChatNext:
