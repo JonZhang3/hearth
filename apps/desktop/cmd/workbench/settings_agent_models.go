@@ -170,7 +170,7 @@ func (d *desktop) agentModelRows(ctx *n.Context, width float32) {
 	for i, row := range s.agentModels.rows {
 		ctx := ctx.Key(row.key)
 		if wide || i > 0 {
-			d.providerSettingsDivider(ctx.Key("edge"))
+			d.providerSettingsDivider(ctx.Key("edge:" + row.key))
 		}
 		line(ctx, 10, func() {
 			d.agentModelPicker(ctx, row, entries)
