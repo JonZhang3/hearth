@@ -167,7 +167,9 @@ func antigravityBrowserFiles(folder, executable string) map[string]string {
 	command := browserBridgeCommand(executable)
 	guide.WriteString("# Hearth Browser commands\n\nEach command calls one tool of Hearth Browser and prints its result:\n\n" +
 		"    " + command + " browser_tabs\n    " + command + " browser_open action=new url=https://example.com\n\n" +
-		"Write each parameter as name=value. Quote a value with spaces or characters that the shell reads. Objects, numbers and booleans are JSON.\n")
+		"Write each parameter as name=value. Quote a value with spaces or characters that the shell reads. Objects, numbers and booleans are JSON.\n\n" +
+		// Seen on macOS, where the sandbox does not let the command start.
+		"The commands connect to the Hearth app on this computer, which a sandbox prevents. If your commands run in one, run these outside of it, with the user's approval where it is required.\n")
 	for _, tool := range browserAgentTools(false) {
 		eager[tool.Name] = map[string]bool{"eager": true}
 		guide.WriteString("\n## " + tool.Name + "\n\n" + tool.Description + "\n\n    " + mcpJSON(tool.Schema) + "\n")
