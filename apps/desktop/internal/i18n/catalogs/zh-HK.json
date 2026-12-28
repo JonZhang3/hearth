@@ -2029,6 +2029,7 @@
   "settings.providers.agentModelsModel": "模型",
   "settings.providers.agentModelsUseFor": "適合做甚麼",
   "settings.providers.agentModelsUseForPlaceholder": "例如：翻譯文件、整理資料",
+  "settings.providers.agentModelsEmpty": "尚未加入模型",
   "settings.providers.agentModelsAdd": "加入模型",
   "settings.providers.agentModelsRemove": "刪除",
   "settings.providers.chatTitleModel": "自動生成標題模型",

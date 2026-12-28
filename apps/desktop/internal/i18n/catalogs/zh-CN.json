@@ -2029,6 +2029,7 @@
   "settings.providers.agentModelsModel": "模型",
   "settings.providers.agentModelsUseFor": "适合做什么",
   "settings.providers.agentModelsUseForPlaceholder": "例如：翻译文档、整理资料",
+  "settings.providers.agentModelsEmpty": "还没有添加模型",
   "settings.providers.agentModelsAdd": "添加模型",
   "settings.providers.agentModelsRemove": "删除",
   "settings.providers.chatTitleModel": "自动生成标题模型",

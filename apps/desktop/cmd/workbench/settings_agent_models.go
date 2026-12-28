@@ -13,9 +13,12 @@ import (
 	n "github.com/egoist/mygo/ui"
 )
 
-// agentModelsRow is the settings search's ID of the list of models for certain
-// work.
-const agentModelsRow = "provider-agent-models"
+// agentModelsPage is the settings page of the list, agentModelsRow the ID the
+// settings search finds it by.
+const (
+	agentModelsPage = "agent-models"
+	agentModelsRow  = "agent-models-list"
+)
 
 // agentModelsSettings is the list as it is being edited.
 type agentModelsSettings struct {
@@ -80,35 +83,60 @@ func (d *desktop) commitAgentModels() {
 	d.saveProviderSetting("agentModels", list)
 }
 
-// agentModelsSection is the list of models that suit certain work.
-func (d *desktop) agentModelsSection(ctx *n.Context, width float32) {
+// agentModelsSettingsPage is the page of the models that suit certain work.
+func (d *desktop) agentModelsSettingsPage(ctx *n.Context, width float32) {
 	s, t, tr := &d.settings.providers, d.theme, d.tr
+	if s.settings != nil {
+		list := s.settings.AgentModels
+		if payload, ok := s.unsavedProviderSetting("agentModels"); ok {
+			list = nil
+			_ = json.Unmarshal(payload, &list)
+		}
+		if list == nil {
+			list = []c.AgentModel{}
+		}
+		s.agentModels.show(list)
+	}
+	rows := &s.agentModels.rows
+	n.Column(ctx).FillWidth().Gap(8).Children(func() {
+		n.Row(ctx).FillWidth().Gap(12).AlignItems(n.Center).Children(func() {
+			d.settingsPageTitle(ctx, tr.SettingsProvidersAgentModels(), agentModelsRow).Grow(1).MinWidth(0)
+			add := t.Button(ctx.Key("add"), u.ButtonOptions{Label: tr.SettingsProvidersAgentModelsAdd(), Disabled: s.settings == nil || len(*rows) >= c.AgentModelLimit})
+			if add.Clicked() {
+				s.agentModels.add(c.AgentModel{})
+				ctx.Invalidate()
+			}
+		})
+		n.Text(ctx, tr.SettingsProvidersAgentModelsDescription()).Wrap().MaxWidth(672).TextColor(t.Tokens.Color("muted-foreground"))
+	})
+	d.providerSettingsProblems(ctx)
 	if s.settings == nil {
 		return
 	}
-	list := s.settings.AgentModels
-	if payload, ok := s.unsavedProviderSetting("agentModels"); ok {
-		list = nil
-		_ = json.Unmarshal(payload, &list)
-	}
-	if list == nil {
-		list = []c.AgentModel{}
-	}
-	s.agentModels.show(list)
-	root := n.Column(ctx).FillWidth().Gap(10).Label(tr.SettingsProvidersAgentModels())
-	if d.settings.reveal == agentModelsRow {
-		root.TabStop(false).Focus().ScrollIntoView(n.ScrollIntoViewOptions{Block: n.ScrollCenter})
-		d.settings.reveal = ""
-	}
+	card := n.Column(ctx).FillWidth().Radius(u.RadiusXL).Border(1, t.Tokens.Color("edge")).Background(t.Tokens.Color("card")).Label(tr.SettingsProvidersAgentModels())
+	card.Children(func() {
+		if len(*rows) == 0 {
+			d.settingsEmptyRow(ctx, tr.SettingsProvidersAgentModelsEmpty(), width)
+			return
+		}
+		d.agentModelRows(ctx, width)
+	})
+}
+
+// agentModelRows draws the list inside its card.
+func (d *desktop) agentModelRows(ctx *n.Context, width float32) {
+	s, t, tr := &d.settings.providers, d.theme, d.tr
 	const actionSize = 32
-	wide := width >= 640
-	// Both columns keep their place in the header and in every row; a narrow
+	wide := width >= 600
+	// Both columns keep their place in the titles and in every row; a narrow
 	// page puts them on top of each other.
-	line := func(ctx *n.Context, model, useFor, action func()) {
-		n.Row(ctx).FillWidth().MinWidth(0).Gap(8).AlignItems(n.Center).Children(func() {
-			fields := n.Row(ctx).Grow(1).MinWidth(0).Gap(8).AlignItems(n.Center)
+	line := func(ctx *n.Context, paddingY float32, model, useFor, action func()) {
+		padding := settingRowPadding(width)
+		// The remove button's own margin makes up for the smaller one here.
+		n.Row(ctx).FillWidth().MinWidth(0).Gap(8).Padding(paddingY, padding-8, paddingY, padding).AlignItems(n.Center).Children(func() {
+			fields := n.Row(ctx).Grow(1).MinWidth(0).Gap(12).AlignItems(n.Center)
 			if !wide {
-				fields.Column()
+				fields.Column().Gap(8)
 			}
 			fields.Children(func() {
 				first, second := n.Box(ctx), n.Box(ctx)
@@ -129,51 +157,42 @@ func (d *desktop) agentModelsSection(ctx *n.Context, width float32) {
 			}
 		})
 	}
-	root.Children(func() {
-		d.providerSettingsHeading(ctx, tr.SettingsProvidersAgentModels(), tr.SettingsProvidersAgentModelsDescription(), nil)
-		rows := &s.agentModels.rows
-		if wide && len(*rows) > 0 {
-			title := func(text string) func() {
-				return func() {
-					n.Text(ctx, text).SingleLine().FontSize(t.SmallFontSize()).TextColor(t.Tokens.Color("muted-foreground"))
-				}
+	if wide {
+		title := func(text string) func() {
+			return func() {
+				n.Text(ctx, text).SingleLine().FontSize(t.CaptionFontSize()).TextColor(t.Tokens.Color("muted-foreground"))
 			}
-			line(ctx.Key("titles"), title(tr.SettingsProvidersAgentModelsModel()), title(tr.SettingsProvidersAgentModelsUseFor()), nil)
 		}
-		entries := d.settingModelEntries()
-		var removed *agentModelSetting
-		for _, row := range *rows {
-			ctx := ctx.Key(row.key)
-			line(ctx, func() {
-				d.agentModelPicker(ctx, row, entries)
-			}, func() {
-				field := t.Input(ctx, &row.useFor, u.FieldOptions{Label: tr.SettingsProvidersAgentModelsUseFor(), Placeholder: tr.SettingsProvidersAgentModelsUseForPlaceholder()}).MaxLength(c.AgentModelUseForLimit)
-				if field.FocusLeft() {
-					d.commitAgentModels()
-				}
-			}, func() {
-				remove := t.Button(ctx, u.ButtonOptions{Label: tr.SettingsProvidersAgentModelsRemove(), Variant: u.ButtonGhost, Size: "icon", Children: func() {
-					n.Icon(ctx, icons.Get("Delete02Icon", false)).Size(16, 16).AccessHidden(true)
-				}})
-				if t.Tooltip(ctx, remove, tr.SettingsProvidersAgentModelsRemove()).Clicked() {
-					removed = row
-				}
-			})
+		line(ctx.Key("titles"), 8, title(tr.SettingsProvidersAgentModelsModel()), title(tr.SettingsProvidersAgentModelsUseFor()), nil)
+	}
+	entries := d.settingModelEntries()
+	var removed *agentModelSetting
+	for i, row := range s.agentModels.rows {
+		ctx := ctx.Key(row.key)
+		if wide || i > 0 {
+			d.providerSettingsDivider(ctx.Key("edge"))
 		}
-		if removed != nil {
-			*rows = slices.DeleteFunc(*rows, func(row *agentModelSetting) bool { return row == removed })
-			d.commitAgentModels()
-			ctx.Invalidate()
-		}
-		add := t.Button(ctx.Key("add"), u.ButtonOptions{Label: tr.SettingsProvidersAgentModelsAdd(), Variant: u.ButtonOutline, Disabled: len(*rows) >= c.AgentModelLimit, Children: func() {
-			n.Icon(ctx, icons.Get("Add01Icon", false)).Size(16, 16).AccessHidden(true)
-			n.Text(ctx, tr.SettingsProvidersAgentModelsAdd()).SingleLine()
-		}}).AlignSelf(n.Start)
-		if add.Clicked() {
-			s.agentModels.add(c.AgentModel{})
-			ctx.Invalidate()
-		}
-	})
+		line(ctx, 10, func() {
+			d.agentModelPicker(ctx, row, entries)
+		}, func() {
+			field := t.Input(ctx, &row.useFor, u.FieldOptions{Label: tr.SettingsProvidersAgentModelsUseFor(), Placeholder: tr.SettingsProvidersAgentModelsUseForPlaceholder()}).MaxLength(c.AgentModelUseForLimit)
+			if field.FocusLeft() {
+				d.commitAgentModels()
+			}
+		}, func() {
+			remove := t.Button(ctx, u.ButtonOptions{Label: tr.SettingsProvidersAgentModelsRemove(), Variant: u.ButtonGhost, Size: "icon", Children: func() {
+				n.Icon(ctx, icons.Get("Delete02Icon", false)).Size(16, 16).AccessHidden(true)
+			}})
+			if t.Tooltip(ctx, remove, tr.SettingsProvidersAgentModelsRemove()).Clicked() {
+				removed = row
+			}
+		})
+	}
+	if removed != nil {
+		s.agentModels.rows = slices.DeleteFunc(s.agentModels.rows, func(row *agentModelSetting) bool { return row == removed })
+		d.commitAgentModels()
+		ctx.Invalidate()
+	}
 }
 
 // agentModelPicker chooses a row's agent, model and effort.

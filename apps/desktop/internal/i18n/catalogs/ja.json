@@ -2029,6 +2029,7 @@
   "settings.providers.agentModelsModel": "モデル",
   "settings.providers.agentModelsUseFor": "適した作業",
   "settings.providers.agentModelsUseForPlaceholder": "例：文書の翻訳、資料の整理",
+  "settings.providers.agentModelsEmpty": "モデルはまだありません",
   "settings.providers.agentModelsAdd": "モデルを追加",
   "settings.providers.agentModelsRemove": "削除",
   "settings.providers.chatTitleModel": "タイトル自動生成モデル",

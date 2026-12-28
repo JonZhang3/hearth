@@ -6352,6 +6352,9 @@ func (t Translator) SettingsProvidersAgentModelsAdd() string {
 func (t Translator) SettingsProvidersAgentModelsDescription() string {
 	return catalog.Format(t.Locale, "settings.providers.agentModelsDescription", map[string]any{})
 }
+func (t Translator) SettingsProvidersAgentModelsEmpty() string {
+	return catalog.Format(t.Locale, "settings.providers.agentModelsEmpty", map[string]any{})
+}
 func (t Translator) SettingsProvidersAgentModelsModel() string {
 	return catalog.Format(t.Locale, "settings.providers.agentModelsModel", map[string]any{})
 }

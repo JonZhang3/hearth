@@ -2029,6 +2029,7 @@
   "settings.providers.agentModelsModel": "Model",
   "settings.providers.agentModelsUseFor": "Suited for",
   "settings.providers.agentModelsUseForPlaceholder": "For example: translate documents, sort files",
+  "settings.providers.agentModelsEmpty": "No models yet",
   "settings.providers.agentModelsAdd": "Add model",
   "settings.providers.agentModelsRemove": "Remove",
   "settings.providers.chatTitleModel": "Automatic title generation model",
