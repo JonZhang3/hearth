@@ -66,6 +66,19 @@ func TestClaudeCatalogPermissionDefaultsFollowConfiguredBackend(t *testing.T) {
 
 // A transient discovery failure keeps last-known models, but OpenCode ready
 // with no models is authoritative and must not resurrect removed selections.
+func TestAgentAsksForAClaudeModelByItsShortName(t *testing.T) {
+	entry := ProviderSelectionEntry{Snapshot: &c.ProviderSnapshot{Models: mapClaudeCatalog([]claudeCatalogModel{
+		{Value: "opus", ResolvedModel: "claude-opus-5-6", DisplayName: "Opus 5.6"},
+		{Value: "claude-opus-5-5", DisplayName: "Opus 5.5"},
+		{Value: "claude-opus-5", DisplayName: "Opus 5"},
+	})}}
+	for name, want := range map[string]string{"opus": "claude-opus-5-6", "Opus 5.5": "claude-opus-5-5", "claude-opus-5": "claude-opus-5"} {
+		if model := entry.model(name); model == nil || model.ID != want {
+			t.Errorf("%s = %+v, want %s", name, model, want)
+		}
+	}
+}
+
 func TestProbeCatalogFallbackPreservesProviderSemantics(t *testing.T) {
 	t.Parallel()
 	old, err := c.ParseProviderModel([]byte(`{"id":"old","name":"Old"}`))

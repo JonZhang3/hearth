@@ -122,6 +122,10 @@ func (entry ProviderSelectionEntry) model(name string) *c.ProviderModel {
 	for _, matches := range []func(c.ProviderModel) bool{
 		func(m c.ProviderModel) bool { return m.ID == name },
 		func(m c.ProviderModel) bool { return strings.EqualFold(m.Name, name) },
+		// Claude Code's own short names, such as "opus" for "Opus 5.6".
+		func(m c.ProviderModel) bool {
+			return strings.EqualFold(strings.TrimRight(m.Name, " .0123456789"), name)
+		},
 	} {
 		if i := slices.IndexFunc(entry.Snapshot.Models, func(m c.ProviderModel) bool { return m.Availability != "unavailable" && matches(m) }); i >= 0 {
 			return &entry.Snapshot.Models[i]
