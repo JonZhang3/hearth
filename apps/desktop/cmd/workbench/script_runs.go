@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"fmt"
 	"maps"
 	"net"
 	"slices"
@@ -10,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/JonZhang3/hearth/apps/desktop/internal/i18n"
 	"github.com/JonZhang3/hearth/apps/desktop/internal/icons"
 	u "github.com/JonZhang3/hearth/apps/desktop/internal/ui"
 	c "github.com/JonZhang3/hearth/internal/contracts"
@@ -469,6 +469,31 @@ func (d *desktop) stoppableCommands(worktree string) []string {
 	return scripts
 }
 
+// commandOutcome says in words how a command ended, with the exit code of a
+// failure. Codes from 126 have a fixed meaning in a shell, where a program
+// ended by a signal reports 128 plus that signal; 9009 is how cmd.exe reports
+// an unknown command.
+func commandOutcome(tr i18n.Translator, code int) string {
+	text := strconv.Itoa(code)
+	switch code {
+	case 0:
+		return tr.ChatResponseDone()
+	case 126:
+		return tr.ChatCommandNotExecutable(text)
+	case 127, 9009:
+		return tr.ChatCommandNotFound(text)
+	case 130: // SIGINT, from Ctrl+C.
+		return tr.ChatCommandInterrupted(text)
+	case 132, 134, 136, 139: // SIGILL, SIGABRT, SIGFPE and SIGSEGV.
+		return tr.ChatCommandCrashed(text)
+	case 137: // SIGKILL, also sent by the system when memory runs out.
+		return tr.ChatCommandKilled(text)
+	case 143: // SIGTERM.
+		return tr.ChatCommandTerminated(text)
+	}
+	return tr.ChatCommandFailed(text)
+}
+
 // openCommandOutput shows a command's output in the presented Chat's view.
 // Every view shows the same Terminal; closing it there leaves it running.
 func (d *desktop) openCommandOutput(worktree string, run c.ScriptRun) {
@@ -585,7 +610,7 @@ func (d *desktop) commandRow(ctx *n.Context, worktree string, script c.ScriptDef
 	case ran && run.Stopped:
 		status = tr.ScriptsStateStopped()
 	case ran && run.ExitCode != nil:
-		status = tr.ScriptsStateExited(fmt.Sprint(*run.ExitCode))
+		status = commandOutcome(tr, *run.ExitCode)
 		if *run.ExitCode != 0 {
 			dot = t.Tokens.Color("destructive")
 		}

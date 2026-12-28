@@ -510,8 +510,7 @@ func (d *desktop) renderTerminalView(ctx *n.Context, tab *c.TerminalTab, view *d
 			view.refocus = false
 		}
 		if view.exited {
-			n.Text(ctx, d.tr.ChatResponseExitCode()).Padding(4, 8)
-			n.Text(ctx, strconv.Itoa(view.exitCode)).Padding(0, 8, 4, 8)
+			n.Text(ctx, commandOutcome(d.tr, view.exitCode)).Padding(4, 8)
 		}
 		// Agents take input at the bottom of their screen, so the notice sits
 		// where the person is looking.

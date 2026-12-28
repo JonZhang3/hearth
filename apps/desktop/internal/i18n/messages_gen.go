@@ -871,11 +871,29 @@ func (t Translator) ChatChooseProject() string {
 func (t Translator) ChatChooseWorktree() string {
 	return catalog.Format(t.Locale, "chat.chooseWorktree", map[string]any{})
 }
+func (t Translator) ChatCommandCrashed(code string) string {
+	return catalog.Format(t.Locale, "chat.command.crashed", map[string]any{"code": code})
+}
+func (t Translator) ChatCommandFailed(code string) string {
+	return catalog.Format(t.Locale, "chat.command.failed", map[string]any{"code": code})
+}
 func (t Translator) ChatCommandHandOver() string {
 	return catalog.Format(t.Locale, "chat.command.handOver", map[string]any{})
 }
 func (t Translator) ChatCommandHandedOver() string {
 	return catalog.Format(t.Locale, "chat.command.handedOver", map[string]any{})
+}
+func (t Translator) ChatCommandInterrupted(code string) string {
+	return catalog.Format(t.Locale, "chat.command.interrupted", map[string]any{"code": code})
+}
+func (t Translator) ChatCommandKilled(code string) string {
+	return catalog.Format(t.Locale, "chat.command.killed", map[string]any{"code": code})
+}
+func (t Translator) ChatCommandNotExecutable(code string) string {
+	return catalog.Format(t.Locale, "chat.command.notExecutable", map[string]any{"code": code})
+}
+func (t Translator) ChatCommandNotFound(code string) string {
+	return catalog.Format(t.Locale, "chat.command.notFound", map[string]any{"code": code})
 }
 func (t Translator) ChatCommandNotHandedOver() string {
 	return catalog.Format(t.Locale, "chat.command.notHandedOver", map[string]any{})
@@ -891,6 +909,9 @@ func (t Translator) ChatCommandSecretsMasked() string {
 }
 func (t Translator) ChatCommandStop() string {
 	return catalog.Format(t.Locale, "chat.command.stop", map[string]any{})
+}
+func (t Translator) ChatCommandTerminated(code string) string {
+	return catalog.Format(t.Locale, "chat.command.terminated", map[string]any{"code": code})
 }
 func (t Translator) ChatCommandViewOutput() string {
 	return catalog.Format(t.Locale, "chat.command.viewOutput", map[string]any{})
@@ -4905,9 +4926,6 @@ func (t Translator) ScriptsSelectedCount(count int) string {
 }
 func (t Translator) ScriptsShowOutput(name string) string {
 	return catalog.Format(t.Locale, "scripts.showOutput", map[string]any{"name": name})
-}
-func (t Translator) ScriptsStateExited(code string) string {
-	return catalog.Format(t.Locale, "scripts.state.exited", map[string]any{"code": code})
 }
 func (t Translator) ScriptsStateRunning() string {
 	return catalog.Format(t.Locale, "scripts.state.running", map[string]any{})

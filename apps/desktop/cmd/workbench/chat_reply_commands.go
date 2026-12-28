@@ -1,7 +1,6 @@
 package main
 
 import (
-	"fmt"
 	"runtime"
 
 	"github.com/JonZhang3/hearth/apps/desktop/internal/icons"
@@ -211,7 +210,7 @@ func (d *desktop) replyCommandRow(ctx *n.Context, state *chatMarkdownState, comm
 		case run.Stopped:
 			note(tr.ScriptsStateStopped(), "muted-foreground")
 		case run.ExitCode != nil && *run.ExitCode != 0:
-			note(tr.ChatResponseExitCode()+" "+fmt.Sprint(*run.ExitCode), "destructive")
+			note(commandOutcome(tr, *run.ExitCode), "destructive")
 		}
 		switch run.Handover {
 		case c.ScriptHandoverSent:
@@ -306,11 +305,11 @@ func (d *desktop) chatCommandResult(ctx *n.Context, id, worktree, message string
 		n.Icon(ctx, icons.Get("ComputerTerminal01Icon", false)).Size(16, 16).Margin(0, 7, 0, commandLineGap).Shrink(0).AccessHidden(true)
 		command := n.Text(ctx, chatQueueExcerpt(result.Command)).SingleLine().MinWidth(0)
 		t.TooltipIfTruncated(ctx, command, command, result.Command)
-		outcome, tone := tr.ChatResponseDone(), "faint-foreground"
+		tone := "faint-foreground"
 		if result.ExitCode != 0 {
-			outcome, tone = tr.ChatResponseExitCode()+" "+fmt.Sprint(result.ExitCode), "destructive"
+			tone = "destructive"
 		}
-		n.Text(ctx, outcome).SingleLine().Margin(0, 0, 0, 10).Shrink(0).FontSize(t.UIFontSize - 1.2).FontFeatures("tnum").TextColor(t.Tokens.Color(tone))
+		n.Text(ctx, commandOutcome(tr, result.ExitCode)).SingleLine().Margin(0, 0, 0, 10).Shrink(0).FontSize(t.UIFontSize - 1.2).FontFeatures("tnum").TextColor(t.Tokens.Color(tone))
 		if run, kept := d.commandRuns.resultRun(worktree, message); kept {
 			open := t.Button(ctx.Key("output"), u.ButtonOptions{Label: tr.ChatCommandViewOutput(), Variant: u.ButtonGhost, Size: "icon-xs", Children: func() {
 				n.Icon(ctx, icons.Get("ArrowRight01Icon", false)).Size(14, 14).AccessHidden(true)
