@@ -70,6 +70,8 @@ func (s *McpSettings) native(id string) (mcpNativeConfig, error) {
 			return mcpNativeConfig{}, mcpError("MCP_INTERFACE_UNAVAILABLE")
 		}
 		native.target = filepath.Join(dir, antigravityServersFile)
+	case "grok":
+		native.target = filepath.Join(grokDirectory(env, s.home, s.home), "config.toml")
 	default:
 		return mcpNativeConfig{}, mcpError("MCP_INTERFACE_UNAVAILABLE")
 	}
@@ -149,7 +151,8 @@ func actionWithMcpCodex(ctx context.Context, client *codex.Client, action func(*
 	return mcpError("MCP_INTERFACE_UNAVAILABLE")
 }
 
-func (n mcpNativeConfig) claude(ctx context.Context, args ...string) error {
+// command runs the Provider's CLI to change its settings.
+func (n mcpNativeConfig) command(ctx context.Context, args ...string) error {
 	env := probeEnvironmentEntries(n.env)
 	return providers.LaunchProviderProcess(n.config.BinaryPath, n.home, env, func(path providers.Launch) error {
 		cmd := path.Command(ctx, args...)
@@ -186,6 +189,9 @@ func (n mcpNativeConfig) read(ctx context.Context) (mcpEntries, error) {
 // document reads the settings file of a Provider that keeps its servers in the
 // "mcpServers" group of one.
 func (n mcpNativeConfig) document() (mcpDocument, error) {
+	if n.config.Kind == "grok" {
+		return readGrokDocument(n.target)
+	}
 	doc, err := readMcpDocument(n.target, "mcpServers", false)
 	if n.config.Kind == "antigravity" {
 		doc.antigravity = true
@@ -335,11 +341,13 @@ func (n mcpNativeConfig) mutate(ctx context.Context, name, mode, revision string
 		}
 		switch {
 		case n.config.Kind == "claude" && mode == "add":
-			err = n.claude(ctx, "mcp", "add-json", "--scope", "user", name, string(next))
+			err = n.command(ctx, "mcp", "add-json", "--scope", "user", name, string(next))
 		case n.config.Kind == "claude" && mode == "remove" && doc.entries[name] != nil:
-			err = n.claude(ctx, "mcp", "remove", "--scope", "user", name)
+			err = n.command(ctx, "mcp", "remove", "--scope", "user", name)
 		case n.config.Kind == "claude" && mode == "toggle":
 			err = mcpError("MCP_INTERFACE_UNAVAILABLE")
+		case mode == "toggle" && slices.Contains(doc.off, name) && mcpServerEnabled(next):
+			err = n.command(ctx, "mcp", "enable", name) // Takes it off the list as well.
 		default:
 			err = doc.write(name, next)
 		}
@@ -418,6 +426,10 @@ type mcpDocument struct {
 	native map[string]bool
 	// antigravity tells that the entries are translated from Antigravity's form.
 	antigravity bool
+	// toml tells that the file is one of TOML, whose servers read as JSON.
+	toml bool
+	// off names the servers that a list in Grok's file turns off.
+	off []string
 }
 
 // openCodeServerEntries reads the "mcp" settings of OpenCode. 1.x lists the
@@ -574,6 +586,9 @@ type mcpEdit struct {
 // writeAll applies edits in order and saves the result in one write, so a
 // conflict leaves the file as it was read.
 func (d mcpDocument) writeAll(edits ...mcpEdit) error {
+	if d.toml {
+		return d.writeTOML(edits)
+	}
 	var data []byte
 	var err error
 	if d.antigravity {

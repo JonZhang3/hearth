@@ -383,8 +383,8 @@ func (d *desktop) mcpEditorManagement(ctx *n.Context, e *mcpSettingsEditor) {
 		})
 		if e.edit.ManagedID != "" {
 			d.mcpAuthorization(ctx, e.edit.ManagedID, e.edit.Name, e.edit.AuthState, e.saving)
-		} else if slices.ContainsFunc(e.edit.Members, func(m c.McpEditMember) bool { return m.Kind == "antigravity" }) {
-			// Hearth cannot take over a server that Antigravity goes on loading.
+		} else if slices.ContainsFunc(e.edit.Members, func(m c.McpEditMember) bool { return c.McpLoadsOwnServers(m.Kind) }) {
+			// Hearth cannot take over a server that the Agent goes on loading.
 		} else if t.Button(ctx, u.ButtonOptions{Label: tr.SettingsMcpAdopt(), Variant: u.ButtonOutline, Disabled: e.saving}).Shrink(0).Clicked() {
 			d.adoptMcp(e)
 		}

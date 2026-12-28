@@ -618,6 +618,8 @@ func (s *ProviderUsage) fetch(parent context.Context, target providerUsageTarget
 			err = s.readClaudeUsage(ctx, execution, &value)
 		case "antigravity":
 			err = s.readAntigravityUsage(ctx, execution, &value)
+		case "grok":
+			err = s.readGrokUsage(ctx, execution, &value)
 		}
 	}
 	if err != nil {

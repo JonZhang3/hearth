@@ -31,6 +31,7 @@ func (service *ChatService) projectProviderTurn(execution *chatExecution, provid
 		ThreadID     string                `json:"threadId"`
 		TurnID       string                `json:"turnId"`
 		Notice       *c.ChatActivity       `json:"notice"`
+		Background   chatBackgroundEnd     `json:"background"`
 		SummaryIndex int                   `json:"summaryIndex"`
 		ContentIndex int                   `json:"contentIndex"`
 		Changes      []any                 `json:"changes"`
@@ -262,10 +263,10 @@ func (service *ChatService) projectProviderTurn(execution *chatExecution, provid
 			execution.activities[a.ItemID] = a
 			write.Activities = append(write.Activities, *a)
 			return nil
-		case "claude.background":
+		case "provider.background":
 			a := execution.activities[params.ItemID]
-			if a != nil && a.Tool != nil && a.Payload["backgroundStatus"] == "running" && a.Payload["backgroundTaskId"] == params.Item["task_id"] {
-				settleClaudeBackground(a, claudeBackgroundStatus(params.Item), chatProviderString(params.Item, "summary"))
+			if a != nil && a.Tool != nil && a.Payload["backgroundStatus"] == "running" && a.Payload["backgroundTaskId"] == params.Background.TaskID {
+				params.Background.settle(a)
 				write.Activities = append(write.Activities, *a)
 			}
 			return nil
@@ -365,7 +366,7 @@ func (service *ChatService) projectProviderTurn(execution *chatExecution, provid
 			a.Detail = chatProviderString(params.Item, "detail")
 			a.UpdatedAt = now
 			write.Activities = append(write.Activities, *a)
-		case "turn/plan/updated", "opencode.todo.updated", "claude.todo.updated":
+		case "turn/plan/updated", "opencode.todo.updated", "claude.todo.updated", "grok.todo.updated":
 			eventType := event.Method
 			if eventType == "turn/plan/updated" {
 				eventType = "codex.plan.updated"
@@ -465,10 +466,14 @@ func (service *ChatService) projectProviderTurn(execution *chatExecution, provid
 				}
 			}
 			for _, activity := range execution.activities {
-				if provider == "claude" && activity.Payload["backgroundStatus"] == "running" {
+				if activity.Payload["backgroundStatus"] == "running" {
 					// A settled turn cannot vouch for the final state of its child process.
 					activity.Status = "unknown"
 					activity.UpdatedAt = now
+					if provider == "grok" && state != "done" {
+						// Grok's process ended with the turn, and the command with it.
+						chatBackgroundEnd{Status: "interrupted"}.settle(activity)
+					}
 					write.Activities = append(write.Activities, *activity)
 					continue
 				}
@@ -720,12 +725,17 @@ func (service *ChatService) projectProviderTurn(execution *chatExecution, provid
 					activity.Payload = params.Item
 					applyOpenCodeTool(activity, part)
 				}
-				if provider == "pi" || provider == "antigravity" {
+				if provider == "pi" || provider == "antigravity" || provider == "grok" {
 					if nested := activity.Payload["nestedTools"]; nested != nil {
 						params.Item["nestedTools"] = nested
 					}
 					activity.Payload = params.Item
-					applyPiToolResult(activity, chatProviderObject(chatProviderObject(params.Item, "result"), "structured"))
+					result := chatProviderObject(chatProviderObject(params.Item, "result"), "structured")
+					applyPiToolResult(activity, result)
+					if task := grokBackgroundTask(result); provider == "grok" && task != "" {
+						startBackground(activity, task)
+						params.Item["backgroundSession"] = sessionID
+					}
 				}
 				if provider == "claude" && event.Method == "item/completed" {
 					if elapsed, ok := activity.Payload["elapsedTimeSeconds"].(float64); ok {

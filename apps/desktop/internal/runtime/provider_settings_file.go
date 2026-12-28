@@ -41,7 +41,7 @@ type providerDefaultInstance struct{ ID, Name, Command string }
 
 // providerDefaultInstances always exist. Their tables hold only what differs
 // from these defaults and may be left out.
-var providerDefaultInstances = []providerDefaultInstance{{"codex", "Codex", "codex"}, {"claude", "Claude Code", "claude"}, {"opencode", "OpenCode", "opencode"}, {"pi", "Pi", "pi"}, {"antigravity", "Antigravity", "agy"}}
+var providerDefaultInstances = []providerDefaultInstance{{"codex", "Codex", "codex"}, {"claude", "Claude Code", "claude"}, {"opencode", "OpenCode", "opencode"}, {"pi", "Pi", "pi"}, {"antigravity", "Antigravity", "agy"}, {"grok", "Grok Build", "grok"}}
 
 func defaultProviderInstance(id string) (c.ProviderInstanceConfig, bool) {
 	for _, entry := range providerDefaultInstances {
@@ -305,7 +305,7 @@ var providerFileKindFields = []struct {
 	{"shadow_home", []string{"codex"}, func(f providerFileInstance) bool { return f.ShadowHome != nil }},
 	{"agent_dir", []string{"pi"}, func(f providerFileInstance) bool { return f.AgentDir != nil }},
 	{"server_url", []string{"opencode"}, func(f providerFileInstance) bool { return f.ServerURL != nil }},
-	{"account_switching", []string{"codex", "claude", "pi"}, func(f providerFileInstance) bool { return f.AccountSwitching != "" }},
+	{"account_switching", []string{"codex", "claude", "pi", "grok"}, func(f providerFileInstance) bool { return f.AccountSwitching != "" }},
 }
 
 // legacyProviderEnvironment reads env, where earlier releases named the
@@ -493,7 +493,7 @@ func resolvedProviderPath(path, home string) string {
 
 // checkProviderHomes rejects instances of one kind that would sign in from
 // the same directory. Codex instances may share a home: its history is read
-// once for all of them. OpenCode and Antigravity have no directory setting,
+// once for all of them. OpenCode, Antigravity and Grok have no directory setting,
 // so each has one instance.
 func checkProviderHomes(configs []c.ProviderInstanceConfig, home string) error {
 	if home == "" {
@@ -508,7 +508,7 @@ func checkProviderHomes(configs []c.ProviderInstanceConfig, home string) error {
 		owners[key] = id
 		return nil
 	}
-	single := map[string]string{"opencode": "OpenCode", "antigravity": "Antigravity"}
+	single := map[string]string{"opencode": "OpenCode", "antigravity": "Antigravity", "grok": grokName}
 	for _, config := range configs {
 		if name := single[config.Kind]; name != "" {
 			if other := owners[config.Kind]; other != "" {

@@ -614,8 +614,14 @@ func (s *TerminalService) launchProviderTerminal(ctx context.Context, key termin
 			return err
 		}
 	}
-	if err := s.attachTerminalBrowser(&launch, config, options.Dir, home, env, key); err != nil {
+	launch.grokPlugins = config.Kind == "grok" && grokTakesPlugins(ctx, config, options.Dir, env)
+	if err := s.attachTerminalBrowser(ctx, &launch, config, options.Dir, home, env, key); err != nil {
 		return err
+	}
+	if launch.grokPlugins {
+		if err := launch.addGrokPlugin(s.storage.agentLaunchDirectory()); err != nil {
+			return err
+		}
 	}
 	if s.hooks != nil {
 		if err := s.hooks.attachLaunch(config.Kind, options.Dir, &launch, env); err != nil {
@@ -623,6 +629,9 @@ func (s *TerminalService) launchProviderTerminal(ctx context.Context, key termin
 		}
 	}
 	args := launch.arguments
+	if config.Kind == "grok" && len(launch.rules) > 0 && !slices.ContainsFunc(args, func(arg string) bool { return arg == "--rules" || strings.HasPrefix(arg, "--rules=") }) {
+		args = append([]string{"--rules", strings.Join(launch.rules, "\n\n")}, args...)
+	}
 	if launch.openCode2 && !slices.ContainsFunc(args, func(arg string) bool {
 		return arg == "--standalone" || arg == "--server" || strings.HasPrefix(arg, "--server=")
 	}) {
@@ -665,12 +674,31 @@ func (s *TerminalService) launchProviderTerminal(ctx context.Context, key termin
 				metadata: terminalRecoveryMetadata{ProviderInstanceID: id, ProviderAccountID: pane.account},
 			},
 		})
-		if config.Kind == "codex" || config.Kind == "antigravity" {
-			// They report their activity in their output, and their hooks the session.
+		if config.Kind == "codex" || config.Kind == "antigravity" || config.Kind == "grok" {
+			// They report their activity in their output.
 			token := pane.hookToken
 			s.hooks.statusFromTerminal(token)
 			options.OSC = []int{terminalStatusOSC}
-			options.OnOSC = func(_ int, text string) { s.hooks.terminalReport(token, config.Kind, text) }
+			options.OnOSC = func(_ int, text string) {
+				if config.Kind == "grok" && text == "?" {
+					// It asks whether the terminal takes reports. The launch holds
+					// the lock until the pane has its terminal.
+					go func() {
+						s.mu.Lock()
+						defer s.mu.Unlock()
+						if pane.term != nil {
+							pane.term.Send([]byte(terminalStatusOffer))
+						}
+					}()
+					return
+				}
+				s.hooks.terminalReport(token, config.Kind, text)
+			}
+			if config.Kind == "grok" {
+				s.hooks.nameSession(token, config.Kind, grokNamedSession(args), func(session string) string {
+					return grokSessionOnScreen(directory, session)
+				})
+			}
 		}
 	}
 	err = providers.LaunchProviderProcess(config.BinaryPath, options.Dir, providerEnv, func(binary providers.Launch) error {

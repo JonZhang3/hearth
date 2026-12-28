@@ -481,6 +481,8 @@ func (service *ChatService) prewarmChat(threadID string) {
 		service.prewarmPi(thread, target)
 	case "antigravity":
 		service.prewarmAntigravity(thread, target)
+	case "grok":
+		service.prewarmGrok(thread, target)
 	}
 }
 
@@ -549,6 +551,8 @@ func (s *ChatService) startProviderWakeLocked(p *pooledProcess) {
 		}
 	case *piProcess:
 		direct.pi = process
+	case *grokProcess:
+		direct.grok = process
 	default:
 		return
 	}

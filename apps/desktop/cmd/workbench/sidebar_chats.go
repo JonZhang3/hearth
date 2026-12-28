@@ -679,7 +679,7 @@ func (d *desktop) sidebarChatMark(ctx *n.Context, item c.ChatSummary, showSource
 	}
 	if item.ProviderKind != nil {
 		switch *item.ProviderKind {
-		case "codex", "claude", "opencode", "pi", "antigravity":
+		case "codex", "claude", "opencode", "pi", "antigravity", "grok":
 			base = func() n.Element { return assets.ProviderLogo(ctx, *item.ProviderKind, d.theme.Tokens.Dark) }
 		}
 	}
@@ -871,6 +871,8 @@ func (d *desktop) sidebarChatDetails(ctx *n.Context, state *u.HoverCardState, an
 					provider = "Pi"
 				case "antigravity":
 					provider = "Antigravity"
+				case "grok":
+					provider = "Grok Build"
 				}
 			}
 			if item.ProviderInstanceID != nil {

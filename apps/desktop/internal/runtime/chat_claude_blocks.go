@@ -1,7 +1,10 @@
 package runtime
 
 import (
+	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -136,10 +139,7 @@ func applyClaudeResult(a *c.ChatActivity, content any, metadata map[string]any) 
 	}
 	if a.Tool.Action == "run" {
 		if task := chatProviderString(metadata, "backgroundTaskId"); task != "" && a.Status == "done" {
-			a.Payload["backgroundTaskId"] = task
-			a.Payload["backgroundStatus"] = "running"
-			a.Status = "running"
-			a.Tool.Terminal = false
+			startBackground(a, task)
 		}
 		if code, ok := metadata["exitCode"].(float64); ok {
 			a.Payload["exitCode"] = code
@@ -226,14 +226,59 @@ func claudeBackgroundStatus(event map[string]any) string {
 	return ""
 }
 
-func settleClaudeBackground(a *c.ChatActivity, status, summary string) {
-	a.Status = status
-	a.Tool.Terminal = true
-	a.Payload["backgroundStatus"] = status
-	a.UpdatedAt = chatNow()
-	if summary != "" {
-		a.Detail = summary
+// startBackground marks a command that goes on after its tool call returned.
+func startBackground(a *c.ChatActivity, task string) {
+	a.Payload["backgroundTaskId"], a.Payload["backgroundStatus"] = task, "running"
+	a.Status, a.Tool.Terminal = "running", false
+}
+
+// chatBackgroundEnd is how a command in the background ended.
+type chatBackgroundEnd struct {
+	TaskID   string `json:"taskId"`
+	Status   string `json:"status"` // The state its row in the Chat gets.
+	Detail   string `json:"detail"` // Replaces the text of the row, if there is any.
+	ExitCode *int   `json:"exitCode"`
+}
+
+// settle shows on the row of a command how it ended.
+func (end chatBackgroundEnd) settle(a *c.ChatActivity) {
+	a.Status, a.Tool.Terminal, a.UpdatedAt = end.Status, true, chatNow()
+	a.Payload["backgroundStatus"] = end.Status
+	if end.Detail != "" {
+		a.Detail = end.Detail
 	}
+	if end.ExitCode != nil {
+		a.Payload["exitCode"] = float64(*end.ExitCode)
+	}
+}
+
+// settleBackground records the end of a command that an earlier turn of a session left
+// running. call names its tool call, if known.
+func (s *ChatService) settleBackground(threadID, session, call string, end chatBackgroundEnd) error {
+	err := s.storage.mutateChat(threadID, func(_ *c.ChatThread, w *chatWrite) error {
+		var raw string
+		err := s.storage.conn.QueryRowContext(context.Background(), `SELECT snapshot_json FROM chat_activities WHERE thread_id=? AND json_extract(snapshot_json,'$.payload.backgroundTaskId')=? AND json_extract(snapshot_json,'$.payload.backgroundSession')=? AND json_extract(snapshot_json,'$.payload.backgroundStatus')='running'`, threadID, end.TaskID, session).Scan(&raw)
+		if err != nil {
+			return err
+		}
+		var a c.ChatActivity
+		if err = json.Unmarshal([]byte(raw), &a); err != nil {
+			return err
+		}
+		if a.Tool == nil || call != "" && call != a.ToolCallID {
+			return sql.ErrNoRows
+		}
+		end.settle(&a)
+		w.Activities = append(w.Activities, a)
+		return nil
+	})
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err == nil {
+		_, err = s.publish(threadID)
+	}
+	return err
 }
 
 // Only native hook feedback or a blocking decision is visible. Raw hook stdout

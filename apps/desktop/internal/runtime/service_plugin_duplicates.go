@@ -59,8 +59,7 @@ func (p *ServicePlugins) scan(ctx context.Context) {
 			for _, server := range servers {
 				found[server.service] = append(found[server.service], c.ServiceDuplicate{Kind: server.kind, Name: server.name,
 					ProviderInstanceID: cfg.InstanceID, ProviderName: cfg.DisplayName, ProviderKind: cfg.Kind,
-					// Antigravity always loads its own servers.
-					Fixed: cfg.Kind == "antigravity" && server.kind == c.ServiceDuplicateAgent})
+					Fixed: c.McpLoadsOwnServers(cfg.Kind) && server.kind == c.ServiceDuplicateAgent})
 			}
 			p.mu.Lock()
 			p.found[source] = found
@@ -242,7 +241,7 @@ func (s *McpSettings) chooseServiceServers(launch *mcpLaunch, cfg c.ProviderInst
 			return record.Plugin == "" && record.Providers[cfg.InstanceID] && plugin.Service.Serves(record.Config.URL, nil)
 		}
 		own := ownServiceServers(servers, plugin.Service)
-		keep := cfg.Kind == "antigravity" && len(own) > 0 // It cannot be hidden there.
+		keep := c.McpLoadsOwnServers(cfg.Kind) && len(own) > 0 // It cannot be hidden there.
 		for _, entry := range plugin.Own {
 			if entry.ProviderInstanceID != cfg.InstanceID || keep {
 				continue

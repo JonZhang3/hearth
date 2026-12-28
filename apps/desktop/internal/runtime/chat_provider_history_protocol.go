@@ -496,6 +496,7 @@ var providerToolActions = map[string]map[string]string{
 	"pi":          {"read": "read", "ls": "listFiles", "grep": "search", "find": "find", "bash": "run", "edit": "edit", "write": "edit"},
 	"opencode":    {"read": "read", "list": "listFiles", "grep": "search", "glob": "find", "bash": "run", "shell": "run", "edit": "edit", "write": "edit", "apply_patch": "edit", "patch": "edit", "websearch": "web-search"},
 	"antigravity": {"read_file": "read", "run_command": "run", "write_file": "edit", "edit_file": "edit", "search_web": "web-search"},
+	"grok":        {"read_file": "read", "list_dir": "listFiles", "grep": "search", "glob": "find", "run_terminal_command": "run", "search_replace": "edit", "write": "edit", "Delete": "edit", "web_search": "web-search", "x_search": "web-search"},
 }
 
 func setProviderToolAction(payload map[string]any, provider, name string, input any) *c.ChatToolPresentation {
@@ -505,7 +506,7 @@ func setProviderToolAction(payload map[string]any, provider, name string, input 
 	}
 	itemType := map[string]string{"read": "file-read", "listFiles": "file-list", "search": "search", "find": "search", "run": "command", "edit": "file-change", "web-search": "web-search", "tool": "tool"}[action]
 	args := accountObject(input)
-	path := chatProviderString(args, "file_path", "filePath", "path", "directory", "notebook_path", "Path")
+	path := chatProviderString(args, "file_path", "filePath", "path", "directory", "notebook_path", "Path", "target_file", "target_directory")
 	query := chatProviderString(args, "pattern", "query")
 	command := chatProviderString(args, "command", "CommandLine")
 	target := path

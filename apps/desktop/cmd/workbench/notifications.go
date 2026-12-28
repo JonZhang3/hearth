@@ -902,6 +902,8 @@ func notificationProviderLabel(kind *string, fallback string) string {
 		return "OpenCode"
 	case "antigravity":
 		return "Antigravity"
+	case "grok":
+		return "Grok Build"
 	}
 	return fallback
 }

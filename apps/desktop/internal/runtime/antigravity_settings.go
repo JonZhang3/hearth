@@ -115,15 +115,6 @@ func antigravityServers(config c.ProviderInstanceConfig, cwd string, env map[str
 	return servers, nil
 }
 
-// acpServer describes an MCP server of Hearth's for a session.
-func acpServer(name, address string, headers map[string]string) map[string]any {
-	list := []map[string]string{}
-	for name, value := range headers {
-		list = append(list, map[string]string{"name": name, "value": value})
-	}
-	return map[string]any{"type": "http", "name": name, "url": address, "headers": list}
-}
-
 // antigravitySkillRoot is a folder that Antigravity loads Skills from.
 type antigravitySkillRoot struct {
 	skillRoot

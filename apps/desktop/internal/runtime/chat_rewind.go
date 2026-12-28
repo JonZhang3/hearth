@@ -133,7 +133,7 @@ func (s *SQLiteStorage) rewindableMessageLocked(thread *c.ChatThread, id string)
 	if json.Unmarshal(message.EditBoundary, &boundary) != nil {
 		return nil, boundary, rewindBoundaryUnavailable()
 	}
-	kinds := map[string][]string{"codex": {"before-turn"}, "opencode": {"before-message"}, "claude": {"through-message", "before-message"}, "pi": {"before-entry"}, "antigravity": {"through-message"}}[boundary.Provider]
+	kinds := map[string][]string{"codex": {"before-turn"}, "opencode": {"before-message"}, "claude": {"through-message", "before-message"}, "pi": {"before-entry"}, "antigravity": {"through-message"}, "grok": {"before-prompt"}}[boundary.Provider]
 	if kinds == nil || boundary.SourceThreadID != thread.ID || boundary.SessionID == "" ||
 		boundary.Kind != "empty" && (!slices.Contains(kinds, boundary.Kind) || boundary.NativeID == "") {
 		return nil, boundary, rewindBoundaryUnavailable()
@@ -312,6 +312,8 @@ func (service *ChatService) rewindProvider(ctx context.Context, rewind chatRewin
 		})
 	case "antigravity":
 		return service.rewindAntigravity(ctx, thread, *native, owned, env, home, boundary)
+	case "grok":
+		return rewindGrok(ctx, *native, owned, env, boundary)
 	}
 	return chatRewound{}, rewindBoundaryUnavailable()
 }

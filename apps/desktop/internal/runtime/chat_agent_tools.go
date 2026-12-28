@@ -132,7 +132,7 @@ func (s *ChatService) prepareNamedAgentLaunch(ctx context.Context, cfg c.Provide
 	}
 	launch.browserPolicy = s.browserPolicy(thread)
 	browserName := c.HearthBrowserMCPServer
-	if launch.browserPolicy == browserRoutingInstruction && (cfg.Kind == "codex" || cfg.Kind == "claude" || cfg.Kind == "antigravity") {
+	if launch.browserPolicy == browserRoutingInstruction && (cfg.Kind == "codex" || cfg.Kind == "claude" || cfg.Kind == "antigravity" || cfg.Kind == "grok") {
 		browserName, err = launch.browserServerName(ctx, cfg, cwd, env, args, source)
 		if err != nil {
 			if ctx.Err() != nil {
@@ -280,9 +280,12 @@ export default function(pi) {
 			err = os.WriteFile(path, []byte(script), 0600)
 			launch.arguments = append(launch.arguments, "--extension", path)
 		}
-	case "antigravity":
+	case "antigravity", "grok":
 		// A resumed session finds the tools of its earlier turns under the same name.
-		taken, _ := antigravityServers(cfg, cwd, env)
+		var taken mcpEntries
+		if launch.nativeNames == nil {
+			taken, _ = mcpLaunchServers(ctx, cfg, cwd, env, args)
+		}
 		name = launch.freeServerName(hearthAgentsServer, mcpNativeNames{configured: taken})
 		launch.acpServers, launch.acpOwn = append(launch.acpServers, acpServer(name, url, auth)), []string{name}
 		if len(browserTools) > 0 {

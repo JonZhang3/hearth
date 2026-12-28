@@ -427,7 +427,7 @@ func (p *chatProviderTurn) runClaude(parent context.Context) error {
 				task := chatProviderString(event, "task_id")
 				if owner := backgroundCalls[task]; owner != "" && (call == "" || owner == call) {
 					call = owner
-					if err = p.emit("claude.background", map[string]any{"itemId": call, "item": event}, ""); err != nil {
+					if err = p.emit("provider.background", map[string]any{"itemId": call, "background": chatBackgroundEnd{TaskID: task, Status: status, Detail: chatProviderString(event, "summary")}}, ""); err != nil {
 						return err
 					}
 				} else if err = process.background(event); err != nil {

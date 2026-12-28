@@ -36,6 +36,10 @@ func (s *SkillCatalog) personalSkillRoots(configs []c.ProviderInstanceConfig, en
 					paths = append(paths, root.path)
 				}
 			}
+		case "grok":
+			for _, root := range grokSkillRoots(providerEnv, s.home, s.home, false) {
+				paths = append(paths, root.path)
+			}
 		case "opencode":
 			for _, root := range openCodeSkillRoots(userHome, providerEnv) {
 				paths = append(paths, root.path)

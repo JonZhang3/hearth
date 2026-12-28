@@ -35,8 +35,9 @@ var providerFeatureValues = map[string][]string{
 	"opencode":    {"turn.steer", "session.compact", "session.messages", "session.fork", "session.diff", "commands.list", "commands.run", "agents.list", "mcp.status", "mcp.connect", "mcp.disconnect", "mcp.oauth", "permission", "question"},
 	"pi":          {"turn.steer", "turn.followUp", "turn.clearQueue", "session.fork", "session.compact", "session.stats", "session.setModel", "session.setThinkingLevel", "resources.skills", "resources.extensions", "resources.agents", "resources.commands", "resources.reload", "commands.run", "extensionUi"},
 	"antigravity": {"turn.steer", "session.fork", "permission", "userInput"},
+	"grok":        {"turn.steer", "session.fork", "permission", "userInput"},
 }
-var providerRuntimeModeValues = []string{"provider-default", "codex-default", "codex-auto-review", "codex-full-access", "claude-default", "claude-accept-edits", "claude-auto", "claude-bypass", "antigravity-default", "antigravity-accept-edits", "antigravity-auto"}
+var providerRuntimeModeValues = []string{"provider-default", "codex-default", "codex-auto-review", "codex-full-access", "claude-default", "claude-accept-edits", "claude-auto", "claude-bypass", "antigravity-default", "antigravity-accept-edits", "antigravity-auto", "grok-default", "grok-auto", "grok-always-approve"}
 
 // ParseProviderCapabilities validates each Provider's own feature vocabulary;
 // similar capabilities across Providers are not interchangeable.

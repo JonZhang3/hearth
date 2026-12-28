@@ -126,6 +126,8 @@ func (s *ChatService) historyAdapter(ctx context.Context, config c.ProviderInsta
 		return s.openOpenCodeHistory(ctx, config, env, cwd)
 	case "antigravity":
 		return openAntigravityHistory(config, env, home, cwd), nil
+	case "grok":
+		return openGrokHistory(config, env, home, cwd), nil
 	case "claude", "pi":
 		return fileProviderHistory(config, env, home, cwd), nil
 	default:

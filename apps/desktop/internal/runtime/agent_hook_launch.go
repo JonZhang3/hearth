@@ -69,6 +69,15 @@ func (h *AgentHooks) attachLaunch(kind, cwd string, launch *mcpLaunch, env map[s
 		launch.arguments = append(slices.Clone(launch.arguments), "--add-dir", folder)
 		// It asks the terminal first whether it takes reports, which gets no answer.
 		env["AGY_CLI_OSC7501"] = "on"
+	case "grok":
+		// Hooks would make it ask whether the user trusts the folder. It takes an
+		// ID for a new session instead, and answers in its output.
+		launch.arguments = nameGrokSession(launch.arguments)
+		if runtime.GOOS == "windows" {
+			// There it does not ask whether the terminal takes its reports, and an
+			// answer would not reach it. It reports to a terminal that sets this.
+			env["REX_BLOCK"] = "hearth"
+		}
 	}
 	return nil
 }

@@ -73,7 +73,7 @@ func (service *ChatService) CreateSideChat(ctx context.Context, input c.ChatSide
 			return nil, err
 		}
 		return service.publish(child.ID)
-	case "opencode", "codex", "pi", "antigravity":
+	case "opencode", "codex", "pi", "antigravity", "grok":
 	default:
 		return nil, sshPromptError("CHAT_SIDE_UNSUPPORTED", "Side chat isn't available for this Provider yet.")
 	}
@@ -127,6 +127,10 @@ func (service *ChatService) forkSideSession(ctx context.Context, thread c.ChatTh
 		child, err := service.forkAntigravity(ctx, thread, config, cwd, env, source, "")
 		return child, child, err
 	}
+	if native.Provider == "grok" {
+		child, err := forkGrok(ctx, config, cwd, env, source, "")
+		return child, child, err
+	}
 	conn, closeServer, err := service.openCodeWorktree(ctx, config, cwd, env)
 	if err != nil {
 		return "", "", err
@@ -149,6 +153,10 @@ func (service *ChatService) discardSideSession(config c.ProviderInstanceConfig, 
 	}
 	if provider == "antigravity" {
 		discardAntigravitySession(config, cwd, env, home, cursor)
+		return
+	}
+	if provider == "grok" {
+		discardGrokSession(config, cwd, env, cursor)
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)

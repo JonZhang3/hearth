@@ -3,15 +3,11 @@ package runtime
 import (
 	"cmp"
 	"context"
-	"encoding/json"
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/JonZhang3/hearth/apps/desktop/internal/runtime/providers"
@@ -19,56 +15,8 @@ import (
 	"github.com/google/uuid"
 )
 
-const (
-	// antigravityStepLimit is how long Antigravity may take to answer a request
-	// before the message. Opening a session also starts its MCP servers.
-	antigravityStepLimit = 2 * time.Minute
-
-	// acpSignInNeeded is the error code of a CLI that nobody signed in to.
-	acpSignInNeeded = -32000
-)
-
-// acpError is a request that Antigravity refused.
-type acpError struct {
-	Code    int    `json:"code"`
-	Message string `json:"message"`
-}
-
-func (e *acpError) Error() string { return "Antigravity: " + e.Message }
-
-// acpMessage is one line of the Agent Client Protocol, which Antigravity speaks
-// over stdio: a request, a notification or a response.
-type acpMessage struct {
-	ID     json.RawMessage `json:"id"`
-	Method string          `json:"method"`
-	Params json.RawMessage `json:"params"`
-	Result json.RawMessage `json:"result"`
-	Error  *acpError       `json:"error"`
-}
-
-// acpOption is a setting of a session, such as its model, with its choices.
-type acpOption struct {
-	ID           string `json:"id"`
-	CurrentValue string `json:"currentValue"`
-	Options      []struct {
-		Value string `json:"value"`
-		Name  string `json:"name"`
-	} `json:"options"`
-}
-
 // antigravityProcess is an `agy acp` process that serves the session of one Chat.
-type antigravityProcess struct {
-	*lineProcess
-	session string      // Empty until it has one open.
-	side    bool        // It serves a side chat, which has other tools.
-	options []acpOption // The settings of the open session.
-	// allowed holds the MCP tools that the user allowed until the process ends.
-	allowed sync.Map
-	lastID  int
-	// updates receives what Antigravity reports while it answers a call, which
-	// is otherwise dropped.
-	updates func(sessionID string, update map[string]any)
-}
+type antigravityProcess struct{ *acpProcess }
 
 // antigravityDirectory is where Antigravity keeps its settings and sessions.
 func antigravityDirectory(env map[string]string, home string) string {
@@ -147,7 +95,7 @@ func (service *ChatService) startAntigravityProcess(ctx context.Context, thread 
 	if err != nil {
 		return nil, err
 	}
-	p := &antigravityProcess{lineProcess: base, side: thread.IsSideChat()}
+	p := &antigravityProcess{&acpProcess{lineProcess: base, name: "Antigravity", side: thread.IsSideChat()}}
 	if err = p.initialize(ctx); err == nil && session != "" {
 		err = p.open(ctx, cwd, session)
 	}
@@ -156,16 +104,6 @@ func (service *ChatService) startAntigravityProcess(ctx context.Context, thread 
 		return nil, err
 	}
 	return p, nil
-}
-
-// initialize agrees on the protocol. Antigravity reads and writes files and runs
-// commands itself, and may ask the user to fill in a form.
-func (p *antigravityProcess) initialize(ctx context.Context) error {
-	return p.call(ctx, "initialize", map[string]any{
-		"protocolVersion":    1,
-		"clientInfo":         map[string]string{"name": "hearth", "version": "1"},
-		"clientCapabilities": map[string]any{"fs": map[string]bool{"readTextFile": false, "writeTextFile": false}, "terminal": false, "elicitation": map[string]any{"form": map[string]any{}}},
-	}, nil)
 }
 
 // open resumes a session, or begins one if session is empty.
@@ -240,119 +178,6 @@ func (p *antigravityProcess) sessionParams(cwd string) map[string]any {
 		"cwd": cwd, "mcpServers": append([]map[string]any{}, p.launch.acpServers...),
 		"_meta": map[string]any{"antigravity": map[string]any{"eagerMcpServers": append([]string{}, p.launch.acpOwn...)}},
 	}
-}
-
-// configure gives a session one of its settings. A new choice of model changes
-// the reasoning efforts it offers.
-func (p *antigravityProcess) configure(ctx context.Context, option, value string) error {
-	index := slices.IndexFunc(p.options, func(known acpOption) bool { return known.ID == option })
-	if index < 0 {
-		return fmt.Errorf("Antigravity does not offer the setting %q", option)
-	}
-	known := p.options[index]
-	if known.CurrentValue == value {
-		return nil
-	}
-	if !slices.Contains(known.values(), value) {
-		return fmt.Errorf("Antigravity does not offer %q for the setting %q", value, option)
-	}
-	var changed struct {
-		ConfigOptions []acpOption `json:"configOptions"`
-	}
-	if err := p.call(ctx, "session/set_config_option", map[string]string{"sessionId": p.session, "configId": option, "value": value}, &changed); err != nil {
-		return err
-	}
-	p.options = changed.ConfigOptions
-	return nil
-}
-
-func (o acpOption) values() []string {
-	values := make([]string, len(o.Options))
-	for i, choice := range o.Options {
-		values[i] = choice.Value
-	}
-	return values
-}
-
-// option finds a setting of the open session. It is empty if there is none.
-func (p *antigravityProcess) option(id string) acpOption {
-	for _, option := range p.options {
-		if option.ID == id {
-			return option
-		}
-	}
-	return acpOption{}
-}
-
-// request sends a request and returns its ID.
-func (p *antigravityProcess) request(method string, params any) (string, error) {
-	p.lastID++
-	return strconv.Itoa(p.lastID), p.send(map[string]any{"jsonrpc": "2.0", "id": p.lastID, "method": method, "params": params})
-}
-
-// respond answers a request of Antigravity's.
-func (p *antigravityProcess) respond(id json.RawMessage, result any) error {
-	return p.send(map[string]any{"jsonrpc": "2.0", "id": id, "result": result})
-}
-
-// refuse answers a request that Hearth does not serve, which would otherwise
-// hold Antigravity up.
-func (p *antigravityProcess) refuse(id json.RawMessage) error {
-	return p.send(map[string]any{"jsonrpc": "2.0", "id": id, "error": map[string]any{"code": -32601, "message": "Method not found"}})
-}
-
-// call makes a request outside a turn and reads its answer into result.
-func (p *antigravityProcess) call(ctx context.Context, method string, params, result any) error {
-	id, err := p.request(method, params)
-	if err != nil {
-		return p.startFailure(err)
-	}
-	limit := time.NewTimer(antigravityStepLimit)
-	defer limit.Stop()
-	for {
-		select {
-		case line, open := <-p.lines:
-			if !open {
-				return p.startFailure(errors.New("Antigravity quit before it was ready"))
-			}
-			var message acpMessage
-			if json.Unmarshal(line, &message) != nil {
-				continue
-			}
-			switch {
-			case message.Method != "" && message.ID != nil:
-				if err := p.refuse(message.ID); err != nil {
-					return err
-				}
-			case message.Method == "session/update" && p.updates != nil:
-				var report struct {
-					SessionID string         `json:"sessionId"`
-					Update    map[string]any `json:"update"`
-				}
-				if err := json.Unmarshal(message.Params, &report); err != nil {
-					return err
-				}
-				p.updates(report.SessionID, report.Update)
-			case message.Method != "" || string(message.ID) != id:
-			case message.Error != nil && message.Error.Code == acpSignInNeeded:
-				return chatFailure{error: message.Error, reason: c.ChatFailureSignIn}
-			case message.Error != nil:
-				return message.Error
-			case result != nil:
-				return json.Unmarshal(message.Result, result)
-			default:
-				return nil
-			}
-		case <-limit.C:
-			return errors.New("Antigravity did not become ready for the message")
-		case <-ctx.Done():
-			return ctx.Err()
-		}
-	}
-}
-
-func (p *antigravityProcess) startFailure(err error) error {
-	return chatFailure{error: p.ended(err), reason: c.ChatFailureProviderStart}
 }
 
 // prewarmAntigravity starts Antigravity for a Chat whose user writes a message.

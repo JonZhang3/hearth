@@ -168,7 +168,7 @@ func (service *ChatService) forkReply(ctx context.Context, input chatForkInput) 
 	switch boundary.Provider {
 	case "pi":
 		timeout = 5 * time.Minute
-	case "antigravity":
+	case "antigravity", "grok":
 		timeout = sideForkLimit // It starts its MCP servers for the copy and to read it.
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
@@ -215,6 +215,14 @@ func (service *ChatService) forkReply(ctx context.Context, input chatForkInput) 
 			}
 			session.LastAssistantUUID = boundary.NativeID
 			input.discardFork = func() { discardAntigravitySession(*config, worktree.Path, env, home, child) }
+			return service.commitReplyFork(ctx, thread, *message, session, child, input)
+		}
+		if config.Kind == "grok" {
+			child, err := forkGrok(ctx, *config, worktree.Path, env, boundary.SessionID, boundary.NativeID)
+			if err != nil {
+				return nil, err
+			}
+			input.discardFork = func() { discardGrokSession(*config, worktree.Path, env, child) }
 			return service.commitReplyFork(ctx, thread, *message, session, child, input)
 		}
 		conn, closeClient, err := service.openCodeWorktree(ctx, *config, worktree.Path, env)

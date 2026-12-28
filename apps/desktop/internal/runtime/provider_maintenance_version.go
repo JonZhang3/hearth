@@ -125,7 +125,21 @@ func (r providerVersionReader) latestPackage(name string) (string, error) {
 }
 func (r providerVersionReader) latest(config c.ProviderInstanceConfig, command *ProviderMaintenanceCommand) (*string, error) {
 	if config.Kind == "antigravity" {
-		return nil, nil // Nothing publishes its latest version. The CLI updates itself.
+		return nil, nil // Nothing publishes the latest version. The CLI updates itself.
+	}
+	if config.Kind == "grok" {
+		// Its two kinds and their release channels have feeds of their own, which
+		// only the CLI knows. It tries them one after the other.
+		command := ProviderMaintenanceCommand{Command: config.BinaryPath, Args: []string{"update", "--check", "--json"}}
+		output, err := RunProviderMaintenanceCommand(command, config, ProviderMaintenanceCommandOptions{Timeout: 20 * time.Second, MaxBuffer: 10 * 1024, WindowsHide: true})
+		if err != nil {
+			return nil, err
+		}
+		var checked struct{ LatestVersion *string }
+		if err := json.Unmarshal([]byte(output.Stdout), &checked); err != nil {
+			return nil, err
+		}
+		return NormalizeProviderMaintenanceVersion(checked.LatestVersion), nil
 	}
 	if config.Kind == "pi" {
 		body, err := r.fetch("https://pi.dev/api/latest-version")

@@ -1,7 +1,7 @@
 # Product icons
 
 - [Codex](https://cdn.jsdelivr.net/npm/@lobehub/icons-static-svg@1.107.0/icons/codex-color.svg) from LobeHub, MIT license below.
-- [Claude Code](https://svgl.app/library/claude-code.svg) and [Pi](https://svgl.app/library/pi.svg) from SVGL.
+- [Claude Code](https://svgl.app/library/claude-code.svg), [Pi](https://svgl.app/library/pi.svg) and [Grok](https://svgl.app/library/grok-light.svg) from SVGL.
 - OpenCode uses the `opencode-light` asset in [the Desktop provider catalog](../../../apps/desktop/internal/assets/provider-icons.json).
 - Antigravity uses the [Desktop provider image](../../../apps/desktop/internal/assets/provider-antigravity.png).
 

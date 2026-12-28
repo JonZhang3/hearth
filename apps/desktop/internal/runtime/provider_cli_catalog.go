@@ -23,7 +23,7 @@ import (
 // account, if given, returns the variables that run the instance as its
 // default account: the models Pi offers depend on who is signed in.
 func NewCatalogProbe(config c.ProviderInstanceConfig, home, cwd string, environment func() map[string]string, account func() (map[string]*string, error)) (*ProviderProbeAdapter, error) {
-	if config.Kind != "pi" && config.Kind != "opencode" && config.Kind != "claude" && config.Kind != "antigravity" {
+	if config.Kind != "pi" && config.Kind != "opencode" && config.Kind != "claude" && config.Kind != "antigravity" && config.Kind != "grok" {
 		return nil, fmt.Errorf("unsupported native catalog: %s", config.Kind)
 	}
 	base := func(env map[string]string) c.ProviderSnapshot {
@@ -43,6 +43,11 @@ func NewCatalogProbe(config c.ProviderInstanceConfig, home, cwd string, environm
 		}
 		if config.Kind == "antigravity" {
 			modes, mode = []string{"antigravity-default", "antigravity-accept-edits"}, "antigravity-default"
+			supported := true
+			snapshot.SupportsPlan = &supported
+		}
+		if config.Kind == "grok" {
+			modes, mode = []string{"grok-default", "grok-auto", "grok-always-approve"}, "grok-default"
 			supported := true
 			snapshot.SupportsPlan = &supported
 		}
@@ -100,6 +105,10 @@ func NewCatalogProbe(config c.ProviderInstanceConfig, home, cwd string, environm
 					// its commit and architecture, and would open a window for "acp".
 					return fail(errors.New(config.BinaryPath + " starts the Antigravity editor, not the Antigravity CLI"))
 				}
+				if config.Kind == "grok" && !strings.HasPrefix(version.Stdout, "grok ") {
+					// Others publish programs of the same name, which print only a number.
+					return fail(errors.New(config.BinaryPath + " starts another program, not Grok Build"))
+				}
 				snapshot.Installed = true
 				text := providers.PrintedVersion(version.Stdout, version.Stderr)
 				if text != "" {
@@ -128,6 +137,8 @@ func NewCatalogProbe(config c.ProviderInstanceConfig, home, cwd string, environm
 				if len(catalog.modes) > 0 {
 					snapshot.RuntimeModes = &catalog.modes
 				}
+			case "grok":
+				snapshot.Auth, models, err = readGrokCatalog(ctx, config, options)
 			}
 			if err != nil {
 				return fail(err)
@@ -138,7 +149,7 @@ func NewCatalogProbe(config c.ProviderInstanceConfig, home, cwd string, environm
 				snapshot.SupportsPlan = &supported
 				snapshot.SupportsAutoAcceptPermissions = &supported
 			}
-			if config.Kind != "claude" && config.Kind != "antigravity" {
+			if config.Kind != "claude" && config.Kind != "antigravity" && config.Kind != "grok" {
 				snapshot.Auth.Status = "not_required"
 			} else if snapshot.Auth.Status == "unauthenticated" {
 				snapshot.Status = "unauthenticated"

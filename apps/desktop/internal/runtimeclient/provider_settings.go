@@ -75,7 +75,8 @@ func (client *Client) RefreshProviders(ctx context.Context, instanceID *string) 
 	if err != nil {
 		return nil, err
 	}
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	// Runtime checks the Agents in turn, and each may take 30 seconds.
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
 	var result json.RawMessage
 	if err = client.Request(ctx, "provider.refresh", input, &result); err != nil {

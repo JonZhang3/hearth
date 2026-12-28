@@ -332,6 +332,8 @@ func (service *ChatService) runOtherChatProvider(ctx context.Context, execution 
 		err = p.runOpenCode(ctx)
 	case "antigravity":
 		err = p.runAntigravity(ctx)
+	case "grok":
+		err = p.runGrok(ctx)
 	default:
 		return errors.New("Unsupported Chat Provider")
 	}

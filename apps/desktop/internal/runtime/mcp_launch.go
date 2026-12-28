@@ -58,8 +58,12 @@ type mcpLaunch struct {
 	withoutPlugins bool
 	// acpServers are the MCP servers for the sessions of an Agent Client Protocol CLI.
 	acpServers []map[string]any
+	// grokPlugins tells that this Grok takes MCP servers from a plugin for one launch.
+	grokPlugins bool
 	// acpOwn names those of them that are Hearth's.
 	acpOwn []string
+	// rules are instructions for the model of a CLI that takes them as text.
+	rules []string
 }
 
 type mcpLaunchEndpoint struct {
@@ -521,7 +525,7 @@ func (s *McpSettings) prepareLaunchWith(parent context.Context, cfg c.ProviderIn
 		if err = launch.verifyEndpoints(effective.MCP); err != nil {
 			return launch, err
 		}
-	case "antigravity":
+	case "antigravity", "grok":
 		for _, record := range records {
 			if enabled, _ := record.provider(cfg.InstanceID); enabled {
 				item := bindings[record.ID]
@@ -620,6 +624,8 @@ func mcpLaunchServers(ctx context.Context, cfg c.ProviderInstanceConfig, cwd str
 		return readMcpClaudeServers(cwd, env, args)
 	case "antigravity":
 		return antigravityServers(cfg, cwd, env)
+	case "grok":
+		return grokServers(ctx, cfg, cwd, env)
 	case "codex":
 		command = []string{"mcp", "list", "--json"}
 	case "opencode":
@@ -713,31 +719,40 @@ func readMcpClaudeJSON(value, home, cwd string, missingOK bool) (map[string]any,
 	return result, nil
 }
 
-// addClaudeServers gives Claude more MCP servers. Their headers hold secrets
-// and arguments are public, so a private file under directory carries them until
-// the launch ends.
+// addClaudeServers gives Claude more MCP servers.
 func (launch *mcpLaunch) addClaudeServers(directory string, servers map[string]any) error {
+	dir, err := launch.privateFiles(directory, "hearth-claude-mcp-*", map[string]any{"mcp.json": map[string]any{"mcpServers": servers}})
+	if err == nil {
+		launch.arguments = append(launch.arguments, "--mcp-config", filepath.Join(dir, "mcp.json"))
+	}
+	return err
+}
+
+// privateFiles writes JSON files to a new folder under directory, which goes when the
+// launch ends. The headers of MCP servers hold secrets and arguments are public, so
+// only such files may carry them.
+func (launch *mcpLaunch) privateFiles(directory, pattern string, files map[string]any) (string, error) {
 	if directory != "" {
 		if err := os.MkdirAll(directory, 0700); err != nil {
-			return err
+			return "", err
 		}
 	}
-	dir, err := os.MkdirTemp(directory, "hearth-claude-mcp-*")
+	dir, err := os.MkdirTemp(directory, pattern)
 	if err != nil {
-		return err
+		return "", err
 	}
-	path := filepath.Join(dir, "mcp.json")
-	if err := os.WriteFile(path, []byte(mcpJSON(map[string]any{"mcpServers": servers})), 0600); err != nil {
-		_ = os.RemoveAll(dir)
-		return err
+	for name, content := range files {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(mcpJSON(content)), 0600); err != nil {
+			_ = os.RemoveAll(dir)
+			return "", err
+		}
 	}
-	launch.arguments = append(launch.arguments, "--mcp-config", path)
 	old := launch.cleanup
 	launch.cleanup = func() {
 		_ = os.RemoveAll(dir)
 		old()
 	}
-	return nil
+	return dir, nil
 }
 
 // codexSecret keeps a secret for the environment of a Codex Terminal and
