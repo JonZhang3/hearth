@@ -174,6 +174,9 @@ const (
 	agentRowBleed   float32 = 8
 	agentRowPadding float32 = 6
 	agentRowDetail  float32 = 22 // the height of the line below the name
+	agentRowActions float32 = 4  // the space between the state and the actions
+	agentRowMenu    float32 = 28 // the width of the menu button, an "icon-sm" one
+	agentRowChevron float32 = 18 // the chevron and the space before it
 	// agentRequestTop is the space above an Agent's request, and
 	// agentRequestElbow the middle of the request's first line.
 	agentRequestTop     float32 = 6
@@ -507,11 +510,28 @@ func (d *desktop) agentRow(ctx *n.Context, view *chatView, a c.ChatAgent, o agen
 			// A click leaves the focus on the row, so only focus from the keyboard
 			// shows these without hover.
 			shown := !ctx.Preferences().Hover() || row.Hovered() || row.FocusVisible()
-			if a.Kind == "managed" {
-				shown = d.agentMenu(ctx, a, shown, nil)
-			}
+			width := agentRowActions + agentRowChevron
+			actions := n.Row(ctx.Key("reveal")).Shrink(0).PaddingStart(agentRowActions).AlignItems(n.Center)
+			actions.Children(func() {
+				if a.Kind == "managed" {
+					width += agentRowMenu
+					shown = d.agentMenu(ctx, a, shown, nil)
+				}
+				n.Row(ctx).Width(agentRowChevron).Shrink(0).Justify(n.End).Children(func() {
+					n.Icon(ctx, icons.Get("ArrowRight01Icon", false)).Size(14, 14).Shrink(0).AccessHidden(true).TextColor(t.Tokens.Color("icon"))
+				})
+			})
+			// They slide in from the row's end and move the state aside with them.
+			target := float32(0)
 			if shown {
-				n.Icon(ctx, icons.Get("ArrowRight01Icon", false)).Size(14, 14).Shrink(0).Margin(0, 0, 0, 4).AccessHidden(true).TextColor(t.Tokens.Color("icon"))
+				target = 1
+			}
+			animation := t.Tokens.Animation("motion-emphasis", "easing-standard")
+			if ctx.Preferences().ReduceMotion {
+				animation = n.Animation{Duration: -1}
+			}
+			if progress := actions.AnimateTo("reveal", target, animation); progress < 1 {
+				actions.Width(width * progress).Opacity(progress).Clip()
 			}
 		})
 	})
@@ -527,7 +547,7 @@ type agentConfirmation struct {
 // agentMenu offers a managed Agent's actions; after leaves its open view. A
 // row shows the button on hover but keeps building it, so an open menu or
 // confirmation survives the pointer leaving the row. It reports whether the
-// button shows, as it also does for its open menu and for keyboard focus.
+// button is to show, as it also is for its open menu and for keyboard focus.
 func (d *desktop) agentMenu(ctx *n.Context, a c.ChatAgent, shown bool, after func()) bool {
 	t, tr := d.theme, d.tr
 	anchor := n.Box(ctx.Key("actions")).Shrink(0)
@@ -539,10 +559,6 @@ func (d *desktop) agentMenu(ctx *n.Context, a c.ChatAgent, shown bool, after fun
 			n.Icon(ctx, icons.Get("MoreHorizontalIcon", false)).Size(16, 16).AccessHidden(true)
 		}})
 		shown = shown || menu.Open || more.FocusVisible()
-		if !shown {
-			more.Opacity(0)
-			anchor.Width(0).Clip()
-		}
 		action := t.ContextMenuDynamic(ctx, menu, more, func(bool) []u.ContextMenuAction {
 			// The child stays the parent's: its detail is read-only, and
 			// taking it over to talk to it is what Detach does.
