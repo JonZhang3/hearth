@@ -87,7 +87,11 @@ func (d *desktop) chatTurnChanges(ctx *n.Context, view *chatView, turn, revision
 		return
 	}
 	open := func(path string, all bool) {
-		d.sourceOpenDiffWithExpansion(thread.WorktreeID, c.GitDiffSource{Kind: "chat-activity", ThreadID: thread.ID, TurnID: &turn, ActivityID: "turn:" + turn, Path: path}, all)
+		src := c.GitDiffSource{Kind: "chat-activity", ThreadID: thread.ID, TurnID: &turn, ActivityID: "turn:" + turn, Path: path}
+		if turn == view.projection.changedTurn && view.minimap.window == nil {
+			src = sourceLastTurn(thread.ID, path)
+		}
+		d.sourceOpenDiffWithExpansion(thread.WorktreeID, src, all)
 	}
 	d.renderChatTurnChanges(ctx.Key("changes:"+turn), state, view, open)
 }

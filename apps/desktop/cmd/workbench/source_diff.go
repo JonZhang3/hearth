@@ -39,6 +39,7 @@ type sourceDiffView struct {
 	entries                                      []c.SourceControlDiffEntry
 	expandAll, wrap, inline, full, words, ignore bool
 	menu                                         u.ContextMenuState
+	scopes                                       *sourceDiffScopes
 	jumpPopup                                    u.MorphPopoverState
 	jumpCommand                                  u.CommandState
 	query                                        string
@@ -67,19 +68,21 @@ func sourceDiffKey(src c.GitDiffSource) string {
 	return src.Kind + "\x00" + src.Area + "\x00" + src.Path
 }
 
-func (v *sourceDiffView) uncommitted() bool {
-	return v.tab != nil && v.tab.Collection != nil && *v.tab.Collection == "uncommitted"
+// oneRowPerPath reports whether the Diff shows a group of Worktree changes. A path is there
+// once, whatever its area.
+func (v *sourceDiffView) oneRowPerPath() bool {
+	return v.tab != nil && v.tab.Collection != nil && v.tab.Source.Kind == "status"
 }
 
 func (v *sourceDiffView) fileKey(src c.GitDiffSource) string {
-	if v.uncommitted() && src.Kind == "status" {
+	if v.oneRowPerPath() && src.Kind == "status" {
 		src.Area = ""
 	}
 	return sourceDiffKey(src)
 }
 
 func (v *sourceDiffView) restoredKey(key string) string {
-	if v.uncommitted() {
+	if v.oneRowPerPath() {
 		parts := strings.SplitN(key, "\x00", 3)
 		if len(parts) == 3 && parts[0] == "status" {
 			return v.fileKey(c.GitDiffSource{Kind: parts[0], Path: parts[2]})
@@ -136,10 +139,19 @@ func (d *desktop) sourceDiffTitle(tab *c.GitDiffTab) string {
 		switch *tab.Collection {
 		case "uncommitted":
 			return d.tr.DiffViewerUncommitted()
+		case "unstaged":
+			return d.tr.SourceControlAreaUnstaged()
+		case "staged":
+			return d.tr.SourceControlAreaStaged()
+		case "committed":
+			return d.tr.SourceControlAreaCommitted()
 		case "commit":
 			commit := tab.Source.Commit
 			return d.tr.SourceControlDiffToolbarCommitSource(commit[:min(len(commit), 8)])
 		case "turn":
+			if tab.Source.TurnID == nil {
+				return d.tr.DiffViewerLastTurnChanges()
+			}
 			return d.tr.DiffViewerTurn()
 		}
 	}
@@ -151,8 +163,11 @@ func (d *desktop) sourceDiffFor(tab *c.GitDiffTab) *sourceDiffView {
 		d.sourceControl.diffs = map[string]*sourceDiffView{}
 	}
 	v := d.sourceControl.diffs[tab.ID]
+	if v != nil && !sameSourceDiffScope(v.tab, tab) {
+		v = d.rescopeSourceDiff(v, tab)
+	}
 	if v == nil {
-		v = &sourceDiffView{tab: tab, files: map[string]*sourceDiffFile{}, words: true, wrap: true}
+		v = &sourceDiffView{tab: tab, files: map[string]*sourceDiffFile{}, words: true, wrap: true, scopes: &sourceDiffScopes{}}
 		v.focused = v.fileKey(tab.Source)
 		v.prefs.FollowDefaultLayout = true
 		v.expandAll = tab.ExpandAll != nil && *tab.ExpandAll
@@ -232,23 +247,8 @@ func (d *desktop) reloadSourceDiff(v *sourceDiffView) {
 		defer cancel()
 		entries := []c.SourceControlDiffEntry{initial}
 		var err error
-		if tab.Collection != nil && *tab.Collection == "uncommitted" {
-			var status c.SourceControlStatus
-			err = d.client.Request(ctx, "git.status", c.SourceControlRequest{WorktreeID: tab.WorktreeID, Collection: "uncommitted"}, &status)
-			entries = sourceUncommittedDiffEntries(status)
-		} else if tab.Collection != nil && *tab.Collection == "turn" {
-			err = d.client.Request(ctx, "git.turnDiffFiles", c.SourceControlRequest{WorktreeID: tab.WorktreeID, Source: tab.Source, Collection: "turn"}, &entries)
-		} else if tab.Collection != nil && *tab.Collection == "commit" {
-			var changes []c.SourceControlChange
-			err = d.client.Request(ctx, "git.commitFiles", c.SourceControlRequest{WorktreeID: tab.WorktreeID, Commit: tab.Source.Commit}, &changes)
-			entries = make([]c.SourceControlDiffEntry, 0, len(changes))
-			for _, change := range changes {
-				src := c.GitDiffSource{Kind: "commit", Commit: tab.Source.Commit, Path: change.Path}
-				if change.PreviousPath != "" {
-					src.PreviousPath = &change.PreviousPath
-				}
-				entries = append(entries, c.SourceControlDiffEntry{GitDiffSource: src, Additions: change.Additions, Deletions: change.Deletions})
-			}
+		if tab.Collection != nil {
+			entries, err = d.sourceDiffEntries(ctx, tab)
 		}
 		mygo.RunOnMain(func() {
 			v.loading = false
@@ -336,19 +336,19 @@ func (d *desktop) reloadSourceDiff(v *sourceDiffView) {
 func (d *desktop) refreshSourceTurnDiffs(event *c.ChatUpdatedEvent) {
 	for _, v := range d.sourceControl.diffs {
 		src := v.tab.Source
-		if src.Kind != "chat-activity" || src.TurnID == nil || src.ThreadID != event.ThreadID || v.tab.WorktreeID != event.WorktreeID {
+		if src.Kind != "chat-activity" || src.ThreadID != event.ThreadID || v.tab.WorktreeID != event.WorktreeID {
 			continue
 		}
+		// Without a turn the Diff follows the latest one, so any turn's changes count.
+		revision := v.turnRevision
 		for _, activity := range event.Activities {
-			if !activity.IsTurnDiff() || activity.LogicalTurnID != *src.TurnID {
-				continue
+			if activity.IsTurnDiff() && (src.TurnID == nil || activity.LogicalTurnID == *src.TurnID) {
+				revision = activity.ID + "\x00" + activity.UpdatedAt
 			}
-			revision := activity.ID + "\x00" + activity.UpdatedAt
-			if revision != v.turnRevision {
-				v.turnRevision = revision
-				d.reloadSourceDiff(v)
-			}
-			break
+		}
+		if revision != v.turnRevision {
+			v.turnRevision = revision
+			d.reloadSourceDiff(v)
 		}
 	}
 }
@@ -562,9 +562,7 @@ func (d *desktop) sourceDiffToolbar(ctx *n.Context, v *sourceDiffView) {
 	inline := d.sourceDiffInline(v)
 	n.Row(ctx).Padding(6, 12).MinHeight(44).Shrink(0).Gap(4).AlignItems(n.Center).FillWidth().Children(func() {
 		n.Row(ctx).Grow(1).MinWidth(0).Gap(6).AlignItems(n.Center).Children(func() {
-			label := d.sourceDiffTitle(v.tab)
-			title := n.Text(ctx, label).SingleLine().MinWidth(0)
-			t.TooltipIfTruncated(ctx, title, title, label)
+			d.sourceDiffScopeMenu(ctx, v)
 			n.Text(ctx, native.FormatNumber(tr.Locale, len(v.entries), native.NumberOptions{})).Shrink(0).FontFeatures("tnum").TextColor(t.Tokens.Color("muted-foreground"))
 			if completeStats {
 				d.sourceDiffStatsText(ctx, total)
@@ -758,12 +756,8 @@ func (d *desktop) sourceDiff(ctx *n.Context, tab *c.GitDiffTab) {
 			})
 			row.Children(func() {
 				label := src.Path
-				previous := src.PreviousPath
-				if src.Kind == "committed" && f.result != nil {
-					previous = &f.result.PreviousPath
-				}
-				if previous != nil && *previous != "" {
-					label = *previous + " → " + label
+				if src.PreviousPath != nil && *src.PreviousPath != "" {
+					label = *src.PreviousPath + " → " + label
 				}
 				stats := sourceDiffStats(entry, f)
 				// File actions are siblings so their clicks stay outside the disclosure hit area.
@@ -842,8 +836,7 @@ func (d *desktop) sourceDiff(ctx *n.Context, tab *c.GitDiffTab) {
 					}
 				}
 			})
-			// A committed Diff has one file and shows its stats even when collapsed.
-			if (f.open || src.Kind == "committed") && (f.result == nil && f.failure.Text == "" || f.stale) && !f.loading {
+			if f.open && (f.result == nil && f.failure.Text == "" || f.stale) && !f.loading {
 				d.loadSourceDiffFile(v, src, f)
 				ctx.AnimationFrame()
 			}

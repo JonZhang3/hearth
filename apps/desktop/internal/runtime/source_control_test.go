@@ -277,29 +277,70 @@ func TestSourceControlCollectionPatchAppliesBothLayersAndUntracked(t *testing.T)
 	git("add", "--", "tracked.txt")
 	write("tracked.txt", "staged\nworking\n")
 	write("[literal].txt", "new\n")
-	export, err := exportSourcePatch(ctx, root, c.SourceControlRequest{Collection: "uncommitted"})
-	if err != nil || export.State != "ready" {
-		t.Fatalf("export: %#v, %v", export, err)
+	apply := func(dir, collection string) {
+		t.Helper()
+		export, err := exportSourcePatch(ctx, root, c.SourceControlRequest{Collection: collection})
+		if err != nil || export.State != "ready" {
+			t.Fatalf("export: %#v, %v", export, err)
+		}
+		patch := filepath.Join(t.TempDir(), "export.patch")
+		if err := os.WriteFile(patch, []byte(export.Patch), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := sourceGit(ctx, dir, "apply", "--", patch); err != nil {
+			t.Fatalf("apply %s: %v\n%s", collection, err, export.Patch)
+		}
 	}
-	clone := filepath.Join(t.TempDir(), "clone")
-	git("clone", "-c", "core.autocrlf=false", "--", root.Name(), clone)
-	patch := filepath.Join(t.TempDir(), "export.patch")
-	if err := os.WriteFile(patch, []byte(export.Patch), 0600); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := sourceGit(ctx, clone, "apply", "--", patch); err != nil {
-		t.Fatalf("apply: %v\n%s", err, export.Patch)
-	}
-	for name, want := range map[string]string{"tracked.txt": "staged\nworking\n", "[literal].txt": "new\n"} {
-		got, err := os.ReadFile(filepath.Join(clone, name))
-		if err != nil || string(got) != want {
-			t.Fatalf("%s = %q (%v)", name, got, err)
+	// The staged and the unstaged patch together make the same change as the whole one.
+	for _, collections := range [][]string{{"uncommitted"}, {"staged", "unstaged"}} {
+		clone := filepath.Join(t.TempDir(), "clone")
+		git("clone", "-c", "core.autocrlf=false", "--", root.Name(), clone)
+		for _, collection := range collections {
+			apply(clone, collection)
+		}
+		for name, want := range map[string]string{"tracked.txt": "staged\nworking\n", "[literal].txt": "new\n"} {
+			got, err := os.ReadFile(filepath.Join(clone, name))
+			if err != nil || string(got) != want {
+				t.Fatalf("%v: %s = %q (%v)", collections, name, got, err)
+			}
 		}
 	}
 	write("oversized.txt", strings.Repeat("a payload line\n", 450000))
-	export, err = exportSourcePatch(ctx, root, c.SourceControlRequest{Collection: "uncommitted"})
+	export, err := exportSourcePatch(ctx, root, c.SourceControlRequest{Collection: "uncommitted"})
 	if err != nil || export.State != "unavailable" || export.Reason != "tooLarge" || export.Patch != "" {
 		t.Fatalf("oversized export must explain the limit without returning a partial patch: %s %s (%v)", export.State, export.Reason, err)
+	}
+}
+
+func TestSavedCommittedDiffShowsItsWholeGroup(t *testing.T) {
+	t.Parallel()
+	const saved = `{"id":"tab","kind":"git-diff","title":"a.txt","status":"ready","createdAt":"2026-12-01T00:00:00Z","worktreeId":"worktree","source":{"kind":"committed","target":"refs/remotes/origin/main","path":"a.txt"}}`
+	tab, err := c.ParseGitDiffTab([]byte(saved))
+	if err != nil || tab.Collection == nil || *tab.Collection != "committed" {
+		t.Fatalf("tab = %+v, %v", tab, err)
+	}
+}
+
+func TestSourceHistoryLeavesOutTheCommitsOfTheTarget(t *testing.T) {
+	t.Parallel()
+	ctx, root, git, write := sourceTestRepo(t)
+	git("branch", "target")
+	var want []string
+	for _, text := range []string{"one\n", "two\n"} {
+		write("tracked.txt", text)
+		git("commit", "-am", "change")
+		want = append([]string{strings.TrimSpace(git("rev-parse", "HEAD"))}, want...)
+	}
+	history, err := sourceHistory(ctx, root.Name(), c.SourceControlRequest{Target: "refs/heads/target"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, commit := range history.Items {
+		got = append(got, commit.ID)
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("commits = %v, want %v", got, want)
 	}
 }
 
@@ -686,6 +727,9 @@ func TestOnlyTheLatestTurnKeepsItsDiffs(t *testing.T) {
 				t.Fatalf("%s: the %s turn holds %+v", thread, turn, opened)
 			}
 		}
+	}
+	if turn, err := store.latestChangedTurn(ctx, imported); err != nil || turn != "third" {
+		t.Fatalf("the latest turn that changed files is %q, %v", turn, err)
 	}
 	// Both Chats share the contents of the third turn, the unknown file and the expired files.
 	if count := sqliteCount(t, store, "SELECT count(*) FROM chat_turn_evidence_blobs"); count != 4 {

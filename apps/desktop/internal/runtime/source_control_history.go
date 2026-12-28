@@ -235,6 +235,13 @@ func sourceHistory(ctx context.Context, root string, in c.SourceControlRequest) 
 	if len(heads) == 0 {
 		return result, nil
 	}
+	if in.Target != "" {
+		target, err := sourceCommit(ctx, root, in.Target)
+		if err != nil {
+			return result, err
+		}
+		heads = append(heads, "^"+target) // Only the commits that the target lacks.
+	}
 	snapshot, _ := json.Marshal(struct {
 		Heads  []string
 		Filter c.SourceControlHistoryFilter

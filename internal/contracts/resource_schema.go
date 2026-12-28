@@ -150,7 +150,7 @@ func ParseGitDiffTab(data []byte) (*GitDiffTab, error) {
 	o := readSchemaObject(data)
 	t := &GitDiffTab{ViewTabBase: o.tabBase("git-diff", true), WorktreeID: o.text("worktreeId", 1, -1), FocusRequest: o.optionalText("focusRequest", 0, -1)}
 	if _, exists := o.fields["collection"]; exists {
-		v := o.oneOf("collection", "uncommitted", "commit", "turn")
+		v := o.oneOf("collection", "uncommitted", "unstaged", "staged", "committed", "commit", "turn")
 		t.Collection = &v
 	}
 	if raw, exists := o.fields["expandAll"]; exists {
@@ -167,6 +167,8 @@ func ParseGitDiffTab(data []byte) (*GitDiffTab, error) {
 		t.Source.Area = s.oneOf("area", "conflict", "staged", "unstaged", "untracked")
 	case "committed":
 		t.Source.Target = s.text("target", 1, 1024)
+		// Tabs saved by earlier versions showed one committed file alone.
+		t.Collection = new("committed")
 	case "commit":
 		t.Source.Commit = s.text("commit", 1, 1024)
 	case "chat-activity":

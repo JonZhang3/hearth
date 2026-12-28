@@ -163,6 +163,21 @@ func (s *SQLiteStorage) replaceTurnEvidenceLocked(thread, turn string, items []s
 	return nil
 }
 
+// latestChangedTurn names the last turn of a Chat that changed files, or none.
+func (s *SQLiteStorage) latestChangedTurn(ctx context.Context, thread string) (string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var turn string
+	err := s.conn.QueryRowContext(ctx, `SELECT e.turn_id FROM chat_turn_evidence e
+		JOIN chat_activities a ON a.thread_id=e.thread_id AND json_extract(a.snapshot_json,'$.logicalTurnId')=e.turn_id
+		WHERE e.thread_id=? AND json_extract(a.snapshot_json,'$.eventType') IN ('`+c.ChatTurnDiffUpdated+`','codex.diff.updated')
+		ORDER BY CAST(json_extract(a.snapshot_json,'$.ordinal') AS INTEGER) DESC LIMIT 1`, thread).Scan(&turn)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return turn, err
+}
+
 func (s *SQLiteStorage) readStoredTurnEvidence(ctx context.Context, worktree string, src c.GitDiffSource, list bool) ([]c.SourceControlDiff, bool, error) {
 	s.mu.Lock()
 	var owned bool

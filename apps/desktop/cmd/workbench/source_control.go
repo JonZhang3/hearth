@@ -316,42 +316,17 @@ func (d *desktop) sourceOpenDiffWithExpansion(worktree string, src c.GitDiffSour
 	if session == nil || session.WorktreeID != worktree || d.worktreeBusy(worktree) {
 		return
 	}
-	collection := ""
-	if src.Kind == "status" {
-		collection = "uncommitted"
-	}
-	if src.Kind == "commit" {
-		collection = "commit"
-	}
-	if src.Kind == "chat-activity" && src.TurnID != nil {
-		collection = "turn"
-	}
+	// Every Diff shows the whole group that the file belongs to.
+	collection := map[string]string{"status": "uncommitted", "committed": "committed", "commit": "commit", "chat-activity": "turn"}[src.Kind]
 	focus := uuid.NewString()
-	tab := &c.GitDiffTab{ViewTabBase: c.ViewTabBase{ID: uuid.NewString(), Kind: "git-diff", Title: path.Base(src.Path), Status: "ready", CreatedAt: time.Now().UTC().Format(time.RFC3339Nano)}, WorktreeID: worktree, Source: src, FocusRequest: &focus}
+	opened := &c.GitDiffTab{ViewTabBase: c.ViewTabBase{ID: uuid.NewString(), Kind: "git-diff", Title: path.Base(src.Path), Status: "ready", CreatedAt: time.Now().UTC().Format(time.RFC3339Nano)}, WorktreeID: worktree, Collection: &collection, Source: src, FocusRequest: &focus}
 	if expandAll {
-		tab.ExpandAll = &expandAll
-	}
-	if collection != "" {
-		tab.Collection = &collection
+		opened.ExpandAll = &expandAll
 	}
 	d.openViewTab(worktree, func(current *c.ChatView) (*c.ChatView, error) {
 		for _, item := range current.Tabs {
 			tab, ok := item.(*c.GitDiffTab)
-			if !ok || tab.WorktreeID != worktree || tab.Source.Kind != src.Kind {
-				continue
-			}
-			same := tab.Source.Path == src.Path && tab.Source.Area == src.Area && tab.Source.Target == src.Target
-			if tab.Collection != nil && *tab.Collection == collection {
-				switch collection {
-				case "uncommitted":
-					same = true
-				case "commit":
-					same = tab.Source.Commit == src.Commit
-				case "turn":
-					same = tab.Source.ThreadID == src.ThreadID && tab.Source.TurnID != nil && src.TurnID != nil && *tab.Source.TurnID == *src.TurnID
-				}
-			}
-			if !same {
+			if !ok || tab.WorktreeID != worktree || !sameSourceDiffScope(tab, opened) {
 				continue
 			}
 			next, err := core.ActivateViewTab(current, tab.ID)
@@ -372,7 +347,7 @@ func (d *desktop) sourceOpenDiffWithExpansion(worktree string, src c.GitDiffSour
 			}
 			return next, nil
 		}
-		return core.InsertViewTab(current, tab, "")
+		return core.InsertViewTab(current, opened, "")
 	})
 }
 
