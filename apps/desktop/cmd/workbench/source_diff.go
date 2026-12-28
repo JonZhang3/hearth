@@ -179,10 +179,8 @@ func (d *desktop) sourceDiffFor(tab *c.GitDiffTab) *sourceDiffView {
 				v.focused = restoredSourceDiffKey(prefs.Focus)
 				v.findFile = restoredSourceDiffKey(prefs.FindOwner)
 				v.prefs.Anchor = restoredSourceDiffKey(prefs.Anchor)
+				v.focusRequest = prefs.FocusRequest
 				v.restoring = true
-				if tab.FocusRequest != nil {
-					v.focusRequest = *tab.FocusRequest
-				}
 			}
 		}
 		if !v.restoring {
@@ -209,6 +207,7 @@ func (d *desktop) sourceDiffFor(tab *c.GitDiffTab) *sourceDiffView {
 			}
 		}
 		d.sourceDiffFocus(v, sourceDiffFileKey(tab.Source))
+		d.saveSourceDiff(v)
 	}
 	return v
 }
@@ -1013,7 +1012,7 @@ func (d *desktop) writeSourceDiff(v *sourceDiffView) {
 	prefs := v.prefs
 	prefs.Inline, prefs.Wrap, prefs.Full, prefs.Words, prefs.Ignore, prefs.Expand = v.inline, v.wrap, v.full, v.words, v.ignore, v.expandAll
 	prefs.Open = map[string]bool{}
-	prefs.Focus = v.focused
+	prefs.Focus, prefs.FocusRequest = v.focused, v.focusRequest
 	prefs.FindOwner = v.findFile
 	for key, file := range v.files {
 		prefs.Open[key] = file.open
