@@ -53,6 +53,8 @@
 html {
   scroll-behavior: smooth;
   scroll-padding-top: 76px;
+  /* No blue box over what a finger touches. The :active rule below answers the press instead. */
+  -webkit-tap-highlight-color: transparent;
 }
 body {
   margin: 0;
@@ -85,6 +87,10 @@ button {
 a {
   display: inline-flex;
   align-items: center;
+}
+/* These three move when pressed, so they do not fade as well. */
+:is(a, button, summary):active:not(.stage, .agents button, .flow-action) {
+  opacity: 0.6;
 }
 :focus-visible {
   outline: 3px solid var(--accent);
