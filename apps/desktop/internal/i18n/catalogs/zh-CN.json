@@ -659,6 +659,7 @@
   "chatResponse.agentRequest": "让 {agent} 处理“{title}”？它的权限将是“{permission}”。",
   "chatResponse.agentRequestOwnRules": "让 {agent} 处理“{title}”？它的权限按自己的设置，不受当前聊天限制。",
   "chatResponse.approval": "需要确认",
+  "chatResponse.approvalCommand": "想运行这条命令",
   "chatResponse.askedQuestions": "{count, plural, one {询问了 {count} 个问题} other {询问了 {count} 个问题}}",
   "chatResponse.askingQuestions": "正在询问 {count} 个问题",
   "chatResponse.askingQuestionsWaiting": "{count, plural, one {正在询问 {count} 个问题，等待你的回答} other {正在询问 {count} 个问题，等待你的回答}}",

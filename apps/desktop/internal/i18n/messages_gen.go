@@ -1966,6 +1966,9 @@ func (t Translator) ChatResponseAnswered() string {
 func (t Translator) ChatResponseApproval() string {
 	return catalog.Format(t.Locale, "chatResponse.approval", map[string]any{})
 }
+func (t Translator) ChatResponseApprovalCommand() string {
+	return catalog.Format(t.Locale, "chatResponse.approvalCommand", map[string]any{})
+}
 func (t Translator) ChatResponseAskedQuestions(count int) string {
 	return catalog.Format(t.Locale, "chatResponse.askedQuestions", map[string]any{"count": count})
 }

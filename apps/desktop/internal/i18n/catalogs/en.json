@@ -659,6 +659,7 @@
   "chatResponse.agentRequest": "Let {agent} work on “{title}”? Its permission will be “{permission}”.",
   "chatResponse.agentRequestOwnRules": "Let {agent} work on “{title}”? It follows its own permission settings, not this chat's.",
   "chatResponse.approval": "Approval required",
+  "chatResponse.approvalCommand": "Wants to run this command",
   "chatResponse.askedQuestions": "{count, plural, one {Asked {count} question} other {Asked {count} questions}}",
   "chatResponse.askingQuestions": "Asking {count} questions",
   "chatResponse.askingQuestionsWaiting": "{count, plural, one {Asking {count} question, waiting for your answer} other {Asking {count} questions, waiting for your answer}}",

@@ -306,7 +306,8 @@ func (d *desktop) chatInteraction(ctx *n.Context, view *chatView, activity *c.Ch
 		}
 		page := n.Column(ctx.Key("question-page")).FillWidth().Gap(6).Translate(x, 0).Opacity(opacity)
 		page.Children(func() {
-			if q.Header != "" {
+			// The Agent's task above a child's question already says what it is about.
+			if q.Header != "" && !inline {
 				n.Text(ctx, q.Header).FillWidth().Wrap().FontSize(t.UIFontSize).FontWeight(400).TextColor(t.Tokens.Color("muted-foreground"))
 			}
 			allowCustom := (q.IsOther == nil || *q.IsOther) && (q.AllowCustom == nil || *q.AllowCustom)

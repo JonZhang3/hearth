@@ -162,15 +162,23 @@ type agentRowOptions struct {
 	// lines up with the text around it. The row leaves out what a finished Agent
 	// reported, as the reply after it tells that.
 	timeline bool
+	asks     bool // the Agent's request follows below, on the same connecting line
 	readOnly bool // a historical record that cannot open or control the Agent
 }
 
-// An Agent's row starts with its Provider's avatar; what belongs to it lines up
-// with the name after that.
+// An Agent's row starts with its Provider's avatar. What belongs to the Agent
+// lines up with its name and hangs on a line that comes down from the avatar.
 const (
-	agentRowAvatar float32 = 32 // the size of u.AvatarDefault
-	agentRowGap    float32 = 10
-	agentRowBleed  float32 = 8
+	agentRowAvatar  float32 = 24 // the size of u.AvatarSmall
+	agentRowGap     float32 = 10
+	agentRowBleed   float32 = 8
+	agentRowPadding float32 = 6
+	agentRowDetail  float32 = 22 // the height of the line below the name
+	// agentRequestTop is the space above an Agent's request, and
+	// agentRequestElbow the middle of the request's first line.
+	agentRequestTop     float32 = 6
+	agentRequestElbow   float32 = agentRequestTop + 10
+	agentConnectorWidth float32 = 1.25
 )
 
 // The pictures an Agent made are small in its row and in a Turn's summary: the
@@ -271,14 +279,10 @@ func (d *desktop) agentMark(ctx *n.Context, kind string, size float32) {
 }
 
 // agentAvatar presents an Agent as a participant: its Provider's icon in a circle.
-func (d *desktop) agentAvatar(ctx *n.Context, kind string, size u.AvatarSize) n.Element {
-	mark := float32(18)
-	if size == u.AvatarSmall {
-		mark = 14
-	}
-	return d.theme.Avatar(ctx, u.AvatarOptions{Size: size, FallbackContent: func() {
+func (d *desktop) agentAvatar(ctx *n.Context, kind string) n.Element {
+	return d.theme.Avatar(ctx, u.AvatarOptions{Size: u.AvatarSmall, FallbackContent: func() {
 		// A logo without colors of its own keeps the strength of the name beside it.
-		n.Box(ctx).TextColor(d.theme.Tokens.Color("foreground")).Children(func() { d.agentMark(ctx, kind, mark) })
+		n.Box(ctx).TextColor(d.theme.Tokens.Color("foreground")).Children(func() { d.agentMark(ctx, kind, 14) })
 	}})
 }
 
@@ -422,6 +426,18 @@ func firstLine(text string) string {
 	return line
 }
 
+// agentConnector draws the line from an Agent's avatar to something that belongs
+// to it. It comes down at x from top and turns to the text at elbow. With a
+// bottom below that, it also goes on to what follows.
+func (d *desktop) agentConnector(p *n.Painter, x, top, elbow, bottom float32) {
+	const bend, reach = 6, 14
+	color := d.theme.Tokens.Color("icon").Alpha(.6)
+	p.StrokePath(new(n.Path).MoveTo(x, top).LineTo(x, elbow-bend).QuadTo(x, elbow, x+bend, elbow).LineTo(x+reach, elbow), agentConnectorWidth, color)
+	if bottom > elbow {
+		p.StrokePath(new(n.Path).MoveTo(x, elbow-bend).LineTo(x, bottom), agentConnectorWidth, color)
+	}
+}
+
 // agentRow presents an Agent like a colleague at work: who it is, then its task
 // and what it does. It opens the Agent; a managed one also offers its actions on
 // hover. The whole row is the button. Its menu button is a separate target inside
@@ -439,17 +455,27 @@ func (d *desktop) agentRow(ctx *n.Context, view *chatView, a c.ChatAgent, o agen
 		name, task = a.Title, ""
 	}
 	line := d.agentLine(a, o.timeline)
-	row := n.Row(ctx.Key(a.ID)).Padding(6, 8, 6, agentRowInset(o.depth)).Gap(agentRowGap).AlignItems(n.Start)
+	row := n.Row(ctx.Key(a.ID)).Padding(agentRowPadding, 8, agentRowPadding, agentRowInset(o.depth)).Gap(agentRowGap).AlignItems(n.Start)
 	if o.timeline {
 		row.MarginX(-agentRowBleed)
+	}
+	if task != "" || line != "" {
+		row.Draw(func(p *n.Painter, r n.Rect) {
+			x, top := r.X+agentRowInset(o.depth)+agentRowAvatar/2, r.Y+agentRowPadding+agentRowAvatar+2
+			bottom := float32(0)
+			if o.asks {
+				bottom = r.Y + r.H
+			}
+			d.agentConnector(p, x, top, r.Y+agentRowPadding+agentRowAvatar+agentRowDetail/2, bottom)
+		})
 	}
 	if !o.readOnly && d.chatPressableRow(row, joinAgentMeta(name, toolText(a.Description, task))) {
 		d.openChatAgent(view.snapshot.Thread.WorktreeID, a)
 	}
 	row.Children(func() {
-		n.Box(ctx).Shrink(0).Padding(3, 0).Children(func() { d.agentAvatar(ctx, kind, u.AvatarDefault) })
+		d.agentAvatar(ctx, kind)
 		n.Column(ctx).Grow(1).MinWidth(0).Children(func() {
-			n.Row(ctx).FillWidth().Height(20).Gap(8).AlignItems(n.Center).Children(func() {
+			n.Row(ctx).FillWidth().Height(agentRowAvatar).Gap(8).AlignItems(n.Center).Children(func() {
 				n.Text(ctx, name).SingleLine().Shrink(1).MinWidth(0).FontWeight(600)
 				if model != "" {
 					n.Text(ctx, model).SingleLine().Shrink(2).MinWidth(0).FontSize(t.CaptionFontSize()).TextColor(muted)
@@ -457,9 +483,9 @@ func (d *desktop) agentRow(ctx *n.Context, view *chatView, a c.ChatAgent, o agen
 				d.agentBranchLabel(ctx, d.agentBranch(view.snapshot.Thread.WorktreeID, a))
 			})
 			if task != "" || line != "" {
-				n.Row(ctx).FillWidth().Height(20).Gap(8).AlignItems(n.Center).FontSize(t.UIFontSize).Children(func() {
+				n.Row(ctx).FillWidth().Height(agentRowDetail).Gap(8).AlignItems(n.Center).FontSize(t.UIFontSize).Children(func() {
 					if task != "" {
-						n.Text(ctx, task).SingleLine().Shrink(1).MinWidth(0)
+						n.Text(ctx, task).SingleLine().Shrink(1).MinWidth(0).TextColor(t.Tokens.Color("foreground").Alpha(.8))
 					}
 					if o.round > 1 {
 						n.Text(ctx, d.tr.ChatAgentsRound(o.round)).SingleLine().Shrink(0).TextColor(muted)
@@ -473,7 +499,7 @@ func (d *desktop) agentRow(ctx *n.Context, view *chatView, a c.ChatAgent, o agen
 				n.Row(ctx).Padding(6, 0, 2, 0).Children(func() { d.agentPictures(ctx, view, a.Run.Images, agentRowPicture) })
 			}
 		})
-		n.Row(ctx).Height(20).Shrink(0).AlignItems(n.Center).Children(func() {
+		n.Row(ctx).Height(agentRowAvatar).Shrink(0).AlignItems(n.Center).Children(func() {
 			d.agentState(ctx, a)
 			if o.readOnly {
 				return
@@ -1006,10 +1032,13 @@ func (d *desktop) agentStatusLabel(status string) string {
 	}
 }
 
-// agentRequest shows what a child asks under its row and sends the answer to
-// the child's own Chat. The answers being typed belong to a view of their own,
-// not to the parent's draft.
-func (d *desktop) agentRequest(ctx *n.Context, parent *chatView, a c.ChatAgent, inset float32) {
+// agentAsks reports whether a child still waits for an answer, and prepares the
+// view that takes it. The answers being typed belong to that view, not to the
+// parent's draft.
+func (parent *chatView) agentAsks(a c.ChatAgent) bool {
+	if a.Request == nil {
+		return false
+	}
 	key := a.Request.ThreadID + "\x00" + a.Request.ID + "\x00" + a.Request.RequestID
 	view := parent.agentRequests[a.ID]
 	if view == nil || view.agentRequest != key {
@@ -1024,12 +1053,19 @@ func (d *desktop) agentRequest(ctx *n.Context, parent *chatView, a c.ChatAgent, 
 	}
 	// An answered request stays away until the parent lists the next one.
 	activity, _ := pendingChatInteraction(view)
-	if activity == nil {
-		return
-	}
-	n.Column(ctx).FillWidth().Padding(4, 0, 8, inset).Children(func() {
-		d.chatInteraction(ctx, view, activity, a.Requests, true, false)
+	return activity != nil
+}
+
+// agentRequest shows what a child asks under its row, for which agentAsks
+// reports true, and sends the answer to the child's own Chat.
+func (d *desktop) agentRequest(ctx *n.Context, parent *chatView, a c.ChatAgent) {
+	view := parent.agentRequests[a.ID]
+	activity, _ := pendingChatInteraction(view)
+	request := n.Column(ctx).FillWidth().Padding(agentRequestTop, 0, 8, agentRowAvatar+agentRowGap)
+	request.Draw(func(p *n.Painter, r n.Rect) {
+		d.agentConnector(p, r.X+agentRowAvatar/2, r.Y, r.Y+agentRequestElbow, 0)
 	})
+	request.Children(func() { d.chatInteraction(ctx, view, activity, a.Requests, true, false) })
 }
 
 // agentRecord is what a Turn's record keeps of a task it gave an Agent.
@@ -1086,9 +1122,10 @@ func (d *desktop) chatAgentActivity(ctx *n.Context, view *chatView, activity c.C
 	if record, ok := agentRecordOf(activity); ok {
 		root.Children(func() {
 			a, own := record.current(view.snapshot.Agents)
-			d.agentRow(ctx, view, a, agentRowOptions{round: record.Round, timeline: true, readOnly: historical})
-			if own && a.Request != nil && !historical {
-				d.agentRequest(ctx.Key("request"), view, a, agentRowAvatar+agentRowGap)
+			asks := own && !historical && view.agentAsks(a)
+			d.agentRow(ctx, view, a, agentRowOptions{round: record.Round, timeline: true, asks: asks, readOnly: historical})
+			if asks {
+				d.agentRequest(ctx.Key("request"), view, a)
 			}
 		})
 		return
@@ -1144,7 +1181,7 @@ func (d *desktop) chatAgentActivity(ctx *n.Context, view *chatView, activity c.C
 		header.TextColor(t.Tokens.Color("muted-foreground")).FontSize(t.UIFontSize).Children(func() {
 			n.Row(ctx).Shrink(0).Gap(4).Children(func() {
 				for _, kind := range d.agentKinds(view, agents) {
-					d.agentAvatar(ctx.Key(kind), kind, u.AvatarSmall)
+					d.agentAvatar(ctx.Key(kind), kind)
 				}
 			})
 			n.Text(ctx, label).SingleLine().MinWidth(0).FontFeatures("tnum")

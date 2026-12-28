@@ -31,9 +31,17 @@ func (d *desktop) chatApprovalCard(ctx *n.Context, panel n.Element, activity c.C
 	if activity.EventType == "item/commandExecution/requestApproval" {
 		header, icon = tr.TerminalName(), "ComputerTerminal01Icon"
 	}
+	// Under its row a child says itself what it wants.
+	if command, _ := activity.Payload["command"].(string); inline && (command != "" || activity.EventType == "item/commandExecution/requestApproval") {
+		header = tr.ChatResponseApprovalCommand()
+	}
 	n.Row(ctx).FillWidth().AlignItems(n.Center).Gap(6).TextColor(t.Tokens.Color("muted-foreground")).Children(func() {
-		n.Icon(ctx, icons.Get(icon, false)).Size(16, 16).AccessHidden(true)
-		n.Text(ctx, header).FontSize(t.SmallFontSize()).Grow(1)
+		if inline {
+			n.Text(ctx, header).FontSize(t.UIFontSize).FontWeight(500).TextColor(t.Tokens.Color("foreground")).Grow(1)
+		} else {
+			n.Icon(ctx, icons.Get(icon, false)).Size(16, 16).AccessHidden(true)
+			n.Text(ctx, header).FontSize(t.SmallFontSize()).Grow(1)
+		}
 		if submitting {
 			t.Spinner(ctx, tr.ChatResponseSubmitting())
 		}

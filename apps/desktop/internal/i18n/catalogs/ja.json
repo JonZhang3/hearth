@@ -659,6 +659,7 @@
   "chatResponse.agentRequest": "{agent} に「{title}」を任せますか？アクセス権は「{permission}」になります。",
   "chatResponse.agentRequestOwnRules": "{agent} に「{title}」を任せますか？アクセス権はこのチャットではなく、{agent} 自身の設定に従います。",
   "chatResponse.approval": "承認が必要です",
+  "chatResponse.approvalCommand": "このコマンドを実行しようとしています",
   "chatResponse.askedQuestions": "{count, plural, one {{count}件の質問をしました} other {{count}件の質問をしました}}",
   "chatResponse.askingQuestions": "{count}件の質問をしています",
   "chatResponse.askingQuestionsWaiting": "{count, plural, one {{count}件の質問をしています。回答を待っています} other {{count}件の質問をしています。回答を待っています}}",
