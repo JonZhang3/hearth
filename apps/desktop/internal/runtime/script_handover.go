@@ -55,8 +55,11 @@ func (s *ScriptService) handOver(run c.ScriptRun, reply c.ReplyCommand, agreed b
 		Output: shortenOutput(output), SecretsMasked: run.SecretsMasked,
 	})
 	if err == nil {
+		message := uuid.NewString()
+		// The Turn can fail before StartTurn returns.
+		s.runs.carryResult(run, message)
 		_, err = s.chats.StartTurn(c.ChatSendInput{
-			ThreadID: run.ThreadID, CommandID: uuid.NewString(), MessageID: uuid.NewString(), Content: content,
+			ThreadID: run.ThreadID, CommandID: uuid.NewString(), MessageID: message, Content: content,
 			CreatedAt: time.Now().UTC().Format(time.RFC3339Nano), Mode: c.ChatSendQueue, Source: "agent-notification",
 		})
 	}
@@ -84,13 +87,47 @@ func (s *ScriptService) confirmHandover(key scriptRunKey) (*c.ScriptRun, error) 
 	return s.handOver(sending, reply, true)
 }
 
+// carryResult records which Chat message takes a run's result to the agent.
+func (r *scriptRuns) carryResult(run c.ScriptRun, message string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	key := scriptRunKey{run.WorktreeID, run.ScriptID}
+	if current := r.runs[key]; current != nil && current.StartedAt == run.StartedAt {
+		r.messages[key] = message
+	}
+}
+
+// handoverLost marks the result that a Chat message carried as not handed
+// over, so that the person can hand it over again. The Chat accepts a message
+// before its agent is ready, and learns only later that it cannot be sent.
+func (r *scriptRuns) handoverLost(message string) {
+	r.mu.Lock()
+	for key, carried := range r.messages {
+		if carried != message {
+			continue
+		}
+		delete(r.messages, key)
+		r.runs[key].Handover = c.ScriptHandoverFailed
+		lost := *r.runs[key]
+		r.mu.Unlock()
+		r.publish(lost)
+		return
+	}
+	r.mu.Unlock()
+}
+
 // settleHandover records how handing over a run's result went, unless the
-// command has started again since.
+// command has started again since or the Chat already failed to send it.
 func (r *scriptRuns) settleHandover(run c.ScriptRun, state c.ScriptHandover) *c.ScriptRun {
 	run.Handover = state
 	r.mu.Lock()
 	current := r.runs[scriptRunKey{run.WorktreeID, run.ScriptID}]
 	if current == nil || current.StartedAt != run.StartedAt {
+		r.mu.Unlock()
+		return &run
+	}
+	if current.Handover != c.ScriptHandoverSending {
+		run = *current
 		r.mu.Unlock()
 		return &run
 	}

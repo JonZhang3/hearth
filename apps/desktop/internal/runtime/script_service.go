@@ -22,7 +22,11 @@ type ScriptService struct {
 func (s *ScriptService) AttachPorts(ports *WebServerMonitor) { s.ports = ports }
 
 // AttachChats lets the results of commands run from a reply reach its Chat.
-func (s *ScriptService) AttachChats(chats *ChatService) { s.chats = chats }
+// Runs must be attached before.
+func (s *ScriptService) AttachChats(chats *ChatService) {
+	s.chats = chats
+	chats.notificationUnsent = s.runs.handoverLost
+}
 
 // AttachRelay routes discovery and runs to the Worktree's owning host.
 func (s *ScriptService) AttachRelay(relay func(context.Context, string) (*RemoteRPCClient, error)) {

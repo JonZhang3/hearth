@@ -970,7 +970,7 @@ func (service *ChatService) finishExecution(execution *chatExecution, id string,
 	if !stopped {
 		limited = service.accountLimitReached(execution, failure)
 	}
-	resend := false
+	resend, unsent := false, false
 	err := service.storage.mutateChat(id, func(thread *c.ChatThread, write *chatWrite) error {
 		if thread.LatestTurn == nil || thread.LatestTurn.TurnID != execution.logicalTurn || thread.LatestTurn.State != "running" {
 			return nil
@@ -1014,6 +1014,7 @@ func (service *ChatService) finishExecution(execution *chatExecution, id string,
 					}
 				}
 			}
+			unsent = message.Status == "failed"
 			message.UpdatedAt = now
 			write.Messages = append(write.Messages, *message)
 		}
@@ -1105,6 +1106,8 @@ func (service *ChatService) finishExecution(execution *chatExecution, id string,
 	if resend {
 		execution.resending.Store(true)
 		go service.resendAfterAccountSwitch(execution, id, limited)
+	} else if unsent && execution.input.Source == "agent-notification" && service.notificationUnsent != nil {
+		service.notificationUnsent(execution.input.MessageID)
 	}
 }
 

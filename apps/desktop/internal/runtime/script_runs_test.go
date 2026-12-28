@@ -336,7 +336,8 @@ func fileExists(path string) bool {
 // A command run from a reply gives its result to that Chat's agent once, when
 // it succeeds and when it fails, and after the current Turn when the agent is
 // busy. The agent gets nothing of a command the person stopped or interrupted, and
-// output with a suspected secret only when the person agrees, and then masked.
+// output with a suspected secret only when the person agrees, and then masked. A
+// result the agent could not take can be handed over again.
 func TestReplyCommandHandsItsResultToTheAgent(t *testing.T) {
 	t.Parallel()
 	if goruntime.GOOS == "windows" {
@@ -447,6 +448,17 @@ func TestReplyCommandHandsItsResultToTheAgent(t *testing.T) {
 	if result := received(4); result.Output != "login "+maskedSecret+" ok" || !result.SecretsMasked {
 		t.Fatalf("the agent got the secret: %+v", result)
 	}
+
+	// The Chat accepts the message, but the agent cannot take it.
+	accept := f.mark(agent, "refuse")
+	lost := start("echo again")
+	settled(lost, c.ScriptHandoverFailed)
+	accept()
+	call("script.run.handOver", lost)
+	if result := received(5); result.Output != "again" {
+		t.Fatalf("the lost result was not handed over again: %+v", result)
+	}
+	settled(lost, c.ScriptHandoverSent)
 }
 
 // Masking is the last guard before a command's output leaves the computer. It

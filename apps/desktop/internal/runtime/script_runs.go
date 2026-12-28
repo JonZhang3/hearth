@@ -29,6 +29,9 @@ type scriptRuns struct {
 	runs      map[scriptRunKey]*c.ScriptRun
 	// replies holds the commands run from Chat replies, keyed like runs.
 	replies map[scriptRunKey]c.ReplyCommand
+	// messages holds the ID of the Chat message that carries a run's result to
+	// the agent, keyed like runs.
+	messages map[scriptRunKey]string
 	// exits closes once a run's exit is recorded, keyed like runs.
 	exits map[scriptRunKey]chan struct{}
 }
@@ -36,7 +39,7 @@ type scriptRuns struct {
 // AttachRuns lets the service run commands in Terminals and announce their
 // state. Without it, run methods are unavailable.
 func (s *ScriptService) AttachRuns(terminals *TerminalService, events *RuntimeEventBus) {
-	s.runs = &scriptRuns{terminals: terminals, events: events, runs: map[scriptRunKey]*c.ScriptRun{}, replies: map[scriptRunKey]c.ReplyCommand{}, exits: map[scriptRunKey]chan struct{}{}}
+	s.runs = &scriptRuns{terminals: terminals, events: events, runs: map[scriptRunKey]*c.ScriptRun{}, replies: map[scriptRunKey]c.ReplyCommand{}, messages: map[scriptRunKey]string{}, exits: map[scriptRunKey]chan struct{}{}}
 }
 
 func (s *ScriptService) handleRun(ctx context.Context, request c.Request) (any, error) {
@@ -233,6 +236,7 @@ func (r *scriptRuns) put(run *c.ScriptRun, reply *c.ReplyCommand, exited chan st
 	copy := *run
 	key := scriptRunKey{run.WorktreeID, run.ScriptID}
 	r.runs[key], r.exits[key] = &copy, exited
+	delete(r.messages, key)
 	if reply != nil {
 		r.replies[key] = *reply
 	}
