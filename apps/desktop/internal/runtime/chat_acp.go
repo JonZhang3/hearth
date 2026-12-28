@@ -344,11 +344,16 @@ func mcpToolServer(tool string) string {
 }
 
 // unprompted tells whether a tool is one of Hearth's own that needs no yes from
-// the user: an agent tool, which Hearth itself checks, or one that only reads
-// the browser.
+// the user: an agent tool, which Hearth itself checks, or one that only reads.
 func (p *acpProcess) unprompted(server, tool string) bool {
 	return server == p.launch.agentServer || slices.Contains(p.launch.acpOwn, server) &&
-		slices.Contains([]string{"browser_tabs", "browser_observe"}, strings.TrimPrefix(tool, "mcp__"+server+"__"))
+		hearthToolReads(strings.TrimPrefix(tool, "mcp__"+server+"__"))
+}
+
+// hearthToolReads tells whether that tool of Hearth's only reads, so that it runs
+// without asking the user.
+func hearthToolReads(name string) bool {
+	return slices.Contains([]string{"read_thread", "list_agents", "browser_tabs", "browser_observe"}, name)
 }
 
 // startACPReader launches a CLI that answers questions about its models and

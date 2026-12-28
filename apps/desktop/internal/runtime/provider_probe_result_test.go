@@ -877,6 +877,13 @@ func TestMain(m *testing.M) {
 		RunAgentHook(os.Args[2])
 		os.Exit(0)
 	}
+	if len(os.Args) > 1 && os.Args[1] == BrowserBridgeMode {
+		if err := RunBrowserBridge(os.Args[2:]); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}
 	if len(os.Args) == 3 && os.Args[1] == TerminalAgentMode {
 		if err := RunTerminalAgent(os.Args[2]); err != nil {
 			fmt.Fprintln(os.Stderr, err)
