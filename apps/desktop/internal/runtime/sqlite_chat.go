@@ -43,7 +43,7 @@ func (s *SQLiteStorage) chatThreadWorktree(ctx context.Context, id string) (stri
 // chatThreadWorktreeLocked returns "" when no Thread has the identity.
 func (s *SQLiteStorage) chatThreadWorktreeLocked(ctx context.Context, id string) (string, error) {
 	var worktree string
-	err := s.conn.QueryRowContext(ctx, `SELECT chat.worktree_id FROM chat_threads t JOIN chats chat ON chat.id=t.chat_id WHERE t.thread_id=?`, id).Scan(&worktree)
+	err := s.conn.QueryRowContext(ctx, `SELECT `+chatSQL(chatThreadWorktreeID, "t")+` FROM chat_threads t WHERE t.thread_id=?`, id).Scan(&worktree)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", nil
 	}
@@ -732,7 +732,7 @@ func queryChatPageRows(conn *sql.Conn, query string, args []any, accept func(raw
 func (s *SQLiteStorage) ListChatThreads(worktreeID string) ([]c.ChatThread, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	rows, err := s.conn.QueryContext(context.Background(), `SELECT `+chatSQL(chatThreadJSON, "t")+` FROM chat_threads t WHERE `+chatSQL(chatThreadInWorktree, "t")+` ORDER BY t.updated_at DESC,t.thread_id`, worktreeID)
+	rows, err := s.conn.QueryContext(context.Background(), `SELECT `+chatSQL(chatThreadJSON, "t")+` FROM chat_threads t WHERE t.thread_id IN (`+chatThreadsOfWorktree+`) ORDER BY t.updated_at DESC,t.thread_id`, worktreeID)
 	if err != nil {
 		return nil, err
 	}

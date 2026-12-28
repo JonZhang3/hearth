@@ -46,6 +46,18 @@ type ChatAgentRun struct {
 	Report  string         `json:"report,omitempty"`
 	Failure *ChatActivity  `json:"failure,omitempty"`
 	Images  []ChatActivity `json:"images,omitempty"`
+	// Workspace is what a child with a Worktree of its own left there.
+	Workspace *ChatAgentWorkspace `json:"workspace,omitempty"`
+}
+
+// ChatAgentWorkspace is the state of a child's own Worktree when its Turn ended.
+type ChatAgentWorkspace struct {
+	// Branch is empty when the child left the Worktree on no branch.
+	Branch string `json:"branch,omitempty"`
+	Path   string `json:"path"`
+	// Commits counts those its parent's Worktree does not have.
+	Commits     int `json:"commits"`
+	Uncommitted int `json:"uncommittedFiles"`
 }
 
 type ChatAgentPage struct {

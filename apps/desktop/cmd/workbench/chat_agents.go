@@ -195,6 +195,49 @@ func (d *desktop) agentProvider(view *chatView, a c.ChatAgent) (kind, provider, 
 	return kind, provider, model
 }
 
+// agentBranch names the branch of an Agent that has a Worktree of its own, and is
+// empty for one that shares its parent's.
+func (d *desktop) agentBranch(parentWorktree string, a c.ChatAgent) string {
+	if a.Kind != "managed" || a.WorktreeID == parentWorktree {
+		return ""
+	}
+	if a.Run != nil && a.Run.Workspace != nil {
+		return a.Run.Workspace.Branch
+	}
+	if _, worktree := d.worktreeByID(a.WorktreeID); worktree != nil && worktree.Branch != nil {
+		return *worktree.Branch
+	}
+	return ""
+}
+
+// agentBranchWork says how much an Agent left in its own Worktree that its
+// parent's does not have.
+func (d *desktop) agentBranchWork(a c.ChatAgent) string {
+	if a.Run == nil || a.Run.Workspace == nil {
+		return ""
+	}
+	commits, uncommitted := "", ""
+	if count := a.Run.Workspace.Commits; count > 0 {
+		commits = d.tr.ChatAgentsBranchCommits(count)
+	}
+	if count := a.Run.Workspace.Uncommitted; count > 0 {
+		uncommitted = d.tr.ChatAgentsBranchUncommitted(count)
+	}
+	return joinAgentMeta(commits, uncommitted)
+}
+
+// agentBranchLabel shows text about an Agent's branch behind a branch mark, and
+// nothing without one.
+func (d *desktop) agentBranchLabel(ctx *n.Context, text string) {
+	if text == "" {
+		return
+	}
+	n.Row(ctx).Shrink(2).MinWidth(0).Gap(3).AlignItems(n.Center).TextColor(d.theme.Tokens.Color("muted-foreground")).Children(func() {
+		n.Icon(ctx, icons.Get("GitBranchIcon", false)).Size(12, 12).Shrink(0).AccessHidden(true)
+		n.Text(ctx, text).SingleLine().MinWidth(0).FontSize(d.theme.CaptionFontSize())
+	})
+}
+
 // providerInstanceKind is the kind of a Provider this computer has, also while it
 // is turned off, or empty.
 func (d *desktop) providerInstanceKind(instance string) string {
@@ -355,6 +398,7 @@ func (d *desktop) agentRow(ctx *n.Context, view *chatView, a c.ChatAgent, o agen
 				if model != "" {
 					n.Text(ctx, model).SingleLine().Shrink(2).MinWidth(0).FontSize(t.CaptionFontSize()).TextColor(muted)
 				}
+				d.agentBranchLabel(ctx, d.agentBranch(view.snapshot.Thread.WorktreeID, a))
 			})
 			if line != "" {
 				n.Text(ctx, line).SingleLine().FillWidth().FontSize(t.CaptionFontSize()).TextColor(muted)
@@ -433,6 +477,9 @@ func (d *desktop) agentMenu(ctx *n.Context, a c.ChatAgent, shown bool, after fun
 		options.Title, options.Description = tr.ChatAgentsArchiveTitle(), tr.ChatAgentsArchiveDescription(a.Title)
 		if running {
 			options.Title, options.Description = tr.ChatAgentsArchiveRunningTitle(), tr.ChatAgentsArchiveRunningDescription(a.Title)
+		}
+		if session := d.data.Session; session != nil && d.agentBranch(session.WorktreeID, a) != "" {
+			options.Description += "\n\n" + tr.ChatAgentsArchiveWorktree()
 		}
 	}
 	t.AlertDialogContent(ctx.Key("confirm"), &confirm.dialog, &confirm.open, options, func(n.Element) {
@@ -775,6 +822,7 @@ func (d *desktop) agentDetail(ctx *n.Context, tab *c.SubagentTab) {
 				if meta := joinAgentMeta(provider, model, a.Subtitle); meta != "" {
 					n.Text(ctx, meta).SingleLine().FillWidth().FontSize(t.CaptionFontSize()).TextColor(muted)
 				}
+				d.agentBranchLabel(ctx, joinAgentMeta(d.agentBranch(tab.WorktreeID, a), d.agentBranchWork(a)))
 			})
 			n.Row(ctx).Shrink(0).Role(n.RoleStatus).Children(func() { d.agentState(ctx, a) })
 			if a.Kind == "managed" {

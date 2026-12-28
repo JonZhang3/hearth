@@ -267,7 +267,18 @@ type agentResult struct {
 	Rest string `json:"rest,omitempty"`
 	// Images are the files the child generated, which its words may not name.
 	Images []string `json:"images,omitempty"`
+	// Workspace is there for a child that worked in a Worktree of its own.
+	Workspace *agentResultWorkspace `json:"workspace,omitempty"`
 }
+
+type agentResultWorkspace struct {
+	c.ChatAgentWorkspace
+	Note string `json:"note,omitempty"`
+}
+
+// agentWorkspaceNote goes with a result whose work is not in the parent's
+// Worktree yet, as only the parent brings it there.
+const agentWorkspaceNote = "This work is not in your worktree. Review it, commit any uncommitted files in the agent's worktree, then merge its branch into yours unless the user wants it kept apart. Archive the agent afterwards."
 
 // agentReportLimit bounds in bytes the reports a parent gets at once. The parent
 // can read a child's conversation for more.
@@ -282,6 +293,13 @@ const agentExcerptLimit = 600
 func (s *SQLiteStorage) agentResultLocked(child *c.ChatThread, turn, outcome string) (agentResult, *c.ChatAgentRun, error) {
 	result := agentResult{Kind: "agent-notification", AgentID: child.ID, Agent: child.Title, Outcome: outcome}
 	run := &c.ChatAgentRun{TurnID: turn}
+	if settled := child.AgentRun; settled != nil && settled.TurnID == turn && settled.Workspace != nil {
+		run.Workspace = settled.Workspace
+		result.Workspace = &agentResultWorkspace{ChatAgentWorkspace: *settled.Workspace}
+		if settled.Workspace.Commits > 0 || settled.Workspace.Uncommitted > 0 {
+			result.Workspace.Note = agentWorkspaceNote
+		}
+	}
 	ctx := context.Background()
 	err := s.conn.QueryRowContext(ctx, `SELECT trim(json_extract(snapshot_json,'$.content')) FROM chat_messages WHERE thread_id=?
 		AND json_extract(snapshot_json,'$.logicalTurnId')=? AND json_extract(snapshot_json,'$.role')='assistant'

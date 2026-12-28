@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"maps"
 	"slices"
 	"strings"
@@ -320,7 +321,10 @@ func runningChatConfiguration(thread c.ChatThread) (c.ChatThread, error) {
 // the user first when the child could do more than this Chat may, once per Chat
 // and agent. An agent on the user's own list of models, or one a message of the
 // Chat asks for, needs no question.
-func (s *ChatService) requestAgent(ctx context.Context, parent, title, prompt, agent, model, effort string) (any, error) {
+func (s *ChatService) requestAgent(ctx context.Context, parent, title, prompt, agent, model, effort, workspace string) (any, error) {
+	if workspace != "" && workspace != "shared" && workspace != "worktree" {
+		return nil, fmt.Errorf("workspace is worktree or shared, not %q", workspace)
+	}
 	snapshot, err := s.storage.ReadChatSnapshot(parent, 1, nil)
 	if err != nil {
 		return nil, err
@@ -340,15 +344,15 @@ func (s *ChatService) requestAgent(ctx context.Context, parent, title, prompt, a
 	if err != nil {
 		return nil, err
 	}
-	own := c.ModelSelection{InstanceID: *thread.ProviderInstanceID, Model: *thread.ModelID, Options: thread.ModelOptions}
-	selection, err := view.agentSelection(own, settings, agent, model, effort)
+	parentModel := c.ModelSelection{InstanceID: *thread.ProviderInstanceID, Model: *thread.ModelID, Options: thread.ModelOptions}
+	selection, err := view.agentSelection(parentModel, settings, agent, model, effort)
 	if err != nil {
 		return nil, err
 	}
 	request := chatAgentRequest{ParentThreadID: parent, Title: title, Prompt: prompt, ProviderInstanceID: &selection.InstanceID, ModelID: &selection.Model, ModelOptions: selection.Options}
 	target := view.find(selection.InstanceID)
 	var from *c.ProviderSnapshot
-	if entry := view.find(own.InstanceID); entry != nil {
+	if entry := view.find(parentModel.InstanceID); entry != nil {
 		from = entry.Snapshot
 	}
 	if target != nil && target.Snapshot != nil {
@@ -365,11 +369,30 @@ func (s *ChatService) requestAgent(ctx context.Context, parent, title, prompt, a
 			}
 		}
 	}
+	var own *createdAgentWorkspace
+	if workspace == "worktree" {
+		worktree, described, err := s.createAgentWorktree(ctx, thread, title)
+		if err != nil {
+			return nil, err
+		}
+		own, request.WorktreeID = described, worktree.ID
+	}
 	params, err := json.Marshal(request)
 	if err != nil {
 		return nil, err
 	}
-	return s.handleAgent(ctx, c.Request{ID: uuid.NewString(), Method: "chat.agents.create", Params: params})
+	created, err := s.handleAgent(ctx, c.Request{ID: uuid.NewString(), Method: "chat.agents.create", Params: params})
+	if own == nil {
+		return created, err
+	}
+	if err != nil {
+		// Nothing has worked in the new Worktree.
+		if failure := s.removeAgentWorktree(context.WithoutCancel(ctx), request.WorktreeID, own.Branch); failure != nil {
+			log.Printf("Agent worktree: %v", failure)
+		}
+		return nil, err
+	}
+	return createdAgent{ChatAgent: created.(c.ChatAgent), Workspace: own}, nil
 }
 
 // chatAsksForAgent reports whether the user picked an agent with @ in a message

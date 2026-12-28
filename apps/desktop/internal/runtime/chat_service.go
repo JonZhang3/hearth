@@ -68,6 +68,7 @@ type ChatService struct {
 	remoteBrowserTools  bool
 	queuedBrowserRoutes map[string]c.BrowserAgentHost
 	providerProcesses   providerProcessPool
+	worktrees           *agentWorktrees          // Nil where children share their parent's.
 	lineProcesses       sync.Map                 // The running *lineProcess of every Chat.
 	piStepLimit         time.Duration            // Zero means the default.
 	versionOperations   map[string]chan struct{} // Protected by mu, keyed by version family.

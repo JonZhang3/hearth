@@ -1278,6 +1278,131 @@ func TestPickedAgentNeedsNoQuestion(t *testing.T) {
 	}
 }
 
+// A child with a Worktree of its own leaves its parent's alone. The parent learns
+// what is there, and Hearth removes the Worktree only once the parent has it all.
+func TestAgentWorksInItsOwnWorktree(t *testing.T) {
+	t.Parallel()
+	from, to := switchStandIns[0], otherStandIn(switchStandIns[0])
+	f := newSwitchFixture(t, from, to)
+	checkout := filepath.Join(f.root, "worktree")
+	git := func(path string, args ...string) {
+		t.Helper()
+		mustProjectGit(t, append([]string{"-C", path, "-c", "user.name=t", "-c", "user.email=t@localhost", "-c", "commit.gpgsign=false"}, args...)...)
+	}
+	write := func(path, name string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(path, name), []byte(name), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	git(checkout, "init")
+	git(checkout, "commit", "--allow-empty", "-m", "start")
+	sqliteExec(t, f.storage, "UPDATE projects SET root_path=?", checkout)
+	sqliteExec(t, f.storage, "PRAGMA foreign_keys=OFF")
+	sqliteExec(t, f.storage, "UPDATE project_host_bindings SET id='local:project',root_path=?1,snapshot_json=json_set(snapshot_json,'$.id','local:project','$.rootPath',?1)", checkout)
+	sqliteExec(t, f.storage, "UPDATE worktrees SET is_main_worktree=1,binding_id='local:project'")
+	sqliteExec(t, f.storage, "PRAGMA foreign_keys=ON")
+	f.service.AttachAgentWorktrees(NewProjectAdder(f.storage, f.root, filepath.Join(f.root, "work"), nil), &KeyedOperationQueue{}, nil)
+	// The user agrees to the other agent by having it on the list of models.
+	settings, err := f.storage.GetProviderApplicationSettings()
+	if err != nil {
+		t.Fatal(err)
+	}
+	settings.AgentModels = []c.AgentModel{{Model: c.ModelSelection{InstanceID: to.id(), Model: to.model}, UseFor: "tests"}}
+	if _, err := f.storage.SaveProviderApplicationSettings(*settings); err != nil {
+		t.Fatal(err)
+	}
+	tools := map[string]agentTool{}
+	for _, tool := range agentTools() {
+		tools[tool.Name] = tool
+	}
+	call := func(tool string, arguments map[string]string) string {
+		t.Helper()
+		text, err := f.service.callAgentTool(t.Context(), "chat", tools[tool], json.RawMessage(mcpJSON(arguments)))
+		if err != nil {
+			t.Fatal(text, err)
+		}
+		return text
+	}
+	create := func(title string) createdAgent {
+		t.Helper()
+		var agent createdAgent
+		if err := json.Unmarshal([]byte(call("create_agent", map[string]string{"title": title, "prompt": title, "agent": to.id(), "workspace": "worktree"})), &agent); err != nil {
+			t.Fatal(err)
+		}
+		if agent.Workspace == nil || agent.WorktreeID == "ws" {
+			t.Fatalf("the child shares its parent's Worktree: %+v", agent)
+		}
+		return agent
+	}
+	exists := func(agent createdAgent) bool {
+		_, err := os.Stat(agent.Workspace.Path)
+		return err == nil && worktreeRefExists(t.Context(), checkout, "refs/heads/"+agent.Workspace.Branch)
+	}
+	settled := func(agent createdAgent) {
+		t.Helper()
+		awaitChat(t, f.storage, "the end of "+agent.Title, func(*c.ChatThreadSnapshot) bool {
+			child, err := f.storage.ReadChatSnapshot(agent.ID, 1, nil)
+			return err == nil && child.Thread.Status == "idle" && !f.service.working(agent.ID)
+		})
+	}
+
+	release, releaseChild := f.mark(from, "hold"), f.mark(to, "hold")
+	f.send("alpha")
+	waitUntil(t, from.name+" has the message", func() bool { return len(f.prompts(from)) == 1 })
+	write(checkout, "draft")
+	worker := create("bravo")
+	if _, err := os.Stat(filepath.Join(worker.Workspace.Path, "draft")); worker.Workspace.LeftOut != 1 || !os.IsNotExist(err) {
+		t.Fatalf("the parent isn't told what the child lacks: %+v %v", worker.Workspace, err)
+	}
+	waitUntil(t, to.name+" has the task", func() bool { return len(f.prompts(to)) == 1 })
+	write(worker.Workspace.Path, "committed")
+	git(worker.Workspace.Path, "add", "committed")
+	git(worker.Workspace.Path, "commit", "-m", "work")
+	write(worker.Workspace.Path, "uncommitted")
+	release()
+	releaseChild()
+	ended := awaitChat(t, f.storage, "the end of the Turn", func(s *c.ChatThreadSnapshot) bool {
+		return s.Thread.Status != "running" && !f.service.working("chat")
+	})
+	if prompts := f.prompts(from); len(prompts) != 2 || !strings.Contains(prompts[1].Text, fmt.Sprintf(`"branch":%q`, worker.Workspace.Branch)) ||
+		!strings.Contains(prompts[1].Text, `"commits":1`) || !strings.Contains(prompts[1].Text, `"uncommittedFiles":1`) {
+		t.Fatalf("the parent doesn't learn what the child left: %+v", prompts)
+	}
+	if run := ended.Agents[0].Run; run == nil || run.Workspace == nil || run.Workspace.Commits != 1 {
+		t.Fatalf("the row doesn't show what the child left: %+v", run)
+	}
+	for worktree, id := range map[string]string{"ws": "chat", worker.WorktreeID: worker.ID} {
+		if threads, err := f.storage.ListChatThreads(worktree); err != nil || len(threads) != 1 || threads[0].ID != id || threads[0].WorktreeID != worktree {
+			t.Fatalf("%s runs in the wrong Worktree: %+v %v", id, threads, err)
+		}
+	}
+
+	// Archived with work the parent lacks, and with none.
+	idle := create("charlie")
+	settled(idle)
+	for _, agent := range []createdAgent{worker, idle} {
+		call("manage_agent", map[string]string{"agent_id": agent.ID, "action": "archive"})
+	}
+	if !exists(worker) {
+		t.Fatal("unmerged work was removed")
+	}
+	if exists(idle) {
+		t.Fatal("a Worktree without work stays")
+	}
+
+	// A child that outlives its parent keeps its Worktree, as a Chat of its own.
+	heir := create("delta")
+	settled(heir)
+	if _, err := f.service.Manage(t.Context(), c.ChatManageInput{ThreadID: "chat", Action: "remove"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := sqliteCount(t, f.storage, `SELECT COUNT(*) FROM chats JOIN chat_threads t ON t.chat_id=chats.id
+		WHERE chats.id='`+heir.ID+`' AND chats.worktree_id='`+heir.WorktreeID+`' AND t.worktree_id IS NULL`); got != 1 || !exists(heir) {
+		t.Fatal("the child lost its Worktree with its parent")
+	}
+}
+
 // A child must never get more permission than its parent without the user's
 // yes, whatever either Provider calls its modes.
 func TestChildPermissionIsNeverWiderThanItsParents(t *testing.T) {

@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -204,6 +205,9 @@ type chatAgentRequest struct {
 	ParentThreadID, ThreadID, AgentID, Title, Prompt, Action string
 	ProviderInstanceID, ModelID                              *string
 	ModelOptions                                             map[string]any
+	// WorktreeID is the child's own Worktree, made for it just before. Empty
+	// lets it share its parent's.
+	WorktreeID string
 	// Confirmed tells that the user agreed to an agent whose permissions don't
 	// match the parent's.
 	Confirmed bool
@@ -291,6 +295,12 @@ func (s *ChatService) handleAgent(ctx context.Context, req c.Request) (any, erro
 			err = s.stopAgentWork(ctx, id)
 			if err == nil {
 				_, err = s.Manage(ctx, c.ChatManageInput{ThreadID: id, Action: "archive"})
+			}
+			if err == nil {
+				// The Worktree can stay: the user can still remove it.
+				if failure := s.releaseAgentWorktree(ctx, id, a.WorktreeID); failure != nil {
+					log.Printf("Agent worktree: %v", failure)
+				}
 			}
 		case "cancel":
 			err = s.cancelAgent(ctx, id)
@@ -409,14 +419,18 @@ func (s *ChatService) createAgent(ctx context.Context, parent c.ChatThread, q ch
 	if title == "" || utf8.RuneCountInString(title) > 160 || prompt == "" || core.ChatMessageTooLong(prompt) {
 		return empty, errors.New("An agent requires a title and a task")
 	}
-	// An Agent Thread belongs to its parent's Chat, so it runs in its Worktree.
-	worktree := parent.WorktreeID
+	worktree := cmp.Or(q.WorktreeID, parent.WorktreeID)
 	b, err := s.storage.ResolveWorktreeBinding(worktree)
 	if err != nil {
 		return empty, err
 	}
 	if b == nil || b.Host.Kind != "local" {
 		return empty, errors.New("Agent requires a local Worktree")
+	}
+	if worktree != parent.WorktreeID {
+		if shared, err := s.storage.ResolveWorktreeBinding(parent.WorktreeID); err != nil || shared == nil || shared.ProjectID != b.ProjectID {
+			return empty, cmp.Or(err, errors.New("The agent's Worktree belongs to another Project"))
+		}
 	}
 	if parent, err = runningChatConfiguration(parent); err != nil {
 		return empty, err

@@ -709,11 +709,20 @@ func (t Translator) ChatAgentsArchiveRunningTitle() string {
 func (t Translator) ChatAgentsArchiveTitle() string {
 	return catalog.Format(t.Locale, "chat.agents.archiveTitle", map[string]any{})
 }
+func (t Translator) ChatAgentsArchiveWorktree() string {
+	return catalog.Format(t.Locale, "chat.agents.archiveWorktree", map[string]any{})
+}
 func (t Translator) ChatAgentsAttention(count int) string {
 	return catalog.Format(t.Locale, "chat.agents.attention", map[string]any{"count": count})
 }
 func (t Translator) ChatAgentsBackToParent() string {
 	return catalog.Format(t.Locale, "chat.agents.backToParent", map[string]any{})
+}
+func (t Translator) ChatAgentsBranchCommits(count int) string {
+	return catalog.Format(t.Locale, "chat.agents.branchCommits", map[string]any{"count": count})
+}
+func (t Translator) ChatAgentsBranchUncommitted(count int) string {
+	return catalog.Format(t.Locale, "chat.agents.branchUncommitted", map[string]any{"count": count})
 }
 func (t Translator) ChatAgentsCancel() string {
 	return catalog.Format(t.Locale, "chat.agents.cancel", map[string]any{})

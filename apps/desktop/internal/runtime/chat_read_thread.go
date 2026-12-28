@@ -116,7 +116,7 @@ func (s *ChatService) readThreadTool(ctx context.Context, caller string, raw jso
 	CASE WHEN p.id='`+c.StandaloneProjectID+`' THEN '' ELSE p.name END,w.path,json_extract(t.snapshot_json,'$.createdAt'),json_extract(t.snapshot_json,'$.updatedAt'),
 	CASE WHEN json_extract(c.snapshot_json,'$.createdBy')='side' THEN 'frozen' ELSE 'live' END
 	FROM chat_threads c JOIN chat_threads t
-	JOIN worktrees w ON w.id=(SELECT worktree_id FROM chats WHERE id=t.chat_id) JOIN projects p ON p.id=w.project_id
+	JOIN worktrees w ON w.id=`+chatSQL(chatThreadWorktreeID, "t")+` JOIN projects p ON p.id=w.project_id
 	WHERE c.thread_id=? AND t.thread_id=? AND (
 	(json_extract(c.snapshot_json,'$.createdBy')='side' AND json_extract(c.snapshot_json,'$.parentThreadId')=t.thread_id
 	AND EXISTS(SELECT 1 FROM chat_side_references r WHERE r.command_id=? AND r.thread_id=c.thread_id AND r.parent_id=t.thread_id)

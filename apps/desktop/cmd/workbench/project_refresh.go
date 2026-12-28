@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"log"
 	"reflect"
 	"slices"
 	"time"
@@ -22,6 +23,30 @@ func (d *desktop) rereadChatsOfChangedCheckouts() {
 			d.reloadChat(id, view)
 		}
 	}
+}
+
+// rereadProjects takes over Worktrees that Runtime made or removed for a child
+// agent.
+func (d *desktop) rereadProjects() {
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		projects, err := d.client.ListProjects(ctx)
+		if err != nil {
+			log.Printf("Reread Projects: %v", err)
+			return
+		}
+		mygo.RunOnMain(func() {
+			if d.data == nil {
+				return
+			}
+			for _, project := range projects {
+				d.adoptProject(project)
+			}
+			d.closeMissingWorktreeResources()
+			d.window.Invalidate()
+		})
+	}()
 }
 
 // Refresh in the background so Git or an unmounted project does not delay startup.
