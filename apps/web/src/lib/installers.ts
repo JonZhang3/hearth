@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { repository } from "./site";
 
 /** The release the page was written for. A newer one replaces it in the browser. */
-const bundledRelease = "0.10.0";
+const bundledRelease = "0.11.0";
 
 const targets = [
   { id: "mac-arm64", group: "macOS", name: "Apple", file: "hearth-VERSION-arm64.dmg" },
