@@ -19,10 +19,10 @@ const SIZE = "lite";
 
 /**
  * Where the containers should run: close to the database, as every request that the
- * cache cannot answer goes there. Cloudflare may still choose another place, and
- * only looks at this when it creates an instance for the first time.
+ * cache cannot answer goes there. Cloudflare may still choose another place. It only
+ * looks at this for a new name, so the name of an instance begins with it.
  */
-const LOCATION: DurableObjectLocationHint = "apac-se";
+const LOCATION: DurableObjectLocationHint = "apac-ne";
 
 /** How long a container goes on running without a request. */
 const IDLE_MS = 30 * 60 * 1000;
@@ -96,6 +96,6 @@ export default {
 	fetch(request, env) {
 		if (!PATHS.test(new URL(request.url).pathname)) return new Response("not found\n", { status: 404 });
 		const instance = Math.floor(Math.random() * INSTANCES);
-		return env.SERVER.getByName(`server-${instance}`, { locationHint: LOCATION }).fetch(request);
+		return env.SERVER.getByName(`${LOCATION}-${instance}`, { locationHint: LOCATION }).fetch(request);
 	},
 } satisfies ExportedHandler<Env>;
