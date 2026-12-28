@@ -6,7 +6,8 @@ import "encoding/json"
 // absent plugin preferences and explicit null model selections.
 type ProviderApplicationSettings struct {
 	CheckForUpdates bool `json:"checkForUpdates"`
-	// AutoRefreshUsage lets Hearth read account usage without being asked.
+	// AutoRefreshUsage lets Hearth read account usage without being asked after
+	// the one read it always makes when it starts.
 	AutoRefreshUsage bool            `json:"autoRefreshUsage"`
 	DefaultChatModel *ModelSelection `json:"defaultChatModel"`
 	ChatTitleModel   *ModelSelection `json:"chatTitleModel"`
