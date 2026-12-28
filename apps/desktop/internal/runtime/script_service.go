@@ -14,11 +14,21 @@ type ScriptService struct {
 	// connected is relay without connecting.
 	connected func(string) *RemoteRPCClient
 	runs      *scriptRuns
-	ports     *WebServerMonitor
+	// outputs releases what finished commands printed; nil on an SSH host.
+	outputs *commandOutputs
+	chats   *ChatService
+	ports   *WebServerMonitor
 }
 
 // AttachPorts lets the service report the ports running commands listen on.
 func (s *ScriptService) AttachPorts(ports *WebServerMonitor) { s.ports = ports }
+
+// AttachChats lets the results of commands run from a reply reach its Chat.
+// Runs must be attached before.
+func (s *ScriptService) AttachChats(chats *ChatService) {
+	s.chats = chats
+	chats.notificationUnsent = s.runs.handoverLost
+}
 
 // AttachRelay routes discovery and runs to the Worktree's owning host.
 func (s *ScriptService) AttachRelay(relay func(context.Context, string) (*RemoteRPCClient, error)) {
@@ -44,11 +54,18 @@ func (s *ScriptService) Handle(ctx context.Context, request c.Request) (any, err
 			return nil, err
 		}
 		if profile != "" {
-			return s.forward(ctx, profile, request)
+			value, err := s.forward(ctx, profile, request)
+			if runs, listed := value.([]c.ScriptRun); listed && s.outputs != nil {
+				// Commands can have ended there while this computer did not listen.
+				for _, run := range runs {
+					s.outputs.follow(run)
+				}
+			}
+			return value, err
 		}
 	}
 	switch request.Method {
-	case "script.run.list", "script.run.start", "script.run.stop", "script.run.stopAll":
+	case "script.run.list", "script.run.start", "script.run.stop", "script.run.handOver", "script.run.release", "script.run.stopAll":
 		return s.handleRun(ctx, request)
 	case "script.run.ports":
 		id, err := c.ParseChatViewGetInput(request.Params)

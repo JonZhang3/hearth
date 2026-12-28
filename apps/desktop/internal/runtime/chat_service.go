@@ -53,6 +53,9 @@ type ChatService struct {
 	skills                *SkillCatalog
 	pathSearch            *FileHostRouter
 	chatFolders           string // Holds the folders of Chats without a Project.
+	// notificationUnsent learns the ID of a message Hearth wrote for the agent
+	// that its Provider did not take.
+	notificationUnsent func(messageID string)
 	// moveFileAccess lets the files outside a Worktree that a moved view shows
 	// still be read from its new Worktree.
 	moveFileAccess      func(from string, view *c.ChatView)

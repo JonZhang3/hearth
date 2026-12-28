@@ -2,6 +2,8 @@ package runtime
 
 import (
 	"context"
+	"encoding/base64"
+	"encoding/binary"
 	"errors"
 	"log"
 	"os"
@@ -10,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf16"
 
 	c "github.com/JonZhang3/hearth/internal/contracts"
 	"github.com/egoist/mygo/plugins/terminal"
@@ -37,6 +40,55 @@ func DefaultLoginShell() string {
 		return "/bin/zsh"
 	}
 	return "/bin/sh"
+}
+
+// replyCommandLine is what the shell runs for a command in a Chat's reply.
+// The encoded form keeps cmd.exe from reading PowerShell's own quoting.
+func replyCommandLine(reply c.ReplyCommand) string {
+	if !reply.PowerShell {
+		return reply.Command
+	}
+	units := utf16.Encode([]rune(reply.Command))
+	raw := make([]byte, 0, 2*len(units))
+	for _, unit := range units {
+		raw = binary.LittleEndian.AppendUint16(raw, unit)
+	}
+	return "powershell.exe -NoLogo -EncodedCommand " + base64.StdEncoding.EncodeToString(raw)
+}
+
+// commandText reads what a finished command printed. It reports false once
+// the command's Terminal is gone, as when the person stopped it or Hearth is
+// quitting.
+func (s *TerminalService) commandText(key scriptRunKey) (string, bool) {
+	s.mu.Lock()
+	pane := s.commands[key]
+	s.mu.Unlock()
+	if pane == nil {
+		return "", false
+	}
+	output := strings.TrimRight(pane.term.Text(), " \n")
+	// The Terminal adds a last line for its reader, saying that the command
+	// ended.
+	if last := strings.LastIndexByte(output, '\n') + 1; strings.HasPrefix(output[last:], "[Process exited") {
+		output = output[:last]
+	}
+	return output, true
+}
+
+// releaseCommand drops a finished command's Terminal and the output it keeps.
+func (s *TerminalService) releaseCommand(key scriptRunKey) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	pane := s.commands[key]
+	if pane == nil {
+		return
+	}
+	select {
+	case <-pane.term.Done():
+		pane.close()
+		delete(s.commands, key)
+	default:
+	}
 }
 
 // startCommand runs a Project command as the Worktree's process for that

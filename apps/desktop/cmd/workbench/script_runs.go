@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"fmt"
 	"maps"
 	"net"
 	"slices"
@@ -10,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/JonZhang3/hearth/apps/desktop/internal/i18n"
 	"github.com/JonZhang3/hearth/apps/desktop/internal/icons"
 	u "github.com/JonZhang3/hearth/apps/desktop/internal/ui"
 	c "github.com/JonZhang3/hearth/internal/contracts"
@@ -40,9 +40,12 @@ type commandRunsState struct {
 	portsBusy   bool
 	portsTimer  *time.Timer
 	busy        map[string]bool
-	subscribed  bool
-	open        bool
-	motion      u.MorphPopoverState
+	// replies holds, per Chat message, the commands run from it. Each adds a
+	// row below the command, which changes the message's height.
+	replies    map[string]map[string]bool
+	subscribed bool
+	open       bool
+	motion     u.MorphPopoverState
 }
 
 // watchCommandRuns follows run changes for every Worktree once.
@@ -74,6 +77,11 @@ func (d *desktop) acceptCommandRun(run c.ScriptRun) {
 	if s.runs[run.WorktreeID] == nil {
 		s.runs[run.WorktreeID] = map[string]c.ScriptRun{}
 	}
+	// The reply to starting a quick command can come after the event that
+	// it ended.
+	if known := s.runs[run.WorktreeID][run.ScriptID]; known.StartedAt == run.StartedAt && known.State == "exited" && run.State != "exited" {
+		return
+	}
 	// An ended run's ports are free for any other server, so they never
 	// carry over to the next run.
 	if run.State == "exited" || s.runs[run.WorktreeID][run.ScriptID].StartedAt != run.StartedAt {
@@ -82,11 +90,12 @@ func (d *desktop) acceptCommandRun(run c.ScriptRun) {
 	s.runs[run.WorktreeID][run.ScriptID] = run
 }
 
-// runningCommands counts a Worktree's live command runs.
+// runningCommands counts a Project's commands running in a Worktree. Those run
+// from a Chat's reply show there instead.
 func (d *desktop) runningCommands(worktree string) int {
 	count := 0
-	for _, run := range d.commandRuns.runs[worktree] {
-		if run.State != "exited" {
+	for id, run := range d.commandRuns.runs[worktree] {
+		if run.State != "exited" && !c.IsReplyCommand(id) {
 			count++
 		}
 	}
@@ -95,13 +104,18 @@ func (d *desktop) runningCommands(worktree string) int {
 
 // loadCommandRuns reads a Project's commands and a Worktree's runs.
 func (d *desktop) loadCommandRuns(project, worktree string) {
-	s := &d.commandRuns
 	d.watchCommandRuns()
 	d.reloadProjectScripts(project)
 	if !d.worktreeReachable(worktree) {
 		return
 	}
 	d.loadScriptAvailability(worktree)
+	d.loadWorktreeRuns(worktree)
+}
+
+// loadWorktreeRuns reads a Worktree's runs.
+func (d *desktop) loadWorktreeRuns(worktree string) {
+	s := &d.commandRuns
 	if s.epochs == nil {
 		s.epochs = map[string]uint64{}
 	}
@@ -272,7 +286,7 @@ func (d *desktop) commandPortsSummary(worktree string) string {
 	var parts []string
 	for id, ports := range d.commandRuns.ports[worktree] {
 		run, ok := d.commandRuns.runs[worktree][id]
-		if !ok || run.State == "exited" {
+		if !ok || run.State == "exited" || c.IsReplyCommand(id) {
 			continue
 		}
 		labels := make([]string, len(ports))
@@ -408,8 +422,19 @@ func (d *desktop) portChip(ctx *n.Context, text, label string, active bool) n.El
 // commandAction runs or stops a command; Runtime events carry the resulting
 // state, and the reply covers a missed event.
 func (d *desktop) commandAction(stop bool, worktree string, script c.ScriptDefinition) {
+	input := c.ScriptRunInput{WorktreeID: worktree, ScriptID: script.ID}
+	if stop {
+		d.sendCommand(input, d.client.StopScriptRun, d.tr.ErrorTitlesStopCommand())
+		return
+	}
+	d.sendCommand(input, d.client.StartScriptRun, d.tr.ErrorTitlesRunCommand())
+}
+
+// sendCommand asks Runtime to change a command's run, one request at a time
+// per command. A failure shows under title.
+func (d *desktop) sendCommand(input c.ScriptRunInput, send func(context.Context, c.ScriptRunInput) (*c.ScriptRun, error), title string) {
 	s := &d.commandRuns
-	key := worktree + ":" + script.ID
+	key := input.WorktreeID + ":" + input.ScriptID
 	if s.busy[key] {
 		return
 	}
@@ -420,19 +445,10 @@ func (d *desktop) commandAction(stop bool, worktree string, script c.ScriptDefin
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
-		input := c.ScriptRunInput{WorktreeID: worktree, ScriptID: script.ID}
-		send := d.client.StartScriptRun
-		if stop {
-			send = d.client.StopScriptRun
-		}
 		run, err := send(ctx, input)
 		mygo.RunOnMain(func() {
 			delete(s.busy, key)
 			if err != nil {
-				title := d.tr.ErrorTitlesRunCommand()
-				if stop {
-					title = d.tr.ErrorTitlesStopCommand()
-				}
 				d.toastError(title, err, "userErrors.scripts")
 			} else if run != nil {
 				d.acceptCommandRun(*run)
@@ -442,38 +458,70 @@ func (d *desktop) commandAction(stop bool, worktree string, script c.ScriptDefin
 	}()
 }
 
-// stoppableCommands lists a Worktree's live runs that are not stopping yet,
-// including those of commands deleted since they started.
+// stoppableCommands lists the live runs of a Project's commands in a Worktree
+// that are not stopping yet, including those of commands deleted since they
+// started.
 func (d *desktop) stoppableCommands(worktree string) []string {
 	var scripts []string
 	for id, run := range d.commandRuns.runs[worktree] {
-		if run.State != "exited" && run.State != "stopping" && !d.commandRuns.busy[worktree+":"+id] {
+		if run.State != "exited" && run.State != "stopping" && !c.IsReplyCommand(id) && !d.commandRuns.busy[worktree+":"+id] {
 			scripts = append(scripts, id)
 		}
 	}
 	return scripts
 }
 
+// commandOutcome says in words how a command ended, with the exit code of a
+// failure. Codes from 126 have a fixed meaning in a shell, where a program
+// ended by a signal reports 128 plus that signal; 9009 is how cmd.exe reports
+// an unknown command.
+func commandOutcome(tr i18n.Translator, code int) string {
+	text := strconv.Itoa(code)
+	if c.CommandInterrupted(code) {
+		return tr.ChatCommandInterrupted(text)
+	}
+	switch code {
+	case 0:
+		return tr.ChatResponseDone()
+	case 126:
+		return tr.ChatCommandNotExecutable(text)
+	case 127, 9009:
+		return tr.ChatCommandNotFound(text)
+	case 132, 134, 136, 139: // SIGILL, SIGABRT, SIGFPE and SIGSEGV.
+		return tr.ChatCommandCrashed(text)
+	case 137: // SIGKILL, also sent by the system when memory runs out.
+		return tr.ChatCommandKilled(text)
+	case 143: // SIGTERM.
+		return tr.ChatCommandTerminated(text)
+	}
+	return tr.ChatCommandFailed(text)
+}
+
 // openCommandOutput shows a command's output in the presented Chat's view.
 // Every view shows the same Terminal; closing it there leaves it running.
 func (d *desktop) openCommandOutput(worktree string, run c.ScriptRun) {
-	now := time.Now().UTC().Format(time.RFC3339Nano)
-	target := c.TerminalExecutionTarget{Kind: "local"}
-	if host := d.worktreeSSHProfile(worktree); host != "" {
-		target = c.TerminalExecutionTarget{Kind: "ssh", ConnectionProfileID: host}
-	}
-	tab := &c.TerminalTab{
-		ViewTabBase:  c.ViewTabBase{ID: run.TabID, Kind: "terminal", Title: run.Name, CreatedAt: now},
-		ActivePaneID: c.ScriptRunPaneID,
-		Layout:       c.TerminalLayoutNode{Kind: "leaf", PaneID: c.ScriptRunPaneID},
-		Panes:        []c.TerminalPaneConfig{{ID: c.ScriptRunPaneID, Target: target, Cwd: c.TerminalCwd{Kind: "worktree"}, CreatedAt: now}},
-	}
+	tab := d.commandOutputTab(worktree, run)
 	d.openViewTab(worktree, func(current *c.ChatView) (*c.ChatView, error) {
 		if viewHasTab(current, tab.ID) {
 			return core.ActivateViewTab(current, tab.ID)
 		}
 		return core.InsertViewTab(current, tab, "")
 	})
+}
+
+// commandOutputTab is the Terminal Tab that shows a command's output.
+func (d *desktop) commandOutputTab(worktree string, run c.ScriptRun) *c.TerminalTab {
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	target := c.TerminalExecutionTarget{Kind: "local"}
+	if host := d.worktreeSSHProfile(worktree); host != "" {
+		target = c.TerminalExecutionTarget{Kind: "ssh", ConnectionProfileID: host}
+	}
+	return &c.TerminalTab{
+		ViewTabBase:  c.ViewTabBase{ID: run.TabID, Kind: "terminal", Title: run.Name, CreatedAt: now},
+		ActivePaneID: c.ScriptRunPaneID,
+		Layout:       c.TerminalLayoutNode{Kind: "leaf", PaneID: c.ScriptRunPaneID},
+		Panes:        []c.TerminalPaneConfig{{ID: c.ScriptRunPaneID, Target: target, Cwd: c.TerminalCwd{Kind: "worktree"}, CreatedAt: now}},
+	}
 }
 
 // commandsMenu lists a Project's commands with each one's run in this
@@ -565,7 +613,7 @@ func (d *desktop) commandRow(ctx *n.Context, worktree string, script c.ScriptDef
 	case ran && run.Stopped:
 		status = tr.ScriptsStateStopped()
 	case ran && run.ExitCode != nil:
-		status = tr.ScriptsStateExited(fmt.Sprint(*run.ExitCode))
+		status = commandOutcome(tr, *run.ExitCode)
 		if *run.ExitCode != 0 {
 			dot = t.Tokens.Color("destructive")
 		}

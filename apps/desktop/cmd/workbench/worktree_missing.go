@@ -58,7 +58,11 @@ func (d *desktop) closeMissingWorktreeViews(session *c.ChatView) {
 	}
 	// Commands run in the checkout too; Runtime stops every one it runs
 	// there, including those no view shows.
-	if d.runningCommands(worktree) > 0 || !d.commandRuns.loaded[worktree] {
+	live := false
+	for _, run := range d.commandRuns.runs[worktree] {
+		live = live || run.State != "exited"
+	}
+	if live || !d.commandRuns.loaded[worktree] {
 		go func() {
 			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 			defer cancel()

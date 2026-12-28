@@ -308,6 +308,9 @@ func (service *ChatService) queueAction(id, action, messageID string, revision *
 			}
 			item := queue.Items[index]
 			if action == "edit" {
+				if c.IsChatSystemMessage(item.Content) {
+					return sshPromptError("CHAT_QUEUED_MESSAGE_NOT_FOUND", "Only a message the user wrote can be edited.")
+				}
 				if thread.ComposerBlock != "" || thread.DraftRevision != *revision || hasChatDraftContent(thread.Draft, thread.DraftDocument) {
 					return sshPromptError("CHAT_DRAFT_BUSY", "Send or clear the current draft before editing a queued message.")
 				}

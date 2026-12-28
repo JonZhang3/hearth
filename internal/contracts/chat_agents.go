@@ -101,3 +101,33 @@ func FormatChatSystemMessage(payload any) (string, error) {
 func IsChatSystemMessage(content string) bool {
 	return strings.HasPrefix(content, chatSystemMessageOpen) && strings.HasSuffix(content, chatSystemMessageClose)
 }
+
+// ChatSystemMessagePayload is the SQL expression for the JSON inside a system
+// message whose content is the expression given.
+func ChatSystemMessagePayload(content string) string {
+	return "replace(replace(" + content + ",'" + chatSystemMessageOpen + "',''),'" + chatSystemMessageClose + "','')"
+}
+
+// CommandResultKind marks the system message that holds a CommandResult.
+const CommandResultKind = "command-result"
+
+// CommandResult is what an agent reads of a command the person ran from its
+// reply.
+type CommandResult struct {
+	Kind          string `json:"kind"`
+	Note          string `json:"note"`
+	Command       string `json:"command"`
+	ExitCode      int    `json:"exitCode"`
+	Output        string `json:"output"`
+	SecretsMasked bool   `json:"secretsMasked,omitempty"`
+}
+
+// ReadCommandResult reads the result a system message hands to an agent.
+func ReadCommandResult(content string) (CommandResult, bool) {
+	var result CommandResult
+	if !IsChatSystemMessage(content) {
+		return result, false
+	}
+	body := strings.TrimSuffix(strings.TrimPrefix(content, chatSystemMessageOpen), chatSystemMessageClose)
+	return result, json.Unmarshal([]byte(body), &result) == nil && result.Kind == CommandResultKind
+}

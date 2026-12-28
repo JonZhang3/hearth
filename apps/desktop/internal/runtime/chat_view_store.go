@@ -495,6 +495,16 @@ func (s *ChatViewStore) tabOwnerLocked(worktree, tabID, except string) string {
 	return ""
 }
 
+// ShowsTab reports whether any of a Worktree's views holds a Tab.
+func (s *ChatViewStore) ShowsTab(worktree, tabID string) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.loadWorktreeLocked(worktree); err != nil {
+		return false, err
+	}
+	return s.tabOwnerLocked(worktree, tabID, "") != "", nil
+}
+
 // terminalViewLocked returns the one view that holds a Terminal Tab, other
 // than except, whichever Worktree it belongs to; nil when none does. A view
 // not loaded yet is found through storage.

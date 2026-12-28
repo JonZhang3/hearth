@@ -329,15 +329,21 @@ type earlierEntry struct {
 
 // earlierCommandsLocked reads the newest finished commands of a Chat before a
 // message, from a position on, that fit in budget bytes, newest first. Codex
-// names a command in its title, the others in the target of the call.
+// names a command in its title, the others in the target of the call. Those the
+// person ran from a reply are in the message that gave the agent their result.
 func (s *SQLiteStorage) earlierCommandsLocked(ctx context.Context, thread, message string, from, budget int) ([]earlierEntry, error) {
-	rows, err := s.conn.QueryContext(ctx, `WITH commands AS (SELECT CAST(json_extract(snapshot_json,'$.ordinal') AS INTEGER) AS ordinal,json_extract(snapshot_json,'$.status') AS status,
+	result := c.ChatSystemMessagePayload("json_extract(snapshot_json,'$.content')")
+	rows, err := s.conn.QueryContext(ctx, `WITH commands AS (SELECT 'agent' AS runner,CAST(json_extract(snapshot_json,'$.ordinal') AS INTEGER) AS ordinal,json_extract(snapshot_json,'$.status') AS status,
 		coalesce(nullif(json_extract(snapshot_json,'$.payload.target'),''),json_extract(snapshot_json,'$.title'),'') AS command,
 		trim(coalesce(nullif(`+referenceToolDetail+`,''),json_extract(snapshot_json,'$.payload.result'),json_extract(snapshot_json,'$.payload.output'),json_extract(snapshot_json,'$.payload.error'),''),char(10)||' ') AS output,
 		json_extract(snapshot_json,'$.payload.exitCode') AS code
 		FROM chat_activities WHERE thread_id=?1 AND json_extract(snapshot_json,'$.kind')='tool'
-		AND coalesce(json_extract(snapshot_json,'$.tool.action'),json_extract(snapshot_json,'$.payload.action'))='run')
-		SELECT ordinal,status,substr(command,1,?4),length(command),substr(output,-?5),length(output),code FROM commands
+		AND coalesce(json_extract(snapshot_json,'$.tool.action'),json_extract(snapshot_json,'$.payload.action'))='run'
+		UNION ALL SELECT 'user',ordinal,'done',json_extract(result,'$.command'),json_extract(result,'$.output'),json_extract(result,'$.exitCode')
+		FROM (SELECT CAST(json_extract(snapshot_json,'$.ordinal') AS INTEGER) AS ordinal,iif(json_valid(`+result+`),`+result+`,NULL) AS result
+			FROM chat_messages WHERE thread_id=?1 AND json_extract(snapshot_json,'$.source')='agent-notification')
+		WHERE json_extract(result,'$.kind')='`+c.CommandResultKind+`')
+		SELECT runner,ordinal,status,substr(command,1,?4),length(command),substr(output,-?5),length(output),code FROM commands
 		WHERE command<>'' AND status NOT IN ('pending','running') AND ordinal>=?3 AND ordinal<`+sentOrdinal+` ORDER BY ordinal DESC`,
 		thread, message, from, earlierCommandLimit, earlierOutputLimit)
 	if err != nil {
@@ -347,10 +353,10 @@ func (s *SQLiteStorage) earlierCommandsLocked(ctx context.Context, thread, messa
 	var entries []earlierEntry
 	for rows.Next() {
 		var ordinal int64
-		var status, command, output string
+		var runner, status, command, output string
 		var commandLength, outputLength int
 		var code sql.NullInt64
-		if err := rows.Scan(&ordinal, &status, &command, &commandLength, &output, &outputLength, &code); err != nil {
+		if err := rows.Scan(&runner, &ordinal, &status, &command, &commandLength, &output, &outputLength, &code); err != nil {
 			return nil, err
 		}
 		if commandLength > earlierCommandLimit {
@@ -359,7 +365,7 @@ func (s *SQLiteStorage) earlierCommandsLocked(ctx context.Context, thread, messa
 		if code.Valid && code.Int64 != 0 {
 			status = fmt.Sprintf("exit code %d", code.Int64)
 		}
-		text := "[Command run by the agent, " + status + "]\n" + command
+		text := "[Command run by the " + runner + ", " + status + "]\n" + command
 		switch {
 		case outputLength > earlierOutputLimit:
 			text += "\n[End of its output]\n" + output
