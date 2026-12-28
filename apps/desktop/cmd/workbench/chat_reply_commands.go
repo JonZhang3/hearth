@@ -222,7 +222,10 @@ func (d *desktop) replyCommandRow(ctx *n.Context, state *chatMarkdownState, comm
 			} else if run.SecretsMasked {
 				note(tr.ChatCommandSecretsMasked(), "muted-foreground")
 			}
-			if t.Button(ctx.Key("hand-over"), u.ButtonOptions{Label: tr.ChatCommandHandOver(), Variant: u.ButtonOutline, Size: "sm", Disabled: busy}).Shrink(0).Clicked() {
+			if t.Button(ctx.Key("hand-over"), u.ButtonOptions{Label: tr.ChatCommandHandOver(), Variant: u.ButtonGhost, Size: "sm", Disabled: busy, Children: func() {
+				n.Text(ctx, tr.ChatCommandHandOver()).SingleLine()
+				n.Icon(ctx, icons.Get("SentIcon", false)).Size(14, 14).AccessHidden(true)
+			}}).PaddingX(6).Shrink(0).Clicked() {
 				d.sendCommand(input, d.client.HandOverScriptRun, tr.ErrorTitlesHandOverCommand())
 			}
 		}
