@@ -37,15 +37,31 @@ type grokTurn struct {
 	// accepted is set once Grok has the message.
 	accepted bool
 	texts    grokTexts
-	// calls holds what Grok told so far about each tool call, as an update names
-	// only what changed, and shown the state of it in the Chat.
-	calls map[string]map[string]any
-	shown map[string]string
+	calls    grokCalls
+	// background holds the tool calls of this turn whose commands go on without them,
+	// by the ID of the command.
+	background map[string]string
+	agents     map[string]*grokAgent // Subagents, by session.
+	retrying   bool
+	context    float64 // The tokens in the model's context, as last reported.
 	// undelivered tells that Grok may still hold a message for the model. It would
 	// run it after the turn was stopped.
 	undelivered bool
-	// leased tells the kind of Grok that numbers a message sent into a turn.
-	leased bool
+}
+
+// grokAgent is a subagent that a turn shows.
+type grokAgent struct {
+	run   string // Names one run, as a subagent can go on with another task later.
+	texts grokTexts
+	open  string // The text that goes on, if one does.
+	calls grokCalls
+}
+
+// grokCalls follows tool calls. An update names only what changed, so known holds what
+// Grok told so far about each call, and shown the state of it in the Chat.
+type grokCalls struct {
+	known map[string]map[string]any
+	shown map[string]string
 }
 
 // grokTexts names the texts of a turn, which Grok does not. The names are the same
@@ -82,16 +98,25 @@ func (p *chatProviderTurn) runGrok(parent context.Context) error {
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
 	fingerprint := p.service.grokLaunchFingerprint(p.config, p.worktree, p.env, p.home)
-	process, _ := p.service.providerProcesses.checkout(ctx, p.thread.ID, fingerprint).(*grokProcess)
-	if process != nil && (process.session != p.resume || process.side != p.thread.IsSideChat()) {
-		go process.close()
-		process = nil
+	directory := grokDirectory(p.env, p.home, p.worktree)
+	var process *grokProcess
+	// Grok began a turn by itself, which this one shows. It has no message to send.
+	adopted := p.execution.directProcess != nil
+	if adopted {
+		process = p.execution.directProcess.grok
+		p.execution.directProcess = nil
+	} else {
+		process, _ = p.service.providerProcesses.checkout(ctx, p.thread.ID, fingerprint).(*grokProcess)
+		if process != nil && (process.session != p.resume || process.side != p.thread.IsSideChat()) {
+			go process.close()
+			process = nil
+		}
 	}
 	if process != nil {
 		p.execution.timing.mark("reuse")
 	} else {
 		reportChatTurnStage(ctx, chatProcessStage(p.resume != ""))
-		if process, err = p.service.startGrokProcess(ctx, p.thread, p.config, p.worktree, p.env, p.resume); err != nil {
+		if process, err = p.service.startGrokProcess(ctx, p.thread, p.config, p.worktree, p.env, directory, p.resume); err != nil {
 			return err
 		}
 		reportChatTurnStage(ctx, "")
@@ -99,14 +124,20 @@ func (p *chatProviderTurn) runGrok(parent context.Context) error {
 	}
 	process.fingerprint = cmp.Or(process.fingerprint, fingerprint)
 	p.execution.browserSource = process.launch.browserSource
-	t := &grokTurn{acpTurn: acpTurn{chatProviderTurn: p, acp: process.acpProcess}, process: process, calls: map[string]map[string]any{}, shown: map[string]string{}}
+	t := &grokTurn{acpTurn: acpTurn{chatProviderTurn: p, acp: process.acpProcess}, process: process, background: map[string]string{}, agents: map[string]*grokAgent{}}
+	process.served = true
 	var rested bool
 	defer func() {
-		if p.settled && ctx.Err() == nil || rested {
-			p.keep(process, process.fingerprint, grokSessionLog(grokDirectory(p.env, p.home, p.worktree), process.session))
+		process.texts = t.texts
+		// Work that goes on would make Grok reply again in a Chat that was stopped.
+		if p.settled && ctx.Err() == nil || rested && !process.working() {
+			p.keep(process, process.fingerprint, grokSessionLog(directory, process.session))
 		} else {
 			// The next message opens the same session, so the turn ends only
 			// once this process has.
+			for _, id := range process.helpers() {
+				_ = t.endAgent(id, providerAgentUpdate{id: id, status: "canceled"})
+			}
 			process.end()
 		}
 	}()
@@ -135,11 +166,20 @@ func (p *chatProviderTurn) runGrok(parent context.Context) error {
 	if err := p.bind(process.session, process.session); err != nil {
 		return err
 	}
+	if adopted {
+		t.texts = process.texts
+		t.texts.end()
+		reason, err := t.exchange(ctx, nil)
+		return t.finish(reason, err)
+	}
 	prompt, err := process.nextPrompt(ctx)
 	if err != nil {
 		return err
 	}
 	t.texts = grokTexts{session: process.session, prompt: prompt}
+	if process.texts.session == "" {
+		process.texts = grokTexts{session: process.session, prompt: prompt - 1}
+	}
 	if !p.begins {
 		if err := p.recordEditBoundary(process.session, "before-prompt", strconv.Itoa(prompt)); err != nil {
 			return err
@@ -157,20 +197,27 @@ func (p *chatProviderTurn) runGrok(parent context.Context) error {
 	}
 	started := time.Now()
 	reason, err := t.exchange(ctx, append(content, images...))
-	switch {
-	case err != nil:
-		if ctx.Err() != nil && p.execution.stopped() && reason == "cancelled" {
-			rested = true
+	if err != nil && ctx.Err() != nil && p.execution.stopped() && reason == "cancelled" {
+		rested = true
+		if !process.working() {
 			endStrayCommands(process.cmd, started)
 		}
+	}
+	return t.finish(reason, err)
+}
+
+// finish ends the Chat's turn for the reason that Grok gave.
+func (t *grokTurn) finish(reason string, err error) error {
+	switch {
+	case err != nil:
 		return err
 	case reason == "cancelled":
-		return p.complete("interrupted")
+		return t.complete("interrupted")
 	case reason != "end_turn":
 		// It also names limits, such as "max_tokens", and "refusal".
 		return fmt.Errorf("Grok Build stopped before it finished: %s", reason)
 	}
-	return p.complete("completed")
+	return t.complete("completed")
 }
 
 // configure applies the Chat's model, reasoning effort and modes. A resumed or copied
@@ -204,22 +251,38 @@ func (t *grokTurn) configure(ctx context.Context) error {
 	}})
 }
 
+// grokWakeLimit is how long to wait for the turn that Grok begins when a subagent ends.
+// A turn that begins later gets one of its own in the Chat.
+const grokWakeLimit = 2 * time.Second
+
 // exchange sends the message and handles what Grok reports until it answers with the
-// reason why it stopped.
+// reason why it stopped, and no subagent works on. Without a message it shows the turn
+// that Grok began by itself.
 func (t *grokTurn) exchange(ctx context.Context, content []map[string]string) (string, error) {
-	current, err := t.process.request("session/prompt", map[string]any{"sessionId": t.process.session, "prompt": content})
-	if err != nil {
-		return "", t.process.ended(err)
+	held := t.process.takeHeld()
+	// late is set once Grok answered the message. A turn that begins after that answers
+	// no request and only reports its end. resting tells that none runs now.
+	late := content == nil
+	resting := late
+	var current string
+	var refusal <-chan time.Time
+	if !late {
+		var err error
+		if current, err = t.process.request("session/prompt", map[string]any{"sessionId": t.process.session, "prompt": content}); err != nil {
+			return "", t.process.ended(err)
+		}
+		refusal = time.After(acpRefusalLimit)
 	}
-	refusal := time.After(acpRefusalLimit)
 
 	// A message sent while Grok works joins its turn. One that comes just after the
-	// turn gets a turn of its own, which answers no request and only reports its end.
+	// turn gets a turn of its own.
 	var wake <-chan struct{}
 	var steering *chatDirectInput
-	var steerTimeout <-chan time.Time
+	var steerTimeout, quiet <-chan time.Time
 	var reason, steer string
-	late, follows := false, false
+	follows := false
+	// begun is set once the turn of the message began, whose texts have the names asked.
+	begun, asked := late, t.texts
 	settle := func(failure error, uncertain bool) error {
 		item := *steering
 		steering, steerTimeout = nil, nil
@@ -243,10 +306,19 @@ func (t *grokTurn) exchange(ctx context.Context, content []map[string]string) (s
 		}
 		return nil
 	}
+	if late {
+		if err := accept(); err != nil {
+			return "", err
+		}
+	}
 
 	for {
+		lines := t.process.lines
+		if len(held) > 0 {
+			lines = held
+		}
 		select {
-		case line, open := <-t.process.lines:
+		case line, open := <-lines:
 			if !open {
 				if err := ctx.Err(); err != nil {
 					return "", err
@@ -259,15 +331,32 @@ func (t *grokTurn) exchange(ctx context.Context, content []map[string]string) (s
 			}
 			message.Error = t.process.named(message.Error)
 			var ended *grokEnd
+			report := t.process.follow(message)
 			switch id := string(message.ID); {
 			case message.Method == "_x.ai/session/steer_settled":
 				var steered struct{ State string }
 				_ = json.Unmarshal(message.Params, &steered)
-				t.leased, t.undelivered = true, false
+				t.undelivered = false
 				follows = !late && steered.State == "queued_for_next_turn"
 				t.texts.end() // What comes now answers the message.
+			case report.Running != "":
+				if report.SessionID != t.process.session {
+					continue
+				}
+				if resting = false; late {
+					follows = false
+				}
+				switch own := uuid.Validate(report.Running) != nil; {
+				case begun:
+					t.nextNumber()
+				case own: // Grok began it before it read the message.
+					t.texts = t.process.texts
+					t.nextNumber()
+				default:
+					t.texts, begun = asked, true
+				}
 			case message.Method != "":
-				replying, end, err := t.report(message, accept)
+				replying, end, err := t.report(message, report, accept)
 				if replying && err == nil {
 					err = accept()
 				}
@@ -275,7 +364,7 @@ func (t *grokTurn) exchange(ctx context.Context, content []map[string]string) (s
 					return "", err
 				}
 				if late {
-					ended = end
+					ended, resting = end, resting && !replying
 				}
 			case id == current:
 				if message.Error != nil {
@@ -296,28 +385,33 @@ func (t *grokTurn) exchange(ctx context.Context, content []map[string]string) (s
 				if err := settle(failure, false); err != nil {
 					return "", err
 				}
-				switch {
-				case failure != nil && late:
-					return reason, nil
-				case failure != nil:
+				if failure != nil {
 					t.undelivered = false
-				case late && !t.leased:
-					// The session counts it as the message of another turn.
-					t.texts.prompt, t.texts.count = t.texts.prompt+1, 0
 				}
 			}
+			working := steering != nil || len(t.process.helpers()) > 0
 			if ended == nil {
+				if !resting || working {
+					quiet = nil
+				} else if quiet == nil {
+					quiet = time.After(grokWakeLimit)
+				}
 				continue
 			}
 			if ended.Error != nil {
 				return "", grokFailure(t.process.named(ended.Error))
 			}
 			reason = cmp.Or(ended.StopReason, ended.Reason)
-			if steering == nil && !follows {
+			if ended.Meta.Category == "HookDenied" {
+				return "", fmt.Errorf("A hook stopped Grok Build: %s", cmp.Or(ended.Meta.Context.Reason, "it gave no reason"))
+			}
+			if !working && !follows {
 				return reason, nil
 			}
-			late, follows = true, false
+			late, resting, begun = true, true, true
 			t.texts.end()
+		case <-quiet:
+			return cmp.Or(reason, "end_turn"), nil
 		case <-refusal:
 			if err := accept(); err != nil {
 				return "", err
@@ -337,7 +431,7 @@ func (t *grokTurn) exchange(ctx context.Context, content []map[string]string) (s
 			if item == nil {
 				continue
 			}
-			steering, t.undelivered = item, true
+			steering, t.undelivered, quiet = item, true, nil
 			steer, err = t.process.request("_x.ai/interject", map[string]any{
 				"sessionId": t.process.session, "interjectionId": grokSteerPrefix + uuid.NewString(), "text": content[0]["text"], "content": content,
 			})
@@ -357,13 +451,25 @@ func (t *grokTurn) exchange(ctx context.Context, content []map[string]string) (s
 	}
 }
 
+// nextNumber names the texts of a turn that Grok began by itself.
+func (t *grokTurn) nextNumber() {
+	if t.process.numbersOwnTurns() {
+		t.texts.prompt, t.texts.count = t.texts.prompt+1, 0
+	}
+	t.texts.end()
+}
+
 // grokEnd is how a turn ended, in the answer to its message or in the report of a turn
 // that has none.
 type grokEnd struct {
 	StopReason string    `json:"stopReason"`
 	Reason     string    `json:"stop_reason"`
 	Error      *acpError `json:"error"`
-	Meta       struct{ TotalTokens float64 }
+	Meta       struct {
+		TotalTokens float64
+		Category    string                  `json:"cancellationCategory"`
+		Context     struct{ Reason string } `json:"cancellationContext"`
+	} `json:"_meta"`
 }
 
 // grokFailure finds the cause of a refusal that the user can do something about.
@@ -373,7 +479,7 @@ func grokFailure(refused *acpError) error {
 	}
 	_ = json.Unmarshal(refused.Data, &cause)
 	text := strings.ToLower(refused.text())
-	spent := slices.ContainsFunc([]string{"out of credits", "usage limit", "spending-limit", "status 402"}, func(sign string) bool { return strings.Contains(text, sign) })
+	spent := slices.ContainsFunc([]string{"out of credits", "balance exhausted", "usage limit", "spending-limit", "status 402"}, func(sign string) bool { return strings.Contains(text, sign) })
 	const rateLimited = -32003
 	switch {
 	case refused.Code == acpSignInNeeded, cause.Status == 401:
@@ -386,9 +492,10 @@ func grokFailure(refused *acpError) error {
 	return readChatFailure(refused, refused.text(), time.Now())
 }
 
-// report handles a notification or a request of Grok's. replying tells whether it is
-// part of the answer to the message, and end how a turn ended.
-func (t *grokTurn) report(message acpMessage, accept func() error) (replying bool, end *grokEnd, err error) {
+// report handles a notification, whose content is report, or a request of Grok's.
+// replying tells whether it is part of the answer to the message, and end how a turn
+// ended.
+func (t *grokTurn) report(message acpMessage, report grokReport, accept func() error) (replying bool, end *grokEnd, err error) {
 	if message.ID != nil {
 		if err := accept(); err != nil {
 			return false, nil, err
@@ -401,36 +508,54 @@ func (t *grokTurn) report(message acpMessage, accept func() error) (replying boo
 		case "_x.ai/exit_plan_mode":
 			return true, nil, t.showPlan(message)
 		case "_x.ai/mcp/elicit":
-			return true, nil, t.askForm(message, "outcome", "")
+			return true, nil, t.askServer(message)
 		}
 		return false, nil, t.process.refuse(message.ID)
 	}
-	var params struct {
-		SessionID string          `json:"sessionId"`
-		Update    json.RawMessage `json:"update"`
-	}
-	if message.Method != "session/update" && message.Method != "_x.ai/session_notification" {
+	update := report.Update
+	switch report.kind() {
+	case "subagent_spawned", "subagent_finished":
+		if err := accept(); err != nil {
+			return false, nil, err
+		}
+		return true, nil, t.agent(report)
+	case "task_completed":
+		end := grokBackgroundEnd(report)
+		if call := t.background[end.TaskID]; call != "" {
+			return false, nil, t.emit("provider.background", map[string]any{"itemId": call, "background": end}, "")
+		}
+		t.process.settle(end)
 		return false, nil, nil
 	}
-	if err := json.Unmarshal(message.Params, &params); err != nil || params.SessionID != t.process.session {
-		return false, nil, err // Subagents have sessions of their own.
+	if report.SessionID != t.process.session {
+		return false, nil, t.agentReport(t.agents[report.SessionID], report)
 	}
-	var update map[string]any
-	if err := json.Unmarshal(params.Update, &update); err != nil {
-		return false, nil, err
-	}
-	switch update["sessionUpdate"] {
+	switch report.kind() {
 	case "agent_message_chunk", "agent_thought_chunk":
 		if err := accept(); err != nil {
 			return false, nil, err
 		}
-		return true, nil, t.text(update)
+		return true, nil, errors.Join(t.retry(nil), t.text(update))
 	case "tool_call", "tool_call_update":
 		if err := accept(); err != nil {
 			return false, nil, err
 		}
 		t.texts.end()
-		return true, nil, t.tool(update)
+		var known float64
+		if report.kind() == "tool_call" {
+			// The model has just ended a reply, so the count is exact.
+			known = report.Meta.TotalTokens
+		}
+		return true, nil, errors.Join(t.retry(nil), t.tool(update), t.used(known))
+	case "retry_state":
+		if err := accept(); err != nil {
+			return false, nil, err
+		}
+		var retry map[string]any
+		if update["type"] == "retrying" {
+			retry = map[string]any{"type": "retry", "attempt": update["attempt"], "maxAttempts": update["max_retries"], "message": chatProviderString(update, "reason")}
+		}
+		return true, nil, t.retry(retry)
 	case "plan":
 		return true, nil, t.emit("grok.todo.updated", map[string]any{"plan": update["entries"]}, "")
 	case "response_completed":
@@ -442,18 +567,29 @@ func (t *grokTurn) report(message acpMessage, accept func() error) (replying boo
 	case "auto_compact_failed", "auto_compact_cancelled":
 		return true, nil, t.autoCompact("", "failed", chatProviderString(update, "error", "message", "reason"))
 	case "turn_completed":
-		end = &grokEnd{}
-		err := json.Unmarshal(params.Update, end)
-		return false, end, err
+		var params struct{ Update *grokEnd }
+		err := json.Unmarshal(message.Params, &params)
+		return false, params.Update, err
 	}
 	return false, nil, nil
 }
 
-// used reports how full the model's context is.
-func (t *grokTurn) used(tokens float64) error {
-	if tokens <= 0 {
+// retry shows that Grok asks the model again after a failure, or without an item that
+// it no longer does.
+func (t *grokTurn) retry(item map[string]any) error {
+	if item == nil && !t.retrying {
 		return nil
 	}
+	t.retrying = item != nil
+	return t.emit("provider.retry", map[string]any{"itemId": "grok:retry", "item": item}, "")
+}
+
+// used reports how full the model's context is.
+func (t *grokTurn) used(tokens float64) error {
+	if tokens <= 0 || tokens == t.context {
+		return nil
+	}
+	t.context = tokens
 	var window any
 	if size := t.process.windows[t.selection.Model]; size > 0 {
 		window = size
@@ -476,36 +612,21 @@ func (t *grokTurn) text(update map[string]any) error {
 
 // tool shows the state of a tool call.
 func (t *grokTurn) tool(update map[string]any) error {
-	id := chatProviderString(update, "toolCallId")
-	if id == "" {
+	item, call := t.calls.follow(update)
+	if item == nil {
 		return nil
 	}
-	call := t.calls[id]
-	if call == nil {
-		call = map[string]any{}
-		t.calls[id] = call
+	id, name, status := chatProviderString(item, "id"), chatProviderString(item, "command"), chatProviderString(item, "status")
+	args := chatProviderObject(item, "input")
+	if status != "failed" && (grokHiddenTool(name, args) || name == "spawn_subagent") || grokPlanTool(name) {
+		return nil // A subagent has a card of its own.
 	}
-	mergeGrokCall(call, update)
-	name, args := grokTool(call)
-	status := chatProviderString(call, "status")
-	if grokHiddenTool(name, args) && status != "failed" || grokPlanTool(name) {
-		return nil
-	}
-	item := map[string]any{"id": id, "type": "tool", "command": name, "input": args}
-	if status != "completed" && status != "failed" {
-		// A running command repeats its state with each line it prints.
-		state := name + mcpJSON(args)
-		if t.shown[id] == state {
-			return nil
-		}
-		t.shown[id] = state
+	if status == "" {
 		return t.emit("item/started", map[string]any{"item": item}, "")
 	}
-	delete(t.calls, id)
-	if status == "failed" {
-		item["status"] = status
+	if task := grokBackgroundTask(chatProviderObject(item, "result")); task != "" {
+		t.background[task] = id
 	}
-	item["result"] = grokToolResult(call)
 	if err := t.emit("item/completed", map[string]any{"item": item}, ""); err != nil || status == "failed" {
 		return err
 	}
@@ -515,6 +636,127 @@ func (t *grokTurn) tool(update map[string]any) error {
 		}
 	}
 	return nil
+}
+
+// follow adds an update to its call. It returns the call as an item for the Chat, with
+// the status "completed" or "failed" once it ended, and all that Grok told about it.
+// The item is nil if the update changes nothing that the Chat shows.
+func (calls *grokCalls) follow(update map[string]any) (item, call map[string]any) {
+	id := chatProviderString(update, "toolCallId")
+	call = calls.known[id]
+	if call == nil {
+		// A command in the background goes on to report what it prints after its
+		// call ended. Only the beginning of a call names the tool.
+		if id == "" || update["sessionUpdate"] != "tool_call" && chatProviderObject(update, "_meta") == nil {
+			return nil, nil
+		}
+		if calls.known == nil {
+			calls.known, calls.shown = map[string]map[string]any{}, map[string]string{}
+		}
+		call = map[string]any{}
+		calls.known[id] = call
+	}
+	mergeGrokCall(call, update)
+	name, args := grokTool(call)
+	item = map[string]any{"id": id, "type": "tool", "command": name, "input": args}
+	switch status := chatProviderString(call, "status"); status {
+	case "completed", "failed":
+		delete(calls.known, id)
+		item["status"], item["result"] = status, grokToolResult(call)
+	default:
+		// A running command repeats its state with each line it prints.
+		state := name + mcpJSON(args)
+		if calls.shown[id] == state {
+			return nil, call
+		}
+		calls.shown[id] = state
+	}
+	return item, call
+}
+
+// agent shows that a subagent began or ended its work.
+func (t *grokTurn) agent(report grokReport) error {
+	update := report.Update
+	id := chatProviderString(update, "child_session_id")
+	if report.kind() == "subagent_finished" {
+		return t.endAgent(id, providerAgentUpdate{id: id, status: agentStatus(chatProviderString(update, "status")), progress: chatProviderString(update, "error")})
+	}
+	run := id + "/" + chatProviderString(update, "attempt_id", "parent_prompt_id")
+	t.agents[id] = &grokAgent{run: run, texts: grokTexts{session: run}}
+	parent := ""
+	if report.SessionID != t.process.session {
+		parent = report.SessionID // Another subagent began it.
+	}
+	return t.service.projectAgent(t.execution, "grok", providerAgentUpdate{
+		id: id, announce: true, parent: parent, run: run, status: "running",
+		title: chatProviderString(update, "subagent_type"), description: chatProviderString(update, "description"),
+	})
+}
+
+// endAgent shows how the work of a subagent ended.
+func (t *grokTurn) endAgent(id string, end providerAgentUpdate) error {
+	return errors.Join(t.agentText(id, ""), t.service.projectAgent(t.execution, "grok", end))
+}
+
+// agentText notes which text of a subagent goes on now, and completes the one before.
+func (t *grokTurn) agentText(id, item string) error {
+	agent := t.agents[id]
+	if agent == nil || agent.open == item {
+		return nil
+	}
+	ended := agent.open
+	agent.open = item
+	if ended == "" {
+		return nil
+	}
+	return t.service.projectAgent(t.execution, "grok", providerAgentUpdate{id: id, messageID: ended})
+}
+
+// agentReport adds to the transcript of a subagent. It is nil for a session that no
+// subagent of this turn has.
+func (t *grokTurn) agentReport(agent *grokAgent, report grokReport) error {
+	if agent == nil {
+		return nil
+	}
+	update, shown := report.Update, providerAgentUpdate{id: report.SessionID}
+	text := chatProviderString(chatProviderObject(update, "content"), "text")
+	switch kind := report.kind(); kind {
+	case "user_message_chunk":
+		shown.messageID, shown.role, shown.body = agent.run+"/task", "user", text
+	case "agent_message_chunk", "agent_thought_chunk":
+		shown.messageID, shown.body = agent.texts.add(kind, text)
+		shown.delta = true
+		if kind == "agent_thought_chunk" {
+			shown.stream = "reasoning"
+		}
+		if shown.messageID == "" {
+			return nil
+		}
+		if err := t.agentText(report.SessionID, shown.messageID); err != nil {
+			return err
+		}
+	case "tool_call", "tool_call_update":
+		agent.texts.end()
+		if err := t.agentText(report.SessionID, ""); err != nil {
+			return err
+		}
+		item, _ := agent.calls.follow(update)
+		if item == nil {
+			return nil
+		}
+		shown.toolID, shown.toolTitle, shown.toolStatus = agent.run+"/"+chatProviderString(item, "id"), chatProviderString(item, "command"), "running"
+		shown.toolPayload = map[string]any{"type": "tool_use", "name": item["command"], "input": item["input"]}
+		if result := chatProviderObject(item, "result"); result != nil {
+			shown.toolStatus = "done"
+			if item["status"] == "failed" {
+				shown.toolStatus = "failed"
+			}
+			shown.toolPayload = map[string]any{"type": "tool_result", "content": result["content"]}
+		}
+	default:
+		return nil
+	}
+	return t.service.projectAgent(t.execution, "grok", shown)
 }
 
 // mergeGrokCall adds an update to what a call said before. An update names only what
@@ -616,6 +858,10 @@ func grokToolResult(call map[string]any) map[string]any {
 			details["exitCode"] = code
 		}
 		details["truncated"] = output["truncated"] == true
+	case "BackgroundTaskStarted", "Monitor":
+		// What the call returned is a note to the model.
+		details["backgroundTaskId"] = chatProviderString(output, "task_id", "taskId")
+		return map[string]any{"details": details}
 	case "ReadFile":
 		text(chatProviderString(chatProviderObject(output, "FileContent"), "raw_output"))
 	case "MCP":
@@ -648,6 +894,12 @@ func grokToolResult(call map[string]any) map[string]any {
 		}
 	}
 	return map[string]any{"content": content, "details": details}
+}
+
+// grokBackgroundTask is the ID of the command that goes on after a tool call with this
+// result. It is empty if none does.
+func grokBackgroundTask(result map[string]any) string {
+	return chatProviderString(chatProviderObject(result, "details"), "backgroundTaskId")
 }
 
 // grokPatch describes a change as a patch. Grok reports only the replaced text, with
@@ -706,7 +958,11 @@ func (t *grokTurn) askPermission(message acpMessage) error {
 		return map[string]any{"outcome": map[string]string{"outcome": "selected", "optionId": choices[decision]}}
 	}
 	id := chatProviderString(params.ToolCall, "toolCallId")
-	call := maps.Clone(t.calls[id])
+	calls, item := t.calls, id
+	if agent := t.agents[chatProviderString(chatProviderObject(params.ToolCall, "_meta"), "x.ai/requestingSessionId")]; agent != nil {
+		calls, item = agent.calls, agent.run+"/"+id // Subagents can use the same IDs.
+	}
+	call := maps.Clone(calls.known[id])
 	if call == nil {
 		call = map[string]any{}
 	}
@@ -718,7 +974,7 @@ func (t *grokTurn) askPermission(message acpMessage) error {
 	if _, allowed := t.process.allowed.Load(tool); server != "" && choices["accept"] != "" && (allowed || t.process.reads(server, tool) || t.service.mcp.unprompted(tool, claudeToolName)) {
 		return t.process.respond(message.ID, respond("accept"))
 	}
-	payload := map[string]any{"itemId": id}
+	payload := map[string]any{"itemId": item}
 	switch {
 	case server != "":
 		if choices["accept"] != "" {
@@ -766,12 +1022,15 @@ func (t *grokTurn) askQuestions(message acpMessage) error {
 		for _, option := range question.Options {
 			options = append(options, map[string]any{"value": option.Label, "label": option.Label, "description": option.Description})
 		}
-		questions = append(questions, map[string]any{"id": strconv.Itoa(i), "question": question.Question, "multiSelect": question.MultiSelect, "options": options, "allowCustom": true, "required": true})
+		questions = append(questions, map[string]any{"id": strconv.Itoa(i), "question": question.Question, "multiSelect": question.MultiSelect, "options": options, "allowCustom": true, "required": false})
 	}
 	payload := map[string]any{"itemId": asked.ToolCallID, "questions": questions, "canCancel": true}
 	return t.ask("provider.question", message.ID, payload, cancelled, func(_ string, given map[string][]string) any {
 		answers, notes := map[string][]string{}, map[string]any{}
 		for i, question := range asked.Questions {
+			if len(given[strconv.Itoa(i)]) == 0 {
+				continue // The user left it out.
+			}
 			chosen := []string{}
 			for _, answer := range given[strconv.Itoa(i)] {
 				if slices.ContainsFunc(question.Options, func(option struct{ Label, Description string }) bool { return option.Label == answer }) {
@@ -785,6 +1044,24 @@ func (t *grokTurn) askQuestions(message acpMessage) error {
 		}
 		return map[string]any{"outcome": "accepted", "answers": answers, "annotations": notes}
 	})
+}
+
+// askServer shows what an MCP server asks the user for: to fill in a form, or to open a
+// page, such as for a sign-in.
+func (t *grokTurn) askServer(message acpMessage) error {
+	var asked struct{ Mode, ServerName, Message, URL string }
+	if err := json.Unmarshal(message.Params, &asked); err != nil {
+		return err
+	}
+	if asked.Mode != "url" {
+		return t.askForm(message, "outcome", "")
+	}
+	answer := func(outcome string) any { return map[string]string{"outcome": outcome} }
+	if asked.ServerName != "" {
+		asked.Message = asked.ServerName + ": " + asked.Message
+	}
+	payload := map[string]any{"message": asked.Message, "url": asked.URL, "availableDecisions": []string{"accept", "decline"}}
+	return t.ask("provider.approval", message.ID, payload, answer("cancel"), func(decision string, _ map[string][]string) any { return answer(decision) })
 }
 
 // showPlan shows the plan that Grok finished and ends the turn, as the user judges it

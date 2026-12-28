@@ -2,7 +2,6 @@ package runtime
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -435,30 +434,7 @@ func (p *claudeProcess) background(event map[string]any) error {
 	if status == "" || task == "" || p.sessionID == "" || event["session_id"] != p.sessionID {
 		return nil
 	}
-	err := p.service.storage.mutateChat(p.threadID, func(_ *c.ChatThread, w *chatWrite) error {
-		var raw string
-		err := p.service.storage.conn.QueryRowContext(context.Background(), `SELECT snapshot_json FROM chat_activities WHERE thread_id=? AND json_extract(snapshot_json,'$.payload.backgroundTaskId')=? AND json_extract(snapshot_json,'$.payload.backgroundSession')=? AND json_extract(snapshot_json,'$.payload.backgroundStatus')='running'`, p.threadID, task, p.sessionID).Scan(&raw)
-		if err != nil {
-			return err
-		}
-		var a c.ChatActivity
-		if err = json.Unmarshal([]byte(raw), &a); err != nil {
-			return err
-		}
-		if a.Tool == nil || event["tool_use_id"] != nil && event["tool_use_id"] != a.ToolCallID {
-			return sql.ErrNoRows
-		}
-		settleClaudeBackground(&a, status, chatProviderString(event, "summary"))
-		w.Activities = append(w.Activities, a)
-		return nil
-	})
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil
-	}
-	if err == nil {
-		_, err = p.service.publish(p.threadID)
-	}
-	return err
+	return p.service.settleBackground(p.threadID, p.sessionID, chatProviderString(event, "tool_use_id"), chatBackgroundEnd{TaskID: task, Status: status, Detail: chatProviderString(event, "summary")})
 }
 
 // track follows the background work Claude reports. Each report lists all of

@@ -1,14 +1,19 @@
 package runtime
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
+	"log"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/JonZhang3/hearth/apps/desktop/internal/runtime/providers"
@@ -22,8 +27,196 @@ const grokName = "Grok Build"
 // grokProcess is a `grok agent stdio` process that serves the session of one Chat.
 type grokProcess struct {
 	*acpProcess
+	service   *ChatService // Nil in a process that serves no Chat.
+	threadID  string
+	directory string // Where Grok keeps its sessions.
 	// windows are the sizes of the models' contexts, once a turn asked for them.
 	windows map[string]float64
+	// served is set once a turn used the process. What Grok begins by itself before
+	// that, such as a task that was due, waits for the user's first message.
+	served bool
+	// texts names the texts of the last turn. A turn that Grok begins by itself can
+	// go on with its numbers.
+	texts grokTexts
+
+	mu     sync.Mutex
+	work   map[string]time.Time // Commands and set tasks by ID, and when each is over at the latest, if known.
+	agents map[string]bool      // Subagents at work, by session.
+}
+
+// grokScheduleLife is how long Grok keeps a task that it runs at set times.
+const grokScheduleLife = 7 * 24 * time.Hour
+
+// grokReport is a notification about a session.
+type grokReport struct {
+	SessionID string                        `json:"sessionId"`
+	Running   string                        `json:"runningPromptId"` // The turn that just began, if one did.
+	Update    map[string]any                `json:"update"`
+	Meta      struct{ TotalTokens float64 } `json:"_meta"`
+}
+
+// kind names what an update is about.
+func (r grokReport) kind() string { return chatProviderString(r.Update, "sessionUpdate") }
+
+// follow reads a notification and keeps track of the work that goes on without a turn:
+// commands in the background, subagents and tasks set for a time. Whoever reads the
+// process calls it for each message.
+func (p *grokProcess) follow(message acpMessage) grokReport {
+	var report grokReport
+	if message.Method == "" || message.ID != nil || json.Unmarshal(message.Params, &report) != nil {
+		return grokReport{}
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.work == nil {
+		p.work, p.agents = map[string]time.Time{}, map[string]bool{}
+	}
+	task, child := chatProviderString(report.Update, "task_id"), chatProviderString(report.Update, "child_session_id")
+	switch report.kind() {
+	case "task_backgrounded":
+		p.work[task] = time.Time{}
+	case "task_completed":
+		delete(p.work, chatProviderString(chatProviderObject(report.Update, "task_snapshot"), "task_id"))
+	case "scheduled_task_created":
+		p.work[task] = time.Now().Add(grokScheduleLife)
+	case "scheduled_task_deleted":
+		delete(p.work, task)
+	case "subagent_spawned":
+		p.agents[child] = true
+	case "subagent_finished":
+		delete(p.agents, child)
+	}
+	return report
+}
+
+// grokBackgroundEnd is how the command ended that a report tells about. It has no ID in
+// another report.
+func grokBackgroundEnd(report grokReport) chatBackgroundEnd {
+	if report.kind() != "task_completed" {
+		return chatBackgroundEnd{}
+	}
+	var task struct {
+		ID     string `json:"task_id"`
+		Output string `json:"output"`
+		Exit   *int   `json:"exit_code"`
+		Signal any    `json:"signal"`
+		Killed bool   `json:"explicitly_killed"`
+	}
+	raw, _ := json.Marshal(report.Update["task_snapshot"])
+	_ = json.Unmarshal(raw, &task)
+	end := chatBackgroundEnd{TaskID: task.ID, Status: "failed", Detail: task.Output, ExitCode: task.Exit}
+	switch {
+	case task.Killed || task.Signal != nil:
+		end.Status = "interrupted"
+	case task.Exit != nil && *task.Exit == 0:
+		end.Status = "done"
+	}
+	return end
+}
+
+// helpers are the subagents at work.
+func (p *grokProcess) helpers() []string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return slices.Collect(maps.Keys(p.agents))
+}
+
+// working tells whether something of the Chat's runs in the process, or will.
+func (p *grokProcess) working() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for _, over := range p.work {
+		if over.IsZero() || time.Now().Before(over) {
+			return true
+		}
+	}
+	return len(p.agents) > 0
+}
+
+// idle reads what Grok reports between turns, until it begins a turn by itself, as it
+// does when a command in the background ends.
+func (p *grokProcess) idle(stop <-chan struct{}, activity func()) bool {
+	for {
+		select {
+		case <-stop:
+			return false
+		case line, open := <-p.lines:
+			if !open {
+				p.abandon()
+				return false
+			}
+			var message acpMessage
+			if json.Unmarshal(line, &message) == nil {
+				switch {
+				case p.holds(line, message):
+					if p.served {
+						return true
+					}
+				case message.Method != "" && message.ID != nil:
+					_ = p.refuse(message.ID)
+				}
+			}
+			activity()
+		}
+	}
+}
+
+// holds keeps what Grok sends from the beginning of a turn of its own, for the turn of
+// the Chat that shows it. A subagent at work begins one too, as it can ask the user.
+func (p *grokProcess) holds(line []byte, message acpMessage) bool {
+	report := p.follow(message)
+	if p.service == nil || p.side {
+		return false
+	}
+	p.settle(grokBackgroundEnd(report))
+	p.replying = p.replying || report.SessionID == p.session && (report.Running != "" || report.kind() == "subagent_spawned")
+	if p.replying {
+		p.held = append(p.held, line)
+	}
+	return p.replying
+}
+
+// settle shows in the Chat how a command of an earlier turn ended.
+func (p *grokProcess) settle(end chatBackgroundEnd) {
+	if end.TaskID == "" {
+		return
+	}
+	if err := p.service.settleBackground(p.threadID, p.session, "", end); err != nil {
+		log.Printf("The end of a background command of Chat %s could not be recorded: %v", p.threadID, err)
+	}
+}
+
+// abandon settles the commands that ended with the process.
+func (p *grokProcess) abandon() {
+	p.mu.Lock()
+	work := p.work
+	p.work, p.agents = nil, nil
+	p.mu.Unlock()
+	for task := range work {
+		p.settle(chatBackgroundEnd{TaskID: task, Status: "interrupted"})
+	}
+}
+
+func (p *grokProcess) close() {
+	p.lineProcess.close()
+	p.abandon()
+}
+
+func (p *grokProcess) end() {
+	p.lineProcess.end()
+	p.abandon()
+}
+
+// numbersOwnTurns tells whether a session numbers a turn that Grok began by itself like
+// a message of the user's. The kind of Grok that shares its sessions does not.
+func (p *grokProcess) numbersOwnTurns() bool {
+	return !grokShared(p.directory, p.session)
+}
+
+// grokShared tells whether a session is of the kind that processes share.
+func grokShared(directory, session string) bool {
+	_, err := os.Stat(filepath.Join(directory, "agent-host", "sessions", session))
+	return err == nil
 }
 
 // grokDirectory is where Grok keeps its settings, sign-in and sessions.
@@ -47,7 +240,7 @@ func grokSessionFiles(directory, session string) []string {
 			files = append(files, filepath.Join(folder, "events.jsonl"))
 		}
 	}
-	if _, err := os.Stat(filepath.Join(directory, "agent-host", "sessions", session)); err == nil {
+	if grokShared(directory, session) {
 		files = append(files, filepath.Join(directory, "agent-host", "session-leases", session+".lock"))
 	}
 	return files
@@ -109,7 +302,7 @@ func grokArguments(arguments []string) []string {
 }
 
 // startGrokProcess launches Grok and opens a session, if given one.
-func (service *ChatService) startGrokProcess(ctx context.Context, thread c.ChatThread, config c.ProviderInstanceConfig, cwd string, env map[string]string, session string) (*grokProcess, error) {
+func (service *ChatService) startGrokProcess(ctx context.Context, thread c.ChatThread, config c.ProviderInstanceConfig, cwd string, env map[string]string, directory, session string) (*grokProcess, error) {
 	launch, err := service.prepareAgentLaunch(ctx, config, cwd, env, config.LaunchArgs, thread)
 	if err != nil {
 		return nil, err
@@ -118,7 +311,8 @@ func (service *ChatService) startGrokProcess(ctx context.Context, thread c.ChatT
 	if err != nil {
 		return nil, err
 	}
-	p := &grokProcess{acpProcess: &acpProcess{lineProcess: base, name: grokName, side: thread.IsSideChat()}}
+	p := &grokProcess{acpProcess: &acpProcess{lineProcess: base, name: grokName, side: thread.IsSideChat()}, service: service, threadID: thread.ID, directory: directory}
+	p.keep = p.holds
 	if err = p.initialize(ctx); err == nil && session != "" {
 		err = p.open(ctx, cwd, session)
 	}
@@ -179,19 +373,36 @@ func (p *grokProcess) sessionParams(cwd string) map[string]any {
 	return params
 }
 
-// nextPrompt is the number that the session gives the next message.
+// nextPrompt is the number that the session gives the next message. Grok's answer
+// leaves out the turns it began by itself, also where they have numbers. The files of
+// the session name them: the conversation, until it is compacted, and the points to
+// go back to, which a copy lacks.
 func (p *grokProcess) nextPrompt(ctx context.Context) (int, error) {
+	type point struct {
+		Index *int `json:"prompt_index"`
+	}
 	var known struct {
-		Points []struct {
-			Index int `json:"prompt_index"`
-		} `json:"rewind_points"`
+		Points []point `json:"rewind_points"`
 	}
 	if err := p.call(ctx, "_x.ai/rewind/points", map[string]string{"sessionId": p.session}, &known); err != nil {
 		return 0, err
 	}
+	if log := grokSessionLog(p.directory, p.session); log != "" {
+		for _, file := range []string{log, filepath.Join(filepath.Dir(log), "rewind_points.jsonl")} {
+			raw, _ := os.ReadFile(file)
+			for line := range bytes.Lines(raw) {
+				var saved point
+				if bytes.Contains(line, []byte(`"prompt_index"`)) && json.Unmarshal(line, &saved) == nil {
+					known.Points = append(known.Points, saved)
+				}
+			}
+		}
+	}
 	next := 0
 	for _, point := range known.Points {
-		next = max(next, point.Index+1)
+		if point.Index != nil {
+			next = max(next, *point.Index+1)
+		}
 	}
 	return next, nil
 }
@@ -268,12 +479,13 @@ func (service *ChatService) prewarmGrok(thread c.ChatThread, target *chatLaunchT
 		session = native.ResumeCursor.ThreadID
 	}
 	fingerprint := service.grokLaunchFingerprint(target.config, cwd, target.env, target.home)
+	directory := grokDirectory(target.env, target.home, cwd)
 	service.prewarmProvider(thread, target, fingerprint, func(ctx context.Context) (providerProcess, string, error) {
-		process, err := service.startGrokProcess(ctx, thread, target.config, cwd, target.env, session)
+		process, err := service.startGrokProcess(ctx, thread, target.config, cwd, target.env, directory, session)
 		if err != nil {
 			return nil, "", err
 		}
-		return process, grokSessionLog(grokDirectory(target.env, target.home, cwd), session), nil
+		return process, grokSessionLog(directory, session), nil
 	})
 }
 

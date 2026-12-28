@@ -152,9 +152,11 @@ func grokQuotaWindows(answer []byte) (session, weekly *c.ProviderUsageWindow) {
 				read(entry)
 			}
 			used, period, reset := value["usedPercent"], chatProviderString(value, "period"), value["resetsAtMs"]
+			if reset == nil {
+				reset = value["resetsAt"]
+			}
 			if used == nil {
-				current := chatProviderObject(value, "currentPeriod")
-				used, period, reset = value["creditUsagePercent"], chatProviderString(current, "type"), current["end"]
+				used, period, reset = grokPlanUse(value)
 			}
 			if _, known := usageNumber(used); !known {
 				return
@@ -179,6 +181,34 @@ func grokQuotaWindows(answer []byte) (session, weekly *c.ProviderUsageWindow) {
 	}
 	read(report)
 	return session, weekly
+}
+
+// grokPlanUse reads how much of a plan is used, in percent, from the settings of its
+// billing, with the period of the limit and its end.
+func grokPlanUse(billing map[string]any) (used any, period string, reset any) {
+	current := chatProviderObject(billing, "currentPeriod")
+	period, reset = chatProviderString(current, "type"), current["end"]
+	if used = billing["creditUsagePercent"]; used != nil {
+		return used, period, reset
+	}
+	amount := func(name string) float64 {
+		value, _ := usageNumber(chatProviderObject(billing, name)["val"])
+		return value
+	}
+	if limit := amount("monthlyLimit"); limit > 0 && billing["used"] != nil {
+		if reset == nil {
+			reset = billing["billingPeriodEnd"]
+		}
+		return amount("used") / limit * 100, "monthly", reset
+	}
+	// A plan of which nothing is used has a period without a percentage. So has a
+	// free account, whose limit Grok does not tell, and one that pays by use.
+	tier := strings.ToLower(chatProviderString(billing, "subscriptionTier"))
+	begin, end := usageTime(current["start"]), usageTime(current["end"])
+	if tier != "" && !strings.HasSuffix(tier, "free") && begin != nil && end != nil && begin.Before(*end) && amount("used") <= 0 && amount("onDemandUsed") <= 0 {
+		used = 0.0
+	}
+	return used, period, reset
 }
 
 // generateGrokText asks Grok for one answer without tools or project files. Grok saves

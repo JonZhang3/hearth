@@ -99,7 +99,7 @@ func (s *claudeHistoryState) event(t *historyTranscript, row map[string]any, ite
 				a := &t.activities[i]
 				status := claudeBackgroundStatus(map[string]any{"type": "system", "subtype": "task_notification", "status": note.Status})
 				if status != "" && a.ToolCallID == note.Call && a.Payload["backgroundStatus"] == "running" {
-					settleClaudeBackground(a, status, note.Summary)
+					chatBackgroundEnd{Status: status, Detail: note.Summary}.settle(a)
 					a.UpdatedAt = stamp
 				}
 			}

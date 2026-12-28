@@ -551,6 +551,8 @@ func (s *ChatService) startProviderWakeLocked(p *pooledProcess) {
 		}
 	case *piProcess:
 		direct.pi = process
+	case *grokProcess:
+		direct.grok = process
 	default:
 		return
 	}

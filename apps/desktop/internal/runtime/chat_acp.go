@@ -95,6 +95,9 @@ type acpProcess struct {
 	// updates receives what the CLI reports about a session while it answers a
 	// call, which is otherwise dropped.
 	updates func(sessionID string, update map[string]any)
+	// keep, if set, sees what the CLI sends while it answers a call, and tells
+	// whether it kept that for the turn that reads the process next.
+	keep func(line []byte, message acpMessage) bool
 }
 
 // named gives a refusal the name of the CLI.
@@ -194,11 +197,12 @@ func (p *acpProcess) call(ctx context.Context, method string, params, result any
 			}
 			message.Error = p.named(message.Error)
 			switch {
+			case message.Method != "" && p.keep != nil && p.keep(line, message):
 			case message.Method != "" && message.ID != nil:
 				if err := p.refuse(message.ID); err != nil {
 					return err
 				}
-			case message.Method == "session/update" && p.updates != nil:
+			case (message.Method == "session/update" || message.Method == "_x.ai/session/update") && p.updates != nil:
 				var report struct {
 					SessionID string         `json:"sessionId"`
 					Update    map[string]any `json:"update"`

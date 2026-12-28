@@ -29,6 +29,7 @@ type chatDirectInput struct {
 type chatDirectProcess struct {
 	claude *claudeProcess
 	pi     *piProcess
+	grok   *grokProcess
 }
 
 func (p *chatDirectProcess) close() {
@@ -37,6 +38,9 @@ func (p *chatDirectProcess) close() {
 	}
 	if p.pi != nil {
 		go p.pi.close()
+	}
+	if p.grok != nil {
+		go p.grok.close()
 	}
 }
 

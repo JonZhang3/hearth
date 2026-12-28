@@ -92,6 +92,12 @@ func (t *historyTranscript) decodeGrokHistory(updates []map[string]any) {
 	texts, turn := grokTexts{session: t.session.id}, "prompt-0"
 	first, plan := true, ""
 	plans, diffRows := map[string]int{}, map[string]int{}
+	background := map[string]int{} // Commands that go on after their tool call, by ID.
+	defer func() {
+		for _, index := range background {
+			t.activities[index].Status = "unknown" // The session does not tell how they ended.
+		}
+	}()
 	for i, update := range updates {
 		content := chatProviderObject(update, "content")
 		text, meta := chatProviderString(content, "text"), chatProviderObject(update, "_meta")
@@ -107,11 +113,16 @@ func (t *historyTranscript) decodeGrokHistory(updates []map[string]any) {
 				item = "message-" + strconv.Itoa(i) // Such as a command, or a message into a turn.
 				text = cmp.Or(chatProviderString(chatProviderObject(content, "_meta"), "displayText"), text)
 			}
-			if !steer {
+			// A turn that Grok began by itself goes on with the last one, unless it has
+			// a number.
+			if !steer && (numbered || meta["hideFromScrollback"] != true) {
 				turn, texts.count = item, 0
 				if numbered {
 					texts.prompt = int(index)
 				}
+			}
+			if meta["hideFromScrollback"] == true {
+				continue // Grok began this turn itself, such as after a command ended.
 			}
 			before := len(t.messages)
 			t.message("user", "assistant", text, item, turn, stamp, false)
@@ -144,6 +155,13 @@ func (t *historyTranscript) decodeGrokHistory(updates []map[string]any) {
 				continue
 			}
 			t.message("assistant", stream, shown, item, turn, stamp, false)
+		case "task_completed":
+			end := grokBackgroundEnd(grokReport{Update: update})
+			if index, known := background[end.TaskID]; known {
+				end.settle(&t.activities[index])
+				t.activities[index].UpdatedAt = stamp
+				delete(background, end.TaskID)
+			}
 		case "plan":
 			t.grokTasks(plans, turn, stamp, update["entries"])
 		case "tool_call", "tool_call_update":
@@ -186,7 +204,12 @@ func (t *historyTranscript) decodeGrokHistory(updates []map[string]any) {
 			}
 			t.historyTool(map[string]any{"type": "tool", "name": name, "id": id, "input": args, "status": status}, id, turn, stamp)
 			a := &t.activities[t.toolCalls[[2]string{turn, id}]]
-			applyPiToolResult(a, grokToolResult(update))
+			result := grokToolResult(update)
+			applyPiToolResult(a, result)
+			if task := grokBackgroundTask(result); task != "" {
+				startBackground(a, task)
+				background[task] = t.toolCalls[[2]string{turn, id}]
+			}
 			if a.Status != "done" {
 				continue
 			}
