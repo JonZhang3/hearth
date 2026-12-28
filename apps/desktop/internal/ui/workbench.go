@@ -5,6 +5,7 @@ import (
 	"github.com/JonZhang3/hearth/apps/desktop/internal/i18n"
 	"github.com/JonZhang3/hearth/apps/desktop/internal/icons"
 	native "github.com/egoist/mygo/ui"
+	"runtime"
 	"time"
 )
 
@@ -24,6 +25,9 @@ type WorkbenchState struct {
 	mobileOpen  bool
 	mobileSheet DialogState
 }
+
+// CloseSheet closes the sheet that holds the Sidebar in a narrow window.
+func (s *WorkbenchState) CloseSheet() { s.mobileOpen = false }
 
 type WorkbenchOptions struct {
 	Layout       *app.ShellLayout
@@ -52,6 +56,27 @@ const WorkbenchStatusHeight float32 = 32
 // window on Windows and Linux: that of the window buttons, which share it.
 const WindowTitleBarHeight float32 = 32
 
+// The macOS window buttons keep their place and size when the interface zooms.
+// These are in the window's DIPs.
+const (
+	windowButtonsCenter float32 = 26 // from the top of the window
+	windowButtonsEnd    float32 = 88 // where a control beside them starts
+)
+
+// WindowButtonsDrop is how much lower than at full size the macOS window
+// buttons sit in a zoomed-out interface, in its DIPs. A row beside them moves
+// down by it. It is 0 in full screen, which hides them, and elsewhere.
+func WindowButtonsDrop(c *native.Context) float32 {
+	if runtime.GOOS != "darwin" || c.TitleBar().Height == 0 {
+		return 0
+	}
+	return max(0, windowButtonsCenter/c.Zoom()-windowButtonsCenter)
+}
+
+// WindowButtonsEnd is where a control beside the macOS window buttons starts,
+// in the interface's DIPs.
+func WindowButtonsEnd(c *native.Context) float32 { return windowButtonsEnd / c.Zoom() }
+
 // WorkbenchPanelInset is the canvas shown around the content panel, which a
 // narrow window leaves out.
 func WorkbenchPanelInset(windowWidth float32) float32 {
@@ -79,6 +104,9 @@ func (t *Theme) Workbench(c *native.Context, state *WorkbenchState, o WorkbenchO
 	}
 	if o.ToggleRequested {
 		toggle()
+	}
+	if !mobile {
+		state.mobileOpen = false
 	}
 	if state.resizing && (mobile || !o.Layout.Open) {
 		state.resizing = false
@@ -116,17 +144,21 @@ func (t *Theme) Workbench(c *native.Context, state *WorkbenchState, o WorkbenchO
 		// The clipped container remains present when collapsed, retaining scroll
 		// ownership while removing hidden descendants from keyboard navigation.
 		native.Box(c).Key("sidebar-clip").Width(shown).MinWidth(0).MaxWidth(shown).FillHeight().Shrink(0).Clip().Children(func() {
-			native.Column(c).Key("sidebar").Width(contentWidth).FillHeight().
-				Hidden(mobile || !o.Layout.Open && shown == 0).Children(slots.Sidebar)
+			// The sheet of a narrow window builds the same Sidebar, whose controls
+			// one frame can hold only once.
+			if !mobile {
+				native.Column(c).Key("sidebar").Width(contentWidth).FillHeight().
+					Hidden(!o.Layout.Open && shown == 0).Children(slots.Sidebar)
+			}
 		})
-		inset := WorkbenchPanelInset(width)
+		inset, drop := WorkbenchPanelInset(width), WindowButtonsDrop(c)
 		start := float32(0)
 		if !o.Layout.Open {
 			start = inset
 		}
 		start = root.AnimateTo("inset-start", start, native.Animation{Duration: 200 * time.Millisecond, Ease: native.Linear})
 		native.Column(c).Key("workbench-content").Grow(1).MinWidth(0).FillHeight().Children(func() {
-			top := inset
+			top := inset + drop
 			if o.TitleBar > 0 {
 				top = 0
 			}
@@ -142,7 +174,7 @@ func (t *Theme) Workbench(c *native.Context, state *WorkbenchState, o WorkbenchO
 			})
 			if !mobile && o.TitleBar == 0 {
 				// The canvas inset above the rail is part of the title-bar hit region.
-				native.Box(c).Key("worktree-top-drag").Absolute().Left(0).Right(0).Top(0).Height(8).DragWindow()
+				native.Box(c).Key("worktree-top-drag").Absolute().Left(0).Right(0).Top(0).Height(8 + drop).DragWindow()
 			}
 			native.Row(c).Key("status").Height(WorkbenchStatusHeight).Shrink(0).FillWidth().AlignItems(native.Center).Justify(native.End).Children(slots.Status)
 		})
@@ -152,9 +184,9 @@ func (t *Theme) Workbench(c *native.Context, state *WorkbenchState, o WorkbenchO
 		if o.TitleBar == 0 {
 			x := float32(12)
 			if !o.FullScreen {
-				x = 88
+				x = WindowButtonsEnd(c)
 			}
-			native.Row(c).Key("sidebar-trigger-position").Absolute().Left(x).Top(12).Children(func() {
+			native.Row(c).Key("sidebar-trigger-position").Absolute().Left(x).Top(12 + drop).Children(func() {
 				if t.SidebarToggle(c, o.Translate.NavigationToggleSidebar(), o.Layout.Open, false).Clicked() {
 					toggle()
 					c.Invalidate()

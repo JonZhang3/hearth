@@ -1254,7 +1254,11 @@ func (d *desktop) browserContent(ctx *n.Context, tab *c.BrowserTab) {
 			presentAnnotationCanvasPage(page, page.annotation, true)
 		}
 	}
+	page.syncInterfaceZoom(ctx.Zoom())
 	pane := n.Column(ctx).Fill().MinHeight(0).MinWidth(0)
+	if pane.FocusWithin() {
+		d.keymap.browserFocusSeen = true
+	}
 	if active && !d.palette && !d.quickOpen.open {
 		for _, command := range shortcuts.Commands() {
 			if command.Scope == shortcuts.Browser && d.elementShortcut(pane, command.ID) {

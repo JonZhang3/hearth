@@ -46,6 +46,13 @@ func TestNoKeyRunsTwoCommands(t *testing.T) {
 				t.Errorf("%s: the default of %s is taken", p, command.ID)
 			}
 		}
+		// A page zooms with the keys of the interface, so one side must let go:
+		// the interface while a browser has the focus, unless its key is its own.
+		for _, zoom := range []CommandID{InterfaceZoomIn, InterfaceZoomOut, InterfaceZoomReset} {
+			if own := (Overrides{zoom: {Key: ui.KeyF8, Mods: ModCtrl}}); !YieldsToBrowser(zoom, p, nil) || YieldsToBrowser(zoom, p, own) {
+				t.Errorf("%s: %s and the page zoom do not share their key", p, zoom)
+			}
+		}
 		if kept := Sanitize(Overrides{NewChat: Default(TabClose, p)}, p); len(kept) != 0 {
 			t.Errorf("%s: New Chat took the key of Close Tab", p)
 		}

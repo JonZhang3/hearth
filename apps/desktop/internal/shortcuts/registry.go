@@ -64,6 +64,9 @@ const (
 	SettingsToggle           CommandID = "settings.toggle"
 	SettingsShortcuts        CommandID = "settings.shortcuts"
 	ThemeCycle               CommandID = "theme.cycle"
+	InterfaceZoomIn          CommandID = "interface.zoomIn"
+	InterfaceZoomOut         CommandID = "interface.zoomOut"
+	InterfaceZoomReset       CommandID = "interface.zoomReset"
 	FileSave                 CommandID = "file.save"
 	EditorFind               CommandID = "editor.find"
 	EditorReplace            CommandID = "editor.replace"
@@ -164,6 +167,9 @@ var commands = []Command{
 	{ID: SettingsShortcuts, Scope: App, Editable: true, defaults: same(key(ui.KeySlash, ModShift))},
 	// Linux desktops open a terminal with Control+Alt+T.
 	{ID: ThemeCycle, Scope: App, Editable: true, defaults: map[Platform]Binding{Darwin: key(ui.KeyT, ModMeta, ModAlt), Windows: key(ui.KeyT, ModCtrl, ModAlt), Linux: key(ui.KeyT, ModCtrl, ModAlt, ModShift)}},
+	{ID: InterfaceZoomIn, Scope: App, Editable: true, defaults: primary(ui.KeyEqual)},
+	{ID: InterfaceZoomOut, Scope: App, Editable: true, defaults: primary(ui.KeyMinus)},
+	{ID: InterfaceZoomReset, Scope: App, Editable: true, defaults: primary(ui.Key0)},
 	{ID: ProjectOpen, Scope: Workbench, Editable: true, defaults: primary(ui.KeyO)},
 	{ID: ChatPrevious, Scope: Workbench, Editable: true, defaults: primary(ui.KeyBracketLeft)},
 	{ID: ChatNext, Scope: Workbench, Editable: true, defaults: primary(ui.KeyBracketRight)},
@@ -304,15 +310,36 @@ func scopesOverlap(a, b Scope) bool {
 	return a == b || a == App || b == App || a == Workbench || b == Workbench
 }
 
+// IsInterfaceZoom reports the commands that zoom Hearth's own interface.
+func IsInterfaceZoom(id CommandID) bool {
+	return id == InterfaceZoomIn || id == InterfaceZoomOut || id == InterfaceZoomReset
+}
+
+// YieldsToBrowser reports an interface zoom command whose key a browser command
+// also has. The focused browser keeps the key.
+func YieldsToBrowser(id CommandID, p Platform, o Overrides) bool {
+	b := Effective(id, p, o)
+	return IsInterfaceZoom(id) && b.Key != ui.KeyUnknown && slices.ContainsFunc(commands, func(other Command) bool {
+		return other.Scope == Browser && Effective(other.ID, p, o) == b
+	})
+}
+
+// mayShareKey reports the interface zoom paired with a browser command: a page
+// zooms with the same keys.
+func mayShareKey(a, b Command) bool {
+	return IsInterfaceZoom(a.ID) && b.Scope == Browser || IsInterfaceZoom(b.ID) && a.Scope == Browser
+}
+
 var clipboardCommands = []CommandID{EditorCut, EditorCopy, EditorPaste, EditorUndo, EditorRedo}
 
 // AvoidsTerminal reports app commands that yield to a focused Terminal outside
 // macOS: those on a Control key, which the shell reads, and those on a
 // Control+Shift key of the Terminal itself, such as Select All. The shell has
-// no other Control+Shift keys, so the rest keep working there.
+// no other Control+Shift keys, so the rest keep working there. The zoom keys do
+// too: terminal apps commonly take them for their own zoom.
 func AvoidsTerminal(id CommandID, p Platform, o Overrides) bool {
 	c, _ := Lookup(id)
-	if p == Darwin || id == ToggleRightSidebarAlt || id == TabRecentNext || id == TabRecentPrevious || (c.Scope != App && c.Scope != Workbench) {
+	if p == Darwin || id == ToggleRightSidebarAlt || id == TabRecentNext || id == TabRecentPrevious || IsInterfaceZoom(id) || (c.Scope != App && c.Scope != Workbench) {
 		return false
 	}
 	b := Effective(id, p, o)
@@ -361,7 +388,7 @@ func Conflicts(id CommandID, b Binding, p Platform, o Overrides) []CommandID {
 			continue
 		}
 		related := scopesOverlap(self.Scope, other.Scope) || slices.Contains(clipboardCommands, other.ID) || slices.Contains(clipboardCommands, id)
-		if !related || other.Scope == Terminal && AvoidsTerminal(id, p, with) || self.Scope == Terminal && AvoidsTerminal(other.ID, p, o) {
+		if !related || mayShareKey(self, other) || other.Scope == Terminal && AvoidsTerminal(id, p, with) || self.Scope == Terminal && AvoidsTerminal(other.ID, p, o) {
 			continue
 		}
 		candidate := Effective(other.ID, p, o)
