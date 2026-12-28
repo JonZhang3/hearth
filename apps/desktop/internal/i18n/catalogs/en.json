@@ -2140,7 +2140,7 @@
   "settings.providers.updateChecks": "Check for Agent updates",
   "settings.providers.updateChecksDescription": "Periodically check each Agent''s official release channel for newer versions.",
   "settings.providers.usageRefresh": "Refresh account usage automatically",
-  "settings.providers.usageRefreshDescription": "Periodically check the usage of active accounts. When off, usage is checked only when you open the usage panel or refresh it.",
+  "settings.providers.usageRefreshDescription": "Periodically check the usage of active accounts. When off, usage is checked only when Hearth starts, when you open the usage panel or when you refresh it.",
   "settings.providers.updateSucceeded": "{name} updated to {version}",
   "settings.providers.version": "Version {version}",
   "settings.providers.variableName": "Name",
