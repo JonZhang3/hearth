@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -200,7 +201,7 @@ func (s *SourceControlService) readTurnSummaries(ctx context.Context, in c.Sourc
 			summary.State = "ready"
 			summary.Files = files
 			for i := range files {
-				if files[i].State != "text" && files[i].State != "patch" {
+				if !slices.Contains([]string{"text", "patch", c.SourceControlDiffExpired}, files[i].State) {
 					summary.State = "partial"
 				}
 				if files[i].State == "binary" {

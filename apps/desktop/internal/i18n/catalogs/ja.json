@@ -2552,6 +2552,7 @@
   "sourceControl.diff.binary.title": "バイナリファイル",
   "sourceControl.diff.loadFailed.description": "差分を読み込めませんでした。",
   "sourceControl.diff.loadFailed.title": "差分を利用できません",
+  "sourceControl.diff.expired.description": "変更内容は直近のターンのみ保持されます。",
   "sourceControl.diff.missing.description": "ファイルスナップショットを読み取れません。",
   "sourceControl.diff.missing.title": "ファイルを利用できません",
   "sourceControl.diff.too-large.description": "差分が大きすぎるため表示できません。ファイルを開いて変更を確認してください。",

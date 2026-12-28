@@ -2552,6 +2552,7 @@
   "sourceControl.diff.binary.title": "二进制文件",
   "sourceControl.diff.loadFailed.description": "无法加载此差异。",
   "sourceControl.diff.loadFailed.title": "差异不可用",
+  "sourceControl.diff.expired.description": "仅保留最近一轮的变更内容。",
   "sourceControl.diff.missing.description": "无法读取其中一个文件快照。",
   "sourceControl.diff.missing.title": "文件不可用",
   "sourceControl.diff.too-large.description": "差异过大，无法显示。请打开文件查看更改。",

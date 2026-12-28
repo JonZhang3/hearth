@@ -13,7 +13,8 @@ import (
 )
 
 // historyEditLimit is how much text the edits of an imported session may hold in memory.
-// The files changed after that are listed without their changes.
+// Beyond it, a new turn drops the texts of the turns before it, whose files are then listed
+// without line counts, and a single larger turn has its later files listed without changes.
 const historyEditLimit = 256 << 20
 
 // fileEdit is one change of a file as an agent reports it: with the whole file, with the
@@ -72,8 +73,7 @@ func (f *turnFile) record(root, path string, edit fileEdit) {
 	}
 }
 
-// diff is the net change of the file, or none if the turn undid its own edits. It holds
-// only the changed lines and those around them, so that a long history stays small.
+// diff is the net change of the file, or none if the turn undid its own edits.
 func (f *turnFile) diff(path string) []c.SourceControlDiff {
 	diff := c.SourceControlDiff{Path: path, PreviousPath: f.previous, State: "missing"}
 	if f.before == nil || f.after == nil {
@@ -83,14 +83,15 @@ func (f *turnFile) diff(path string) []c.SourceControlDiff {
 		return nil
 	}
 	patch := unifiedDiff(*f.before, *f.after, 1, 1)
-	if len(patch) > sourceDiffLimit {
+	switch {
+	case len(*f.before)+len(*f.after) <= sourceDiffLimit:
+		// The whole texts let the unchanged lines be shown as well.
+		diff.State, diff.Original, diff.Modified = "text", *f.before, *f.after
+	case len(patch) <= sourceDiffLimit:
+		diff.State, diff.Patch = "patch", patch
+	default:
 		diff.State = "too-large"
 		return []c.SourceControlDiff{diff}
-	}
-	if patch == "" { // An empty file, or one that was only renamed.
-		diff.State = "text"
-	} else {
-		diff.State, diff.Patch = "patch", patch
 	}
 	added, deleted := 0, 0
 	for line := range strings.Lines(patch) {

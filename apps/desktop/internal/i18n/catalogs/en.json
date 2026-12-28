@@ -2552,6 +2552,7 @@
   "sourceControl.diff.binary.title": "Binary file",
   "sourceControl.diff.loadFailed.description": "The diff could not be loaded.",
   "sourceControl.diff.loadFailed.title": "Diff unavailable",
+  "sourceControl.diff.expired.description": "Only the changes of the latest turn are kept.",
   "sourceControl.diff.missing.description": "One or both snapshots could not be read.",
   "sourceControl.diff.missing.title": "File unavailable",
   "sourceControl.diff.too-large.description": "This diff is too large to display. Open the file to review its changes.",

@@ -7930,6 +7930,9 @@ func (t Translator) SourceControlDiffBinaryDescription() string {
 func (t Translator) SourceControlDiffBinaryTitle() string {
 	return catalog.Format(t.Locale, "sourceControl.diff.binary.title", map[string]any{})
 }
+func (t Translator) SourceControlDiffExpiredDescription() string {
+	return catalog.Format(t.Locale, "sourceControl.diff.expired.description", map[string]any{})
+}
 func (t Translator) SourceControlDiffLfsMissing() string {
 	return catalog.Format(t.Locale, "sourceControl.diff.lfsMissing", map[string]any{})
 }

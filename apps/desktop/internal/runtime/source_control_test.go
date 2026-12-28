@@ -570,49 +570,126 @@ func TestSourceTurnEvidencePreservesUnchangedAndSharedBlobs(t *testing.T) {
 	store, _ := sqliteFixture(t)
 	seedSQLiteWorktrees(t, store, "worktree")
 	seedSQLiteThread(t, store, "worktree", "thread", nil)
+	seedSQLiteThread(t, store, "worktree", "other", nil)
 	stable := c.SourceControlDiff{Path: "stable.txt", State: "text", Modified: strings.Repeat("unchanged\n", 2048)}
 	changed := c.SourceControlDiff{Path: "changed.txt", State: "text", Modified: "previous"}
 	removed := c.SourceControlDiff{Path: "removed.txt", State: "text", Modified: "removed"}
-	save := func(turn string, files ...c.SourceControlDiff) {
+	save := func(thread string, files ...c.SourceControlDiff) {
 		t.Helper()
 		evidence, err := prepareTurnEvidence(files)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := store.mutateChat("thread", func(_ *c.ChatThread, write *chatWrite) error {
-			write.EvidenceTurnID, write.Evidence = turn, evidence
+		if err := store.mutateChat(thread, func(_ *c.ChatThread, write *chatWrite) error {
+			write.EvidenceTurnID, write.Evidence = "turn", evidence
 			return nil
 		}); err != nil {
 			t.Fatal(err)
 		}
 	}
-	save("turn", stable, changed, removed)
-	save("shared-turn", changed)
+	save("thread", stable, changed, removed)
+	save("other", changed)
 	sqliteExec(t, store, `CREATE TEMP TRIGGER preserve_stable_evidence BEFORE DELETE ON chat_turn_evidence
 		WHEN OLD.path='stable.txt' BEGIN SELECT RAISE(ABORT,'unchanged evidence was removed'); END;
 		CREATE TEMP TRIGGER preserve_stable_update BEFORE UPDATE ON chat_turn_evidence
 		WHEN OLD.path='stable.txt' BEGIN SELECT RAISE(ABORT,'unchanged evidence was overwritten'); END`)
 	updated := changed
 	updated.Modified = "updated"
-	save("turn", stable, updated)
+	save("thread", stable, updated)
 	for _, want := range []struct {
-		turn string
-		file c.SourceControlDiff
-	}{{"turn", stable}, {"turn", updated}, {"shared-turn", changed}} {
-		src := c.GitDiffSource{ThreadID: "thread", TurnID: &want.turn, Path: want.file.Path}
+		thread string
+		file   c.SourceControlDiff
+	}{{"thread", stable}, {"thread", updated}, {"other", changed}} {
+		src := c.GitDiffSource{ThreadID: want.thread, TurnID: new("turn"), Path: want.file.Path}
 		files, found, err := store.readStoredTurnEvidence(ctx, "worktree", src, false)
 		if err != nil || !found || len(files) != 1 || files[0].Modified != want.file.Modified {
-			t.Fatalf("Diff body at %s/%s became unavailable: %v", want.turn, want.file.Path, err)
+			t.Fatalf("Diff body at %s/%s became unavailable: %v", want.thread, want.file.Path, err)
 		}
 	}
 	src := c.GitDiffSource{ThreadID: "thread", TurnID: new("turn"), Path: removed.Path}
 	if files, _, err := store.readStoredTurnEvidence(ctx, "worktree", src, false); err != nil || len(files) != 0 {
 		t.Fatalf("removed path remained in the latest evidence: %v, %v", files, err)
 	}
-	save("shared-turn", updated)
+	save("other", updated)
 	if count := sqliteCount(t, store, `SELECT count(*) FROM chat_turn_evidence_blobs
 		WHERE NOT EXISTS(SELECT 1 FROM chat_turn_evidence WHERE chat_turn_evidence.hash=chat_turn_evidence_blobs.hash)`); count != 0 {
 		t.Fatal("removed evidence left unreferenced bodies on disk")
+	}
+}
+
+// A long Chat must not store the content of every turn: only the latest turn that changed
+// files can be opened, and those before it keep their files and line counts. This holds for
+// turns that ran here and for those of an imported session.
+func TestOnlyTheLatestTurnKeepsItsDiffs(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	store, _ := sqliteFixture(t)
+	seedSQLiteWorktrees(t, store, "worktree")
+	diffs := func(turn string) []c.SourceControlDiff {
+		return []c.SourceControlDiff{
+			{Path: "a.txt", State: "text", Modified: turn, Additions: new(3), Deletions: new(1)},
+			{Path: "b.txt", State: "patch", Patch: turn, PreviousPath: "old.txt", Additions: new(2), Deletions: new(0)},
+			{Path: "unknown.txt", State: "missing"},
+		}
+	}
+	const imported = "6a2f4d0e-6f0b-4c39-9a53-0f6f7c1c2b11"
+	for _, thread := range []string{"live", imported} {
+		seedSQLiteThread(t, store, "worktree", thread, nil)
+		if thread == imported {
+			sqliteExec(t, store, `INSERT INTO provider_history_imports(provider_instance_id,provider_account_id,native_session_id,thread_id,synchronized_at,native_updated_at)
+				VALUES('claude','','session',?,'2026-01-01T00:00:00Z','2026-01-01T00:00:00Z')`, thread)
+			history := historyTranscript{turnDiffs: map[string][]c.SourceControlDiff{}}
+			for _, turn := range []string{"first", "second", "third"} {
+				history.turnDiffs[turn] = diffs(turn)
+				history.activity("tool", "turn-diff:"+turn, turn, chatNow(), "done", map[string]any{})
+				history.activities[len(history.activities)-1].EventType = c.ChatTurnDiffUpdated
+			}
+			// Reading the session again must not change the result.
+			for range 2 {
+				if err := store.transaction(func() error {
+					return store.writeHistoryProjectionsLocked(ctx, historyBinding{threadID: thread, id: "session", instance: "claude"}, history)
+				}); err != nil {
+					t.Fatal(err)
+				}
+			}
+		} else {
+			// A turn without changes comes last and must not end the Diffs before it.
+			for _, turn := range []string{"first", "second", "third", "unchanged"} {
+				var files []c.SourceControlDiff
+				if turn != "unchanged" {
+					files = diffs(turn)
+				}
+				evidence, err := prepareTurnEvidence(files)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := store.mutateChat(thread, func(_ *c.ChatThread, write *chatWrite) error {
+					write.EvidenceTurnID, write.Evidence = turn, evidence
+					return nil
+				}); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		for _, turn := range []string{"first", "second", "third"} {
+			src := c.GitDiffSource{ThreadID: thread, TurnID: &turn}
+			files, _, err := store.readStoredTurnEvidence(ctx, "worktree", src, true)
+			if err != nil || len(files) != 3 || *files[0].Additions != 3 || *files[0].Deletions != 1 || files[1].PreviousPath != "old.txt" || files[2].State != "missing" {
+				t.Fatalf("%s: the summary of the %s turn is incomplete: %+v, %v", thread, turn, files, err)
+			}
+			src.Path = "a.txt"
+			opened, _, err := store.readStoredTurnEvidence(ctx, "worktree", src, false)
+			if err != nil || len(opened) != 1 || opened[0].Path != src.Path || opened[0].State != files[0].State {
+				t.Fatalf("%s: the %s turn opens as %+v, %v", thread, turn, opened, err)
+			}
+			if latest := turn == "third"; latest != (opened[0].Modified == turn) || !latest && (files[0].State != c.SourceControlDiffExpired || files[1].State != c.SourceControlDiffExpired) {
+				t.Fatalf("%s: the %s turn holds %+v", thread, turn, opened)
+			}
+		}
+	}
+	// Both Chats share the contents of the third turn, the unknown file and the expired files.
+	if count := sqliteCount(t, store, "SELECT count(*) FROM chat_turn_evidence_blobs"); count != 4 {
+		t.Fatalf("%d bodies are stored", count)
 	}
 }
 
@@ -775,7 +852,8 @@ func TestTurnNetDiffSupersedesAcknowledgedEdits(t *testing.T) {
 	}
 }
 
-// The history of a Chat holds each change as a patch, so it must be small and exact.
+// A tool call and a file too large to be stored whole are shown by a patch, so it must be
+// small and exact.
 func TestUnifiedDiffHoldsOnlyTheChangedParts(t *testing.T) {
 	t.Parallel()
 	var before, after strings.Builder
@@ -803,6 +881,11 @@ func TestUnifiedDiffHoldsOnlyTheChangedParts(t *testing.T) {
 	other := strings.ReplaceAll(before.String(), "line", "row")
 	if original, ok := undoTextEdits(other, patchTextEdits(unifiedDiff(before.String(), other, 1, 1))); !ok || original != before.String() {
 		t.Fatal("the patch of a rewritten file does not lead back to the old text")
+	}
+	large := strings.Repeat("unchanged\n", sourceDiffLimit/len("unchanged\n"))
+	file := turnFile{before: new(large + "old\n"), after: new(large + "new\n")}
+	if got := file.diff("a"); len(got) != 1 || got[0].State != "patch" || got[0].Original != "" || len(got[0].Patch) > 100 || *got[0].Additions != 1 || *got[0].Deletions != 1 {
+		t.Fatal("a large file is not stored as a patch")
 	}
 }
 
@@ -838,7 +921,7 @@ func TestTurnShowsTheNetChangeOfReportedEdits(t *testing.T) {
 	for name, test := range map[string]struct {
 		steps             []step
 		original, changed string
-		state             string // "patch" unless given; "none" if the turn left no change.
+		state             string // "text" unless given; "none" if the turn left no change.
 	}{
 		"Claude edits twice": {
 			steps: []step{
@@ -970,11 +1053,8 @@ func TestTurnShowsTheNetChangeOfReportedEdits(t *testing.T) {
 				}
 				return
 			}
-			if len(files) != 1 || files[0].State != cmp.Or(test.state, "patch") {
+			if len(files) != 1 || files[0].State != cmp.Or(test.state, "text") || files[0].Original != test.original || files[0].Modified != test.changed {
 				t.Fatalf("got %+v", files)
-			}
-			if original, ok := undoTextEdits(test.changed, patchTextEdits(files[0].Patch)); !ok || original != test.original {
-				t.Fatalf("the patch leads from %q to the text:\n%s", original, files[0].Patch)
 			}
 		})
 	}

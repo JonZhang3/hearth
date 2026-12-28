@@ -30,7 +30,11 @@ func prepareTurnEvidence(files []c.SourceControlDiff) ([]storedTurnEvidence, err
 	items := make([]storedTurnEvidence, 0, len(files))
 	paths := make(map[string]int, len(files))
 	for _, file := range files {
-		raw, err := json.Marshal(file)
+		content := file
+		if file.State == c.SourceControlDiffExpired {
+			content = c.SourceControlDiff{State: file.State} // One body serves every such file.
+		}
+		raw, err := json.Marshal(content)
 		if err != nil {
 			return nil, err
 		}
@@ -57,21 +61,70 @@ func prepareTurnEvidence(files []c.SourceControlDiff) ([]storedTurnEvidence, err
 	return items, nil
 }
 
-// replaceTurnEvidenceLocked shares the owning Chat transaction.
-func (s *SQLiteStorage) replaceTurnEvidenceLocked(thread, turn string, items []storedTurnEvidence) error {
+// withoutDiffContent leaves the paths and line counts of files. A file whose changes were
+// never known stays as it is.
+func withoutDiffContent(files []c.SourceControlDiff) []c.SourceControlDiff {
+	for i, file := range files {
+		if file.State != "missing" {
+			files[i] = c.SourceControlDiff{Path: file.Path, State: c.SourceControlDiffExpired, PreviousPath: file.PreviousPath, Additions: file.Additions, Deletions: file.Deletions}
+		}
+	}
+	return files
+}
+
+// expireTurnEvidenceLocked drops the content that the turns of a Chat other than the given
+// one hold, so that the storage does not grow with the length of the Chat. Their paths and
+// line counts remain.
+func (s *SQLiteStorage) expireTurnEvidenceLocked(thread, latest string) error {
 	ctx := context.Background()
-	rows, err := s.conn.QueryContext(ctx, `SELECT path,hash FROM chat_turn_evidence WHERE thread_id=? AND turn_id=?`, thread, turn)
+	rows, err := s.conn.QueryContext(ctx, `SELECT turn_id,summary FROM chat_turn_evidence WHERE thread_id=?1 AND turn_id IN (
+		SELECT turn_id FROM chat_turn_evidence WHERE thread_id=?1 AND turn_id<>?2 AND json_extract(summary,'$.state') NOT IN ('missing',?3))`,
+		thread, latest, c.SourceControlDiffExpired)
 	if err != nil {
 		return err
 	}
-	current := make(map[string]string)
+	turns := map[string][]c.SourceControlDiff{}
 	for rows.Next() {
-		var path, hash string
-		if err := rows.Scan(&path, &hash); err != nil {
+		var turn, summary string
+		var file c.SourceControlDiff
+		if err := errors.Join(rows.Scan(&turn, &summary), json.Unmarshal([]byte(summary), &file)); err != nil {
 			_ = rows.Close()
 			return err
 		}
-		current[path] = hash
+		turns[turn] = append(turns[turn], file)
+	}
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+		return err
+	}
+	for turn, files := range turns {
+		evidence, err := prepareTurnEvidence(withoutDiffContent(files))
+		if err != nil {
+			return err
+		}
+		if err := s.replaceTurnEvidenceLocked(thread, turn, evidence); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// replaceTurnEvidenceLocked shares the owning Chat transaction.
+func (s *SQLiteStorage) replaceTurnEvidenceLocked(thread, turn string, items []storedTurnEvidence) error {
+	ctx := context.Background()
+	rows, err := s.conn.QueryContext(ctx, `SELECT path,hash,summary FROM chat_turn_evidence WHERE thread_id=? AND turn_id=?`, thread, turn)
+	if err != nil {
+		return err
+	}
+	type reference struct{ hash, summary string }
+	current := make(map[string]reference)
+	for rows.Next() {
+		var path string
+		var item reference
+		if err := rows.Scan(&path, &item.hash, &item.summary); err != nil {
+			_ = rows.Close()
+			return err
+		}
+		current[path] = item
 	}
 	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
 		return err
@@ -80,7 +133,7 @@ func (s *SQLiteStorage) replaceTurnEvidenceLocked(thread, turn string, items []s
 	for _, item := range items {
 		previous := current[item.path]
 		delete(current, item.path)
-		if previous == item.hash {
+		if previous == (reference{item.hash, item.summary}) {
 			continue
 		}
 		if _, err := s.conn.ExecContext(ctx, `INSERT INTO chat_turn_evidence_blobs VALUES(?,?,?) ON CONFLICT(hash) DO NOTHING`, item.hash, item.zip, item.size); err != nil {
@@ -90,8 +143,8 @@ func (s *SQLiteStorage) replaceTurnEvidenceLocked(thread, turn string, items []s
 			ON CONFLICT(thread_id,turn_id,path) DO UPDATE SET hash=excluded.hash,summary=excluded.summary`, thread, turn, item.path, item.hash, item.summary); err != nil {
 			return err
 		}
-		if previous != "" {
-			replaced = append(replaced, previous)
+		if previous.hash != "" && previous.hash != item.hash {
+			replaced = append(replaced, previous.hash)
 		}
 	}
 	for path := range current {
@@ -174,6 +227,9 @@ func (s *SQLiteStorage) readStoredTurnEvidence(ctx context.Context, worktree str
 	var file c.SourceControlDiff
 	if err = json.Unmarshal(raw, &file); err != nil {
 		return nil, true, err
+	}
+	if file.State == c.SourceControlDiffExpired {
+		file.Path = src.Path
 	}
 	if file.Path != src.Path || !sourcePath(file.Path) {
 		return nil, true, errors.New("Turn evidence does not match the requested file")

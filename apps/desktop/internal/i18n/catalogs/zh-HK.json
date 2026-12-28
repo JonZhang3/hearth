@@ -2552,6 +2552,7 @@
   "sourceControl.diff.binary.title": "二進位檔案",
   "sourceControl.diff.loadFailed.description": "無法載入此差異。",
   "sourceControl.diff.loadFailed.title": "差異無法使用",
+  "sourceControl.diff.expired.description": "僅保留最近一輪的變更內容。",
   "sourceControl.diff.missing.description": "無法讀取其中一個檔案快照。",
   "sourceControl.diff.missing.title": "檔案無法使用",
   "sourceControl.diff.too-large.description": "差異過大，無法顯示。請開啟檔案查看變更。",

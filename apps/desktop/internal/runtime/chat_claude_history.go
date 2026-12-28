@@ -281,6 +281,14 @@ func (t *historyTranscript) recordHistoryEdits(diffRows *map[string]int, turn, s
 		}
 		files := t.editedFiles[turn]
 		if files == nil {
+			if t.editedBytes > historyEditLimit {
+				for _, earlier := range t.editedFiles {
+					for _, file := range earlier {
+						file.before, file.after = nil, nil
+					}
+				}
+				t.editedBytes = 0
+			}
 			files = map[string]*turnFile{}
 			t.editedFiles[turn] = files
 			(*diffRows)[turn] = len(t.activities)

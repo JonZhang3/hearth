@@ -503,7 +503,7 @@ func decodeIcon(data []byte) image.Image {
 func (d *desktop) sourceDiffContent(ctx *n.Context, v *sourceDiffView, src c.GitDiffSource, f *sourceDiffFile) {
 	t, tr, result, m := d.theme, d.tr, f.result, &f.media
 	if result.Old == nil && result.New == nil {
-		label := map[string]string{"binary": tr.SourceControlDiffBinaryDescription(), "too-large": tr.SourceControlDiffTooLargeDescription(), "missing": tr.SourceControlDiffMissingDescription()}[result.State]
+		label := map[string]string{"binary": tr.SourceControlDiffBinaryDescription(), "too-large": tr.SourceControlDiffTooLargeDescription(), "missing": tr.SourceControlDiffMissingDescription(), c.SourceControlDiffExpired: tr.SourceControlDiffExpiredDescription()}[result.State]
 		n.Text(ctx, label).Padding(8)
 		return
 	}
