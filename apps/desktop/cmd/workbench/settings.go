@@ -154,9 +154,7 @@ func (d *desktop) applyReloadedPreferences() {
 	if power := d.preferences.Current.Power; d.power.service != nil && power != d.power.status.Preferences {
 		d.updatePower(c.PowerPreferencesPatch{PreventSleep: &power.PreventSleep, KeepAwakeOnLidClose: &power.KeepAwakeOnLidClose})
 	}
-	if d.window != nil {
-		d.window.Invalidate()
-	}
+	d.invalidateWindows()
 }
 
 func (d *desktop) showSettings(ctx *n.Context) {
@@ -166,6 +164,7 @@ func (d *desktop) showSettings(ctx *n.Context) {
 	d.reloadPreferences()
 	d.settings.focus = ctx.SaveFocus()
 	d.settings.open = true
+	d.shell.CloseSheet()
 	d.external.initialized = false
 	d.settings.ssh.loaded = false
 	// Provider settings may have been edited in config.toml meanwhile.
@@ -218,6 +217,7 @@ func (d *desktop) settingsPage(ctx *n.Context) {
 		state.scroll = map[string]*n.ScrollState{}
 	}
 	width, _ := ctx.Size()
+	navigation := settingsNavigationWidth(width)
 	rows := d.settingRows()
 	rows = append(rows, d.providerSettingsSearchRows()...)
 	rows = append(rows, d.skillSearchRows()...)
@@ -231,8 +231,8 @@ func (d *desktop) settingsPage(ctx *n.Context) {
 	if strings.TrimSpace(state.query) != "" && (state.skills.inventory == nil && state.skills.err == nil || state.skills.dirty) && !state.skills.loading {
 		d.loadSettingsSkills(false)
 	}
-	n.Row(ctx).Key("settings-page").Fill().FontSize(t.UIFontSize).FontWeight(400).FixedLineHeight(t.UIFontSize*1.5).Background(t.Tokens.Color("canvas")).Padding(windowTitleBarHeight, 0, 0, 0).Children(func() {
-		n.Column(ctx).Width(256).Shrink(0).FillHeight().Children(func() {
+	n.Row(ctx).Key("settings-page").Fill().FontSize(t.UIFontSize).FontWeight(400).FixedLineHeight(t.UIFontSize*1.5).Background(t.Tokens.Color("canvas")).Padding(windowTitleBarHeight(ctx), 0, 0, 0).Children(func() {
+		n.Column(ctx).Width(navigation).Shrink(0).FillHeight().Children(func() {
 			sidebarHeaderSpace(ctx)
 			n.Box(ctx).Height(8).FillWidth()
 			n.Box(ctx).FillWidth().PaddingX(8).Children(func() {
@@ -327,14 +327,14 @@ func (d *desktop) settingsPage(ctx *n.Context) {
 		spacing := n.Box(ctx).Grow(1).MinWidth(0).FillHeight()
 		if width >= 768 {
 			top := float32(8)
-			if windowTitleBarHeight > 0 {
+			if hasWindowTitleBar {
 				top = 0
 			}
 			spacing.Padding(top, 8, 8, 0)
 		}
-		if width >= 768 && windowTitleBarHeight == 0 {
+		if width >= 768 && !hasWindowTitleBar {
 			// Include the canvas inset above the settings panel without covering controls.
-			n.Box(ctx).Key("settings-top-drag").Absolute().Left(256).Right(0).Top(0).Height(8).DragWindow()
+			n.Box(ctx).Key("settings-top-drag").Absolute().Left(navigation).Right(0).Top(0).Height(8).DragWindow()
 		}
 		spacing.Children(func() {
 			panel := n.Column(ctx).Fill().MinWidth(0).Background(t.Tokens.Color("background")).Clip()
@@ -343,7 +343,7 @@ func (d *desktop) settingsPage(ctx *n.Context) {
 				t.Tokens.Elevate(panel, "whisper")
 			}
 			panel.Children(func() {
-				if windowTitleBarHeight == 0 {
+				if !hasWindowTitleBar {
 					n.Box(ctx).Height(52).Shrink(0).FillWidth().DragWindow()
 				}
 				// Each Provider's and plugin's page keeps its own scroll position.
@@ -367,7 +367,7 @@ func (d *desktop) settingsPage(ctx *n.Context) {
 					n.Column(ctx).FillWidth().Padding(padding, padding, 80, padding).AlignItems(n.Center).Children(func() {
 						n.Column(ctx).FillWidth().MaxWidth(768).Gap(32).Children(func() {
 							if state.section == "skills" || state.section == "plugins" {
-								contentWidth := width - 256 - 2*padding
+								contentWidth := width - navigation - 2*padding
 								if width >= 768 {
 									contentWidth -= 8
 								}
@@ -387,21 +387,21 @@ func (d *desktop) settingsPage(ctx *n.Context) {
 								return
 							}
 							if state.section == "shortcuts" {
-								d.settingsShortcutsPage(ctx, width-256-2*padding)
+								d.settingsShortcutsPage(ctx, width-navigation-2*padding)
 								return
 							}
 							if state.section == "providers" {
-								contentWidth := width - 2*padding
+								contentWidth := width - navigation - 2*padding
 								if width >= 768 {
-									contentWidth -= 264
+									contentWidth -= 8
 								}
 								d.providerSettingsPage(ctx, min(contentWidth, 768))
 								return
 							}
 							if id, ok := settingsProjectID(state.section); ok {
-								contentWidth := width - 2*padding
+								contentWidth := width - navigation - 2*padding
 								if width >= 768 {
-									contentWidth -= 264
+									contentWidth -= 8
 								}
 								d.projectSettingsPage(ctx, id, min(contentWidth, 768))
 								return
@@ -420,6 +420,11 @@ func (d *desktop) settingsPage(ctx *n.Context) {
 								if !row.searchOnly && row.section == state.section && (len(groups) == 0 || groups[len(groups)-1] != row.group) {
 									groups = append(groups, row.group)
 								}
+							}
+							rowWidth := width
+							if width < 768 {
+								// The navigation leaves no room for a label beside its control.
+								rowWidth -= navigation
 							}
 							for _, group := range groups {
 								sectionRoot := n.Column(ctx).FillWidth().Gap(10)
@@ -447,7 +452,7 @@ func (d *desktop) settingsPage(ctx *n.Context) {
 													t.Separator(ctx, false, true)
 												}
 												first = false
-												d.settingRow(ctx, row, width)
+												d.settingRow(ctx, row, rowWidth)
 											}
 										}
 										mode := design.Light
@@ -710,6 +715,15 @@ func (d *desktop) settingsPageTitle(ctx *n.Context, text, revealID string) n.Ele
 	return title
 }
 
+// settingsNavigationWidth is the width of the list of settings pages. A window
+// narrow enough, as at a large interface zoom, leaves more of it to the page.
+func settingsNavigationWidth(window float32) float32 {
+	if window < 640 {
+		return 176
+	}
+	return 256
+}
+
 func settingRowPadding(width float32) float32 {
 	if width >= 640 {
 		return 20
@@ -812,7 +826,7 @@ const settingsControlWidth float32 = 224
 // dropdown control shares one width and narrow-window rule.
 func settingControl(ctx *n.Context) n.Element {
 	owner := n.Box(ctx).Width(settingsControlWidth).MaxWidthPercent(100)
-	if viewport, _ := ctx.Size(); viewport < 640 {
+	if viewport, _ := ctx.Size(); viewport < 768 {
 		owner.FillWidth()
 	}
 	return owner
@@ -888,6 +902,17 @@ func (d *desktop) settingRows() []settingRow {
 		}
 		rows = append(rows, settingRow{id: "appearance-" + id + "-font-size", section: "appearance", group: tr.SettingsAppearanceGroupsFonts(), label: label, description: description, control: func(ctx *n.Context) { d.settingFontSize(ctx, code, label) }})
 	}
+	rows = append(rows, settingRow{id: "appearance-zoom", section: "appearance", group: tr.SettingsAppearanceGroupsOther(), label: tr.SettingsZoomTitle(), control: func(ctx *n.Context) {
+		levels := make([]u.SelectOption, len(design.ZoomLevels))
+		for i, percent := range design.ZoomLevels {
+			levels[i] = u.SelectOption{Value: strconv.Itoa(percent), Label: strconv.Itoa(percent) + "%"}
+		}
+		value := strconv.Itoa(d.preferences.Current.Zoom)
+		if d.settingSelect(ctx, &value, levels, u.SelectChoiceOptions{Label: tr.SettingsZoomTitle()}) {
+			percent, _ := strconv.Atoi(value)
+			d.setInterfaceZoom(percent)
+		}
+	}})
 	rows = append(rows, settingRow{id: "appearance-pointer-cursor", section: "appearance", group: tr.SettingsAppearanceGroupsOther(), label: tr.SettingsPointerCursorTitle(), description: tr.SettingsPointerCursorDescription(), control: func(ctx *n.Context) {
 		value := d.preferences.Current.PointerCursor
 		before := value
@@ -979,7 +1004,7 @@ func (d *desktop) settingColor(ctx *n.Context, field, label string) {
 	if field == "foreground" {
 		value = colors.Foreground
 	}
-	owner := n.Row(ctx.Key(appearance.Series + ":" + string(mode))).Gap(8).Wrap().AlignItems(n.Center).TabStop(false)
+	owner := n.Row(ctx.Key(appearance.Series + ":" + string(mode))).MaxWidthPercent(100).Gap(8).Wrap().AlignItems(n.Center).TabStop(false)
 	draft := n.Local(owner, "draft", func() string { return value })
 	previous := n.Local(owner, "value", func() string { return value })
 	if *previous != value {
@@ -998,8 +1023,8 @@ func (d *desktop) settingColor(ctx *n.Context, field, label string) {
 		if field == "accent" {
 			d.settingAccentPresets(ctx, value, appearance.Overrides[appearance.Series][mode][field] != "", label, apply)
 		}
-		n.Row(ctx).Gap(4).AlignItems(n.Center).Children(func() {
-			n.Box(ctx).Width(settingsControlWidth).Children(func() {
+		n.Row(ctx).MaxWidthPercent(100).Gap(4).AlignItems(n.Center).Children(func() {
+			n.Box(ctx).Width(settingsControlWidth).MinWidth(0).Shrink(1).Children(func() {
 				d.theme.InputGroup(ctx, u.InputGroupOptions{Label: label}, func(g *u.InputGroupContent) {
 					g.Addon(u.InlineStart, func() {
 						color := n.Hex(value)
