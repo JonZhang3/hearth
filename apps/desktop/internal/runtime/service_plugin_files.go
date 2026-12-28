@@ -5,7 +5,9 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
@@ -257,8 +259,8 @@ func (repo *skillRepositoryClone) pluginVersion(ctx context.Context, folder stri
 var pluginScriptTypes = []string{".sh", ".bash", ".zsh", ".fish", ".ps1", ".bat", ".cmd", ".py", ".rb", ".pl", ".js", ".mjs", ".cjs", ".ts", ".mts"}
 
 // addedPluginPermissions lists what next, in dir, may do and current may not: a
-// Skill's scripts, and the tools it uses without asking. A script that only
-// changed is not new.
+// Skill's scripts, the commands its hooks run, and the tools it uses without
+// asking. A script that only changed is not new.
 func addedPluginPermissions(currentDir string, current servicePluginVersion, nextDir string, next servicePluginVersion) ([]c.ServicePluginPermission, error) {
 	known := map[string]bool{}
 	for _, file := range current.Files {
@@ -273,6 +275,16 @@ func addedPluginPermissions(currentDir string, current servicePluginVersion, nex
 		}
 	}
 	for _, skill := range next.skills() {
+		commands, err := pluginSkillHooks(nextDir, skill)
+		if err != nil {
+			return nil, err
+		}
+		present, _ := pluginSkillHooks(currentDir, skill)
+		for _, command := range commands {
+			if !slices.Contains(present, command) {
+				added = append(added, c.ServicePluginPermission{Skill: skill, Script: command})
+			}
+		}
 		tools, err := pluginSkillTools(nextDir, skill)
 		if err != nil {
 			return nil, err
@@ -286,18 +298,68 @@ func addedPluginPermissions(currentDir string, current servicePluginVersion, nex
 	return added, nil
 }
 
-// pluginSkillTools reads the allowed-tools of a Skill, which its author writes
-// as a list or as one line. Commas inside a rule such as Bash(a, b) belong to
-// it.
-func pluginSkillTools(dir, skill string) ([]string, error) {
+// pluginSkillHeader returns the YAML at the start of a Skill's SKILL.md, or
+// nothing if it has none.
+func pluginSkillHeader(dir, skill string) (string, error) {
 	raw, err := readSkillFile(filepath.Join(dir, pluginSkillsFolder, skill, "SKILL.md"))
 	if err != nil {
-		return nil, err
+		return "", err
 	}
 	_, rest, ok := strings.Cut(strings.ReplaceAll(string(raw), "\r\n", "\n"), "---\n")
 	header, _, closed := strings.Cut(rest, "\n---")
 	if !ok || !closed {
+		return "", nil
+	}
+	return header, nil
+}
+
+// pluginSkillHooks reads what the hooks in a Skill's header run. Claude Code
+// starts them by itself while the Skill is in use.
+func pluginSkillHooks(dir, skill string) ([]string, error) {
+	header, err := pluginSkillHeader(dir, skill)
+	if err != nil {
+		return nil, err
+	}
+	var fields struct{ Hooks any }
+	if yaml.Unmarshal([]byte(header), &fields) != nil {
+		if strings.Contains("\n"+header, "\nhooks:") {
+			return []string{"hooks"}, nil // An agent may still understand them.
+		}
 		return nil, nil
+	}
+	var commands []string
+	var collect func(value any)
+	collect = func(value any) {
+		switch value := value.(type) {
+		case []any:
+			for _, item := range value {
+				collect(item)
+			}
+		case map[string]any:
+			for _, key := range slices.Sorted(maps.Keys(value)) {
+				// A hook runs a command, calls an address or asks a model.
+				if text, ok := value[key].(string); ok && slices.Contains([]string{"command", "url", "prompt"}, key) {
+					if arguments, ok := value["args"].([]any); ok {
+						text = strings.TrimSpace(text + " " + strings.Trim(fmt.Sprint(arguments), "[]"))
+					}
+					commands = append(commands, text)
+				} else {
+					collect(value[key])
+				}
+			}
+		}
+	}
+	collect(fields.Hooks)
+	return commands, nil
+}
+
+// pluginSkillTools reads the allowed-tools of a Skill, which its author writes
+// as a list or as one line. Commas inside a rule such as Bash(a, b) belong to
+// it.
+func pluginSkillTools(dir, skill string) ([]string, error) {
+	header, err := pluginSkillHeader(dir, skill)
+	if err != nil {
+		return nil, err
 	}
 	var fields map[string]yaml.Node
 	if yaml.Unmarshal([]byte(header), &fields) != nil {

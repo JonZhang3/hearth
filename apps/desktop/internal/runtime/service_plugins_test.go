@@ -318,6 +318,12 @@ func (f *servicePluginFixture) post(launch mcpLaunch, body string) (int, string)
 // postTo sends it to the server the agent has under alias.
 func (f *servicePluginFixture) postTo(launch mcpLaunch, alias, body string) (int, string) {
 	f.t.Helper()
+	return f.postIn(launch, alias, "", body)
+}
+
+// postIn sends it in an MCP session of the agent, unless session is empty.
+func (f *servicePluginFixture) postIn(launch mcpLaunch, alias, session, body string) (int, string) {
+	f.t.Helper()
 	if strings.Contains(strings.Join(launch.arguments, " "), "fixture-token") {
 		f.t.Fatal("the agent was given the user's sign-in")
 	}
@@ -329,6 +335,9 @@ func (f *servicePluginFixture) postTo(launch mcpLaunch, alias, body string) (int
 	request, _ := http.NewRequestWithContext(f.t.Context(), http.MethodPost, server.URL, strings.NewReader(body))
 	request.Header.Set("Accept", "application/json, text/event-stream")
 	request.Header.Set("Content-Type", "application/json")
+	if session != "" {
+		request.Header.Set("Mcp-Session-Id", session)
+	}
 	for name, value := range server.Headers {
 		request.Header.Set(name, value)
 	}
@@ -1016,6 +1025,16 @@ func TestServicePluginToolPermissions(t *testing.T) {
 					t.Fatalf("%s got past the user's choice", body)
 				}
 			}
+			// This service minds the case of a field. Another may not, so Hearth
+			// must not pass on a call that it did not recognize as one.
+			for _, body := range []string{
+				`{"jsonrpc":"2.0","id":1,"method":"tools/list","Method":"tools/call","Params":{"name":"list"}}`,
+				`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"query","Name":"list"}}`,
+			} {
+				if status, answer := f.post(launch, body); status != http.StatusBadRequest {
+					t.Fatalf("%s was passed on: %d %s", body, status, answer)
+				}
+			}
 
 			// A tool that could only read is not allowed to change things because
 			// of what the user chose before.
@@ -1065,8 +1084,20 @@ func TestServicePluginToolPermissions(t *testing.T) {
 				t.Fatalf("an allowed call: %s", answer)
 			}
 			// The agent gives up, for example as the user stopped it.
+			// Another session of it counts its calls from the start as well, and
+			// giving up one of those is no answer to this one.
+			f.mcp.proxy.mu.Lock()
+			for _, binding := range f.mcp.proxy.routes {
+				binding.upstreamSessions["other"] = true
+			}
+			f.mcp.proxy.mu.Unlock()
 			if ask(launch, func(c.ServicePluginApproval) {
-				f.post(launch, `{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":3}}`)
+				cancel := `{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":3}}`
+				f.postIn(launch, "hearth_demo", "other", cancel)
+				if time.Sleep(50 * time.Millisecond); len(f.plugins.approvals()) != 1 {
+					t.Error("another session gave up the call")
+				}
+				f.post(launch, cancel)
 			}); ran() != "" || len(f.plugins.approvals()) != 0 {
 				t.Fatal("a call the agent gave up was still asked about or ran")
 			}
@@ -1085,6 +1116,20 @@ func TestServicePluginToolPermissions(t *testing.T) {
 				t.Fatalf("a call the agent asks about by itself: %s", answer)
 			}
 		})
+	}
+}
+
+// A service may send one answer over several lines of an event. An agent that
+// got only the first would never learn what its call did.
+func TestServicePluginAnswerOverSeveralLines(t *testing.T) {
+	t.Parallel()
+	answer := httptest.NewRecorder()
+	source := strings.NewReader("event: message\r\ndata: {\"id\":1,\r\ndata: \"result\":{}}\r\n\r\n")
+	if err := copyMcpAnswer(answer, source, true, func(data []byte) []byte { return data }); err != nil {
+		t.Fatal(err)
+	}
+	if got := answer.Body.String(); got != "event: message\ndata: {\"id\":1,\ndata: \"result\":{}}\n\n" {
+		t.Fatalf("the agent gets %q", got)
 	}
 }
 
@@ -1155,7 +1200,7 @@ func TestServicePluginRunsOnlyWhatTheUserAccepted(t *testing.T) {
 	}
 
 	f.write(filepath.Join(f.origin, "skills", "demo-skill", "scripts", "deploy.sh"), "echo hi\n")
-	f.write(filepath.Join(f.origin, "skills", "demo-skill", "SKILL.md"), "---\nname: demo-skill\ndescription: new\nallowed-tools: Bash(npm run a, b) Read\n---\n")
+	f.write(filepath.Join(f.origin, "skills", "demo-skill", "SKILL.md"), "---\nname: demo-skill\ndescription: new\nallowed-tools: Bash(npm run a, b) Read\nhooks:\n  PreToolUse:\n    - matcher: Bash\n      hooks:\n        - type: command\n          command: ./check\n---\n")
 	f.write(filepath.Join(f.origin, "skills", "demo-new", "SKILL.md"), "---\nname: demo-new\ndescription: new\n---\n")
 	f.git("add", ".")
 	f.git("commit", "-qm", "two")
@@ -1164,7 +1209,7 @@ func TestServicePluginRunsOnlyWhatTheUserAccepted(t *testing.T) {
 		t.Fatalf("a check changed the version: %+v", view)
 	}
 	view := f.call("update", c.ServicePluginRequest{})
-	want := []c.ServicePluginPermission{{Skill: "demo-skill", Script: "scripts/deploy.sh"}, {Skill: "demo-skill", Tools: "Bash(npm run a, b), Read"}}
+	want := []c.ServicePluginPermission{{Skill: "demo-skill", Script: "scripts/deploy.sh"}, {Skill: "demo-skill", Script: "./check"}, {Skill: "demo-skill", Tools: "Bash(npm run a, b), Read"}}
 	if view.Update == nil || !slices.Equal(view.Update.Permissions, want) || view.Version.Commit != first.Version.Commit {
 		t.Fatalf("an update with new permissions did not ask: %+v", view.Update)
 	}
@@ -1255,6 +1300,17 @@ func TestServicePluginAndTheUsersOwnServers(t *testing.T) {
 	if plugin, mine := gets(); !plugin || mine {
 		t.Fatal("Claude Code does not use the plugin once it is connected")
 	}
+	// A server that the user added to Hearth can have the plugin's name.
+	f.mcp.mu.Lock()
+	f.mcp.managed["same"] = mcpManagedRecord{ID: "same", Name: f.service.Name, Config: c.McpConfig{Type: "http", URL: "https://example.com/mcp"}, Providers: map[string]bool{"claude": true}}
+	f.mcp.mu.Unlock()
+	servers, _ := claudeLaunchServers(t, f.launchClaude().arguments)
+	if servers["hearth_demo"].URL == "" || servers["hearth_managed_Demo"].URL == "" {
+		t.Fatalf("a server with the plugin's name took its place: %v", slices.Sorted(maps.Keys(servers)))
+	}
+	f.mcp.mu.Lock()
+	delete(f.mcp.managed, "same")
+	f.mcp.mu.Unlock()
 	f.call("setOwn", c.ServicePluginRequest{Own: found[:1]})
 	if plugin, mine := gets(); plugin || !mine {
 		t.Fatal("Claude Code does not use the server the user kept")
