@@ -58,7 +58,7 @@ type mcpProxyBinding struct {
 	upstreamSessions          map[string]bool
 	ordinary, control, stream int
 	// waiting ends the wait of each tool call that needs the user's answer, by
-	// the ID of its request.
+	// mcpCallKey.
 	waiting map[string]context.CancelFunc
 	// unprompted are the tools the agent was told not to ask about.
 	unprompted []string
@@ -293,11 +293,11 @@ func (p *mcpProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			body = plugin.body
 			initialize, toolCall, toolList = plugin.method == "initialize", plugin.method == "tools/call", plugin.method == "tools/list"
 			if plugin.method == "notifications/cancelled" {
-				p.cancelWaiting(binding, plugin.canceled)
+				p.cancelWaiting(binding, session, plugin.canceled)
 			}
 			if toolCall {
 				// Before it takes a slot, as the user may be away.
-				if w = p.permitTool(ctx, w, binding, plugin); w == nil {
+				if w = p.permitTool(ctx, w, binding, session, plugin); w == nil {
 					return
 				}
 				if waited, ok := w.(*mcpWaitingWriter); ok {

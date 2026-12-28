@@ -273,7 +273,10 @@ func (s *McpSettings) prepareLaunchWith(parent context.Context, cfg c.ProviderIn
 	for _, id := range slices.Sorted(maps.Keys(s.managed)) {
 		record := s.managed[id]
 		if _, ok := record.provider(cfg.InstanceID); ok && (withPlugins || record.Plugin == "") {
-			if !mcpAddressUsable(record.Config.URL) || s.checkMcpAlias(cfg.InstanceID, record.Name, record.ID) != nil {
+			// A plugin's name is only shown: agents know its server by an alias that
+			// no server of the user's has.
+			taken := record.Plugin == "" && s.checkMcpAlias(cfg.InstanceID, record.Name, record.ID) != nil
+			if !mcpAddressUsable(record.Config.URL) || taken {
 				s.mu.Unlock()
 				return launch, mcpError("MCP_CONFIG_INVALID")
 			}

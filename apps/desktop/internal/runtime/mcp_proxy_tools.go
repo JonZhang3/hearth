@@ -54,6 +54,9 @@ func parseMcpPluginMessage(body []byte) (mcpPluginMessage, error) {
 	if err := json.Unmarshal(body, &fields); err != nil {
 		return out, err
 	}
+	if err := checkMcpKeys(fields, "jsonrpc", "id", "method", "params", "result", "error"); err != nil {
+		return out, err
+	}
 	out.id = fields["id"]
 	if raw := fields["method"]; raw != nil {
 		if err := json.Unmarshal(raw, &out.method); err != nil {
@@ -63,6 +66,9 @@ func parseMcpPluginMessage(body []byte) (mcpPluginMessage, error) {
 	if raw := fields["params"]; raw != nil && (out.method == "tools/call" || out.method == "notifications/cancelled") {
 		var params map[string]json.RawMessage
 		if err := json.Unmarshal(raw, &params); err != nil {
+			return out, err
+		}
+		if err := checkMcpKeys(params, "name", "arguments", "requestId", "_meta"); err != nil {
 			return out, err
 		}
 		out.canceled = params["requestId"]
@@ -83,6 +89,20 @@ func parseMcpPluginMessage(body []byte) (mcpPluginMessage, error) {
 	return out, err
 }
 
+// checkMcpKeys refuses fields that spell one of keys in another case. Hearth
+// would pass such a field on unread, while a service that ignores the case would
+// take it for the real one.
+func checkMcpKeys(fields map[string]json.RawMessage, keys ...string) error {
+	for field := range fields {
+		for _, key := range keys {
+			if field != key && strings.EqualFold(field, key) {
+				return fmt.Errorf("the field %q is not %q", field, key)
+			}
+		}
+	}
+	return nil
+}
+
 // currentRecord returns record with the settings in force now.
 func (s *McpSettings) currentRecord(record mcpManagedRecord) mcpManagedRecord {
 	s.mu.Lock()
@@ -100,8 +120,9 @@ func (p *mcpProxy) pluginCall(binding *mcpProxyBinding, message mcpPluginMessage
 }
 
 // permitTool decides about a call before it goes to the service. It returns the
-// writer for the service's answer, or nil if it refused the call itself.
-func (p *mcpProxy) permitTool(ctx context.Context, w http.ResponseWriter, binding *mcpProxyBinding, message mcpPluginMessage) http.ResponseWriter {
+// writer for the service's answer, or nil if it refused the call itself. session
+// is the MCP session the call came in.
+func (p *mcpProxy) permitTool(ctx context.Context, w http.ResponseWriter, binding *mcpProxyBinding, session string, message mcpPluginMessage) http.ResponseWriter {
 	record := p.owner.currentRecord(binding.record)
 	permission := record.Tools.permission(message.tool)
 	if permission == c.ServiceToolFollow && slices.Contains(binding.unprompted, message.tool) {
@@ -119,7 +140,7 @@ func (p *mcpProxy) permitTool(ctx context.Context, w http.ResponseWriter, bindin
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	key := string(message.id)
+	key := mcpCallKey(session, message.id)
 	p.mu.Lock()
 	binding.waiting[key] = cancel
 	p.mu.Unlock()
@@ -154,11 +175,15 @@ func (p *mcpProxy) permitTool(ctx context.Context, w http.ResponseWriter, bindin
 	}
 }
 
-// cancelWaiting ends the wait for a call that the agent gave up.
-func (p *mcpProxy) cancelWaiting(binding *mcpProxyBinding, id json.RawMessage) {
+// mcpCallKey tells the calls of one binding apart. Several sessions can share it,
+// and each counts its requests from the start.
+func mcpCallKey(session string, id json.RawMessage) string { return session + "\n" + string(id) }
+
+// cancelWaiting ends the wait for a call that the agent gave up in session.
+func (p *mcpProxy) cancelWaiting(binding *mcpProxyBinding, session string, id json.RawMessage) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if cancel := binding.waiting[string(id)]; cancel != nil {
+	if cancel := binding.waiting[mcpCallKey(session, id)]; cancel != nil {
 		cancel()
 	}
 }
@@ -350,7 +375,9 @@ func copyMcpAnswer(w http.ResponseWriter, source io.Reader, events bool, edit fu
 		default:
 			event := head.Bytes()
 			if data.Len() > 0 {
-				event = append(append(append(event, "data: "...), edit(data.Bytes())...), '\n')
+				// Each line of the message needs the field's name again.
+				message := bytes.ReplaceAll(edit(data.Bytes()), []byte("\n"), []byte("\ndata: "))
+				event = append(append(append(event, "data: "...), message...), '\n')
 			}
 			if err := write(append(event, '\n')); err != nil {
 				return err

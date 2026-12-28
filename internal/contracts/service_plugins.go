@@ -216,8 +216,8 @@ type ServicePluginUpdate struct {
 	Permissions []ServicePluginPermission `json:"permissions,omitempty"`
 }
 
-// ServicePluginPermission is a script a Skill brings, or a tool it may use
-// without asking.
+// ServicePluginPermission is a script or a hook's command a Skill brings, or a
+// tool it may use without asking.
 type ServicePluginPermission struct {
 	Skill  string `json:"skill"`
 	Script string `json:"script,omitempty"`
