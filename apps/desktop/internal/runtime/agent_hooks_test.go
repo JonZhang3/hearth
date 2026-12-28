@@ -989,6 +989,12 @@ func TestGrokTerminalReportsDriveActivity(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(hooks.Close)
+	answers, titles := make(chan struct{}, 8), make(chan string, 8)
+	hooks.OnTerminalChatEvent(func(_ string, event TerminalChatEvent, _ time.Time) {
+		if event == TerminalChatResponse {
+			answers <- struct{}{}
+		}
+	})
 	token, _, err := hooks.registerPane("grok", terminalKey{"worktree", "tab", "pane"}, "grok", nil)
 	if err != nil {
 		t.Fatal(err)
@@ -1002,16 +1008,24 @@ func TestGrokTerminalReportsDriveActivity(t *testing.T) {
 		}
 	}
 	entry := func(session string, pid int) string { return fmt.Sprintf(`{"session_id":%q,"pid":%d}`, session, pid) }
+	hooks.setTerminalTitleReader(token, func(_ context.Context, session, _ string) nativeAgentTitle {
+		titles <- session
+		return nativeAgentTitle{text: "Named", native: true}
+	})
 	hooks.nameSession(token, "grok", grokNamedSession([]string{"--session-id", first}), func(session string) string { return grokSessionOnScreen(home, session) })
 	text := func(value string) string { return base64.StdEncoding.EncodeToString([]byte(value)) }
-	for _, step := range []struct{ list, report, status, session, request string }{
-		{"", "state=idle:app=grok", "idle", first, ""},
-		{"[" + entry(first, 7) + "," + entry(uuid.NewString(), 8) + "]", "state=working:app=grok", "working", first, ""},
-		{"", "state=done:app=grok:id=s2:msg=" + text("Elsewhere"), "working", first, ""},
-		{"", "state=blocked:kind=permission:app=grok", "waiting-permission", first, ""},
-		{"", "state=blocked:kind=question:app=grok:msg=" + text("Which color?"), "waiting-input", first, "Which color?"},
-		{"", "state=done:app=grok:msg=" + text("Turn complete in 0.1s."), "done", first, ""}, // Not what the model answered.
-		{"[" + entry(first, 7) + "," + entry(second, 7) + "," + entry(uuid.NewString(), 8) + "]", "state=working:app=grok", "working", second, ""},
+	for _, step := range []struct {
+		list, report, status, session, request string
+		answered                               bool
+	}{
+		{"", "state=idle:app=grok", "idle", first, "", false},
+		{"[" + entry(first, 7) + "," + entry(uuid.NewString(), 8) + "]", "state=working:app=grok", "working", first, "", false},
+		{"", "state=done:app=grok:id=s2:msg=" + text("Elsewhere"), "working", first, "", false},
+		{"", "state=blocked:kind=permission:app=grok", "waiting-permission", first, "", false},
+		{"", "state=blocked:kind=question:app=grok:msg=" + text("Which color?"), "waiting-input", first, "Which color?", false},
+		{"", "state=done:app=grok:msg=" + text("Turn complete in 0.1s."), "done", first, "", true}, // Not what the model answered.
+		{"[" + entry(first, 7) + "," + entry(second, 7) + "," + entry(uuid.NewString(), 8) + "]", "state=working:app=grok", "working", second, "", false},
+		{"", "state=idle:app=grok", "idle", second, "", true}, // Done, while the user looks at it.
 	} {
 		if step.list != "" {
 			open(step.list)
@@ -1024,6 +1038,25 @@ func TestGrokTerminalReportsDriveActivity(t *testing.T) {
 		if status != step.status || activity.session != step.session || activity.request != step.request || activity.reply != "" {
 			t.Fatalf("after %q: status %q, request %q, answer %q, session %q, want %+v", step.report, status, activity.request, activity.reply, activity.session, step)
 		}
+		if !step.answered {
+			continue
+		}
+		select {
+		case <-answers:
+		case <-time.After(time.Second):
+			t.Fatalf("no answer recorded after %q", step.report)
+		}
+		select {
+		case session := <-titles:
+			if session != step.session {
+				t.Fatalf("read the title of %q, want %q", session, step.session)
+			}
+		case <-time.After(time.Second):
+			t.Fatalf("no title read after %q", step.report)
+		}
+	}
+	if len(answers) != 0 {
+		t.Fatalf("%d answers too many", len(answers))
 	}
 }
 

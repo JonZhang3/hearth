@@ -387,12 +387,15 @@ func (h *AgentHooks) terminalReport(token, kind, text string) {
 		status = "idle" // Antigravity also says so for a moment as it starts.
 	}
 	a.parent, a.liveParent, a.ended = status, true, state == "clear"
+	inTurn := prior == "working" || prior == "waiting-permission" || prior == "waiting-input"
 	var event TerminalChatEvent
 	switch {
-	case status == "working" && prior != "working" && prior != "waiting-permission" && prior != "waiting-input":
+	case status == "working" && !inTurn:
 		event = TerminalChatPrompt
 		a.reply = ""
-	case status == "done" && prior != "done":
+	case status == "done" && prior != "done", kind == "grok" && status == "idle" && inTurn:
+		// Grok is done only where the user does not look: while its terminal has the
+		// focus, it is idle right after a turn.
 		event = TerminalChatResponse
 	}
 	if status != "waiting-input" && status != "waiting-permission" {
@@ -416,7 +419,7 @@ func (h *AgentHooks) terminalReport(token, kind, text string) {
 	}
 	if a.ended {
 		b.stopTitleRead()
-	} else if status == "done" && a.session != "" {
+	} else if (event == TerminalChatResponse || status == "done") && a.session != "" {
 		h.readTerminalTitle(b)
 	}
 	b.captureRecovery()
