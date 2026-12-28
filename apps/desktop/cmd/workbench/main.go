@@ -386,7 +386,7 @@ func main() {
 			Hidden: showOpening,
 			// An inset title bar adds an empty AppKit toolbar to the full-screen reveal.
 			TitleBarStyle:        mygo.TitleBarHidden,
-			TitleBarHeight:       int(windowTitleBarHeight),
+			TitleBarHeight:       int(u.WindowTitleBarHeight),
 			TrafficLightPosition: &mygo.Point{X: 16, Y: 19},
 			Content:              n.View(d.render),
 		})
@@ -789,6 +789,7 @@ func worktreeName(w c.Worktree) string {
 	return filepath.Base(w.Path)
 }
 func (d *desktop) render(ctx *n.Context) {
+	ctx.SetZoom(d.interfaceZoom())
 	previous, previousVideos := d.visiblePDFs, d.visibleVideos
 	d.visiblePDFs, d.visibleVideos = nil, nil
 	d.lightboxShown = false
@@ -837,7 +838,7 @@ func (d *desktop) render(ctx *n.Context) {
 			if d.onboardingShown() {
 				d.onboardingPage(ctx.Key("onboarding"))
 			} else {
-				t.Workbench(ctx, &d.shell, u.WorkbenchOptions{Layout: d.layout, Translate: tr, ToolsVisible: d.rightSidebarVisible(), ToolsWidth: d.rightSidebarWidth(), TitleBar: windowTitleBarHeight, FullScreen: d.window != nil && d.window.IsFullScreen(), ToggleRequested: toggleSidebar}, u.WorkbenchSlots{
+				t.Workbench(ctx, &d.shell, u.WorkbenchOptions{Layout: d.layout, Translate: tr, ToolsVisible: d.rightSidebarVisible(), ToolsWidth: d.rightSidebarWidth(), TitleBar: windowTitleBarHeight(ctx), FullScreen: d.window != nil && d.window.IsFullScreen(), ToggleRequested: toggleSidebar}, u.WorkbenchSlots{
 					Sidebar: func() { d.sidebar(ctx) }, Main: func(widths app.ShellWidths) { d.main(ctx, widths) }, Status: func() { d.workbenchStatus(ctx) },
 				})
 			}
@@ -857,7 +858,7 @@ func (d *desktop) render(ctx *n.Context) {
 				d.settingsPage(ctx)
 			}
 		})
-		if windowTitleBarHeight > 0 && !d.onboardingShown() {
+		if hasWindowTitleBar && !d.onboardingShown() {
 			d.windowTitleBar(ctx.Key("window-title-bar"))
 		}
 		d.videoScreenOverlay(ctx.Key("video-screen"))
@@ -915,9 +916,9 @@ func (d *desktop) renderToasts(ctx *n.Context, w *mygo.Window, state *u.ToasterS
 	}
 	var safeTop float32
 	if customHeader {
-		safeTop = 52
-		if windowTitleBarHeight > 0 {
-			safeTop = windowTitleBarHeight + u.MorphingTabsHeaderHeight
+		safeTop = 52 + u.WindowButtonsDrop(ctx)
+		if hasWindowTitleBar {
+			safeTop = windowTitleBarHeight(ctx) + u.MorphingTabsHeaderHeight
 		}
 	}
 	d.theme.Toaster(ctx, d.toasts, state, u.ToasterOptions{Label: d.tr.SettingsSectionsNotifications(), CloseLabel: d.tr.CommonClose(), SafeTop: safeTop})
@@ -1051,14 +1052,14 @@ func (d *desktop) sidebar(ctx *n.Context) {
 
 // windowStartInset is how far the window controls and the Sidebar toggle reach
 // into the start of the content panel's header while navigation is collapsed.
-func (d *desktop) windowStartInset() float32 {
+func (d *desktop) windowStartInset(ctx *n.Context) float32 {
 	switch {
-	case d.layout.Open, windowTitleBarHeight > 0:
+	case d.layout.Open, hasWindowTitleBar:
 		return 0
 	case d.window != nil && d.window.IsFullScreen():
 		return 40
 	}
-	return 112
+	return u.WindowButtonsEnd(ctx) + 24
 }
 
 // headerStartSpace keeps width clear at the start of a Tab header.
@@ -1091,6 +1092,8 @@ func (d *desktop) presentViewTabs(session *c.ChatView) *viewTabs {
 		if d.presentedTabs != nil {
 			d.presentedTabs.rail.Unmount(nil)
 		}
+		// The Sidebar led here; its sheet would cover the view.
+		d.shell.CloseSheet()
 		d.presentedTabs = tabs
 	}
 	return tabs
@@ -1201,7 +1204,7 @@ func (d *desktop) chatViewContent(ctx *n.Context) {
 	}
 	d.theme.MorphingTabs(ctx, &rail.rail, u.MorphingTabsOptions{Items: items, Value: activeTab, SingleTitleID: singleTitleID, AriaLabel: d.tr.ViewTabs(), CloseLabel: func(title string) string {
 		return d.tr.ViewCloseTab() + " · " + title
-	}, StartContent: headerStartSpace(d.windowStartInset()), EndContent: func(ctx *n.Context, budget float32) {
+	}, StartContent: headerStartSpace(d.windowStartInset(ctx)), EndContent: func(ctx *n.Context, budget float32) {
 		d.chatToolbar(ctx, budget, session)
 	},
 		Callbacks: u.MorphingTabsCallbacks{

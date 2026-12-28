@@ -54,6 +54,7 @@ language = "zh-CN"          # system | en | ja | zh-CN | zh-TW | zh-HK
 [appearance]
 theme = "dark"              # system | light | dark
 palette = "ayu"
+zoom = 125                  # 50 | 67 | 75 | 80 | 90 | 100 | 110 | 125 | 150 | 175 | 200，默认 100
 pointer_cursor = false
 wrap_code_blocks = true     # 聊天代码块自动换行，由代码块上的按钮切换
 show_hearthling = false     # Composer 上的 Hearthling，默认显示

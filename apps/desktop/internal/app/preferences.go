@@ -38,6 +38,8 @@ type Preferences struct {
 	SidebarCollapsedProjects     map[string]bool                    `json:"sidebarCollapsedProjects,omitempty"`
 	Notifications                NotificationPreferences            `json:"notifications"`
 	Power                        c.PowerPreferences                 `json:"-"`
+	// Zoom is the interface zoom in percent, one of design.ZoomLevels.
+	Zoom int `json:"-"`
 	// HearthlingPlace is where Hearthling stands on the Composer, from 0 at the
 	// right end to 1 at the left.
 	HearthlingPlace float32 `json:"-"`
@@ -92,7 +94,7 @@ type DiffSelection struct {
 
 // defaultPreferences are the values a fresh installation shows.
 func defaultPreferences() Preferences {
-	p := Preferences{Theme: "system", Language: "system", Appearance: design.DefaultAppearance(), Typography: design.DefaultTypography(), PointerCursor: true, ShowHearthling: true, AutoSaveMode: "off", AutoSaveDelay: 1000, Notifications: DefaultNotificationPreferences()}
+	p := Preferences{Theme: "system", Language: "system", Appearance: design.DefaultAppearance(), Typography: design.DefaultTypography(), Zoom: design.DefaultZoom, PointerCursor: true, ShowHearthling: true, AutoSaveMode: "off", AutoSaveDelay: 1000, Notifications: DefaultNotificationPreferences()}
 	normalizePreferences(&p)
 	return p
 }
@@ -110,6 +112,9 @@ func normalizePreferences(p *Preferences) {
 	}
 	if p.Typography.CodeSize < design.MinCodeFontSize || p.Typography.CodeSize > design.MaxCodeFontSize {
 		p.Typography.CodeSize = design.DefaultCodeFontSize
+	}
+	if !design.ValidZoom(p.Zoom) {
+		p.Zoom = design.DefaultZoom
 	}
 	p.Typography.UIFamilies = design.NormalizeFontFamilies(p.Typography.UIFamilies)
 	p.Typography.CodeFamilies = design.NormalizeFontFamilies(p.Typography.CodeFamilies)

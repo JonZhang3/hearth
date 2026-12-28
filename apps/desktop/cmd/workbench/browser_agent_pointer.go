@@ -72,7 +72,7 @@ func (d *desktop) sendBrowserAgentPointer(page *browserPage, pointer browserAgen
 	marker := b.PointerMarker{Sequence: pointer.sequence, Label: label(d.tr), LabelMS: 1000, HoldMS: 10000, Font: d.theme.UIFont, FontSize: d.theme.UIFontSize - 2,
 		Fill: [3]uint8{fill.R, fill.G, fill.B}, Ink: [3]uint8{ink.R, ink.G, ink.B}, ReduceMotion: pointer.reduced}
 	if point != nil {
-		zoom := page.tab.Zoom
+		zoom := page.tab.Zoom * page.surfaceZoom()
 		if metrics := page.browserDeviceRenderMetrics(); metrics.Scale > 0 {
 			zoom *= metrics.Scale
 		}
