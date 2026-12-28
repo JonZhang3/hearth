@@ -73,6 +73,11 @@ func (h *AgentHooks) attachLaunch(kind, cwd string, launch *mcpLaunch, env map[s
 		// Hooks would make it ask whether the user trusts the folder. It takes an
 		// ID for a new session instead, and answers in its output.
 		launch.arguments = nameGrokSession(launch.arguments)
+		if runtime.GOOS == "windows" {
+			// There it does not ask whether the terminal takes its reports, and an
+			// answer would not reach it. It reports to a terminal that sets this.
+			env["REX_BLOCK"] = "hearth"
+		}
 	}
 	return nil
 }

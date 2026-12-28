@@ -1,6 +1,10 @@
 package runtime
 
-import c "github.com/JonZhang3/hearth/internal/contracts"
+import (
+	"runtime"
+
+	c "github.com/JonZhang3/hearth/internal/contracts"
+)
 
 // terminalLaunchAdditions lists, in launch order, what launchProviderTerminal
 // adds to a Provider's own launch, so Settings can preview the whole command.
@@ -62,6 +66,9 @@ func terminalLaunchAdditions(kind string, openCode2 bool) []c.TerminalLaunchAddi
 			// Its unified build takes no MCP servers for one launch.
 			add("browser", "arg", "--plugin-dir …", true),
 			add("status", "arg", "--session-id …", false))
+		if runtime.GOOS == "windows" {
+			additions = append(additions, add("status", "env", "REX_BLOCK=hearth", false))
+		}
 	default:
 		return nil
 	}

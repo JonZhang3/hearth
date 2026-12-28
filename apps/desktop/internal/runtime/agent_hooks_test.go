@@ -1241,7 +1241,7 @@ func TestSettingsPreviewShowsWhereTheStatusHooksGo(t *testing.T) {
 			t.Fatalf("%s v2=%v: the preview shows no status hooks", tc.kind, tc.v2)
 		}
 		for _, text := range shown {
-			if name, value, _ := strings.Cut(text, "="); name == "OPENCODE_CONFIG_CONTENT" || name == "AGY_CLI_OSC7501" {
+			if name, value, _ := strings.Cut(text, "="); name == "OPENCODE_CONFIG_CONTENT" || name == "AGY_CLI_OSC7501" || name == "REX_BLOCK" {
 				if env[name] == "" || !strings.Contains(value, "…") && env[name] != value {
 					t.Fatalf("%s v2=%v: the preview shows %q, the launch has %q", tc.kind, tc.v2, text, env[name])
 				}

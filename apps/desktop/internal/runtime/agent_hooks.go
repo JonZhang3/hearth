@@ -315,7 +315,8 @@ func (h *AgentHooks) consumeLocked(binding *hookBinding, kind string, data map[s
 // Antigravity and Grok add the conversation's title and a msg, both in Base64.
 const terminalStatusOSC = 7501
 
-// terminalStatusOffer answers Grok, which asks whether the terminal takes its reports.
+// terminalStatusOffer answers Grok, which asks whether the terminal takes its reports,
+// except on Windows (see attachLaunch).
 const terminalStatusOffer = "\x1b]7501;?\x1b\\"
 
 // nameSession tells which session a pane begins with, and how to find the one on
