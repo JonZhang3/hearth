@@ -247,8 +247,9 @@ func (d *desktop) providerUsageStatus(ctx *n.Context, entries []c.ProviderSettin
 	if settings.settings == nil && settings.err == nil {
 		d.loadProviderSettings()
 	}
-	// With automatic refresh off, opening the panel is how a Provider gets a
-	// reading, so it stays in the trigger without one.
+	// With automatic refresh off, only the read at startup comes by itself.
+	// Opening the panel is how a Provider gets another one, so it stays in the
+	// trigger without a reading.
 	onRequest, unread := d.providerUsageOnRequest(), false
 	summaries := make([]quotaSummary, 0, len(entries))
 	descriptions := make([]string, 0, len(entries))

@@ -2127,7 +2127,7 @@
   "settings.providers.updateChecks": "自动检查智能体更新",
   "settings.providers.updateChecksDescription": "定期从每个智能体的官方发布渠道检查新版本。",
   "settings.providers.usageRefresh": "自动刷新账户额度",
-  "settings.providers.usageRefreshDescription": "定期查询当前账户的额度。关闭后仅在打开额度面板或手动刷新时查询。",
+  "settings.providers.usageRefreshDescription": "定期查询当前账户的额度。关闭后仅在启动 Hearth、打开额度面板或手动刷新时查询。",
   "settings.providers.updateSucceeded": "{name} 已更新至 {version}",
   "settings.providers.version": "版本 {version}",
   "settings.providers.variableName": "名称",
