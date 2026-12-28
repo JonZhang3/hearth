@@ -274,6 +274,9 @@ func (d *desktop) chatTimeline(ctx *n.Context, view *chatView, detailsWidth, com
 				return ""
 			}
 			message := row.entry.message
+			if result, ok := row.entry.commandResult(); ok {
+				return result.Command
+			}
 			if message.Role == "user" {
 				body, _, _ := core.ChatUserContent(message.Content)
 				return body
@@ -462,6 +465,11 @@ func chatRowBottomPadding(rows []chatTurnRow, index int, last bool) float32 {
 		return 0
 	case item.liveProcess && index+1 < len(rows) && rows[index+1].liveProcess:
 		return chatProcessGap
+	case (item.kind == "working" || item.kind == "worked") && index+1 < len(rows) && chatCommandResultRow(rows[index+1]):
+		return 8
+	case chatCommandResultRow(item):
+		// Its line ends right above the reply.
+		return 0
 	case item.kind == "" && item.entry.message != nil && !item.entry.reasoning():
 		return 16
 	case index+1 < len(rows) && chatUserMessageRow(rows[index+1]):

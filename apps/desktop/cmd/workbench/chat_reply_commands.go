@@ -229,3 +229,69 @@ func (d *desktop) replyCommandRow(ctx *n.Context, state *chatMarkdownState, comm
 		}
 	})
 }
+
+// commandResult reads the command result that an entry's message handed to the
+// agent, if that is what it holds.
+func (e chatTimelineEntry) commandResult() (c.CommandResult, bool) {
+	if e.message == nil || e.message.Role != "user" {
+		return c.CommandResult{}, false
+	}
+	return c.ReadCommandResult(e.message.Content)
+}
+
+// placeChatCommandResults puts each command result that began a Turn below that
+// Turn's header, right above what the agent answers.
+func placeChatCommandResults(rows []chatTurnRow) {
+	for i := 0; i+1 < len(rows); i++ {
+		header := rows[i+1]
+		if !chatCommandResultRow(rows[i]) || header.kind != "working" && header.kind != "worked" {
+			continue
+		}
+		rows[i], rows[i+1] = header, rows[i]
+		// The rows the header folds no longer touch it.
+		if i+2 < len(rows) {
+			rows[i+2].headed = false
+		}
+		i++
+	}
+}
+
+func chatCommandResultRow(row chatTurnRow) bool {
+	if row.kind != "" || row.entry == nil {
+		return false
+	}
+	_, ok := row.entry.commandResult()
+	return ok
+}
+
+// chatCommandResult names the command that the reply below it answers and how
+// it ended, tied to that reply by a line.
+func (d *desktop) chatCommandResult(ctx *n.Context, id string, result c.CommandResult) {
+	const (
+		// lineLeft puts the line above the reply's first letter.
+		lineLeft = 7
+		radius   = 6
+		// below is how far the line reaches into the space above the reply's
+		// first letters, which leaves the same gap there as before the icon.
+		below = 3
+	)
+	t, tr := d.theme, d.tr
+	n.Row(ctx.Key(id)).FillWidth().MinWidth(0).Height(commandRowHeight).Padding(0, 0, 0, lineLeft).AlignItems(n.Center).TextColor(t.Tokens.Color("faint-foreground")).Children(func() {
+		color := t.Tokens.Color("muted-foreground").Alpha(.45)
+		n.Box(ctx).Size(12, commandRowHeight/2+.5).AlignSelf(n.End).Shrink(0).AccessHidden(true).Draw(func(p *n.Painter, r n.Rect) {
+			// Only the top left corner of the outline lies within the clip.
+			r.H += below
+			p.Clip(r, 0, func() {
+				p.Stroke(n.Rect{X: r.X, Y: r.Y, W: r.W + 2*radius, H: r.H + 2*radius}, color, radius, 1)
+			})
+		})
+		n.Icon(ctx, icons.Get("ComputerTerminal01Icon", false)).Size(16, 16).Margin(0, 7, 0, commandLineGap).Shrink(0).AccessHidden(true)
+		command := n.Text(ctx, chatQueueExcerpt(result.Command)).SingleLine().MinWidth(0)
+		t.TooltipIfTruncated(ctx, command, command, result.Command)
+		outcome, tone := tr.ChatResponseDone(), "faint-foreground"
+		if result.ExitCode != 0 {
+			outcome, tone = tr.ChatResponseExitCode()+" "+fmt.Sprint(result.ExitCode), "destructive"
+		}
+		n.Text(ctx, outcome).SingleLine().Margin(0, 0, 0, 10).Shrink(0).FontSize(t.UIFontSize - 1.2).FontFeatures("tnum").TextColor(t.Tokens.Color(tone))
+	})
+}
