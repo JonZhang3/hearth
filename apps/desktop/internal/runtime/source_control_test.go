@@ -775,6 +775,37 @@ func TestTurnNetDiffSupersedesAcknowledgedEdits(t *testing.T) {
 	}
 }
 
+// The history of a Chat holds each change as a patch, so it must be small and exact.
+func TestUnifiedDiffHoldsOnlyTheChangedParts(t *testing.T) {
+	t.Parallel()
+	var before, after strings.Builder
+	for i := range 5000 {
+		line := fmt.Sprintf("line %d\n", i+1)
+		before.WriteString(line)
+		switch i + 1 {
+		case 10:
+			line = "ten\n"
+		case 14:
+			line = ""
+		case 4999:
+			line += "more\n"
+		case 5000:
+			line = "line 5000"
+		}
+		after.WriteString(line)
+	}
+	want := "@@ -7,11 +7,10 @@\n line 7\n line 8\n line 9\n-line 10\n+ten\n line 11\n line 12\n line 13\n-line 14\n line 15\n line 16\n line 17\n" +
+		"@@ -4997,4 +4996,5 @@\n line 4997\n line 4998\n line 4999\n-line 5000\n+more\n+line 5000\n\\ No newline at end of file\n"
+	if got := unifiedDiff(before.String(), after.String(), 1, 1); got != want {
+		t.Fatalf("got\n%s", got)
+	}
+	// Texts without a common line are one change, however long they are.
+	other := strings.ReplaceAll(before.String(), "line", "row")
+	if original, ok := undoTextEdits(other, patchTextEdits(unifiedDiff(before.String(), other, 1, 1))); !ok || original != before.String() {
+		t.Fatal("the patch of a rewritten file does not lead back to the old text")
+	}
+}
+
 // Agents tell a change in their own ways, as their CLIs report it here. A past turn must
 // show exactly what it changed in a file, whatever the number and order of its edits, and
 // say that it does not know rather than show a wrong change.
@@ -807,7 +838,7 @@ func TestTurnShowsTheNetChangeOfReportedEdits(t *testing.T) {
 	for name, test := range map[string]struct {
 		steps             []step
 		original, changed string
-		state             string // "text" unless given; "none" if the turn left no change.
+		state             string // "patch" unless given; "none" if the turn left no change.
 	}{
 		"Claude edits twice": {
 			steps: []step{
@@ -939,8 +970,11 @@ func TestTurnShowsTheNetChangeOfReportedEdits(t *testing.T) {
 				}
 				return
 			}
-			if len(files) != 1 || files[0].State != cmp.Or(test.state, "text") || files[0].Original != test.original || files[0].Modified != test.changed {
+			if len(files) != 1 || files[0].State != cmp.Or(test.state, "patch") {
 				t.Fatalf("got %+v", files)
+			}
+			if original, ok := undoTextEdits(test.changed, patchTextEdits(files[0].Patch)); !ok || original != test.original {
+				t.Fatalf("the patch leads from %q to the text:\n%s", original, files[0].Patch)
 			}
 		})
 	}

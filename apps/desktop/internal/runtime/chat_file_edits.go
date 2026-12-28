@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"fmt"
 	"os"
 	"regexp"
 	"slices"
@@ -71,7 +72,8 @@ func (f *turnFile) record(root, path string, edit fileEdit) {
 	}
 }
 
-// diff is the net change of the file, or none if the turn undid its own edits.
+// diff is the net change of the file, or none if the turn undid its own edits. It holds
+// only the changed lines and those around them, so that a long history stays small.
 func (f *turnFile) diff(path string) []c.SourceControlDiff {
 	diff := c.SourceControlDiff{Path: path, PreviousPath: f.previous, State: "missing"}
 	if f.before == nil || f.after == nil {
@@ -80,12 +82,26 @@ func (f *turnFile) diff(path string) []c.SourceControlDiff {
 	if *f.before == *f.after && *f.after != "" && f.previous == "" {
 		return nil
 	}
-	if len(*f.before)+len(*f.after) > sourceDiffLimit {
+	patch := unifiedDiff(*f.before, *f.after, 1, 1)
+	if len(patch) > sourceDiffLimit {
 		diff.State = "too-large"
 		return []c.SourceControlDiff{diff}
 	}
-	diff.State, diff.Original, diff.Modified = "text", *f.before, *f.after
-	diff.Additions, diff.Deletions = changedLines(diff.Original, diff.Modified)
+	if patch == "" { // An empty file, or one that was only renamed.
+		diff.State = "text"
+	} else {
+		diff.State, diff.Patch = "patch", patch
+	}
+	added, deleted := 0, 0
+	for line := range strings.Lines(patch) {
+		switch line[0] {
+		case '+':
+			added++
+		case '-':
+			deleted++
+		}
+	}
+	diff.Additions, diff.Deletions = &added, &deleted
 	return []c.SourceControlDiff{diff}
 }
 
@@ -172,35 +188,129 @@ func patchTextEdits(patch string) []textEdit {
 	return edits
 }
 
-// changedLines counts the lines that the shortest way from one text to another adds and
-// removes. It gives up on texts that differ too much to compare quickly.
-func changedLines(before, after string) (added, deleted *int) {
-	from, to := slices.Collect(strings.Lines(before)), slices.Collect(strings.Lines(after))
-	if len(from) == 0 || len(to) == 0 {
-		return new(len(to)), new(len(from))
+// lineChange is a run of lines that others replaced: those from oldStart up to oldEnd of
+// one text by those from newStart up to newEnd of the other.
+type lineChange struct{ oldStart, oldEnd, newStart, newEnd int }
+
+// lineChanges is the shortest way from one text to another, in order. Texts that differ
+// too much to compare quickly give one change from the first difference to the last.
+func lineChanges(before, after []string) []lineChange {
+	// The search needs memory for the square of this number.
+	const most = 3000
+	start := 0
+	for start < len(before) && start < len(after) && before[start] == after[start] {
+		start++
 	}
-	const most = 10_000
-	// reach holds, per diagonal, how far into the first text a number of changes leads.
-	reach := make([]int, 2*min(most, len(from)+len(to))+3)
+	oldEnd, newEnd := len(before), len(after)
+	for oldEnd > start && newEnd > start && before[oldEnd-1] == after[newEnd-1] {
+		oldEnd--
+		newEnd--
+	}
+	whole := []lineChange{{start, oldEnd, start, newEnd}}
+	if start == oldEnd && start == newEnd {
+		return nil
+	}
+	if start == oldEnd || start == newEnd {
+		return whole
+	}
+	from, to := before[start:oldEnd], after[start:newEnd]
+	// reach holds, per diagonal, how far into the first text a number of changes leads,
+	// and rounds what it held before each further change.
+	reach := make([]int32, 2*min(most, len(from)+len(to))+3)
 	middle := len(reach) / 2
+	var rounds [][]int32
+	// comesFrom is the diagonal that leads farthest onto another one.
+	comesFrom := func(reach []int32, middle, diagonal, changes int) int {
+		if diagonal == -changes || diagonal != changes && reach[middle+diagonal-1] < reach[middle+diagonal+1] {
+			return diagonal + 1 // A line of the second text is added.
+		}
+		return diagonal - 1
+	}
 	for changes := range middle {
+		rounds = append(rounds, slices.Clone(reach[middle-changes-1:middle+changes+2]))
 		for diagonal := -changes; diagonal <= changes; diagonal += 2 {
-			at := middle + diagonal
-			x := 0
-			if diagonal == -changes || diagonal != changes && reach[at-1] < reach[at+1] {
-				x = reach[at+1]
-			} else {
-				x = reach[at-1] + 1
+			previous := comesFrom(reach, middle, diagonal, changes)
+			x := int(reach[middle+previous])
+			if previous < diagonal {
+				x++
 			}
 			for x < len(from) && x-diagonal < len(to) && from[x] == to[x-diagonal] {
 				x++
 			}
-			reach[at] = x
-			if x >= len(from) && x-diagonal >= len(to) {
-				plus := (changes + len(to) - len(from)) / 2
-				return &plus, new(changes - plus)
+			reach[middle+diagonal] = int32(x)
+			if x < len(from) || x-diagonal < len(to) {
+				continue
+			}
+			// Follow the way back, and join the changes that touch.
+			var found []lineChange
+			for ; changes > 0; changes-- {
+				round := rounds[changes]
+				previous := comesFrom(round, changes+1, diagonal, changes)
+				x := int(round[changes+1+previous])
+				step := lineChange{x, x, x - previous, x - previous}
+				if previous < diagonal {
+					step.oldEnd++
+				} else {
+					step.newEnd++
+				}
+				if last := len(found) - 1; last >= 0 && found[last].oldStart == step.oldEnd && found[last].newStart == step.newEnd {
+					found[last].oldStart, found[last].newStart = step.oldStart, step.newStart
+				} else {
+					found = append(found, step)
+				}
+				diagonal = previous
+			}
+			slices.Reverse(found)
+			for i := range found {
+				found[i] = lineChange{found[i].oldStart + start, found[i].oldEnd + start, found[i].newStart + start, found[i].newEnd + start}
+			}
+			return found
+		}
+	}
+	return whole
+}
+
+// unifiedDiff describes the change from one text to another as the hunks of a unified
+// patch, with the lines around each change. The texts begin at the lines oldLine and
+// newLine of the file.
+func unifiedDiff(before, after string, oldLine, newLine int) string {
+	const context = 3 // Unchanged lines shown around a change.
+	old, new := slices.Collect(strings.Lines(before)), slices.Collect(strings.Lines(after))
+	var patch strings.Builder
+	write := func(mark string, lines []string) {
+		for _, line := range lines {
+			patch.WriteString(mark + line)
+			if !strings.HasSuffix(line, "\n") {
+				patch.WriteString("\n\\ No newline at end of file\n")
 			}
 		}
 	}
-	return nil, nil
+	first := func(line, count int) int { // An empty side is named by the line before it.
+		if count == 0 {
+			line--
+		}
+		return line
+	}
+	changes := lineChanges(old, new)
+	for len(changes) > 0 {
+		// Changes whose surroundings touch share a hunk.
+		count := 1
+		for count < len(changes) && changes[count].oldStart-changes[count-1].oldEnd <= 2*context {
+			count++
+		}
+		hunk, last := changes[:count], changes[count-1]
+		changes = changes[count:]
+		lead, tail := min(context, hunk[0].oldStart), min(context, len(old)-last.oldEnd)
+		at, newAt := hunk[0].oldStart-lead, hunk[0].newStart-lead
+		oldCount, newCount := last.oldEnd+tail-at, last.newEnd+tail-newAt
+		fmt.Fprintf(&patch, "@@ -%d,%d +%d,%d @@\n", first(oldLine+at, oldCount), oldCount, first(newLine+newAt, newCount), newCount)
+		for _, change := range hunk {
+			write(" ", old[at:change.oldStart])
+			write("-", old[change.oldStart:change.oldEnd])
+			write("+", new[change.newStart:change.newEnd])
+			at = change.oldEnd
+		}
+		write(" ", old[at:at+tail])
+	}
+	return patch.String()
 }
