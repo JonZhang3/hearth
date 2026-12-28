@@ -8,6 +8,10 @@ import (
 	"time"
 )
 
+// providerProbeTimeout ends the check of a CLI that hangs. The first start of a CLI may
+// unpack its own runtime, which takes one kind of Grok 12 seconds on a small Windows PC.
+const providerProbeTimeout = 30 * time.Second
+
 // ProviderProbeAdapter is an immutable identity for one configured/account-bound
 // adapter. Replacement must allocate a new handle even when instance IDs match.
 type ProviderProbeAdapter struct {
@@ -58,7 +62,7 @@ func newProviderProbeTasks(timeout time.Duration, previous func(string) *c.Provi
 		panic("probe tasks require snapshot and commit owners")
 	}
 	if timeout <= 0 {
-		timeout = 10 * time.Second
+		timeout = providerProbeTimeout
 	}
 	return &ProviderProbeTasks{slots: map[string]*providerProbeSlot{}, timeout: timeout, previous: previous, commit: commit}
 }

@@ -9,6 +9,10 @@ import (
 	"time"
 )
 
+// providerAccountTimeout covers a change of accounts, which Runtime answers after it
+// checked the Agent again. That check alone may take 30 seconds.
+const providerAccountTimeout = time.Minute
+
 // SelectProviderAccount validates the original nullable selection and never
 // retries a switch after transport failure; the durable outcome may be unknown.
 func (client *Client) SelectProviderAccount(ctx context.Context, input c.ProviderAccountSelectionInput) (*c.ProviderAccountState, error) {
@@ -20,7 +24,7 @@ func (client *Client) SelectProviderAccount(ctx context.Context, input c.Provide
 	if err != nil {
 		return nil, err
 	}
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, providerAccountTimeout)
 	defer cancel()
 	var result json.RawMessage
 	if err := client.Request(ctx, "provider.accounts.select", checked, &result); err != nil {
@@ -46,7 +50,7 @@ func (client *Client) RemoveProviderAccount(ctx context.Context, input c.Provide
 	if err != nil {
 		return nil, err
 	}
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, providerAccountTimeout)
 	defer cancel()
 	var result json.RawMessage
 	if err := client.Request(ctx, "provider.accounts.remove", checked, &result); err != nil {
