@@ -880,9 +880,6 @@ func (t Translator) ChatCommandFailed(code string) string {
 func (t Translator) ChatCommandHandOver() string {
 	return catalog.Format(t.Locale, "chat.command.handOver", map[string]any{})
 }
-func (t Translator) ChatCommandHandedOver() string {
-	return catalog.Format(t.Locale, "chat.command.handedOver", map[string]any{})
-}
 func (t Translator) ChatCommandInterrupted(code string) string {
 	return catalog.Format(t.Locale, "chat.command.interrupted", map[string]any{"code": code})
 }

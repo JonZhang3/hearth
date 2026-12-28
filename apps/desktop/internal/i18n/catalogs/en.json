@@ -235,7 +235,6 @@
   "chat.command.viewOutput": "View output in Terminal",
   "chat.command.stop": "Stop command",
   "chat.command.handOver": "Give to agent",
-  "chat.command.handedOver": "Given to agent",
   "chat.command.notHandedOver": "Result not given to agent",
   "chat.command.secretsMasked": "Possible secrets masked",
   "chat.command.result": "Command result: {command}",

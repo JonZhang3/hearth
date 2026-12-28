@@ -235,7 +235,6 @@
   "chat.command.viewOutput": "ターミナルで出力を表示",
   "chat.command.stop": "コマンドを停止",
   "chat.command.handOver": "エージェントに渡す",
-  "chat.command.handedOver": "エージェントに渡しました",
   "chat.command.notHandedOver": "結果をエージェントに渡せませんでした",
   "chat.command.secretsMasked": "シークレットの可能性がある部分を伏せました",
   "chat.command.result": "コマンドの結果: {command}",

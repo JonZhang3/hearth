@@ -178,7 +178,7 @@ func commandConnector(ctx *n.Context, color n.Color) {
 }
 
 // replyCommandRow follows a command once it has run: its output, how it ended
-// and whether the agent has the result.
+// and, when the agent does not have the result, a button that gives it.
 func (d *desktop) replyCommandRow(ctx *n.Context, state *chatMarkdownState, command chatReplyCommand) {
 	run, ran := d.commandRuns.runs[state.worktree][command.id]
 	busy := d.commandRuns.busy[state.worktree+":"+command.id]
@@ -211,10 +211,11 @@ func (d *desktop) replyCommandRow(ctx *n.Context, state *chatMarkdownState, comm
 			note(tr.ScriptsStateStopped(), "muted-foreground")
 		case run.ExitCode != nil && *run.ExitCode != 0:
 			note(commandOutcome(tr, *run.ExitCode), "destructive")
+		case run.OutputReleased:
+			// Without the button, nothing else would stand in the row.
+			note(tr.ChatResponseDone(), "muted-foreground")
 		}
 		switch run.Handover {
-		case c.ScriptHandoverSent:
-			note(tr.ChatCommandHandedOver(), "muted-foreground")
 		case c.ScriptHandoverHeld, c.ScriptHandoverFailed:
 			if run.Handover == c.ScriptHandoverFailed {
 				note(tr.ChatCommandNotHandedOver(), "muted-foreground")

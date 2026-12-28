@@ -235,7 +235,6 @@
   "chat.command.viewOutput": "在終端檢視輸出",
   "chat.command.stop": "停止指令",
   "chat.command.handOver": "交給智能體",
-  "chat.command.handedOver": "已交給智能體",
   "chat.command.notHandedOver": "結果未交給智能體",
   "chat.command.secretsMasked": "已遮蓋疑似密鑰",
   "chat.command.result": "指令結果：{command}",
