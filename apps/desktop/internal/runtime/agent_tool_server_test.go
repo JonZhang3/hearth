@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -16,6 +17,7 @@ import (
 	"time"
 
 	c "github.com/JonZhang3/hearth/internal/contracts"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 // claudeServer is one entry of the MCP configuration a launch gives Claude.
@@ -307,5 +309,136 @@ func TestAgentSecretsStayOutOfArguments(t *testing.T) {
 			}
 		}
 		launch.cleanup()
+	}
+}
+
+// All Antigravity Terminals read the same folder, so it must hold no secret, and
+// what it starts must reach the browser of the Terminal that it runs in only.
+// Outside Hearth, where Antigravity starts it too, it must stay without tools.
+func TestAntigravityTerminalsReachTheirOwnBrowser(t *testing.T) {
+	t.Parallel()
+	home := t.TempDir()
+	config := c.ProviderInstanceConfig{Kind: "antigravity", InstanceID: "antigravity", DisplayName: "Antigravity", BinaryPath: "agy", Enabled: true}
+	view := &c.ChatView{ViewID: "view", WorktreeID: "worktree"}
+	calls := make(chan c.BrowserAgentRequest, 4)
+	chats := &ChatService{sessions: &ChatViewStore{views: map[string]*c.ChatView{view.ViewID: view}}, browserHost: func(_ context.Context, request c.BrowserAgentRequest) c.BrowserAgentResult {
+		if request.Tool != "release" {
+			calls <- request
+		}
+		return c.BrowserAgentResult{Text: "answer for " + request.Owner}
+	}}
+	t.Cleanup(chats.toolServer.close)
+	terminals := &TerminalService{chats: chats}
+	hooks := &AgentHooks{root: t.TempDir()}
+
+	type terminal struct {
+		launch mcpLaunch
+		env    map[string]string
+	}
+	var folder string
+	open := func(tab string) terminal {
+		t.Helper()
+		view.Tabs = append(view.Tabs, &c.TerminalTab{ViewTabBase: c.ViewTabBase{ID: tab, Kind: "terminal"}})
+		opened := terminal{launch: mcpLaunch{cleanup: func() {}}, env: map[string]string{"HOME": home}}
+		if err := terminals.attachTerminalBrowser(t.Context(), &opened.launch, config, home, home, opened.env, terminalKey{tab: tab}); err != nil {
+			t.Fatal(err)
+		}
+		if err := hooks.attachLaunch(config.Kind, home, &opened.launch, opened.env); err != nil {
+			t.Fatal(err)
+		}
+		folder = opened.launch.arguments[slices.Index(opened.launch.arguments, "--add-dir")+1]
+		return opened
+	}
+	first, second := open("first"), open("second")
+	defer second.launch.cleanup()
+	secrets := []string{first.env[browserBridgeToken], second.env[browserBridgeToken]}
+	if secrets[0] == "" || secrets[0] == secrets[1] {
+		t.Fatalf("the Terminals do not have a secret each: %q", secrets)
+	}
+	if err := filepath.WalkDir(folder, func(path string, entry os.DirEntry, err error) error {
+		if err != nil || entry.IsDir() {
+			return err
+		}
+		raw, err := os.ReadFile(path)
+		if strings.Contains(string(raw), secrets[0]) || strings.Contains(string(raw), secrets[1]) {
+			t.Errorf("%s holds a secret", path)
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	raw, err := os.ReadFile(filepath.Join(folder, ".agents", antigravityServersFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var settings struct {
+		Servers map[string]struct {
+			Command string
+			Args    []string
+		} `json:"mcpServers"`
+	}
+	if err := json.Unmarshal(raw, &settings); err != nil {
+		t.Fatal(err)
+	}
+	bridge := settings.Servers[antigravityBrowserServer]
+	// start runs the bridge as Antigravity would in a terminal with env.
+	start := func(env map[string]string, args ...string) *exec.Cmd {
+		command := exec.CommandContext(t.Context(), bridge.Command, append(slices.Clone(bridge.Args), args...)...)
+		command.Env = append(os.Environ(), probeEnvironmentEntries(env)...)
+		return command
+	}
+	connect := func(env map[string]string) (*mcp.ClientSession, []string) {
+		t.Helper()
+		session, err := mcp.NewClient(&mcp.Implementation{Name: "agy", Version: "1"}, nil).Connect(t.Context(), &mcp.CommandTransport{Command: start(env)}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = session.Close() })
+		tools, err := session.ListTools(t.Context(), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var names []string
+		for _, tool := range tools.Tools {
+			names = append(names, tool.Name)
+		}
+		return session, names
+	}
+	if _, tools := connect(nil); len(tools) != 0 {
+		t.Fatalf("outside Hearth the bridge has tools: %v", tools)
+	}
+	session, tools := connect(first.env)
+	if !slices.Contains(tools, "browser_open") {
+		t.Fatalf("the bridge has no browser: %v", tools)
+	}
+	result, err := session.CallTool(t.Context(), &mcp.CallToolParams{Name: "browser_open", Arguments: map[string]string{"action": "new", "url": "https://example.com"}})
+	if err != nil || result.IsError {
+		t.Fatalf("browser_open failed: %v %v", result, err)
+	}
+	ofFirst := <-calls
+
+	// The command serves the first message, before Antigravity has the tools.
+	output, err := start(second.env, "browser_open", "action=new", "url=https://example.com/?a=b").CombinedOutput()
+	if err != nil {
+		t.Fatalf("%v: %s", err, output)
+	}
+	ofSecond := <-calls
+	if ofFirst.Owner == ofSecond.Owner || strings.TrimSpace(string(output)) != "answer for "+ofSecond.Owner || !strings.Contains(string(ofSecond.Arguments), `"https://example.com/?a=b"`) {
+		t.Fatalf("the calls were %+v and %+v, the command printed %s", ofFirst, ofSecond, output)
+	}
+	if output, err := start(second.env, "browser_inspect", "tab_id=1", "action=set_viewport", "width=800", "height=600").CombinedOutput(); err != nil {
+		t.Fatalf("%v: %s", err, output)
+	}
+	if sized := <-calls; !strings.Contains(string(sized.Arguments), `"tab_id":"1"`) || !strings.Contains(string(sized.Arguments), `"width":800`) {
+		t.Fatalf("the command did not keep to the types of the tool: %s", sized.Arguments)
+	}
+
+	first.launch.cleanup()
+	if result, err := session.CallTool(t.Context(), &mcp.CallToolParams{Name: "browser_tabs"}); err != nil || !result.IsError {
+		t.Fatalf("the browser outlived its Terminal: %v %v", result, err)
+	}
+	if output, err := start(first.env, "browser_tabs").CombinedOutput(); err == nil {
+		t.Fatalf("the command outlived its Terminal: %s", output)
 	}
 }

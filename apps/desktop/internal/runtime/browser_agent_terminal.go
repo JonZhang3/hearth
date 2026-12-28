@@ -76,8 +76,7 @@ func terminalServerNames(ctx context.Context, config c.ProviderInstanceConfig, c
 }
 
 func (s *TerminalService) attachTerminalBrowser(ctx context.Context, launch *mcpLaunch, config c.ProviderInstanceConfig, cwd, home string, env map[string]string, key terminalKey) error {
-	// Antigravity Terminals do not have the browser tools yet.
-	if s.chats == nil || s.chats.browserHost == nil || config.Kind == "antigravity" || (config.Kind == "grok" && !launch.grokPlugins) ||
+	if s.chats == nil || s.chats.browserHost == nil || (config.Kind == "antigravity" && antigravityElsewhere(launch.arguments)) || (config.Kind == "grok" && !launch.grokPlugins) ||
 		(config.Kind == "opencode" && (config.ServerURL != nil || slices.Contains(launch.arguments, "attach"))) {
 		return nil
 	}
@@ -159,6 +158,9 @@ func (s *TerminalService) attachTerminalBrowser(ctx context.Context, launch *mcp
 			return err
 		}
 		launch.arguments = append(launch.arguments, "--extension", path)
+	case "antigravity":
+		// The folder that attachLaunch adds starts the bridge, which reads these.
+		env[browserBridgeAddress], env[browserBridgeToken] = address, session.secret
 	case "grok":
 		launch.acpServers = append(launch.acpServers, acpServer(name, address, auth))
 	default:

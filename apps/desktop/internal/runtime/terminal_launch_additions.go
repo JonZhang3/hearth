@@ -55,9 +55,12 @@ func terminalLaunchAdditions(kind string, openCode2 bool) []c.TerminalLaunchAddi
 			add("browser", "arg", "--extension …", false),
 			add("status", "arg", "--extension …", false))
 	case "antigravity":
-		// The browser is not connected to its Terminals yet.
 		additions = append(additions,
+			// Only version 1.6.0 and later have a shared server to stay away from.
+			add("standalone", "prefix", "--no-server", true),
 			add("skills", "arg", "--add-dir …", true),
+			add("browser", "env", browserBridgeAddress+"=…", false),
+			add("browser", "env", browserBridgeToken+"=…", false),
 			add("status", "arg", "--add-dir …", false),
 			add("status", "env", "AGY_CLI_OSC7501=on", false))
 	case "grok":
