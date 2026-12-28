@@ -642,6 +642,11 @@ func (t *grokTurn) tool(update map[string]any) error {
 		return nil // A subagent has a card of its own.
 	}
 	if status == "" {
+		if grokDeletes(call) {
+			// Grok does not tell what a deleted file held. This comes too late if the
+			// file is gone already.
+			call["deletedText"] = readEditedFile(t.execution.turnRoot, turnFilePath(t.execution.turnRoot, grokDeletedPath(call)))
+		}
 		return t.emit("item/started", map[string]any{"item": item}, "")
 	}
 	if task := grokBackgroundTask(chatProviderObject(item, "result")); task != "" {
@@ -650,12 +655,7 @@ func (t *grokTurn) tool(update map[string]any) error {
 	if err := t.emit("item/completed", map[string]any{"item": item}, ""); err != nil || status == "failed" {
 		return err
 	}
-	for _, path := range grokEditedFiles(name, call) {
-		if err := t.editedPath(path); err != nil {
-			return err
-		}
-	}
-	return nil
+	return t.edited(grokFileEdits(call)...)
 }
 
 // follow adds an update to its call. It returns the call as an item for the Chat, with
@@ -838,21 +838,57 @@ func grokDiffs(call map[string]any) []map[string]any {
 	return diffs
 }
 
-// grokEditedFiles are the files a tool call changed.
-func grokEditedFiles(name string, call map[string]any) []string {
-	var paths []string
-	add := func(path string) {
-		if path != "" && !slices.Contains(paths, path) {
-			paths = append(paths, path)
-		}
+// grokDiffPlaces are the places at which a change replaced a text. Without any, Grok
+// wrote the whole file.
+func grokDiffPlaces(diff map[string]any) []map[string]any {
+	var places []map[string]any
+	for _, raw := range historyRows(chatProviderObject(diff, "_meta")["details"]) {
+		places = append(places, accountObject(raw))
 	}
+	if places == nil {
+		places = append(places, map[string]any{"old_string": diff["oldText"], "new_string": diff["newText"]})
+	}
+	return places
+}
+
+// grokFileEdits are the files that a tool call changed. Grok tells the replaced texts.
+func grokFileEdits(call map[string]any) []fileEdit {
+	var edits []fileEdit
 	for _, diff := range grokDiffs(call) {
-		add(chatProviderString(diff, "path"))
+		edit := fileEdit{Path: chatProviderString(diff, "path")}
+		for _, place := range grokDiffPlaces(diff) {
+			// The lines before tell whether the file still holds the change there. Those
+			// after it are not reliable if the text was replaced in several places.
+			before := chatProviderString(place, "context_before")
+			line, _ := place["new_line"].(float64)
+			start := before + chatProviderString(place, "line_prefix")
+			edit.Parts = append(edit.Parts, textEdit{
+				Line: max(1, int(line)-strings.Count(before, "\n")),
+				Old:  start + chatProviderString(place, "old_string"), New: start + chatProviderString(place, "new_string"),
+			})
+		}
+		edits = append(edits, edit)
 	}
-	if chatProviderString(call, "kind") == "delete" {
-		add(chatProviderString(chatProviderObject(call, "rawInput"), "path", "file_path"))
+	if grokDeletes(call) {
+		edit := fileEdit{Path: grokDeletedPath(call)}
+		if text, _ := call["deletedText"].(*string); text != nil {
+			edit.Before, edit.After = text, new("")
+		}
+		edits = append(edits, edit)
 	}
-	return paths
+	return edits
+}
+
+// grokDeletes tells whether a call is one of the tool for deleting files.
+func grokDeletes(call map[string]any) bool {
+	// The first report of a call names the kind only here.
+	tool := chatProviderObject(chatProviderObject(call, "_meta"), "x.ai/tool")
+	return tool["kind"] == "delete" || call["kind"] == "delete"
+}
+
+// grokDeletedPath is the file that a call of the tool for deleting names.
+func grokDeletedPath(call map[string]any) string {
+	return chatProviderString(chatProviderObject(call, "rawInput"), "path", "file_path")
 }
 
 // grokToolResult is what a tool returned, as content blocks and details.
@@ -925,14 +961,12 @@ func grokBackgroundTask(result map[string]any) string {
 // grokPatch describes a change as a patch. Grok reports only the replaced text, with
 // the lines around it and where it stands in the file.
 func grokPatch(diff map[string]any) string {
-	places := historyRows(chatProviderObject(diff, "_meta")["details"])
-	if len(places) == 0 {
-		return unifiedDiff(chatProviderString(diff, "oldText"), chatProviderString(diff, "newText"), 1, 1)
-	}
 	var patch strings.Builder
-	for _, raw := range places {
-		place := accountObject(raw)
+	for _, place := range grokDiffPlaces(diff) {
 		before, after, prefix := chatProviderString(place, "context_before"), chatProviderString(place, "context_after"), chatProviderString(place, "line_prefix")
+		if chatProviderString(place, "new_string") == "" {
+			after = "" // Grok leaves out the line right after a text that it removed.
+		}
 		whole := func(field string) string {
 			text := chatProviderString(place, field)
 			if text != "" && !strings.HasSuffix(text, "\n") {

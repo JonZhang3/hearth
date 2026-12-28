@@ -2524,6 +2524,9 @@ func (t Translator) DiffViewerInvalid() string {
 func (t Translator) DiffViewerJump() string {
 	return catalog.Format(t.Locale, "diffViewer.jump", map[string]any{})
 }
+func (t Translator) DiffViewerLastTurnChanges() string {
+	return catalog.Format(t.Locale, "diffViewer.lastTurnChanges", map[string]any{})
+}
 func (t Translator) DiffViewerLineStatistics(added string, deleted string) string {
 	return catalog.Format(t.Locale, "diffViewer.lineStatistics", map[string]any{"added": added, "deleted": deleted})
 }
@@ -2553,6 +2556,27 @@ func (t Translator) DiffViewerRefresh() string {
 }
 func (t Translator) DiffViewerRetry() string {
 	return catalog.Format(t.Locale, "diffViewer.retry", map[string]any{})
+}
+func (t Translator) DiffViewerScopeAllCommitted() string {
+	return catalog.Format(t.Locale, "diffViewer.scope.allCommitted", map[string]any{})
+}
+func (t Translator) DiffViewerScopeCommitted() string {
+	return catalog.Format(t.Locale, "diffViewer.scope.committed", map[string]any{})
+}
+func (t Translator) DiffViewerScopeLastTurn() string {
+	return catalog.Format(t.Locale, "diffViewer.scope.lastTurn", map[string]any{})
+}
+func (t Translator) DiffViewerScopeStaged() string {
+	return catalog.Format(t.Locale, "diffViewer.scope.staged", map[string]any{})
+}
+func (t Translator) DiffViewerScopeTitle() string {
+	return catalog.Format(t.Locale, "diffViewer.scope.title", map[string]any{})
+}
+func (t Translator) DiffViewerScopeUncommitted() string {
+	return catalog.Format(t.Locale, "diffViewer.scope.uncommitted", map[string]any{})
+}
+func (t Translator) DiffViewerScopeUnstaged() string {
+	return catalog.Format(t.Locale, "diffViewer.scope.unstaged", map[string]any{})
 }
 func (t Translator) DiffViewerSelectLines() string {
 	return catalog.Format(t.Locale, "diffViewer.selectLines", map[string]any{})
@@ -8010,6 +8034,9 @@ func (t Translator) SourceControlDiffBinaryDescription() string {
 }
 func (t Translator) SourceControlDiffBinaryTitle() string {
 	return catalog.Format(t.Locale, "sourceControl.diff.binary.title", map[string]any{})
+}
+func (t Translator) SourceControlDiffExpiredDescription() string {
+	return catalog.Format(t.Locale, "sourceControl.diff.expired.description", map[string]any{})
 }
 func (t Translator) SourceControlDiffLfsMissing() string {
 	return catalog.Format(t.Locale, "sourceControl.diff.lfsMissing", map[string]any{})

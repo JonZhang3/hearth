@@ -91,3 +91,15 @@ func applyPiToolResult(a *c.ChatActivity, result map[string]any) {
 		a.Tool.Results = blocks
 	}
 }
+
+// piFileEdit is the change that a call of the tools edit and write made. before is what
+// the file of a write held.
+func piFileEdit(args, result map[string]any, before *string) fileEdit {
+	edit := fileEdit{Path: chatProviderString(args, "path")}
+	if text, ok := args["content"].(string); ok {
+		edit.Before, edit.After = before, &text
+	} else {
+		edit.Parts = patchTextEdits(chatProviderString(chatProviderObject(result, "details"), "patch"))
+	}
+	return edit
+}

@@ -168,15 +168,23 @@ func (RelayRPCCodec) checkRelayMethod(method string, params json.RawMessage, com
 		return sshPromptError("REMOTE_RELAY_UPGRADE_REQUIRED", "Update the SSH service before using this in a Chat.")
 	}
 	var feature string
+	var input c.SourceControlRequest
 	switch method {
 	case "git.exportPatch":
 		feature = "diff-patch-export"
+		if json.Unmarshal(params, &input) == nil && input.Collection == "unstaged" {
+			feature = "diff-scopes"
+		}
+	case "git.history":
+		if json.Unmarshal(params, &input) == nil && input.Target != "" {
+			feature = "diff-scopes"
+		}
 	case "git.turnChanges", "git.turnDiffFiles":
 		feature = "turn-diffs"
-	case "git.diff":
-		var input struct {
-			Source c.GitDiffSource `json:"source"`
+		if method == "git.turnDiffFiles" && json.Unmarshal(params, &input) == nil && input.Source.TurnID == nil {
+			feature = "diff-scopes"
 		}
+	case "git.diff":
 		if json.Unmarshal(params, &input) == nil && input.Source.Kind == "chat-activity" && input.Source.TurnID != nil {
 			feature = "turn-diffs"
 		}

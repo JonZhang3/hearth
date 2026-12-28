@@ -323,6 +323,7 @@ func (p *chatProviderTurn) runPi(parent context.Context) (result error) {
 		}
 	}()
 	toolInputs := map[string]any{}
+	replaced := map[string]*string{} // What the files of writes held before, by call.
 	agentAliases := map[string]string{}
 	awaitChildSettlement := false
 	// Pi reads no input until its extensions have started, so a question one of
@@ -478,8 +479,9 @@ func (p *chatProviderTurn) runPi(parent context.Context) (result error) {
 			if event["type"] == "tool_execution_end" {
 				delete(toolInputs, id)
 				if (name == "edit" || name == "write") && event["isError"] == false {
-					err = p.editedPath(chatProviderString(accountObject(args), "path"))
+					err = p.edited(piFileEdit(accountObject(args), chatProviderObject(event, "result"), replaced[id]))
 				}
+				delete(replaced, id)
 			}
 		case "response":
 			id := chatProviderString(event, "id")
@@ -751,6 +753,16 @@ func (p *chatProviderTurn) runPi(parent context.Context) (result error) {
 		case "extension_ui_request":
 			if event["method"] == "notify" && event["message"] == "HEARTH_CHILD_DRAIN" {
 				awaitChildSettlement = true
+				continue
+			}
+			if raw, ok := strings.CutPrefix(chatProviderString(event, "message"), "HEARTH_FILE_BEFORE "); ok && event["method"] == "notify" {
+				var file struct {
+					ID   string
+					Text string
+				}
+				if json.Unmarshal([]byte(raw), &file) == nil {
+					replaced[file.ID] = &file.Text
+				}
 				continue
 			}
 			// An extension can ask before the message is sent, such as when the

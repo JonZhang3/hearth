@@ -31,6 +31,8 @@ type chatTimelineProjection struct {
 	historyPage *c.ChatPage
 	historyRows int
 	turns       map[string]*chatTimelineTurn
+	// The latest loaded turn that changed files.
+	changedTurn string
 }
 
 // dropPendingSend forgets a send that will not reach the transcript as sent.
@@ -153,6 +155,11 @@ func (view *chatView) timelineProjection() *chatTimelineProjection {
 		}
 		transcript = scopeChatHistoryTranscript(transcript, live)
 		stopping = stopping && transcript.Thread.Status == "running"
+	}
+	for _, a := range transcript.Activities {
+		if a.IsTurnDiff() && a.Payload["fileCount"] != 0 && a.Payload["fileCount"] != float64(0) {
+			p.changedTurn = (chatTimelineEntry{activity: &a}).turnID()
+		}
 	}
 	if p.projectTurns(transcript, stopping, turns) {
 		return p

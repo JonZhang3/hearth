@@ -132,12 +132,12 @@ func applyOpenCodeTool(a *c.ChatActivity, part map[string]any) {
 	}
 }
 
-func openCodeEditedParts(part map[string]any) []c.SourceControlDiff {
-	var files []c.SourceControlDiff
+func openCodeEditedParts(part map[string]any) []fileEdit {
+	var files []fileEdit
 	if part["type"] == "patch" {
 		for _, v := range historyRows(part["files"]) {
 			if path, ok := v.(string); ok {
-				files = append(files, c.SourceControlDiff{Path: path})
+				files = append(files, fileEdit{Path: path})
 			}
 		}
 		return files
@@ -149,13 +149,13 @@ func openCodeEditedParts(part map[string]any) []c.SourceControlDiff {
 	switch part["tool"] {
 	case "edit", "write":
 		if path := chatProviderString(chatProviderObject(state, "input"), "filePath", "path"); path != "" {
-			files = append(files, c.SourceControlDiff{Path: path})
+			files = append(files, fileEdit{Path: path})
 		}
 	case "apply_patch", "patch":
 		for _, v := range historyRows(chatProviderObject(state, "metadata")["files"]) {
 			f := accountObject(v)
 			path := chatProviderString(f, "filePath", "relativePath", "file")
-			file := c.SourceControlDiff{Path: path}
+			file := fileEdit{Path: path}
 			if dst := chatProviderString(f, "movePath"); dst != "" {
 				file.PreviousPath, file.Path = path, dst
 			}

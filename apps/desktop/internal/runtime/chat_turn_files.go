@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"cmp"
 	"path/filepath"
 
 	c "github.com/JonZhang3/hearth/internal/contracts"
@@ -22,46 +23,45 @@ func turnFilePath(root, path string) string {
 	return path
 }
 
-// Confirmed edits establish file identity, but cannot establish a net line count.
-func (e *chatExecution) recordEditedPaths(thread *c.ChatThread, write *chatWrite, files []c.SourceControlDiff, now string) error {
+// recordEdits adds edits that the agent confirmed to what the turn changed, and returns
+// the evidence for all of its files. changed is false if the edits tell nothing new.
+func (e *chatExecution) recordEdits(edits []fileEdit) (evidence []storedTurnEvidence, changed bool, err error) {
 	if e.turnHasDiff {
-		return nil
+		return nil, false, nil
 	}
 	if e.turnEdited == nil {
-		e.turnEdited = map[string]string{}
+		e.turnEdited = map[string]*turnFile{}
 	}
-	changed := false
-	for _, file := range files {
-		path := turnFilePath(e.turnRoot, file.Path)
+	for _, edit := range edits {
+		path := turnFilePath(e.turnRoot, edit.Path)
 		if path == "" {
 			continue
 		}
-		previous := turnFilePath(e.turnRoot, file.PreviousPath)
-		if prior, exists := e.turnEdited[path]; exists && (previous == "" || previous == prior) {
+		previous := turnFilePath(e.turnRoot, edit.PreviousPath)
+		file := e.turnEdited[path]
+		if file != nil && edit.pathOnly() && (previous == "" || previous == file.previous) {
 			continue
 		}
-		if origin, exists := e.turnEdited[previous]; exists {
+		if origin := e.turnEdited[previous]; origin != nil {
 			delete(e.turnEdited, previous)
-			if origin != "" {
-				previous = origin
-			}
+			file = origin
+			previous = cmp.Or(origin.previous, previous)
 		}
-		e.turnEdited[path] = previous
+		if file == nil {
+			file = &turnFile{}
+		}
+		e.turnEdited[path] = file
+		file.previous = cmp.Or(previous, file.previous)
+		file.record(e.turnRoot, path, edit)
+		if file.evidence, err = prepareTurnEvidence(file.diff(path)); err != nil {
+			return nil, false, err
+		}
 		changed = true
 	}
-	if !changed {
-		return nil
+	for _, file := range e.turnEdited {
+		evidence = append(evidence, file.evidence...)
 	}
-	paths := make([]c.SourceControlDiff, 0, len(e.turnEdited))
-	for path, previous := range e.turnEdited {
-		paths = append(paths, c.SourceControlDiff{Path: path, PreviousPath: previous, State: "missing"})
-	}
-	evidence, err := prepareTurnEvidence(paths)
-	if err != nil {
-		return err
-	}
-	e.writeTurnFiles(thread, write, evidence, now)
-	return nil
+	return evidence, changed, nil
 }
 
 // Even an empty aggregate supersedes all intermediate edit acknowledgments.
@@ -95,9 +95,10 @@ func (e *chatExecution) writeTurnFiles(thread *c.ChatThread, write *chatWrite, e
 	write.EvidenceTurnID, write.Evidence = e.logicalTurn, evidence
 }
 
-func (p *chatProviderTurn) editedPath(path string) error {
-	if path == "" {
+// edited reports files that the agent changed.
+func (p *chatProviderTurn) edited(edits ...fileEdit) error {
+	if len(edits) == 0 {
 		return nil
 	}
-	return p.emit("provider.editedFiles", map[string]any{"files": []c.SourceControlDiff{{Path: path}}}, "")
+	return p.emit("provider.editedFiles", map[string]any{"edits": edits}, "")
 }

@@ -338,25 +338,34 @@ func (s *SQLiteStorage) writeHistoryProjectionsLocked(ctx context.Context, bindi
 			return err
 		}
 	}
-	for turn, paths := range history.editedFiles {
-		files := make([]c.SourceControlDiff, 0, len(paths))
-		for path := range paths {
-			files = append(files, c.SourceControlDiff{Path: path, State: "missing"})
+	// Only the latest turn that changed files keeps their content.
+	latest := ""
+	for _, a := range history.activities {
+		if a.IsTurnDiff() {
+			latest = a.TurnID
+		}
+	}
+	saveTurnFiles := func(turn string, files []c.SourceControlDiff) error {
+		if turn != latest {
+			files = withoutDiffContent(files)
 		}
 		evidence, err := prepareTurnEvidence(files)
 		if err != nil {
 			return err
 		}
-		if err = s.replaceTurnEvidenceLocked(binding.threadID, turn, evidence); err != nil {
+		return s.replaceTurnEvidenceLocked(binding.threadID, turn, evidence)
+	}
+	for turn, edited := range history.editedFiles {
+		files := make([]c.SourceControlDiff, 0, len(edited))
+		for path, file := range edited {
+			files = append(files, file.diff(path)...)
+		}
+		if err = saveTurnFiles(turn, files); err != nil {
 			return err
 		}
 	}
 	for turn, files := range history.turnDiffs {
-		evidence, err := prepareTurnEvidence(files)
-		if err != nil {
-			return err
-		}
-		if err = s.replaceTurnEvidenceLocked(binding.threadID, turn, evidence); err != nil {
+		if err = saveTurnFiles(turn, files); err != nil {
 			return err
 		}
 	}

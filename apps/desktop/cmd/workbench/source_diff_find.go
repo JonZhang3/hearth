@@ -154,7 +154,7 @@ func (v *sourceDiffView) requestDiffLine(key string, f *sourceDiffFile, target e
 	f.state.SetSelectedLines(target, true)
 	first, last := v.list.Visible()
 	for i, entry := range v.entries {
-		if v.fileKey(entry.GitDiffSource) == key {
+		if sourceDiffFileKey(entry.GitDiffSource) == key {
 			if i < first || i > last {
 				v.list.ScrollTo(i, n.Start)
 			}

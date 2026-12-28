@@ -24,6 +24,14 @@ type ContextMenuAction struct {
 	Disabled, Destructive bool
 }
 
+const (
+	// submenuMaxWidth keeps a submenu of long labels readable; they are cut there.
+	submenuMaxWidth = 420
+	// A submenu with more items than this scrolls within submenuMaxHeight.
+	submenuScrollItems = 12
+	submenuMaxHeight   = 420
+)
+
 // ContextMenuState retains the closing surface without retaining input ownership.
 type ContextMenuState struct {
 	Width      float32
@@ -514,21 +522,35 @@ func (t *Theme) contextMenu(c *n.Context, s *ContextMenuState, trigger n.Element
 					m.Submenu(item, func(panel n.Element) {
 						width := float32(224)
 						for _, child := range action.Children {
-							if child.Description != "" {
-								width = t.contextMenuContentWidth(c, action.Children, 312)
+							if child.Description != "" || child.Hint != "" {
+								width = min(submenuMaxWidth, t.contextMenuContentWidth(c, action.Children, 312))
 								break
 							}
 						}
 						t.PopoverSurface(c, panel, RadiusXL)
 						panel.Width(width).Padding(contextMenuInset).Gap(contextMenuGap)
 						t.Tokens.Elevate(panel, "floating")
-						for _, child := range action.Children {
-							entry := m.Item()
-							t.contextItem(c, entry, child)
-							if entry.Clicked() {
-								chosen = child.ID
+						items := func() {
+							for _, child := range action.Children {
+								if child.ID == "" {
+									t.contextSeparator(c)
+									continue
+								}
+								entry := m.Item()
+								t.contextItem(c, entry, child)
+								if entry.Clicked() {
+									chosen = child.ID
+								}
 							}
 						}
+						if len(action.Children) <= submenuScrollItems {
+							items()
+							return
+						}
+						// Keep the rows clear of the scrollbar.
+						gutter := (n.ScrollbarStyle{}).Resolve(c.Theme()).TrackWidth
+						_, height := c.Size()
+						n.Scroll(c).Column().Gap(contextMenuGap).FillWidth().PaddingEnd(gutter).MaxHeight(max(0, min(submenuMaxHeight, height-24))).Children(items)
 					})
 					continue
 				}

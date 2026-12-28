@@ -309,14 +309,7 @@ func (d *desktop) projectChatRows(ctx *n.Context, project c.ProjectWithWorktrees
 			if loading {
 				label = tr.NavigationLoadingAgents()
 			}
-			n.Row(ctx.Key("empty-history")).Role(n.RoleStatus).FillWidth().MinHeight(32).Padding(8, 12).
-				Gap(8).Justify(n.Center).AlignItems(n.Center).FontSize(t.CaptionFontSize()).
-				TextColor(t.Tokens.Color("muted-foreground")).Children(func() {
-				if loading {
-					t.Spinner(ctx, label).Size(14, 14).Shrink(0).AccessHidden(true)
-				}
-				n.Text(ctx, label)
-			})
+			d.sidebarGroupEmpty(ctx.Key("empty-history"), label, loading)
 		} else {
 			d.virtualSidebarChatRows(ctx, list, rows, !footer && len(rows) == 1, selection, layer)
 		}

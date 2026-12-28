@@ -268,7 +268,8 @@ func (s *ChatService) prepareNamedAgentLaunch(ctx context.Context, cfg c.Provide
 		dir, err = os.MkdirTemp("", "hearth-chat-agents-*")
 		if err == nil {
 			path := filepath.Join(dir, "agents.mjs")
-			script := "const tools=" + mcpJSON(append(tools, browserTools...)) + ";const url=" + mcpJSON(url) + ";const browserURL=" + mcpJSON(browserURL) + ";const auth=" + mcpJSON(auth) + ";" + `
+			script := `import {readFileSync, statSync} from "node:fs"; import {resolve} from "node:path";` +
+				"const tools=" + mcpJSON(append(tools, browserTools...)) + ";const url=" + mcpJSON(url) + ";const browserURL=" + mcpJSON(browserURL) + ";const auth=" + mcpJSON(auth) + ";" + `
 export default function(pi) {
  // The in-process extension's children share the parent CLI lifetime. Drain
  // them before Pi settles, and report transcript paths from its own registry.
@@ -286,6 +287,21 @@ export default function(pi) {
   return records;
  }
  pi.on("session_start", () => { service = globalThis[Symbol.for("@gotgenes/pi-subagents:service")]; });
+ // Pi does not tell what a write replaces, so the file is read before the tool runs.
+ // An error here would block the tool.
+ pi.on("tool_call", (event, ctx) => {
+  // Pi expands a path that begins with one of these signs.
+  if (event.toolName !== "write" || /^[~@]/.test(event.input.path)) return;
+  let text = "";
+  try {
+   const path = resolve(ctx.cwd, event.input.path);
+   if (statSync(path).size > (2 << 20)) return; // Hearth reads lines up to 16 MB.
+   text = new TextDecoder("utf-8", {fatal:true, ignoreBOM:true}).decode(readFileSync(path));
+  } catch (error) {
+   if (error?.code !== "ENOENT") return;
+  }
+  ctx.ui.notify("HEARTH_FILE_BEFORE " + JSON.stringify({id:event.toolCallId,text}), "info");
+ });
  pi.on("tool_result", (event, ctx) => {
   if (service && event.details?.status === "background") ctx.ui.notify("HEARTH_CHILD_DRAIN", "info");
   children(ctx);

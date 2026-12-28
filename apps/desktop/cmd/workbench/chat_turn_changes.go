@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"slices"
 	"strconv"
 	"time"
 
@@ -38,6 +39,10 @@ func (d *desktop) chatTurnChanges(ctx *n.Context, view *chatView, turn, revision
 	// A host-run Chat reads its turn evidence through the Worktree's Relay.
 	if revision == chatEmptyTurnDiff || view.snapshot.Execution.TranscriptOnly() {
 		return
+	}
+	if changed := view.projection.changedTurn; turn != changed {
+		// A turn that changes files ends the Diffs of the turns before it, so read them again.
+		revision += ":" + changed
 	}
 	if view.turnChanges == nil {
 		view.turnChanges = map[string]*chatTurnChangesState{}
@@ -82,9 +87,19 @@ func (d *desktop) chatTurnChanges(ctx *n.Context, view *chatView, turn, revision
 		return
 	}
 	open := func(path string, all bool) {
-		d.sourceOpenDiffWithExpansion(thread.WorktreeID, c.GitDiffSource{Kind: "chat-activity", ThreadID: thread.ID, TurnID: &turn, ActivityID: "turn:" + turn, Path: path}, all)
+		src := c.GitDiffSource{Kind: "chat-activity", ThreadID: thread.ID, TurnID: &turn, ActivityID: "turn:" + turn, Path: path}
+		if turn == view.projection.changedTurn && view.minimap.window == nil {
+			src = sourceLastTurn(thread.ID, path)
+		}
+		d.sourceOpenDiffWithExpansion(thread.WorktreeID, src, all)
 	}
 	d.renderChatTurnChanges(ctx.Key("changes:"+turn), state, view, open)
+}
+
+// chatChangeHasDiff reports whether the content of a changed file is stored. Only the latest
+// turn that changed files keeps it.
+func chatChangeHasDiff(file *c.SourceControlChange) bool {
+	return file.Status != "missing" && file.Status != c.SourceControlDiffExpired
 }
 
 func chatChangeTreeData(diffs []c.SourceControlDiff) ([]*c.SourceControlChange, c.SourceControlLineStats, map[string]c.SourceControlLineStats) {
@@ -180,6 +195,10 @@ func (d *desktop) renderChatTurnChanges(ctx *n.Context, state *chatTurnChangesSt
 					state.project()
 				}
 			}
+			first := slices.IndexFunc(state.files, chatChangeHasDiff)
+			if first < 0 {
+				return
+			}
 			var diff n.Element
 			if compact {
 				diff = d.sourceIcon(ctx, tr.DiffViewerOpenTurnDiff(), "FolderViewIcon", false)
@@ -187,7 +206,7 @@ func (d *desktop) renderChatTurnChanges(ctx *n.Context, state *chatTurnChangesSt
 				diff = t.Button(ctx, u.ButtonOptions{Label: tr.DiffViewerOpenTurnDiff(), Variant: u.ButtonOutline, Size: "sm"})
 			}
 			if diff.Clicked() {
-				open(state.files[0].Path, true)
+				open(state.files[first].Path, true)
 			}
 		})
 		n.Column(ctx).FillWidth().MinWidth(0).BorderWidth(1, 0, 0, 0).BorderColor(t.Tokens.Color("edge")).Children(func() {
@@ -229,7 +248,7 @@ func (d *desktop) chatChangeFileRow(rc *n.Context, state *chatTurnChangesState, 
 	if compact {
 		indent = float32(4 + min(3, max(0, row.depth-1))*8)
 	}
-	button := t.Button(rc, u.ButtonOptions{Label: row.path, Variant: u.ButtonGhost, Children: func() {
+	content := func() {
 		color := t.Tokens.Color("foreground")
 		if row.file == nil {
 			color = t.Tokens.Color("muted-foreground")
@@ -262,7 +281,16 @@ func (d *desktop) chatChangeFileRow(rc *n.Context, state *chatTurnChangesState, 
 			}
 		}
 		d.chatChangeStats(rc, stats)
-	}}).FillWidth().Height(32).Radius(u.RadiusMD).Gap(8).Padding(4, 8).PaddingStart(indent).Justify(n.Start)
+	}
+	place := func(e n.Element) n.Element {
+		return e.FillWidth().Height(32).Radius(u.RadiusMD).Gap(8).Padding(4, 8).PaddingStart(indent).Justify(n.Start)
+	}
+	if row.file != nil && !chatChangeHasDiff(row.file) {
+		// The transparent border keeps the row in line with the buttons of other rows.
+		place(n.Row(rc).AlignItems(n.Center).Border(1, n.Transparent)).Children(content)
+		return
+	}
+	button := place(t.Button(rc, u.ButtonOptions{Label: row.path, Variant: u.ButtonGhost, Children: content}))
 	if row.file == nil {
 		button.Expanded(row.expanded)
 	}

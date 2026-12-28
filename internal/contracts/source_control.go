@@ -109,6 +109,10 @@ type SourceControlStatus struct {
 	WorktreeFileLineStats map[string]SourceControlLineStats `json:"worktreeFileLineStats,omitempty"`
 }
 
+// SourceControlDiffExpired is the state of a file in a past turn whose content is no longer
+// kept, because a later turn of the Chat changed files. Its line counts remain.
+const SourceControlDiffExpired = "expired"
+
 type SourceControlDiff struct {
 	ChangeType   string `json:"changeType,omitempty"`
 	PreviousPath string `json:"previousPath,omitempty"`
@@ -120,7 +124,7 @@ type SourceControlDiff struct {
 	Additions    *int   `json:"additions,omitempty"`
 	Deletions    *int   `json:"deletions,omitempty"`
 	// Old and New describe the two file versions. A side that does not exist is
-	// nil, as both are for a past turn, which keeps only its patch.
+	// nil, as both are for a past turn, which is stored with its Chat.
 	Old *SourceControlDiffSide `json:"old,omitempty"`
 	New *SourceControlDiffSide `json:"new,omitempty"`
 	// Unchanged reports that both sides hold the same bytes, as a pure rename does.

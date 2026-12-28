@@ -403,51 +403,6 @@ func acpServer(name, address string, headers map[string]string) map[string]any {
 	return map[string]any{"type": "http", "name": name, "url": address, "headers": list}
 }
 
-// unifiedDiff describes the change from one text to another as a single hunk. The
-// texts begin at the lines oldLine and newLine of the file.
-func unifiedDiff(before, after string, oldLine, newLine int) string {
-	if before == after {
-		return ""
-	}
-	lines := func(text string) []string {
-		if text == "" {
-			return nil
-		}
-		return strings.Split(strings.TrimSuffix(text, "\n"), "\n")
-	}
-	old, new := lines(before), lines(after)
-	start := 0
-	for start < len(old) && start < len(new) && old[start] == new[start] {
-		start++
-	}
-	oldEnd, newEnd := len(old), len(new)
-	for oldEnd > start && newEnd > start && old[oldEnd-1] == new[newEnd-1] {
-		oldEnd--
-		newEnd--
-	}
-	const context = 3 // Unchanged lines shown around the change.
-	from, tail := max(0, start-context), min(context, len(old)-oldEnd)
-	first := func(line, count int) int { // An empty side starts at the line before.
-		if count == 0 {
-			line--
-		}
-		return line + from
-	}
-	oldCount, newCount := oldEnd+tail-from, newEnd+tail-from
-	var diff strings.Builder
-	fmt.Fprintf(&diff, "@@ -%d,%d +%d,%d @@\n", first(oldLine, oldCount), oldCount, first(newLine, newCount), newCount)
-	write := func(mark string, lines []string) {
-		for _, line := range lines {
-			diff.WriteString(mark + line + "\n")
-		}
-	}
-	write(" ", old[from:start])
-	write("-", old[start:oldEnd])
-	write("+", new[start:newEnd])
-	write(" ", old[oldEnd:oldEnd+tail])
-	return diff.String()
-}
-
 // models lists the models of the open session. effort names its option for the
 // reasoning effort, which offers those of the chosen model.
 func (p *acpProcess) models(ctx context.Context, effort string) ([]c.ProviderModel, error) {

@@ -92,10 +92,12 @@ type DiffTabPreference struct {
 	FollowDefaultLayout bool `json:"followDefaultLayout,omitempty"`
 	Open                map[string]bool
 	Focus, Anchor       string
-	Inset               float64
-	Find                map[string]string
-	FindOwner           string
-	Selections          map[string]DiffSelection
+	// FocusRequest is the last click on a file that the Tab has answered.
+	FocusRequest string `json:"focusRequest,omitempty"`
+	Inset        float64
+	Find         map[string]string
+	FindOwner    string
+	Selections   map[string]DiffSelection
 }
 
 type DiffSelection struct {

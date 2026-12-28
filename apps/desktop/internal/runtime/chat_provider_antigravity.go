@@ -532,12 +532,7 @@ func (t *antigravityTurn) tool(update map[string]any) error {
 	if err := t.emit("item/completed", map[string]any{"item": item}, ""); err != nil || status == "failed" {
 		return err
 	}
-	for _, diff := range antigravityDiffs(update) {
-		if err := t.editedPath(chatProviderString(diff, "path")); err != nil {
-			return err
-		}
-	}
-	return nil
+	return t.edited(antigravityFileEdits(update)...)
 }
 
 // antigravityOwnTool is how the model calls a tool of Hearth's own servers, which
@@ -596,6 +591,24 @@ func antigravityDiffs(call map[string]any) []map[string]any {
 		}
 	}
 	return diffs
+}
+
+// antigravityFileEdits are the files that a tool call changed. Antigravity tells the whole
+// file, without an old text for one that it created.
+func antigravityFileEdits(call map[string]any) []fileEdit {
+	var edits []fileEdit
+	args := chatProviderObject(call, "rawInput")
+	for _, diff := range antigravityDiffs(call) {
+		edit := fileEdit{Path: chatProviderString(diff, "path"), Before: new(chatProviderString(diff, "oldText"))}
+		if text, ok := diff["newText"].(string); ok {
+			edit.After = &text
+		}
+		if text, ok := args["Content"].(string); ok && args["Append"] != true {
+			edit.After = &text // The diff leaves out a line end that only one of the texts has.
+		}
+		edits = append(edits, edit)
+	}
+	return edits
 }
 
 // antigravityToolResult is what a tool returned, as content blocks and details.
