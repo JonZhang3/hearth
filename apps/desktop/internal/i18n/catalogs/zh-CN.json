@@ -2024,7 +2024,7 @@
   "settings.providers.availabilityDescription": "检查此智能体当前是否可用。",
   "settings.providers.binaryPath": "可执行文件路径",
   "settings.providers.binaryPathDescription": "启动此智能体时使用的本地可执行文件。",
-  "settings.providers.agentModels": "多智能体",
+  "settings.providers.agentModels": "子智能体",
   "settings.providers.agentModelsDescription": "写明每个模型适合做什么，遇到这类工作时会自动交给它，不再单独确认。聊天里的要求优先。",
   "settings.providers.agentModelsModel": "模型",
   "settings.providers.agentModelsUseFor": "适合做什么",

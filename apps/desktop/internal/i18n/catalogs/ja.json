@@ -2024,7 +2024,7 @@
   "settings.providers.availabilityDescription": "このエージェントが利用可能か確認します。",
   "settings.providers.binaryPath": "実行ファイルのパス",
   "settings.providers.binaryPathDescription": "このエージェントの起動に使用するローカル実行ファイルです。",
-  "settings.providers.agentModels": "マルチエージェント",
+  "settings.providers.agentModels": "サブエージェント",
   "settings.providers.agentModelsDescription": "各モデルに適した作業を書いておくと、その作業は個別の確認なしで自動的に任されます。チャットでの指示が優先されます。",
   "settings.providers.agentModelsModel": "モデル",
   "settings.providers.agentModelsUseFor": "適した作業",

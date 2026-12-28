@@ -2024,7 +2024,7 @@
   "settings.providers.availabilityDescription": "Check whether this Agent is ready to use.",
   "settings.providers.binaryPath": "Binary path",
   "settings.providers.binaryPathDescription": "The local executable used to start this Agent.",
-  "settings.providers.agentModels": "Multi-agent",
+  "settings.providers.agentModels": "Subagents",
   "settings.providers.agentModelsDescription": "Say what each model suits. Such work goes to it by itself, with no separate confirmation. What you say in a chat comes first.",
   "settings.providers.agentModelsModel": "Model",
   "settings.providers.agentModelsUseFor": "Suited for",
