@@ -57,8 +57,11 @@ func ReplyCommand(language, code string, windows bool) (c.ReplyCommand, bool) {
 	case slices.Contains(batchLanguages, language):
 		return c.ReplyCommand{Command: code}, windows && !strings.Contains(code, "\n") && !replyPlaceholder.MatchString(code)
 	case slices.Contains(shellLanguages, language), slices.Contains(sessionLanguages, language):
-		commands, session := promptCommands(code)
-		if session {
+		if startsWithPrompt(code) {
+			commands, ok := promptCommands(code)
+			if !ok {
+				return none, false
+			}
 			code = commands
 		} else if slices.Contains(sessionLanguages, language) {
 			return none, false
@@ -76,22 +79,40 @@ func hiddenCharacter(r rune) bool {
 	return r != '\n' && r != '\t' && unicode.IsControl(r) || unicode.Is(unicode.Cf, r)
 }
 
+// startsWithPrompt reports a copied Terminal session. A "$ " further down can
+// be part of a command, such as text it writes to a file.
+func startsWithPrompt(code string) bool {
+	for line := range strings.SplitSeq(code, "\n") {
+		if strings.TrimSpace(line) != "" && !strings.HasPrefix(line, "#") {
+			return strings.HasPrefix(line, "$ ")
+		}
+	}
+	return false
+}
+
 // promptCommands takes the commands of a copied Terminal session from behind
 // its "$ " prompts, with the lines they continue on, and leaves their output.
-func promptCommands(code string) (commands string, session bool) {
-	var lines []string
-	continued := false
+// It reports false when a command does not end before the next one.
+func promptCommands(code string) (string, bool) {
+	var commands []string
+	unfinished := false
 	for line := range strings.SplitSeq(code, "\n") {
 		command, prompt := strings.CutPrefix(line, "$ ")
-		if continued && !prompt {
-			command = strings.TrimPrefix(line, "> ")
-		} else if !prompt {
+		switch {
+		case prompt && unfinished:
+			return "", false
+		case prompt:
+			commands = append(commands, command)
+		case unfinished:
+			commands[len(commands)-1] += "\n" + strings.TrimPrefix(line, "> ")
+		default:
 			continue
 		}
-		lines = append(lines, command)
-		continued = strings.HasSuffix(command, `\`)
+		command = commands[len(commands)-1]
+		_, err := syntax.NewParser().Parse(strings.NewReader(command), "")
+		unfinished = strings.HasSuffix(command, `\`) || syntax.IsIncomplete(err)
 	}
-	return strings.Join(lines, "\n"), len(lines) > 0
+	return strings.Join(commands, "\n"), !unfinished
 }
 
 // shellCommand checks that code is a complete shell command that has an effect
@@ -157,7 +178,8 @@ func windowsCommand(statement *syntax.Stmt) (string, bool) {
 		words := make([]string, len(command.Args))
 		for i, word := range command.Args {
 			words[i] = word.Lit()
-			if !windowsPlainArgument.MatchString(words[i]) {
+			// cmd.exe does not read a leading ~ as the home directory.
+			if !windowsPlainArgument.MatchString(words[i]) || strings.HasPrefix(words[i], "~") {
 				return "", false
 			}
 		}

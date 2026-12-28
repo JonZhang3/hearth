@@ -42,7 +42,7 @@ func (d *desktop) replyCommand(state *chatMarkdownState, key int, language, sour
 		// A command on an SSH host runs in that host's POSIX shell.
 		read.command, read.ok = core.ReplyCommand(language, source, runtime.GOOS == "windows" && state.localImages)
 		if read.ok {
-			read.command.ThreadID = state.replyThread
+			read.command.ThreadID, read.command.MessageID = state.replyThread, state.replyID
 			read.id = c.ReplyCommandID(state.replyThread, state.replyID, key, read.command.Command)
 		}
 		if state.commands == nil {
@@ -102,8 +102,10 @@ func (d *desktop) runReplyCommandButton(ctx *n.Context, state *chatMarkdownState
 	live := ran && run.State != "exited"
 	// Nothing can be asked while Runtime answers or the command is stopping.
 	waiting := d.commandRuns.busy[state.worktree+":"+command.id] || run.State == "stopping"
-	if live && d.commandRuns.epochs[state.worktree] != d.worktreeConnectionEpoch(state.worktree) {
-		// The host was out of reach, and the command may have ended meanwhile.
+	if epoch, read := d.commandRuns.epochs[state.worktree]; (!read || epoch != d.worktreeConnectionEpoch(state.worktree)) && d.worktreeReachable(state.worktree) {
+		// An SSH host keeps its runs while Hearth restarts, and a command may
+		// have ended while the host was out of reach.
+		d.watchCommandRuns()
 		d.loadWorktreeRuns(state.worktree)
 	}
 	label := tr.ChatCommandRun()
@@ -144,6 +146,17 @@ func (d *desktop) runReplyCommandButton(ctx *n.Context, state *chatMarkdownState
 	})
 }
 
+// markReply notes that a row stands below a command of a Chat message.
+func (s *commandRunsState) markReply(message, command string) {
+	if s.replies == nil {
+		s.replies = map[string]map[string]bool{}
+	}
+	if s.replies[message] == nil {
+		s.replies[message] = map[string]bool{}
+	}
+	s.replies[message][command] = true
+}
+
 // startReplyCommand runs a command and keeps its button in place.
 func (d *desktop) startReplyCommand(state *chatMarkdownState, command chatReplyCommand, button n.Element) {
 	// The row that appears must not move what the reader looks at.
@@ -151,14 +164,7 @@ func (d *desktop) startReplyCommand(state *chatMarkdownState, command chatReplyC
 		state.hold(button)
 	}
 	d.watchCommandRuns()
-	s := &d.commandRuns
-	if s.replies == nil {
-		s.replies = map[string]map[string]bool{}
-	}
-	if s.replies[state.replyID] == nil {
-		s.replies[state.replyID] = map[string]bool{}
-	}
-	s.replies[state.replyID][command.id] = true
+	d.commandRuns.markReply(state.replyID, command.id)
 	input := c.ScriptRunInput{WorktreeID: state.worktree, ScriptID: command.id, Reply: &command.command}
 	d.sendCommand(input, d.client.StartScriptRun, d.tr.ErrorTitlesRunCommand())
 }
@@ -192,6 +198,7 @@ func (d *desktop) replyCommandRow(ctx *n.Context, state *chatMarkdownState, comm
 	if !ran && !busy {
 		return
 	}
+	d.commandRuns.markReply(state.replyID, command.id)
 	t, tr := d.theme, d.tr
 	input := c.ScriptRunInput{WorktreeID: state.worktree, ScriptID: command.id}
 	note := func(text, color string) {

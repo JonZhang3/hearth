@@ -326,7 +326,8 @@ func (service *ChatService) startTurn(input c.ChatSendInput, browserRoute c.Brow
 			if err != nil {
 				return err
 			}
-		} else if sourcePlan == nil && len(thread.PlanExecution) != 0 {
+		} else if sourcePlan == nil && len(thread.PlanExecution) != 0 && (!queued || input.Source != "agent-notification") {
+			// Only what the Runtime tells the agent can wait for the plan's end.
 			return errors.New("Plan implementation is still running")
 		} else if sourcePlan == nil && !queued && !deferred {
 			thread.PendingPlanRequest = nil

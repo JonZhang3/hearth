@@ -130,7 +130,7 @@ func (s *ScriptService) startRun(input c.ScriptRunInput, worktree *c.Worktree, s
 	}
 	run := &c.ScriptRun{WorktreeID: input.WorktreeID, ScriptID: input.ScriptID, Name: script.Name, State: "running", TabID: c.ScriptRunTabID(input.ScriptID), StartedAt: chatNow()}
 	if input.Reply != nil {
-		run.ThreadID = input.Reply.ThreadID
+		run.ThreadID, run.ReplyMessageID = input.Reply.ThreadID, input.Reply.MessageID
 	}
 	exited := make(chan struct{})
 	s.runs.put(run, exited)

@@ -314,7 +314,7 @@ func TestCommandRunsOnTheHostThatOwnsTheWorktree(t *testing.T) {
 		t.Fatal("the host's command did not stop", runs)
 	}
 	// A command from a reply runs there as well, for the same Chat.
-	reply := c.ReplyCommand{ThreadID: "chat", Command: "pwd > replied"}
+	reply := c.ReplyCommand{ThreadID: "chat", MessageID: "message", Command: "pwd > replied"}
 	params, _ := json.Marshal(c.ScriptRunInput{WorktreeID: "worktree", ScriptID: c.ReplyCommandID("chat", "message", 0, reply.Command), Reply: &reply})
 	if _, err := desktop.Handle(ctx, c.Request{Method: "script.run.start", Params: params}); err != nil {
 		t.Fatal(err)
@@ -331,9 +331,15 @@ func TestCommandRunsOnTheHostThatOwnsTheWorktree(t *testing.T) {
 	// The desktop knows when nobody looks at the output, which the host keeps.
 	key := scriptRunKey{"worktree", c.ReplyCommandID("chat", "message", 0, reply.Command)}
 	waitUntil(t, "the host's command ended", func() bool { return host.runs.get(key).State == "exited" })
-	if err := desktop.releaseOutput(ctx, key); err != nil || !host.runs.get(key).OutputReleased {
-		t.Fatal("the host kept the output", host.runs.get(key), err)
+	// This desktop was not there when the command ended, so it learns that from
+	// the host's list.
+	events, err := NewRuntimeEventBus("test")
+	if err != nil {
+		t.Fatal(err)
 	}
+	t.Cleanup(desktop.releaseOutputAfter(10*time.Millisecond, events, desktop.runs.terminals.sessions))
+	call("script.run.list")
+	waitUntil(t, "the host released the output", func() bool { return host.runs.get(key).OutputReleased })
 }
 
 func fileExists(path string) bool {
@@ -345,7 +351,9 @@ func fileExists(path string) bool {
 // it succeeds and when it fails, and after the current Turn when the agent is
 // busy. The agent gets nothing of a command the person stopped or interrupted, and
 // output with a suspected secret only when the person agrees, and then masked. A
-// result the agent could not take can be handed over again.
+// result the agent could not take can be handed over again. One that comes while
+// the agent carries out a plan waits for its end, and one for a reply that was
+// taken back is not sent by itself.
 func TestReplyCommandHandsItsResultToTheAgent(t *testing.T) {
 	t.Parallel()
 	if goruntime.GOOS == "windows" {
@@ -353,6 +361,7 @@ func TestReplyCommandHandsItsResultToTheAgent(t *testing.T) {
 	}
 	agent := switchStandIns[0]
 	f := newSwitchFixture(t, agent)
+	seedReply(t, f.storage, c.ChatMessage{ID: "message"})
 	terminals := NewTerminalService(f.storage, sqliteChatViews(t, f.storage), &RetiredTerminalTabs{})
 	t.Cleanup(terminals.Close)
 	scripts := NewScriptService(f.storage)
@@ -369,11 +378,11 @@ func TestReplyCommandHandsItsResultToTheAgent(t *testing.T) {
 		run, _ := value.(*c.ScriptRun)
 		return run
 	}
-	position := 0
+	position, reply := 0, "message"
 	start := func(command string) c.ScriptRunInput {
 		t.Helper()
 		position++
-		input := c.ScriptRunInput{WorktreeID: "ws", ScriptID: c.ReplyCommandID("chat", "message", position, command), Reply: &c.ReplyCommand{ThreadID: "chat", Command: command}}
+		input := c.ScriptRunInput{WorktreeID: "ws", ScriptID: c.ReplyCommandID("chat", "message", position, command), Reply: &c.ReplyCommand{ThreadID: "chat", MessageID: reply, Command: command}}
 		if run := call("script.run.start", input); run.State != "running" || run.ThreadID != "chat" {
 			t.Fatal("the reply's command did not start for its Chat", run)
 		}
@@ -467,6 +476,45 @@ func TestReplyCommandHandsItsResultToTheAgent(t *testing.T) {
 		t.Fatalf("the lost result was not handed over again: %+v", result)
 	}
 	settled(lost, c.ScriptHandoverSent)
+	waitUntil(t, "the agent is done with it", func() bool { return !f.service.working("chat") })
+
+	// The agent carries out an accepted plan when the command ends.
+	plan := chatPlanSource{ThreadID: "chat", MessageID: "plan", RequestID: "decision"}
+	seedReply(t, f.storage, c.ChatMessage{ID: plan.MessageID, ProposedPlan: true})
+	if err := f.storage.mutateChat("chat", func(thread *c.ChatThread, _ *chatWrite) error {
+		thread.PendingPlanRequest, _ = json.Marshal(c.ChatPlanRequest{ID: plan.RequestID, MessageID: plan.MessageID, TurnID: "planning"})
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	release = f.mark(agent, "hold")
+	document, _ := json.Marshal(map[string]chatPlanSource{"sourcePlan": plan})
+	if _, err := f.service.StartTurn(c.ChatSendInput{ThreadID: "chat", CommandID: "implement", MessageID: "implement", Content: "Implement the plan", CreatedAt: chatNow(), Document: document}); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, "the agent carried out the plan", func() bool { return len(f.prompts(agent)) == 6 })
+	settled(start("echo meanwhile"), c.ScriptHandoverSent)
+	release()
+	if result := received(7); result.Output != "meanwhile" {
+		t.Fatalf("the result did not reach the agent after the plan: %+v", result)
+	}
+
+	// A reply that was taken back is nothing the agent still knows of.
+	reply = "taken back"
+	settled(start("echo late"), c.ScriptHandoverHeld)
+}
+
+// seedReply adds a finished reply of the agent to Chat "chat".
+func seedReply(t *testing.T, storage *SQLiteStorage, message c.ChatMessage) {
+	t.Helper()
+	message.ThreadID, message.LogicalTurnID, message.Role, message.Status, message.Stream = "chat", "planning", "assistant", "done", "assistant"
+	message.Content, message.CreatedAt, message.UpdatedAt = "a reply", chatNow(), chatNow()
+	if err := storage.mutateChat("chat", func(_ *c.ChatThread, write *chatWrite) error {
+		write.Messages = append(write.Messages, message)
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // The output of a reply's command can be long, so it must not stay in memory
@@ -477,6 +525,7 @@ func TestReplyCommandOutputGoesOnceNobodyLooks(t *testing.T) {
 		t.Skip("the commands are written for a POSIX shell")
 	}
 	f := newSwitchFixture(t, switchStandIns[0])
+	seedReply(t, f.storage, c.ChatMessage{ID: "message"})
 	views := sqliteChatViews(t, f.storage)
 	terminals := NewTerminalService(f.storage, views, &RetiredTerminalTabs{})
 	t.Cleanup(terminals.Close)
@@ -503,7 +552,7 @@ func TestReplyCommandOutputGoesOnceNobodyLooks(t *testing.T) {
 				return core.InsertViewTab(view, tab, "")
 			})
 		}
-		params, _ := json.Marshal(c.ScriptRunInput{WorktreeID: key.worktree, ScriptID: key.script, Reply: &c.ReplyCommand{ThreadID: "chat", Command: command}})
+		params, _ := json.Marshal(c.ScriptRunInput{WorktreeID: key.worktree, ScriptID: key.script, Reply: &c.ReplyCommand{ThreadID: "chat", MessageID: "message", Command: command}})
 		if _, err := scripts.Handle(t.Context(), c.Request{Method: "script.run.start", Params: params}); err != nil {
 			t.Fatal(err)
 		}
@@ -561,13 +610,16 @@ func changeView(t *testing.T, views *ChatViewStore, change func(*c.ChatView) (*c
 // or every result would wait for the person.
 func TestSecretsInCommandOutputAreMasked(t *testing.T) {
 	t.Parallel()
-	environment := []string{"DEPLOY_TOKEN=hunter-two-plain", "PATH=/usr/bin:/bin", "SSH_KEY_FILE=/home/me/.ssh/id"}
+	environment := []string{"DEPLOY_TOKEN=hunter-two-plain", "PATH=/usr/bin:/bin", "SSH_KEY_FILE=/home/me/.ssh/id", "AWS_SECRET_ACCESS_KEY=/bPxRfiCYEXAMPLEKEY"}
 	for text, want := range map[string]string{
 		"using hunter-two-plain now":                                  "using [REDACTED] now",
 		"Authorization: Bearer abcdefghijklmnop1234":                  "Authorization: Bearer [REDACTED]",
 		"postgres://app:s3cret@db.example.com/app":                    "postgres://app:[REDACTED]@db.example.com/app",
 		"key AKIAIOSFODNN7EXAMPLE":                                    "key [REDACTED]",
 		"DB_PASSWORD=correct horse":                                   "DB_PASSWORD=[REDACTED]",
+		"starts like a path: /bPxRfiCYEXAMPLEKEY":                     "starts like a path: [REDACTED]",
+		`"SecretAccessKey": "wJalrXUtnFEMI/K7MDENG",`:                 `"SecretAccessKey": "[REDACTED]",`,
+		"//registry.example.com/:_authToken=a1b2c3d4e5":               "//registry.example.com/:_authToken=[REDACTED]",
 		`{"client_secret": "a1b2c3d4e5"}`:                             `{"client_secret": "[REDACTED]"}`,
 		"-----BEGIN PRIVATE KEY-----\nabc\n-----END PRIVATE KEY-----": "[REDACTED]",
 	} {

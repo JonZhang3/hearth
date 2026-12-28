@@ -29,6 +29,8 @@ type ScriptRun struct {
 	// is, and is empty while the command runs or when nothing is handed over.
 	ThreadID string         `json:"threadId,omitempty"`
 	Handover ScriptHandover `json:"handover,omitempty"`
+	// ReplyMessageID names that reply.
+	ReplyMessageID string `json:"replyMessageId,omitempty"`
 	// SecretsMasked marks output in which something looked like a secret. The
 	// agent only ever gets it masked, and only once the person agrees.
 	SecretsMasked bool `json:"secretsMasked,omitempty"`
@@ -51,11 +53,17 @@ const (
 	ScriptHandoverFailed ScriptHandover = "failed"
 )
 
+// CommandInterrupted reports the exit code of a command that Ctrl+C ended: that
+// of a POSIX shell, or the status Windows gives.
+func CommandInterrupted(code int) bool { return code == 130 || uint32(code) == 0xC000013A }
+
 // ReplyCommand is a command an agent wrote in its reply, which the person runs
 // from there.
 type ReplyCommand struct {
 	ThreadID string `json:"threadId"`
-	Command  string `json:"command"`
+	// MessageID names the reply.
+	MessageID string `json:"messageId"`
+	Command   string `json:"command"`
 	// PowerShell runs the command there instead of in the user's shell.
 	PowerShell bool `json:"powershell,omitempty"`
 }
@@ -266,7 +274,7 @@ func ParseScriptRunInput(data []byte) (ScriptRunInput, error) {
 	input := ScriptRunInput{WorktreeID: o.text("worktreeId", 1, -1), ScriptID: o.text("scriptId", 1, -1)}
 	if _, reply := o.fields["reply"]; reply {
 		r := o.child("reply")
-		input.Reply = &ReplyCommand{ThreadID: r.text("threadId", 1, -1), Command: r.text("command", 1, MaxReplyCommandBytes)}
+		input.Reply = &ReplyCommand{ThreadID: r.text("threadId", 1, -1), MessageID: r.text("messageId", 1, -1), Command: r.text("command", 1, MaxReplyCommandBytes)}
 		if _, ok := r.fields["powershell"]; ok {
 			input.Reply.PowerShell = r.boolean("powershell")
 		}

@@ -21,6 +21,10 @@ func TestOnlyCompleteCommandsOfAReplyCanRun(t *testing.T) {
 		{"several lines", "sh", "cd web\nnpm ci && npm test", false, "cd web\nnpm ci && npm test"},
 		{"session without its output", "console", "$ git status\nOn branch main\n$ make \\\n> all", false, "git status\nmake \\\nall"},
 		{"session in a shell block", "bash", "$ ls\nREADME.md", false, "ls"},
+		{"session continued without a backslash", "console", "$ make clean &&\n> make all\n$ make install", false, "make clean &&\nmake all\nmake install"},
+		{"output that looks like a continuation", "console", "$ npm run build\n> app@1.0.0 build\n> vite build", false, "npm run build"},
+		{"session with an unfinished command", "console", "$ make clean &&\n$ make install", false, ""},
+		{"prompt inside a command", "bash", "cat > usage.txt <<'EOF'\nUsage:\n$ rm -rf build\nEOF", false, "cat > usage.txt <<'EOF'\nUsage:\n$ rm -rf build\nEOF"},
 		{"plain text", "", "rm -rf build", false, ""},
 		{"other language", "python", "import os", false, ""},
 		{"script file", "bash", "#!/bin/sh\necho hi", false, ""},
@@ -39,6 +43,8 @@ func TestOnlyCompleteCommandsOfAReplyCanRun(t *testing.T) {
 		{"plain words on Windows", "bash", "npm ci && npm test\ngit status", true, "npm ci && npm test & git status"},
 		{"quotes on Windows", "bash", "git commit -m 'a b'", true, ""},
 		{"variables on Windows", "bash", "echo $HOME", true, ""},
+		{"home directory on Windows", "bash", "git clone https://example.com/x ~/src/x", true, ""},
+		{"earlier commit on Windows", "bash", "git show HEAD~1", true, "git show HEAD~1"},
 		{"other meaning on Windows", "bash", "mkdir -p a/b", true, ""},
 	} {
 		got, ok := ReplyCommand(test.language, test.code, test.windows)

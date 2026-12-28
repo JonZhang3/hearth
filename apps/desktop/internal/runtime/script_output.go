@@ -50,8 +50,9 @@ func (s *ScriptService) ReleaseUnwatchedOutput(events *RuntimeEventBus, sessions
 
 func (s *ScriptService) releaseOutputAfter(keep time.Duration, events *RuntimeEventBus, sessions *ChatViewStore) func() {
 	o := &commandOutputs{scripts: s, sessions: sessions, keep: keep, kept: map[scriptRunKey]*keptOutput{}}
+	s.outputs = o
 	stopRuns := events.On(func(envelope c.RuntimeEventEnvelope) {
-		if run := envelope.Event.ScriptRun; run != nil && c.IsReplyCommand(run.ScriptID) {
+		if run := envelope.Event.ScriptRun; run != nil {
 			o.follow(*run)
 		}
 	})
@@ -71,6 +72,9 @@ func (s *ScriptService) releaseOutputAfter(keep time.Duration, events *RuntimeEv
 // follow keeps the output of a run that ended, and forgets that of one that
 // started again or whose Terminal is gone.
 func (o *commandOutputs) follow(run c.ScriptRun) {
+	if !c.IsReplyCommand(run.ScriptID) {
+		return
+	}
 	key := scriptRunKey{run.WorktreeID, run.ScriptID}
 	ended := run.State == "exited" && !run.Stopped && !run.OutputReleased
 	o.mu.Lock()

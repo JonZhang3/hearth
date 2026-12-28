@@ -14,8 +14,10 @@ type ScriptService struct {
 	// connected is relay without connecting.
 	connected func(string) *RemoteRPCClient
 	runs      *scriptRuns
-	chats     *ChatService
-	ports     *WebServerMonitor
+	// outputs releases what finished commands printed; nil on an SSH host.
+	outputs *commandOutputs
+	chats   *ChatService
+	ports   *WebServerMonitor
 }
 
 // AttachPorts lets the service report the ports running commands listen on.
@@ -52,7 +54,14 @@ func (s *ScriptService) Handle(ctx context.Context, request c.Request) (any, err
 			return nil, err
 		}
 		if profile != "" {
-			return s.forward(ctx, profile, request)
+			value, err := s.forward(ctx, profile, request)
+			if runs, listed := value.([]c.ScriptRun); listed && s.outputs != nil {
+				// Commands can have ended there while this computer did not listen.
+				for _, run := range runs {
+					s.outputs.follow(run)
+				}
+			}
+			return value, err
 		}
 	}
 	switch request.Method {

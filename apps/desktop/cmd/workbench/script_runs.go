@@ -90,11 +90,12 @@ func (d *desktop) acceptCommandRun(run c.ScriptRun) {
 	s.runs[run.WorktreeID][run.ScriptID] = run
 }
 
-// runningCommands counts a Worktree's live command runs.
+// runningCommands counts a Project's commands running in a Worktree. Those run
+// from a Chat's reply show there instead.
 func (d *desktop) runningCommands(worktree string) int {
 	count := 0
-	for _, run := range d.commandRuns.runs[worktree] {
-		if run.State != "exited" {
+	for id, run := range d.commandRuns.runs[worktree] {
+		if run.State != "exited" && !c.IsReplyCommand(id) {
 			count++
 		}
 	}
@@ -285,7 +286,7 @@ func (d *desktop) commandPortsSummary(worktree string) string {
 	var parts []string
 	for id, ports := range d.commandRuns.ports[worktree] {
 		run, ok := d.commandRuns.runs[worktree][id]
-		if !ok || run.State == "exited" {
+		if !ok || run.State == "exited" || c.IsReplyCommand(id) {
 			continue
 		}
 		labels := make([]string, len(ports))
@@ -457,12 +458,13 @@ func (d *desktop) sendCommand(input c.ScriptRunInput, send func(context.Context,
 	}()
 }
 
-// stoppableCommands lists a Worktree's live runs that are not stopping yet,
-// including those of commands deleted since they started.
+// stoppableCommands lists the live runs of a Project's commands in a Worktree
+// that are not stopping yet, including those of commands deleted since they
+// started.
 func (d *desktop) stoppableCommands(worktree string) []string {
 	var scripts []string
 	for id, run := range d.commandRuns.runs[worktree] {
-		if run.State != "exited" && run.State != "stopping" && !d.commandRuns.busy[worktree+":"+id] {
+		if run.State != "exited" && run.State != "stopping" && !c.IsReplyCommand(id) && !d.commandRuns.busy[worktree+":"+id] {
 			scripts = append(scripts, id)
 		}
 	}
@@ -475,6 +477,9 @@ func (d *desktop) stoppableCommands(worktree string) []string {
 // an unknown command.
 func commandOutcome(tr i18n.Translator, code int) string {
 	text := strconv.Itoa(code)
+	if c.CommandInterrupted(code) {
+		return tr.ChatCommandInterrupted(text)
+	}
 	switch code {
 	case 0:
 		return tr.ChatResponseDone()
@@ -482,8 +487,6 @@ func commandOutcome(tr i18n.Translator, code int) string {
 		return tr.ChatCommandNotExecutable(text)
 	case 127, 9009:
 		return tr.ChatCommandNotFound(text)
-	case 130: // SIGINT, from Ctrl+C.
-		return tr.ChatCommandInterrupted(text)
 	case 132, 134, 136, 139: // SIGILL, SIGABRT, SIGFPE and SIGSEGV.
 		return tr.ChatCommandCrashed(text)
 	case 137: // SIGKILL, also sent by the system when memory runs out.

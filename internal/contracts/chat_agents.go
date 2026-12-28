@@ -102,6 +102,12 @@ func IsChatSystemMessage(content string) bool {
 	return strings.HasPrefix(content, chatSystemMessageOpen) && strings.HasSuffix(content, chatSystemMessageClose)
 }
 
+// ChatSystemMessagePayload is the SQL expression for the JSON inside a system
+// message whose content is the expression given.
+func ChatSystemMessagePayload(content string) string {
+	return "replace(replace(" + content + ",'" + chatSystemMessageOpen + "',''),'" + chatSystemMessageClose + "','')"
+}
+
 // CommandResultKind marks the system message that holds a CommandResult.
 const CommandResultKind = "command-result"
 

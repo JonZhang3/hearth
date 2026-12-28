@@ -14,8 +14,6 @@ const (
 	// agent gets. The end says how a command went, the start what it was doing.
 	commandOutputHead = 8 << 10
 	commandOutputTail = 24 << 10
-	// commandInterruptedCode is how a shell reports a command that Ctrl+C ended.
-	commandInterruptedCode = 130
 	// replyCommandTitleRunes bounds a command's name on its output Tab.
 	replyCommandTitleRunes = 60
 )
@@ -55,13 +53,14 @@ func (r *scriptRuns) readResult(key scriptRunKey, command string, code int) *c.C
 // handOver gives a finished command's result to the agent of the Chat whose
 // reply it came from. A busy Chat gets it after the current Turn. Unless the
 // person already agreed, a result waits for them when its output held what
-// looks like a secret, when they interrupted the command, or when the Chat has
-// a plan to decide on, which a new message would dismiss.
+// looks like a secret, when they interrupted the command, when the Chat has a
+// plan to decide on, which a new message would dismiss, or when the reply is no
+// longer part of the Chat.
 func (s *ScriptService) handOver(run c.ScriptRun, result c.CommandResult, agreed bool) (*c.ScriptRun, error) {
 	if s.chats == nil {
 		return s.runs.settleHandover(run, c.ScriptHandoverFailed), errors.New("Chats are unavailable")
 	}
-	if !agreed && (result.SecretsMasked || result.ExitCode == commandInterruptedCode || s.chats.planPending(run.ThreadID)) {
+	if !agreed && (result.SecretsMasked || c.CommandInterrupted(result.ExitCode) || s.chats.planPending(run.ThreadID) || !s.chats.holdsMessage(run.ReplyMessageID)) {
 		return s.runs.settleHandover(run, c.ScriptHandoverHeld), nil
 	}
 	content, err := c.FormatChatSystemMessage(result)
@@ -147,10 +146,19 @@ func (r *scriptRuns) settleHandover(run c.ScriptRun, state c.ScriptHandover) *c.
 	return &run
 }
 
-// planPending reports a Chat whose plan waits for the person's decision.
+// holdsMessage reports whether a message was not taken back from its Chat.
+func (service *ChatService) holdsMessage(id string) bool {
+	service.storage.mu.Lock()
+	defer service.storage.mu.Unlock()
+	message, err := service.storage.chatMessageLocked(id)
+	return err == nil && message != nil
+}
+
+// planPending reports a Chat whose plan waits for the person's decision. The
+// request also stays while an accepted plan is carried out.
 func (service *ChatService) planPending(thread string) bool {
 	snapshot, err := service.storage.ReadChatSnapshot(thread, 1, nil)
-	return err == nil && snapshot != nil && len(snapshot.Thread.PendingPlanRequest) != 0
+	return err == nil && snapshot != nil && len(snapshot.Thread.PendingPlanRequest) != 0 && len(snapshot.Thread.PlanExecution) == 0
 }
 
 // shortenOutput keeps the start and the end of long output.
