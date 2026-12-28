@@ -100,7 +100,7 @@ func (d *desktop) projectRows(ctx *n.Context) {
 	})
 	d.sidebarGroupContent(ctx, sidebarProjectsGroup, func() {
 		if len(d.namedProjects()) == 0 {
-			n.Text(ctx, d.tr.NavigationNoProjects()).Padding(4, 8).TextColor(d.theme.Tokens.Color("muted-foreground"))
+			d.sidebarGroupEmpty(ctx.Key("empty-projects"), d.tr.NavigationNoProjects(), false)
 		}
 		// A just-added project can precede the independent Sidebar refresh.
 		projects := app.OrderByIDs(d.namedProjects(), d.sidebarState.ProjectOrder, func(p c.ProjectWithWorktrees) string { return p.Project.ID })

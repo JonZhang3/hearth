@@ -67,3 +67,18 @@ func (d *desktop) sidebarGroupContent(ctx *n.Context, id string, rows func()) {
 		content.Children(rows)
 	})
 }
+
+// sidebarGroupEmpty stands in for a group's rows while it has none, or while
+// they load. It is centered and fainter than the group's title, so it does not
+// read as another title or row.
+func (d *desktop) sidebarGroupEmpty(ctx *n.Context, label string, loading bool) {
+	t := d.theme
+	n.Row(ctx).Role(n.RoleStatus).FillWidth().MinHeight(32).Padding(8, 12).
+		Gap(8).Justify(n.Center).AlignItems(n.Center).FontSize(t.CaptionFontSize()).
+		TextColor(t.Tokens.Color("faint-foreground")).Opacity(.75).Children(func() {
+		if loading {
+			t.Spinner(ctx, label).Size(14, 14).Shrink(0).AccessHidden(true)
+		}
+		n.Text(ctx, label)
+	})
+}
