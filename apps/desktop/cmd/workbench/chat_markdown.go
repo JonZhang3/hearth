@@ -13,6 +13,7 @@ import (
 	"github.com/JonZhang3/hearth/apps/desktop/internal/icons"
 	u "github.com/JonZhang3/hearth/apps/desktop/internal/ui"
 	c "github.com/JonZhang3/hearth/internal/contracts"
+	"github.com/JonZhang3/hearth/internal/core"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/transfer"
 	n "github.com/egoist/mygo/ui"
@@ -718,6 +719,11 @@ func (d *desktop) markdownCode(ctx *n.Context, state *chatMarkdownState, part ch
 	t, tr := d.theme, d.tr
 	key := part.offset + part.doc.Offset(node.Pos())
 	value, language := part.doc.Code(node)
+	command, runnable := d.replyCommand(state, key, language, value)
+	if !state.compact && (runnable || core.IsCommandBlock(language, value)) {
+		d.markdownCommand(ctx.Key(key), state, key, value, command, runnable)
+		return
+	}
 	radius := u.RadiusXL
 	if state.compact {
 		radius = u.RadiusLG
@@ -734,7 +740,6 @@ func (d *desktop) markdownCode(ctx *n.Context, state *chatMarkdownState, part ch
 	}
 	hasDiagram := diagram != nil && diagram.figure != nil
 	wrap := d.wrapCodeBlocks()
-	command, runnable := d.replyCommand(state, key, language, value)
 	block.Children(func() {
 		if !state.compact {
 			u.CodeBlockHeader(ctx).Children(func() {
@@ -742,9 +747,6 @@ func (d *desktop) markdownCode(ctx *n.Context, state *chatMarkdownState, part ch
 				label := n.Text(ctx, markdownLanguageLabel(language)).Grow(1).FontSize(t.UIFontSize).FontWeight(500)
 				if hasDiagram {
 					label.Unselectable()
-				}
-				if runnable {
-					d.runReplyCommandButton(ctx, state, command)
 				}
 				if !hasDiagram {
 					wrapLabel := tr.SourceControlDiffToolbarEnableWordWrap()
@@ -762,27 +764,7 @@ func (d *desktop) markdownCode(ctx *n.Context, state *chatMarkdownState, part ch
 						ctx.Invalidate()
 					}
 				}
-				copyLabel := tr.ChatResponseCopy()
-				icon := "Copy01Icon"
-				if until := state.copied[key]; ctx.Now().Before(until) {
-					icon = "Tick02Icon"
-					copyLabel = tr.FileExplorerCopied()
-				}
-				button := t.Button(ctx, u.ButtonOptions{Label: copyLabel, Variant: u.ButtonGhost, Size: "icon-xs", Children: func() { n.Icon(ctx, icons.Get(icon, false)).Size(14, 14) }})
-				if t.Tooltip(ctx, button, copyLabel).Clicked() {
-					if err := mygo.Clipboard.Write(transfer.TextData(value)); err != nil {
-						d.toastError(d.tr.ErrorTitlesCopy(), err, "userErrors.copy")
-					} else {
-						state.copied[key] = ctx.Now().Add(1600 * time.Millisecond)
-						time.AfterFunc(1600*time.Millisecond, func() {
-							mygo.RunOnMain(func() {
-								if d.window != nil {
-									d.window.Invalidate()
-								}
-							})
-						})
-					}
-				}
+				d.codeCopyButton(ctx, state, key, value)
 			})
 		}
 		if hasDiagram {
@@ -804,11 +786,7 @@ func (d *desktop) markdownCode(ctx *n.Context, state *chatMarkdownState, part ch
 			})
 			return
 		}
-		scroll := state.scroll[key]
-		if scroll == nil {
-			scroll = &n.ScrollState{}
-			state.scroll[key] = scroll
-		}
+		scroll := state.codeScroll(key)
 		var scroller n.Element
 		if wrap {
 			scroll.X = 0 // Wrapped lines leave nothing to scroll to sideways.
@@ -817,16 +795,44 @@ func (d *desktop) markdownCode(ctx *n.Context, state *chatMarkdownState, part ch
 			scroller = n.ScrollHorizontal(ctx)
 		}
 		u.CodeBlockBody(scroller.TrackScroll(scroll)).Children(func() {
-			text := n.Text(ctx, value).Font(t.CodeFont).FontSize(t.CodeFontSize).LineHeight((t.CodeFontSize + 8) / t.CodeFontSize).Selectable()
+			text := d.codeText(ctx, value)
 			if wrap {
 				text.FillWidth()
 			} else {
 				text.NoWrap()
 			}
 		})
-		if runnable {
-			d.replyCommandRow(ctx, state, command)
-		}
+	})
+}
+
+// codeText is the selectable text of a code block.
+func (d *desktop) codeText(ctx *n.Context, value string) n.Element {
+	t := d.theme
+	return n.Text(ctx, value).Font(t.CodeFont).FontSize(t.CodeFontSize).LineHeight((t.CodeFontSize + 8) / t.CodeFontSize).Selectable()
+}
+
+// codeCopyButton copies the text of the code block at key.
+func (d *desktop) codeCopyButton(ctx *n.Context, state *chatMarkdownState, key int, value string) {
+	t, tr := d.theme, d.tr
+	copyLabel, icon := tr.ChatResponseCopy(), "Copy01Icon"
+	if until := state.copied[key]; ctx.Now().Before(until) {
+		copyLabel, icon = tr.FileExplorerCopied(), "Tick02Icon"
+	}
+	button := t.Button(ctx.Key("copy"), u.ButtonOptions{Label: copyLabel, Variant: u.ButtonGhost, Size: "icon-xs", Children: func() { n.Icon(ctx, icons.Get(icon, false)).Size(14, 14) }})
+	if !t.Tooltip(ctx, button, copyLabel).Clicked() {
+		return
+	}
+	if err := mygo.Clipboard.Write(transfer.TextData(value)); err != nil {
+		d.toastError(tr.ErrorTitlesCopy(), err, "userErrors.copy")
+		return
+	}
+	state.copied[key] = ctx.Now().Add(1600 * time.Millisecond)
+	time.AfterFunc(1600*time.Millisecond, func() {
+		mygo.RunOnMain(func() {
+			if d.window != nil {
+				d.window.Invalidate()
+			}
+		})
 	})
 }
 

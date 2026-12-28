@@ -41,7 +41,7 @@ type commandRunsState struct {
 	portsTimer  *time.Timer
 	busy        map[string]bool
 	// replies holds, per Chat message, the commands run from it. Each adds a
-	// row to its code block, which changes the message's height.
+	// row below the command, which changes the message's height.
 	replies    map[string]map[string]bool
 	subscribed bool
 	open       bool

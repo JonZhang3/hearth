@@ -54,6 +54,37 @@ func (d *desktop) replyCommand(state *chatMarkdownState, key int, language, sour
 	return read, read.ok
 }
 
+// commandLineHeight is the height of a command's buttons, on which its first
+// line is centered.
+const commandLineHeight = 24
+
+// markdownCommand shows a block of commands: as wide as its text, with the
+// buttons at the end of the first line. Text too wide for the message scrolls
+// sideways. A run shows below the block, whose size it leaves alone.
+func (d *desktop) markdownCommand(ctx *n.Context, state *chatMarkdownState, key int, value string, command chatReplyCommand, runnable bool) {
+	t := d.theme
+	const inset = 6
+	linePadding := (commandLineHeight - t.CodeFontSize - 8) / 2
+	n.Column(ctx).FillWidth().MinWidth(0).AlignItems(n.Start).Children(func() {
+		n.Row(ctx).MaxWidthPercent(100).MinWidth(0).Padding(inset, 8, 0, 12).Gap(8).AlignItems(n.Start).
+			Radius(u.RadiusLG).Background(t.Tokens.Color("sunken")).TextColor(t.Tokens.Color("foreground")).Clip().Children(func() {
+			// The scroll bar lies in the inset below the text, not on it.
+			n.ScrollHorizontal(ctx).MinWidth(0).Shrink(1).Padding(linePadding, 0, linePadding+inset, 0).TrackScroll(state.codeScroll(key)).Children(func() {
+				d.codeText(ctx, value).NoWrap()
+			})
+			n.Row(ctx).Shrink(0).Margin(0, 0, inset, 0).Gap(2).Children(func() {
+				if runnable {
+					d.runReplyCommandButton(ctx, state, command)
+				}
+				d.codeCopyButton(ctx, state, key, value)
+			})
+		})
+		if runnable {
+			d.replyCommandRow(ctx, state, command)
+		}
+	})
+}
+
 // runReplyCommandButton runs a reply's command. It spins while the command
 // runs, which its row below can stop.
 func (d *desktop) runReplyCommandButton(ctx *n.Context, state *chatMarkdownState, command chatReplyCommand) {
@@ -107,8 +138,7 @@ func (d *desktop) replyCommandRow(ctx *n.Context, state *chatMarkdownState, comm
 	note := func(text, color string) {
 		n.Text(ctx, text).SingleLine().MinWidth(0).FontSize(t.UIFontSize - 1.2).TextColor(t.Tokens.Color(color)).FontFeatures("tnum").Unselectable()
 	}
-	n.Row(ctx.Key("command-run")).FillWidth().MinHeight(36).Padding(4, 12, 4, 6).Gap(8).AlignItems(n.Center).
-		BorderWidth(1, 0, 0, 0).BorderColor(t.Tokens.Color("edge")).Children(func() {
+	n.Row(ctx.Key("command-run")).MaxWidthPercent(100).MinHeight(28).Margin(2, 0, 0, 0).Gap(6).AlignItems(n.Center).Children(func() {
 		// Stopping a command ends its Terminal, so nothing is left to show.
 		if !run.Stopped {
 			if t.Button(ctx.Key("output"), u.ButtonOptions{Label: tr.ChatCommandViewOutput(), Variant: u.ButtonGhost, Size: "sm", Disabled: !ran, Children: func() {
@@ -119,7 +149,6 @@ func (d *desktop) replyCommandRow(ctx *n.Context, state *chatMarkdownState, comm
 				d.openViewTab(state.worktree, func(current *c.ChatView) (*c.ChatView, error) { return core.OpenViewSidebarTab(current, tab) })
 			}
 		}
-		n.Spacer(ctx)
 		switch {
 		case run.State == "stopping":
 			note(tr.ScriptsStateStopping(), "muted-foreground")

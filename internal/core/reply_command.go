@@ -30,6 +30,15 @@ var shellStateCommands = []string{"cd", "pushd", "popd", "export", "declare", "l
 // their POSIX namesakes.
 var windowsForeignCommands = []string{"mkdir", "rmdir", "find", "sort", "date", "time", "start", "echo", "set", "type", "more", "exit"}
 
+// IsCommandBlock tells a code block of shell commands from other code and from
+// a script meant for a file. It needs only the start of the block, so the
+// answer does not change while a reply is still being written.
+func IsCommandBlock(language, code string) bool {
+	language = strings.ToLower(language)
+	return (slices.Contains(shellLanguages, language) || slices.Contains(powerShellLanguages, language) || slices.Contains(batchLanguages, language)) &&
+		!strings.HasPrefix(strings.TrimSpace(code), "#!")
+}
+
 // ReplyCommand reads the command in a code block of an agent's reply. It
 // reports false for anything that is not surely a complete command for the
 // shell it would run in: other languages, scripts meant for a file, blocks

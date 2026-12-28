@@ -387,7 +387,17 @@ type chatMarkdownLayoutInput struct {
 	width          float32
 	font, codeFont float32
 	wrapCode       bool
-	commands       int // code blocks with the row of a command run from them
+	commands       int // commands with the row of a run below them
+}
+
+// codeScroll is the scroll position of the code block at key.
+func (state *chatMarkdownState) codeScroll(key int) *n.ScrollState {
+	scroll := state.scroll[key]
+	if scroll == nil {
+		scroll = &n.ScrollState{}
+		state.scroll[key] = scroll
+	}
+	return scroll
 }
 
 // chatMarkdownExtent is the height a timeline row's parsed Markdown last
