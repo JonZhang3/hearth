@@ -481,6 +481,8 @@ func (service *ChatService) prewarmChat(threadID string) {
 		service.prewarmPi(thread, target)
 	case "antigravity":
 		service.prewarmAntigravity(thread, target)
+	case "grok":
+		service.prewarmGrok(thread, target)
 	}
 }
 

@@ -230,6 +230,70 @@ for line in sys.stdin:
         result = {'stopReason':'end_turn'}
     out(jsonrpc='2.0', id=id, result=result)
 `},
+	{kind: "grok", name: "grok", model: "fixture-model", home: func(config *c.ProviderInstanceConfig, dir string) {
+		config.EnvironmentVariables = []c.ProviderEnvironmentVariable{{Name: "GROK_HOME", Value: dir}}
+	}, script: `
+sessions = os.path.join(root, 'sessions', 'worktree')
+def path(session): return os.path.join(sessions, session, 'chat_history.jsonl')
+def known(session): return os.path.exists(os.path.join(sessions, session, 'summary.json'))
+def steps(session): return [json.loads(line) for line in open(path(session)) if line.strip()]
+def create(kept=[]):
+    session = str(uuid.uuid4())
+    os.makedirs(os.path.join(sessions, session))
+    open(os.path.join(sessions, session, 'summary.json'), 'w').close()
+    open(path(session), 'w').writelines(json.dumps(step) + '\n' for step in kept)
+    return session
+def delete(session):
+    if known(session): os.remove(path(session)); os.remove(os.path.join(sessions, session, 'summary.json')); os.rmdir(os.path.join(sessions, session))
+def options(**chosen):
+    known = {'model':['fixture-model'], 'reasoning_effort':['effort-grok']}
+    return [{'id':id, 'currentValue':chosen.get(id, values[0]), 'options':[{'value':value, 'name':value} for value in values]} for id, values in known.items()]
+def fail(id, code, message): out(jsonrpc='2.0', id=id, error={'code':code, 'message':message})
+if 'mcp' in sys.argv: print('[]'); sys.exit(0)
+if 'delete' in sys.argv: delete(sys.argv[-1]); sys.exit(0)
+if '--prompt-file' in sys.argv:
+    # Print mode saves a session too.
+    session = create()
+    text = take(session, open(sys.argv[sys.argv.index('--prompt-file') + 1]).read())
+    if exists('refuse'): sys.exit(1)
+    out(text=text, sessionId=session, stopReason='EndTurn'); sys.exit(0)
+for line in sys.stdin:
+    event = json.loads(line)
+    if 'id' not in event: continue
+    id, method, params, result = event['id'], event['method'], event['params'], {}
+    session = params.get('sessionId')
+    if session and not known(session):
+        fail(id, -32602, 'session not found'); continue
+    if method == 'session/new': result = {'sessionId':create(), 'configOptions':options()}
+    if method == 'session/resume': result = {'configOptions':options()}
+    if method == 'session/set_config_option': result = {'configOptions':options(**{params['configId']:params['value']})}
+    if method == '_x.ai/models/list': result = {'result':{'availableModels':[{'modelId':'fixture-model', '_meta':{'totalContextTokens':200000}}]}}
+    if method == '_x.ai/rewind/points': result = {'rewind_points':[{'prompt_index':index} for index in range(len(steps(session)) // 2)]}
+    if method == '_x.ai/session/delete': delete(session)
+    if method == '_x.ai/session/fork':
+        kept = steps(params['sourceSessionId'])
+        # The number is that of the last message to copy, with its reply.
+        if 'targetPromptIndex' in params: kept = kept[:params['targetPromptIndex'] * 2 + 2]
+        result = {'newSessionId':create(kept)}
+    if method == 'session/list':
+        names = [name for name in os.listdir(sessions) if known(name)] if os.path.exists(sessions) else []
+        result = {'sessions':[{'sessionId':name, 'cwd':params['cwd'], 'title':'Earlier work', 'updatedAt':'2026-01-02T03:04:05Z'} for name in names if steps(name)]}
+    if method == 'session/load':
+        for number, (role, text) in enumerate(steps(session)):
+            report = {'sessionUpdate':'user_message_chunk', '_meta':{'promptIndex':number // 2}} if role == 'user' else {'sessionUpdate':'agent_message_chunk'}
+            out(jsonrpc='2.0', method='session/update', params={'sessionId':session, 'update':{**report, 'content':{'type':'text', 'text':text}}})
+        result = {'configOptions':options()}
+    if method == 'session/prompt':
+        if exists('refuse'):
+            fail(id, -32603, 'refused'); continue
+        text = '\n\n'.join(part['text'] for part in params['prompt'] if part['type'] == 'text')
+        reply = take(session, text)
+        open(path(session), 'a').write(json.dumps(['user', text]) + '\n' + json.dumps(['reply', reply]) + '\n')
+        out(jsonrpc='2.0', method='session/update', params={'sessionId':session, 'update':{'sessionUpdate':'agent_message_chunk', 'content':{'type':'text', 'text':reply}}})
+        hold()
+        result = {'stopReason':'end_turn', '_meta':{'totalTokens':1200}}
+    out(jsonrpc='2.0', id=id, result=result)
+`},
 	{kind: "opencode", name: "opencode-1", model: "fixture/model", serve: func(t *testing.T, dir, instance string) http.Handler {
 		server := newSwitchServer(t, dir, instance)
 		return openCode1Fixture(server.serveOpenCode1)
@@ -820,7 +884,7 @@ func TestReturnToALostSessionBeginsANewOne(t *testing.T) {
 			f.choose(to)
 			f.ask(to, "bravo")
 			dir := filepath.Join(f.root, from.name)
-			for _, sessions := range []string{"sessions/2026/01/01/*.jsonl", ".claude/projects/worktree/*.jsonl", "*.jsonl", ".gemini/antigravity-cli/conversations/*.db"} {
+			for _, sessions := range []string{"sessions/2026/01/01/*.jsonl", ".claude/projects/worktree/*.jsonl", "*.jsonl", ".gemini/antigravity-cli/conversations/*.db", "sessions/worktree/*/summary.json"} {
 				files, _ := filepath.Glob(filepath.Join(dir, filepath.FromSlash(sessions)))
 				for _, file := range files {
 					if err := os.Remove(file); err != nil {

@@ -7,7 +7,7 @@ import (
 )
 
 // ProviderAccountKinds are the Provider kinds whose instances hold accounts.
-var ProviderAccountKinds = []string{"codex", "claude", "pi", "antigravity"}
+var ProviderAccountKinds = []string{"codex", "claude", "pi", "antigravity", "grok"}
 
 // ProviderSupportsAccounts reports a kind whose instances hold accounts.
 func ProviderSupportsAccounts(kind string) bool {

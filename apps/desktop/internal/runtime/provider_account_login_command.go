@@ -102,6 +102,20 @@ func (l *accountLoginCommand) login(ctx context.Context, config c.ProviderInstan
 		}
 		return providerAccountIdentity{Email: *identity.Email, OrganizationID: identity.OrganizationID, OrganizationName: identity.OrganizationName, WorkspaceID: identity.WorkspaceID, WorkspaceName: identity.WorkspaceName}, nil
 	}
+	if config.Kind == "grok" {
+		args := []string{"login"}
+		if remote {
+			args = append(args, "--device-auth")
+		}
+		if _, err := l.run(config.BinaryPath, args, options); err != nil {
+			return providerAccountIdentity{}, err
+		}
+		identity := readGrokAccountIdentity(path)
+		if identity == nil || identity.Email == nil {
+			return providerAccountIdentity{}, errors.New("Grok Build login completed, but the account email was unavailable.")
+		}
+		return providerAccountIdentity{Email: *identity.Email, OrganizationID: identity.OrganizationID, OrganizationName: identity.OrganizationName}, nil
+	}
 	initial := readClaudeCredentialObservation(path, l.owner.removal.keychain)
 	options.ProbeInterval = time.Second
 	options.CompletionProbe = func() (bool, error) {

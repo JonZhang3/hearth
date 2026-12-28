@@ -41,6 +41,7 @@ Hearth brings Chats, terminals, files, Git changes and web previews into one win
 | [OpenCode](https://opencode.ai) | 1.x; 2.4.0 for 2.x |
 | [Pi](https://pi.dev) | Any |
 | [Antigravity CLI](https://antigravity.google) | 1.5.28 |
+| [Grok Build](https://x.ai/cli) | 1.0.116 |
 
 Hearth uses the agents installed on your computer, with your own account or API key. Prices and limits depend on their services.
 

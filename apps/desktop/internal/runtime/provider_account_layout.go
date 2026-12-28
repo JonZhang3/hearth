@@ -89,6 +89,22 @@ var providerAccountLayouts = map[string]providerAccountLayout{
 			return ok
 		},
 	},
+	"grok": {
+		credentials: []string{"auth.json"},
+		environment: func(_ *ProviderAccountExecutions, _ c.ProviderInstanceConfig, path string) map[string]*string {
+			return map[string]*string{"GROK_HOME": &path, "XAI_API_KEY": nil}
+		},
+		materialize: func(o *ProviderAccountExecutions, config c.ProviderInstanceConfig, path string) error {
+			env, err := BuildProviderEnvironment(config, o.environment(), nil, o.home, o.cwd)
+			if err != nil {
+				return err
+			}
+			return grokAccountHome.materialize(grokDirectory(env, o.home, o.cwd), path)
+		},
+		signedIn: func(_ *ProviderAccountExecutions, path string) bool {
+			return readGrokAccountIdentity(path) != nil
+		},
+	},
 	"pi": {
 		credentials: []string{"auth.json"},
 		environment: func(o *ProviderAccountExecutions, config c.ProviderInstanceConfig, path string) map[string]*string {
@@ -135,6 +151,43 @@ var piAccountHome = accountHome{
 	},
 	local:   []string{".DS_Store"},
 	created: []string{"sessions"},
+}
+
+// grokAccountHome keeps a Grok account's sign-in, and the settings that its team
+// prescribes, in the account's own directory.
+var grokAccountHome = accountHome{
+	provider: grokName,
+	signIn:   "auth.json",
+	private: func(name string) bool {
+		return strings.HasPrefix(name, "auth.json") || strings.HasPrefix(name, "auth-") || strings.HasPrefix(name, "managed_config") || name == "requirements.toml"
+	},
+	local:   []string{".DS_Store", "leader.sock", "leader.lock"},
+	created: []string{"sessions", "agent-host"},
+}
+
+// readGrokAccountIdentity tells who is signed in in a Grok directory, or nil if
+// nobody is.
+func readGrokAccountIdentity(directory string) *codexAccountIdentity {
+	raw, err := os.ReadFile(filepath.Join(directory, "auth.json"))
+	if err != nil {
+		return nil
+	}
+	var signIns map[string]map[string]any // By the service that issued each.
+	if json.Unmarshal(raw, &signIns) != nil {
+		return nil
+	}
+	var identity *codexAccountIdentity
+	for _, issuer := range slices.Sorted(maps.Keys(signIns)) {
+		entry := signIns[issuer]
+		if accountString(entry, "key") == nil {
+			continue
+		}
+		if email := accountString(entry, "email"); identity == nil || identity.Email == nil && email != nil {
+			identity = &codexAccountIdentity{Email: email, OrganizationID: firstAccountString(accountString(entry, "team_id"), accountString(entry, "organization_id")),
+				OrganizationName: firstAccountString(accountString(entry, "team_name"), accountString(entry, "organization_name"))}
+		}
+	}
+	return identity
 }
 
 // piSessionFolder is the folder Pi keeps the sessions of a directory in.

@@ -2416,3 +2416,48 @@ func TestAntigravityAccountsShareTheComputersSignIn(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// Each Grok account signs in for itself and shares the settings and conversations, so
+// a Chat can go on with another account.
+func TestGrokAccountKeepsOnlyItsSignIn(t *testing.T) {
+	t.Parallel()
+	shared, account := filepath.Join(t.TempDir(), "shared"), filepath.Join(t.TempDir(), "account")
+	write := func(path, text string) {
+		t.Helper()
+		if err := errors.Join(os.MkdirAll(filepath.Dir(path), 0o700), os.WriteFile(path, []byte(text), 0o600)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(filepath.Join(shared, "auth.json"), `{"issuer":{"key":"shared","email":"shared@example.com"}}`)
+	write(filepath.Join(shared, "managed_config.toml"), "team")
+	write(filepath.Join(shared, "config.toml"), "mine")
+	if err := grokAccountHome.materialize(shared, account); err != nil {
+		t.Fatal(err)
+	}
+	if identity := readGrokAccountIdentity(account); identity != nil {
+		t.Fatalf("a new account is signed in as %+v", identity)
+	}
+	if _, err := os.Stat(filepath.Join(account, "managed_config.toml")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("the account has another team's settings: %v", err)
+	}
+	if raw, err := os.ReadFile(filepath.Join(account, "config.toml")); err != nil || string(raw) != "mine" {
+		t.Fatalf("the account has the settings %q: %v", raw, err)
+	}
+	// An entry without a key is no sign-in.
+	write(filepath.Join(account, "auth.json"), `{"a":{"email":"old@example.com"},"b":{"key":"own","email":"own@example.com","team_id":"team","team_name":"Team"}}`)
+	for _, folder := range grokAccountHome.created {
+		write(filepath.Join(account, folder, "project", "session"), "text")
+		if raw, err := os.ReadFile(filepath.Join(shared, folder, "project", "session")); err != nil || string(raw) != "text" {
+			t.Fatalf("the account's conversation in %s is not shared: %v", folder, err)
+		}
+	}
+	if err := grokAccountHome.materialize(shared, account); err != nil {
+		t.Fatal(err)
+	}
+	if identity := readGrokAccountIdentity(account); identity == nil || *identity.Email != "own@example.com" || *identity.OrganizationID != "team" || *identity.OrganizationName != "Team" {
+		t.Fatalf("the account is signed in as %+v", identity)
+	}
+	if identity := readGrokAccountIdentity(shared); *identity.Email != "shared@example.com" {
+		t.Fatalf("the shared sign-in became %+v", identity)
+	}
+}

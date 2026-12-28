@@ -71,6 +71,8 @@ func (s *SkillCatalog) applyDisabled(ctx context.Context, cfg c.ProviderInstance
 		return applyOpenCodeSkills(denied, env, launch.openCode2)
 	case "antigravity":
 		return s.disableAntigravitySkills(ctx, cfg, cwd, env, launch)
+	case "grok":
+		return s.setGrokSkills(ctx, cwd, env, launch)
 	case "pi":
 		// Pi keeps the user's own Skill if one has the same name.
 		for _, path := range s.services.skillFolders(ctx) {

@@ -139,10 +139,18 @@ func (service *ChatService) replyForkBoundary(ctx context.Context, thread c.Chat
 		_, step, _ := strings.Cut(selected.ItemID, "/")
 		step, _, _ = strings.Cut(step, "/")
 		result.Kind, result.NativeID = "through-message", step
+	case "grok":
+		// Grok copies a session as it was before a message that began a turn, or
+		// all of it. One that joined a turn has no number everywhere.
+		prompt, numbered := strings.CutPrefix(nextUser, "prompt-")
+		if nextUser != "" && !numbered {
+			return result, nil, invalid
+		}
+		result.Kind, result.NativeID = "before-prompt", prompt
 	default:
 		return result, nil, invalid
 	}
-	if result.NativeID == "" && native.Provider != "opencode" {
+	if result.NativeID == "" && native.Provider != "opencode" && native.Provider != "grok" {
 		return result, nil, invalid
 	}
 	return result, history.messages[:match+1], nil

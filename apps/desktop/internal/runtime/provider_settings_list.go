@@ -8,7 +8,7 @@ import (
 )
 
 func isDefaultProviderInstance(id string) bool {
-	return id == "codex" || id == "claude" || id == "opencode" || id == "pi" || id == "antigravity"
+	return id == "codex" || id == "claude" || id == "opencode" || id == "pi" || id == "antigravity" || id == "grok"
 }
 
 func providerKindOrder(kind string) int {
@@ -23,6 +23,8 @@ func providerKindOrder(kind string) int {
 		return 3
 	case "antigravity":
 		return 4
+	case "grok":
+		return 5
 	default:
 		return 99
 	}

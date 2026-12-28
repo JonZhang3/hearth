@@ -132,9 +132,9 @@ func (d *desktop) terminalDisplayTitle(tab *c.TerminalTab) string {
 		if view.agentTitle != "" {
 			return view.agentTitle
 		}
-		if kind == "antigravity" {
-			// Its OSC title holds its own name and what waits for the user, never
-			// the conversation's title.
+		if kind == "antigravity" || kind == "grok" {
+			// Their OSC titles hold their own name and what they do. Hearth reads
+			// the conversation's title from their session.
 			return d.terminalFallbackTitle(tab)
 		}
 		if view.title != "" {

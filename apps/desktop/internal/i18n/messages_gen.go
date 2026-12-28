@@ -1100,6 +1100,24 @@ func (t Translator) ChatPermissionCodexFull() string {
 func (t Translator) ChatPermissionCodexFullDescription() string {
 	return catalog.Format(t.Locale, "chat.permission.codex.fullDescription", map[string]any{})
 }
+func (t Translator) ChatPermissionGrokAlwaysApprove() string {
+	return catalog.Format(t.Locale, "chat.permission.grok.alwaysApprove", map[string]any{})
+}
+func (t Translator) ChatPermissionGrokAlwaysApproveDescription() string {
+	return catalog.Format(t.Locale, "chat.permission.grok.alwaysApproveDescription", map[string]any{})
+}
+func (t Translator) ChatPermissionGrokAuto() string {
+	return catalog.Format(t.Locale, "chat.permission.grok.auto", map[string]any{})
+}
+func (t Translator) ChatPermissionGrokAutoDescription() string {
+	return catalog.Format(t.Locale, "chat.permission.grok.autoDescription", map[string]any{})
+}
+func (t Translator) ChatPermissionGrokDefault() string {
+	return catalog.Format(t.Locale, "chat.permission.grok.default", map[string]any{})
+}
+func (t Translator) ChatPermissionGrokDefaultDescription() string {
+	return catalog.Format(t.Locale, "chat.permission.grok.defaultDescription", map[string]any{})
+}
 func (t Translator) ChatPermissionOpenCodeDescription() string {
 	return catalog.Format(t.Locale, "chat.permission.openCode.description", map[string]any{})
 }

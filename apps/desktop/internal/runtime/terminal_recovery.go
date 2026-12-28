@@ -90,7 +90,7 @@ func (s *SQLiteStorage) deleteTerminalRecovery(key terminalKey) error {
 }
 
 func terminalRecoveryConfig(config c.ProviderInstanceConfig, directory string) map[string]string {
-	key := map[string]string{"codex": "CODEX_HOME", "claude": "CLAUDE_CONFIG_DIR", "opencode": "OPENCODE_CONFIG_DIR", "pi": "PI_CODING_AGENT_DIR", "antigravity": "directory"}[config.Kind]
+	key := map[string]string{"codex": "CODEX_HOME", "claude": "CLAUDE_CONFIG_DIR", "opencode": "OPENCODE_CONFIG_DIR", "pi": "PI_CODING_AGENT_DIR", "antigravity": "directory", "grok": "GROK_HOME"}[config.Kind]
 	scope := map[string]string{key: directory}
 	if config.Kind == "opencode" && config.ServerURL != nil {
 		hash := sha256.Sum256([]byte(*config.ServerURL))
@@ -161,6 +161,8 @@ func (r *terminalRecovery) resumeArgs(piRoot, piExplicitFile string) ([]string, 
 			return []string{"--session", r.session}, nil
 		case "antigravity":
 			return []string{"--conversation", r.session}, nil
+		case "grok":
+			return []string{"--resume", r.session}, nil
 		case "pi":
 			if validPiRecoveryFile(piRoot, piExplicitFile, r.file, r.session) {
 				return []string{"--session", filepath.Clean(r.file)}, nil
@@ -194,6 +196,8 @@ func terminalConversationWritten(r *terminalRecovery, env map[string]string, hom
 		// Given a session it does not have, it begins another without a word.
 		_, err := os.Stat(filepath.Join(directory, "conversations", r.session+".db"))
 		return terminalRecoverySessionID.MatchString(r.session) && err == nil
+	case "grok":
+		return len(grokSessionFiles(directory, r.session)) > 0
 	}
 	return true
 }

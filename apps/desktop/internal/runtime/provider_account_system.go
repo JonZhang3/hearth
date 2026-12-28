@@ -36,6 +36,13 @@ func (o *ProviderAccountExecutions) ReadSystemAccount(config c.ProviderInstanceC
 	if c.ProviderSharesLogin(config.Kind) {
 		return o.logins.System(config.InstanceID), nil
 	}
+	if config.Kind == "grok" {
+		identity := readGrokAccountIdentity(grokDirectory(env, o.home, o.cwd))
+		if identity == nil {
+			return unknown, nil
+		}
+		return c.ProviderSystemAccountSummary{AuthStatus: "authenticated", Email: validSystemAccountEmail(identity.Email), Label: identity.OrganizationName}, nil
+	}
 	if config.Kind == "codex" {
 		home := env["CODEX_HOME"]
 		if home == "" || !filepath.IsAbs(home) {

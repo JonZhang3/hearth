@@ -50,6 +50,9 @@ type hookBinding struct {
 	// terminalStatus marks a pane whose Provider reports its activity in
 	// its output; its hooks only name the session.
 	terminalStatus bool
+	// current finds the session on screen from the one that the Terminal began
+	// with, for a Provider whose reports do not name it.
+	current func(session string) string
 	// reported is what was last published for the pane.
 	reported struct {
 		kind, activity, message string
@@ -306,11 +309,30 @@ func (h *AgentHooks) consumeLocked(binding *hookBinding, kind string, data map[s
 	}
 }
 
-// terminalStatusOSC is the operating system command in which the TUIs of Codex
-// and Antigravity report their state: state=idle, working, blocked
+// terminalStatusOSC is the operating system command in which the TUIs of Codex,
+// Antigravity and Grok report their state: state=idle, working, blocked
 // (kind=permission or another input), done, error, or clear as they exit.
-// Antigravity adds the conversation's title and a msg, both in Base64.
+// Antigravity and Grok add the conversation's title and a msg, both in Base64.
 const terminalStatusOSC = 7501
+
+// terminalStatusOffer answers Grok, which asks whether the terminal takes its reports.
+const terminalStatusOffer = "\x1b]7501;?\x1b\\"
+
+// nameSession tells which session a pane begins with, and how to find the one on
+// screen from it, for a Provider that has no hooks for that.
+func (h *AgentHooks) nameSession(token, kind, session string, current func(session string) string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	b := h.bindings[token]
+	if b == nil {
+		return
+	}
+	b.current = current
+	if b.activity.session == "" && session != "" {
+		b.activity.kind, b.activity.session = kind, session
+		b.captureRecovery()
+	}
+}
 
 func (h *AgentHooks) statusFromTerminal(token string) {
 	h.mu.Lock()
@@ -324,8 +346,8 @@ func (h *AgentHooks) statusFromTerminal(token string) {
 func (h *AgentHooks) terminalReport(token, kind, text string) {
 	fields := strings.Split(text, ":")
 	state, ok := strings.CutPrefix(fields[0], "state=")
-	if !ok {
-		return
+	if !ok || kind == "grok" && strings.Contains(text, ":id=") {
+		return // Grok also reports each session that is not on screen.
 	}
 	var status string
 	switch state {
@@ -353,6 +375,12 @@ func (h *AgentHooks) terminalReport(token, kind, text string) {
 	if a.kind != kind {
 		*a = terminalActivity{kind: kind, children: make(map[string]string)}
 	}
+	if b.current != nil && a.session != "" && state != "clear" {
+		if session := b.current(a.session); session != a.session {
+			b.stopTitleRead()
+			a.session, a.title = session, nativeAgentTitle{}
+		}
+	}
 	prior := a.parent
 	if slices.Contains(fields[1:], "kind=auth") && prior != "working" {
 		status = "idle" // Antigravity also says so for a moment as it starts.
@@ -378,6 +406,9 @@ func (h *AgentHooks) terminalReport(token, kind, text string) {
 		case "waiting-input":
 			a.request = message
 		}
+	}
+	if kind == "grok" && status == "waiting-input" {
+		a.request = hookNoticeText(terminalReportText(fields, "msg"))
 	}
 	if event != 0 && h.onChatEvent != nil && b.key.tab != "" {
 		go h.onChatEvent(b.key.tab, event, time.Now())
@@ -502,7 +533,7 @@ func (h *AgentHooks) settleRecovered(token string) {
 	}
 }
 
-// agentHookKinds are the Providers whose Terminals report through hooks.
-var agentHookKinds = []string{"codex", "claude", "opencode", "pi", "antigravity"}
+// agentHookKinds are the Providers whose Terminals report what they do.
+var agentHookKinds = []string{"codex", "claude", "opencode", "pi", "antigravity", "grok"}
 
 func validHookKind(kind string) bool { return slices.Contains(agentHookKinds, kind) }

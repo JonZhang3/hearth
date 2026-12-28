@@ -1407,3 +1407,53 @@ func TestTerminalBrowserKeepsUserServers(t *testing.T) {
 		}
 	}
 }
+
+// Hearth changes only the server that the user edits in Grok's config.toml. The rest
+// of the file, with its comments and what Hearth does not know, stays.
+func TestGrokMcpEditsKeepTheRestOfTheFile(t *testing.T) {
+	t.Parallel()
+	home := t.TempDir()
+	const kind = "grok"
+	// The CLI itself is asked only for a server that its list turns off.
+	s := mcpFixture(t, home, c.ProviderInstanceConfig{Kind: kind, InstanceID: kind, DisplayName: "Grok Build", Enabled: true, BinaryPath: filepath.Join(home, "missing")})
+	file := filepath.Join(home, ".grok", "config.toml")
+	if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	const mine = "disabled_mcp_servers = ['listed'] # mine\n\n[cli]\nauto_update = false # keep\n\n[mcp_servers.listed]\ncommand = 'listed'\n"
+	if err := os.WriteFile(file, []byte(mine+"\n[mcp_servers.docs]\nurl = 'https://docs.example.com/mcp'\nstartup_timeout_sec = 9\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	saved := func(want string) {
+		t.Helper()
+		raw, err := os.ReadFile(file)
+		rest, found := strings.CutPrefix(string(raw), mine)
+		var got struct {
+			Servers map[string]map[string]any `toml:"mcp_servers"`
+		}
+		if err != nil || !found || toml.Unmarshal([]byte(rest), &got) != nil {
+			t.Fatalf("the file holds %s: %v", raw, err)
+		}
+		if servers, _ := json.Marshal(got.Servers); string(servers) != want {
+			t.Fatalf("the servers are %s, want %s", servers, want)
+		}
+	}
+	set := func(on bool) c.McpInventory {
+		t.Helper()
+		return mcpFixtureCall(t, s, "setEnabled", map[string]any{"providerInstanceId": kind, "name": "docs", "enabled": on}).(c.McpInventory)
+	}
+	if off := set(false); len(off.Servers) != 2 || off.Servers[0].Enabled || off.Servers[1].Enabled {
+		t.Fatalf("turned off, the servers show as %+v", off.Servers)
+	}
+	saved(`{"docs":{"enabled":false,"startup_timeout_sec":9,"url":"https://docs.example.com/mcp"}}`)
+	set(true)
+	edit := mcpFixtureCall(t, s, "editRead", map[string]any{"providerInstanceId": kind, "name": "docs"}).(c.McpEditSnapshot)
+	edited := mcpFixtureCall(t, s, "editUpdate", map[string]any{"editId": edit.EditID, "config": c.McpConfig{Type: "http", URL: "https://new.example.com/mcp", Headers: map[string]string{"X-Key": "${KEY}"}}}).(c.McpEditResult)
+	if !edited.Complete {
+		t.Fatalf("the edit failed: %+v", edited.Members)
+	}
+	saved(`{"docs":{"enabled":true,"headers":{"X-Key":"${KEY}"},"startup_timeout_sec":9,"url":"https://new.example.com/mcp"}}`)
+	mcpFixtureCall(t, s, "add", map[string]any{"providerInstanceId": kind, "name": "local", "config": c.McpConfig{Type: "stdio", Command: "tool", Args: []string{"run"}, Cwd: home, Env: map[string]string{"KEY": "value"}}})
+	folder, _ := json.Marshal(home)
+	saved(`{"docs":{"enabled":true,"headers":{"X-Key":"${KEY}"},"startup_timeout_sec":9,"url":"https://new.example.com/mcp"},"local":{"args":["run"],"command":"tool","cwd":` + string(folder) + `,"env":{"KEY":"value"}}}`)
+}

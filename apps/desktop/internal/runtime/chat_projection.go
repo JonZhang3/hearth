@@ -365,7 +365,7 @@ func (service *ChatService) projectProviderTurn(execution *chatExecution, provid
 			a.Detail = chatProviderString(params.Item, "detail")
 			a.UpdatedAt = now
 			write.Activities = append(write.Activities, *a)
-		case "turn/plan/updated", "opencode.todo.updated", "claude.todo.updated":
+		case "turn/plan/updated", "opencode.todo.updated", "claude.todo.updated", "grok.todo.updated":
 			eventType := event.Method
 			if eventType == "turn/plan/updated" {
 				eventType = "codex.plan.updated"
@@ -720,7 +720,7 @@ func (service *ChatService) projectProviderTurn(execution *chatExecution, provid
 					activity.Payload = params.Item
 					applyOpenCodeTool(activity, part)
 				}
-				if provider == "pi" || provider == "antigravity" {
+				if provider == "pi" || provider == "antigravity" || provider == "grok" {
 					if nested := activity.Payload["nestedTools"]; nested != nil {
 						params.Item["nestedTools"] = nested
 					}

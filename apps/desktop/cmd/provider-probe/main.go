@@ -15,7 +15,7 @@ func main() {
 		panic(err)
 	}
 	encoder := json.NewEncoder(os.Stdout)
-	for _, name := range []string{"claude", "codex", "opencode", "pi", "agy"} {
+	for _, name := range []string{"claude", "codex", "opencode", "pi", "agy", "grok"} {
 		result := map[string]any{"kind": name, "installed": false}
 		selected, err := providers.ResolveExecutable(name, cwd, os.Environ())
 		if err == nil {

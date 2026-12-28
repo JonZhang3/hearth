@@ -1192,6 +1192,20 @@ func TestDisabledSkillsApplyToProviderLaunch(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// No argument of Grok's leaves out a Skill, so its instructions name each one
+	// that is off, in any folder it reads.
+	grokRules := func() string {
+		t.Helper()
+		launch := mcpLaunch{cleanup: func() {}}
+		if err := service.skills.applyDisabled(t.Context(), c.ProviderInstanceConfig{Kind: "grok", InstanceID: "grok"}, antigravityProject, env, &launch); err != nil {
+			t.Fatal(err)
+		}
+		return strings.Join(launch.rules, "\n")
+	}
+	if rules := grokRules(); !strings.Contains(rules, off) || strings.Contains(rules, same) {
+		t.Fatalf("Grok is told %q", rules)
+	}
+
 	// A kept process still offers the Skill, so a change must replace it. The
 	// shared Codex service stays, as replacing it waits for other Chats.
 	cfg := c.ProviderInstanceConfig{Kind: "pi", InstanceID: "pi"}

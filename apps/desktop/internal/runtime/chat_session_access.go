@@ -280,6 +280,8 @@ func (service *ChatService) providerSessionAccess(parent context.Context, sessio
 		return status
 	case "antigravity":
 		return antigravitySessionAccess(ctx, config, env, home, id)
+	case "grok":
+		return grokSessionAccess(ctx, grokDirectory(env, home, session.CWD), id)
 	}
 	return "unknown"
 }

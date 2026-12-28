@@ -18,6 +18,8 @@ var providerVersions = map[string]struct{ minimum, full string }{
 	// Before 1.5.28 session/fork copies the whole session, so an edited message
 	// would keep the replies it replaces.
 	"antigravity": {minimum: "1.5.28"},
+	// The oldest version Hearth was tested with. The CLI updates itself.
+	"grok": {minimum: "1.0.116"},
 }
 
 // checkProviderVersion records in snapshot which version its CLI should have,

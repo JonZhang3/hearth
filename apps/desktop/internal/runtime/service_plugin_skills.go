@@ -105,7 +105,7 @@ func (p *ServicePlugins) linkCodexHome(home string, sets []servicePluginSkills) 
 // composerSkills lists the plugins' Skills for the Providers that do not list
 // them by themselves. found are the Skills the Provider has already.
 func (p *ServicePlugins) composerSkills(ctx context.Context, kind string, found []discoveredSkill) []discoveredSkill {
-	if kind != "pi" && kind != "antigravity" {
+	if kind != "pi" && kind != "antigravity" && kind != "grok" {
 		return nil
 	}
 	var added []discoveredSkill
@@ -152,6 +152,8 @@ func (s *SkillCatalog) userSkillOwners(ctx context.Context) map[string][]string 
 			for _, root := range antigravitySkillRoots(cfg, env, s.home, s.home, false) {
 				roots = append(roots, root.skillRoot)
 			}
+		case "grok":
+			roots = grokSkillRoots(env, s.home, s.home, false)
 		}
 		for _, root := range roots {
 			for _, skill := range scanSkillRoot(ctx, root) {

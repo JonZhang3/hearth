@@ -178,6 +178,11 @@ Additional user instructions:
 		if err != nil {
 			err = sshPromptError("TEXT_GENERATION_FAILED", "The Provider could not generate a commit message.")
 		}
+	case "grok":
+		message, err = generateGrokText(ctx, execution.Config, selection, s.Git.files.storage.path, env, "You write git commit messages.", prompt)
+		if err != nil {
+			err = sshPromptError("TEXT_GENERATION_FAILED", "The Provider could not generate a commit message.")
+		}
 	default:
 		message, err = generateSourceCommitCLI(ctx, *config, cwd, env, selection, prompt)
 	}

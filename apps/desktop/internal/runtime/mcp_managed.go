@@ -456,9 +456,8 @@ func (s *McpSettings) addManaged(ctx context.Context, native mcpNativeConfig, in
 	if found && existing.ID != id {
 		return empty, mcpError("MCP_NAME_EXISTS")
 	}
-	if native.config.Kind == "antigravity" {
-		// A launch cannot turn off Antigravity's own server of this name, and a
-		// Chat would have both.
+	if c.McpLoadsOwnServers(native.config.Kind) {
+		// A Chat would have both servers of this name.
 		if entries, err := native.read(ctx); err != nil {
 			return empty, err
 		} else if entries[in.Name] != nil {
@@ -586,8 +585,8 @@ func (s *McpSettings) adoptManaged(ctx context.Context, in mcpSettingsInput) (an
 	providers := map[string]bool{}
 	for _, member := range snapshot.Members {
 		native, err := s.native(member.ProviderID)
-		// Antigravity would load its own entry next to Hearth's.
-		if err != nil || native.target != member.Target || native.config.Kind == "antigravity" || native.config.Kind == "opencode" && native.config.ServerURL != nil {
+		// Such an Agent would load its own entry next to Hearth's.
+		if err != nil || native.target != member.Target || c.McpLoadsOwnServers(native.config.Kind) || native.config.Kind == "opencode" && native.config.ServerURL != nil {
 			return nil, mcpError("MCP_INTERFACE_UNAVAILABLE")
 		}
 		list, err := native.read(ctx)

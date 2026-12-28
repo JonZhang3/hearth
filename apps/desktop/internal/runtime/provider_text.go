@@ -118,6 +118,8 @@ func (s *ChatService) generateProviderText(ctx context.Context, task *providerTe
 		return s.generateOpenCodeText(ctx, *config, selection, cwd, env, request)
 	case "antigravity":
 		return generateAntigravityText(ctx, *config, selection, s.storage.path, env, home, request.system+"\n\n"+request.prompt)
+	case "grok":
+		return generateGrokText(ctx, *config, selection, s.storage.path, env, request.system, request.prompt)
 	}
 	return "", nil
 }

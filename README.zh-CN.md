@@ -41,6 +41,7 @@ Hearth 把聊天、终端、文件、Git 改动和网页预览放在一个窗口
 | [OpenCode](https://opencode.ai) | 1.x；2.x 为 2.4.0 |
 | [Pi](https://pi.dev) | 不限 |
 | [Antigravity CLI](https://antigravity.google) | 1.5.28 |
+| [Grok Build](https://x.ai/cli) | 1.0.116 |
 
 Hearth 使用电脑上已安装的智能体，以及你自己的账号或 API Key。费用和额度由对应的服务商决定。
 

@@ -198,6 +198,12 @@ func discoverSkillsInEnvironment(ctx context.Context, cfg c.ProviderInstanceConf
 			result = append(result, root.scan(ctx)...)
 		}
 		return result, ctx.Err()
+	case "grok":
+		var result []discoveredSkill
+		for _, root := range grokSkillRoots(env, home, cwd, project) {
+			result = append(result, scanSkillRoot(ctx, root)...)
+		}
+		return result, ctx.Err()
 	}
 	if project {
 		dir := ".claude"

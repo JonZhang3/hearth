@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -21,6 +22,7 @@ import (
 	"github.com/JonZhang3/hearth/apps/desktop/internal/app"
 	"github.com/JonZhang3/hearth/apps/desktop/internal/runtime/providers"
 	c "github.com/JonZhang3/hearth/internal/contracts"
+	"github.com/google/uuid"
 )
 
 // An earlier release installed its hooks in the Provider's own configuration.
@@ -358,6 +360,20 @@ func TestClaudeLaunchHookSavesItsSessionForRecovery(t *testing.T) {
 	}
 	if !terminalConversationWritten(antigravity, nil, root, root, filepath.Dir(conversations)) {
 		t.Fatal("a saved conversation would start anew")
+	}
+	// Grok saves a session in one of two places and fails to resume one it lacks.
+	for _, folder := range []string{"sessions/project", "agent-host/sessions"} {
+		home, grok := t.TempDir(), &terminalRecovery{kind: "grok", session: "0d0c5b0e-6a35-4c0f-9d0e-3f1f5a1f8f10"}
+		if terminalConversationWritten(grok, nil, root, root, home) {
+			t.Fatal("a deleted Grok session would be resumed")
+		}
+		saved := filepath.Join(home, filepath.FromSlash(folder), grok.session, "summary.json")
+		if err := errors.Join(os.MkdirAll(filepath.Dir(saved), 0o700), os.WriteFile(saved, nil, 0o600)); err != nil {
+			t.Fatal(err)
+		}
+		if !terminalConversationWritten(grok, nil, root, root, home) {
+			t.Fatalf("a Grok session in %s would start anew", folder)
+		}
 	}
 }
 
@@ -963,6 +979,54 @@ func TestAntigravityTerminalReportsDriveActivity(t *testing.T) {
 	}
 }
 
+// Grok's TUI reports its state, also of sessions that are not on screen, but never which
+// session it shows. Hearth names the first one, and Grok's own list tells which it
+// shows after the user began or opened another.
+func TestGrokTerminalReportsDriveActivity(t *testing.T) {
+	t.Parallel()
+	hooks, err := NewAgentHooks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(hooks.Close)
+	token, _, err := hooks.registerPane("grok", terminalKey{"worktree", "tab", "pane"}, "grok", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hooks.statusFromTerminal(token)
+	first, second, home := uuid.NewString(), uuid.NewString(), t.TempDir()
+	open := func(list string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(home, "active_sessions.json"), []byte(list), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	entry := func(session string, pid int) string { return fmt.Sprintf(`{"session_id":%q,"pid":%d}`, session, pid) }
+	hooks.nameSession(token, "grok", grokNamedSession([]string{"--session-id", first}), func(session string) string { return grokSessionOnScreen(home, session) })
+	text := func(value string) string { return base64.StdEncoding.EncodeToString([]byte(value)) }
+	for _, step := range []struct{ list, report, status, session, request string }{
+		{"", "state=idle:app=grok", "idle", first, ""},
+		{"[" + entry(first, 7) + "," + entry(uuid.NewString(), 8) + "]", "state=working:app=grok", "working", first, ""},
+		{"", "state=done:app=grok:id=s2:msg=" + text("Elsewhere"), "working", first, ""},
+		{"", "state=blocked:kind=permission:app=grok", "waiting-permission", first, ""},
+		{"", "state=blocked:kind=question:app=grok:msg=" + text("Which color?"), "waiting-input", first, "Which color?"},
+		{"", "state=done:app=grok:msg=" + text("Turn complete in 0.1s."), "done", first, ""}, // Not what the model answered.
+		{"[" + entry(first, 7) + "," + entry(second, 7) + "," + entry(uuid.NewString(), 8) + "]", "state=working:app=grok", "working", second, ""},
+	} {
+		if step.list != "" {
+			open(step.list)
+		}
+		hooks.terminalReport(token, "grok", step.report)
+		_, status, _ := hooks.status(token)
+		hooks.mu.Lock()
+		activity := hooks.bindings[token].activity
+		hooks.mu.Unlock()
+		if status != step.status || activity.session != step.session || activity.request != step.request || activity.reply != "" {
+			t.Fatalf("after %q: status %q, request %q, answer %q, session %q, want %+v", step.report, status, activity.request, activity.reply, activity.session, step)
+		}
+	}
+}
+
 // A Terminal Chat's tab may hold agents in several panes. A pane that
 // finishes while another works must still notify, and one pane's agent ending
 // must not hide another's completion the user has yet to see. The session row
@@ -1155,7 +1219,7 @@ func TestSettingsPreviewShowsWhereTheStatusHooksGo(t *testing.T) {
 	for _, tc := range []struct {
 		kind string
 		v2   bool
-	}{{"codex", false}, {"claude", false}, {"opencode", false}, {"opencode", true}, {"pi", false}, {"antigravity", false}} {
+	}{{"codex", false}, {"claude", false}, {"opencode", false}, {"opencode", true}, {"pi", false}, {"antigravity", false}, {"grok", false}} {
 		launch := mcpLaunch{cleanup: func() {}, openCode2: tc.v2}
 		env := map[string]string{"HOME": t.TempDir()}
 		if err := hooks.attachLaunch(tc.kind, t.TempDir(), &launch, env); err != nil {

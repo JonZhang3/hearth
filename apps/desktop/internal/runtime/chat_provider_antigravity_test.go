@@ -266,19 +266,37 @@ func TestAntigravityPromptsCarryALongHandoff(t *testing.T) {
 
 // A fork, a side chat and an imported session each go on in a session of their own
 // with exactly the conversation they show, and none changes the one it came from.
-func TestAntigravityCopiesAndImportsSessions(t *testing.T) {
+func TestACPAgentsCopyAndImportSessions(t *testing.T) {
 	t.Parallel()
-	agent := switchStandIns[slices.IndexFunc(switchStandIns, func(s switchStandIn) bool { return s.kind == "antigravity" })]
+	// The files of a session: its messages, and one that changes with each of them.
+	for kind, files := range map[string]struct{ transcript, log string }{
+		"antigravity": {".gemini/antigravity-cli/conversations/<id>.db", ".gemini/antigravity-cli/conversations/<id>.db-wal"},
+		"grok":        {"sessions/worktree/<id>/chat_history.jsonl", "sessions/worktree/<id>/chat_history.jsonl"},
+	} {
+		t.Run(kind, func(t *testing.T) {
+			t.Parallel()
+			testCopiesAndImports(t, kind, files.transcript, files.log)
+		})
+	}
+}
+
+func testCopiesAndImports(t *testing.T, kind, transcript, log string) {
+	agent := switchStandIns[slices.IndexFunc(switchStandIns, func(s switchStandIn) bool { return s.kind == kind })]
 	f := newSwitchFixture(t, agent)
-	conversations := filepath.Join(f.root, agent.name, ".gemini", "antigravity-cli", "conversations")
+	file := func(pattern, session string) string {
+		return filepath.Join(f.root, agent.name, filepath.FromSlash(strings.ReplaceAll(pattern, "<id>", session)))
+	}
 	// texts are the messages and replies in a session.
 	texts := func(session string) (all []string) {
 		t.Helper()
-		raw, err := os.ReadFile(filepath.Join(conversations, session+".db"))
+		raw, err := os.ReadFile(file(transcript, session))
 		if err != nil {
 			t.Fatal(err)
 		}
 		for line := range strings.Lines(string(raw)) {
+			if line == "\n" {
+				continue // Added by write below.
+			}
 			var step [2]string
 			if err := json.Unmarshal([]byte(line), &step); err != nil {
 				t.Fatal(err)
@@ -312,14 +330,14 @@ func TestAntigravityCopiesAndImportsSessions(t *testing.T) {
 
 	_, alpha := f.ask(agent, "alpha")
 	_, bravo := f.ask(agent, "bravo")
-	whole := []string{"alpha", "antigravity:alpha", "bravo", "antigravity:bravo"}
+	whole := []string{"alpha", kind + ":alpha", "bravo", kind + ":bravo"}
 	snapshot := settledReplies(t, f.service, f.storage, f.replies...)
 	fork, err := f.service.forkReply(t.Context(), chatForkInput{ThreadID: "chat", MessageID: snapshot.Messages[1].ID, OperationID: uuid.NewString(), TabID: "fork"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	charlie := ask(fork.Snapshot.Thread.ID, "charlie")
-	if got := texts(charlie.Session); charlie.Session == alpha.Session || !slices.Equal(got, []string{"alpha", "antigravity:alpha", "charlie", "antigravity:charlie"}) {
+	if got := texts(charlie.Session); charlie.Session == alpha.Session || !slices.Equal(got, []string{"alpha", kind + ":alpha", "charlie", kind + ":charlie"}) {
 		t.Fatalf("the fork continued %q", got)
 	}
 	if got := texts(bravo.Session); !slices.Equal(got, whole) {
@@ -335,7 +353,7 @@ func TestAntigravityCopiesAndImportsSessions(t *testing.T) {
 		t.Fatal(err)
 	}
 	release()
-	f.replies = append(f.replies, "antigravity:delta")
+	f.replies = append(f.replies, kind+":delta")
 	settledReplies(t, f.service, f.storage, f.replies...)
 	question := ask(side.Thread.ID, "echo")
 	if got := texts(question.Session); question.Session == alpha.Session || len(got) != len(whole)+4 || !strings.HasPrefix(question.Text, "echo") || !strings.Contains(question.Text, sideReadInstruction("chat")) {
@@ -346,14 +364,18 @@ func TestAntigravityCopiesAndImportsSessions(t *testing.T) {
 	}
 
 	// An idle process has not read what another program added to its session.
-	log := filepath.Join(conversations, alpha.Session+".db-wal")
-	write := func(content string) {
+	write := func() {
 		t.Helper()
-		if err := os.WriteFile(log, []byte(content), 0o600); err != nil {
+		added, err := os.OpenFile(file(log, alpha.Session), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = added.WriteString("\n")
+		if err := errors.Join(err, added.Close()); err != nil {
 			t.Fatal(err)
 		}
 	}
-	write("one")
+	write()
 	keptProcess(f.service).process.close()
 	f.ask(agent, "foxtrot")
 	kept := keptProcess(f.service).process.PID()
@@ -361,7 +383,7 @@ func TestAntigravityCopiesAndImportsSessions(t *testing.T) {
 	if keptProcess(f.service).process.PID() != kept {
 		t.Fatal("an unchanged session began another process")
 	}
-	write("one and more")
+	write()
 	f.ask(agent, "hotel")
 	if keptProcess(f.service).process.PID() == kept {
 		t.Fatal("a process went on without what another program wrote")
@@ -374,7 +396,8 @@ func TestAntigravityCopiesAndImportsSessions(t *testing.T) {
 		raw, _ := json.Marshal(step)
 		earlier.Write(append(raw, '\n'))
 	}
-	if err := os.WriteFile(filepath.Join(conversations, id+".db"), []byte(earlier.String()), 0o600); err != nil {
+	saved := file(transcript, id)
+	if err := errors.Join(os.MkdirAll(filepath.Dir(saved), 0o700), os.WriteFile(filepath.Join(filepath.Dir(saved), "summary.json"), nil, 0o600), os.WriteFile(saved, []byte(earlier.String()), 0o600)); err != nil {
 		t.Fatal(err)
 	}
 	listed, err := f.service.listProviderHistory(t.Context(), "ws")
@@ -417,7 +440,7 @@ func TestAntigravityCopiesAndImportsSessions(t *testing.T) {
 		t.Fatal(err)
 	}
 	juliet := ask(thread, "juliet")
-	if got := texts(juliet.Session); !slices.Equal(got, []string{"one", "first", "juliet", "antigravity:juliet"}) {
+	if got := texts(juliet.Session); !slices.Equal(got, []string{"one", "first", "juliet", kind + ":juliet"}) {
 		t.Fatalf("the rewound Chat continued %q", got)
 	}
 }

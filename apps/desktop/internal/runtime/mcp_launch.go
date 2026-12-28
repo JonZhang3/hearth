@@ -60,6 +60,8 @@ type mcpLaunch struct {
 	acpServers []map[string]any
 	// acpOwn names those of them that are Hearth's.
 	acpOwn []string
+	// rules are instructions for the model of a CLI that takes them as text.
+	rules []string
 }
 
 type mcpLaunchEndpoint struct {
@@ -521,7 +523,7 @@ func (s *McpSettings) prepareLaunchWith(parent context.Context, cfg c.ProviderIn
 		if err = launch.verifyEndpoints(effective.MCP); err != nil {
 			return launch, err
 		}
-	case "antigravity":
+	case "antigravity", "grok":
 		for _, record := range records {
 			if enabled, _ := record.provider(cfg.InstanceID); enabled {
 				item := bindings[record.ID]
@@ -620,6 +622,8 @@ func mcpLaunchServers(ctx context.Context, cfg c.ProviderInstanceConfig, cwd str
 		return readMcpClaudeServers(cwd, env, args)
 	case "antigravity":
 		return antigravityServers(cfg, cwd, env)
+	case "grok":
+		return grokServers(ctx, cfg, cwd, env)
 	case "codex":
 		command = []string{"mcp", "list", "--json"}
 	case "opencode":

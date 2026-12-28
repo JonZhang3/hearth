@@ -168,6 +168,10 @@ func (service *ChatService) providerTerminalTitleReader(config c.ProviderInstanc
 		return func(_ context.Context, id, file string) nativeAgentTitle {
 			return readTerminalTranscriptTitle(config.Kind, root, explicitFile, file, id)
 		}
+	case "grok":
+		return func(_ context.Context, id, _ string) nativeAgentTitle {
+			return providerNativeTitle(grokSessionTitle(directory, id))
+		}
 	case "opencode":
 		return func(ctx context.Context, id, _ string) nativeAgentTitle {
 			if !openCodeTitleID.MatchString(id) {

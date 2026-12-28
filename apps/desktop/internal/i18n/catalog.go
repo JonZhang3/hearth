@@ -148,7 +148,7 @@ func (t Translator) ReasoningEffortLabel(value string) string {
 
 // ChatPermissionLabel uses the original permission vocabulary and descriptions.
 func (t Translator) ChatPermissionLabel(mode string) (string, string) {
-	keys := map[string]string{"codex-default": "codex.default", "codex-auto-review": "codex.autoReview", "codex-full-access": "codex.full", "claude-default": "claude.default", "claude-accept-edits": "claude.acceptEdits", "claude-auto": "claude.auto", "claude-bypass": "claude.bypass", "antigravity-default": "antigravity.default", "antigravity-accept-edits": "antigravity.acceptEdits", "antigravity-auto": "antigravity.auto"}
+	keys := map[string]string{"codex-default": "codex.default", "codex-auto-review": "codex.autoReview", "codex-full-access": "codex.full", "claude-default": "claude.default", "claude-accept-edits": "claude.acceptEdits", "claude-auto": "claude.auto", "claude-bypass": "claude.bypass", "antigravity-default": "antigravity.default", "antigravity-accept-edits": "antigravity.acceptEdits", "antigravity-auto": "antigravity.auto", "grok-default": "grok.default", "grok-auto": "grok.auto", "grok-always-approve": "grok.alwaysApprove"}
 	key, ok := keys[mode]
 	if !ok {
 		return mode, ""

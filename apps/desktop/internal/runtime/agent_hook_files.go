@@ -52,6 +52,8 @@ func hookTarget(kind string, env map[string]string, home, cwd string) agentHookT
 		key, fallback = "PI_CODING_AGENT_DIR", "~/.pi/agent"
 	case "antigravity":
 		fallback = "~/.gemini/antigravity-cli"
+	case "grok":
+		key, fallback = "GROK_HOME", "~/.grok"
 	}
 	value := ""
 	// Antigravity has no such variable. Windows keeps nameless ones, such as

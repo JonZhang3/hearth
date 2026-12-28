@@ -1263,9 +1263,9 @@ func (d *desktop) modelPickerList(ctx *n.Context, state *modelPickerState, opts 
 
 func chatPermissionIcon(mode string) string {
 	switch mode {
-	case "codex-full-access", "claude-bypass":
+	case "codex-full-access", "claude-bypass", "grok-always-approve":
 		return "ShieldOffIcon"
-	case "codex-auto-review", "claude-auto", "antigravity-auto":
+	case "codex-auto-review", "claude-auto", "antigravity-auto", "grok-auto":
 		return "ShieldCheckIcon"
 	case "claude-accept-edits", "antigravity-accept-edits":
 		return "ShieldPlusIcon"
@@ -1275,7 +1275,7 @@ func chatPermissionIcon(mode string) string {
 }
 
 func chatUnrestrictedPermission(mode string) bool {
-	return mode == "codex-full-access" || mode == "claude-bypass"
+	return mode == "codex-full-access" || mode == "claude-bypass" || mode == "grok-always-approve"
 }
 
 func (d *desktop) chatAutoAcceptPermissions(ctx *n.Context, view *chatView) {
@@ -1315,7 +1315,7 @@ func (d *desktop) chatModePicker(ctx *n.Context, view *chatView, compact bool) {
 		return
 	}
 	snapshot := entry.Snapshot
-	if snapshot.RuntimeModes == nil || (entry.Kind != "codex" && entry.Kind != "claude" && entry.Kind != "antigravity") {
+	if snapshot.RuntimeModes == nil || (entry.Kind != "codex" && entry.Kind != "claude" && entry.Kind != "antigravity" && entry.Kind != "grok") {
 		state.permissionOpen = false
 		return
 	}

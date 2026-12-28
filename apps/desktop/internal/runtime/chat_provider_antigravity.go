@@ -10,9 +10,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
-	"strconv"
 	"strings"
-	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -24,11 +22,6 @@ const (
 	// Antigravity cuts a message at 192,000 without a word, and the new message
 	// stands at the end.
 	antigravityPromptLimit = 190_000
-
-	// antigravityRefusalLimit is how long to wait for Antigravity to refuse a
-	// message before taking it as accepted. It confirms none, and stays silent
-	// while its model's service has no capacity.
-	antigravityRefusalLimit = time.Second
 )
 
 // antigravityModes are Antigravity's modes for the Chat's permission modes.
@@ -41,7 +34,7 @@ const antigravityExitCode = "Command exited with code "
 
 // antigravityTurn is a turn that Antigravity runs.
 type antigravityTurn struct {
-	*chatProviderTurn
+	acpTurn
 	process *antigravityProcess
 	// accepted is set once Antigravity has the message itself, after the parts
 	// of a long handoff.
@@ -51,8 +44,6 @@ type antigravityTurn struct {
 	begun map[string]bool // The texts that have something to show.
 	// question is the newest call of Antigravity's own question tool.
 	question string
-	// waiting holds how to cancel each request of Antigravity's that has no answer.
-	waiting sync.Map
 }
 
 // runAntigravity sends the message to the Chat's Antigravity session and follows
@@ -86,7 +77,7 @@ func (p *chatProviderTurn) runAntigravity(parent context.Context) (result error)
 	}
 	process.fingerprint = cmp.Or(process.fingerprint, fingerprint)
 	p.execution.browserSource = process.launch.browserSource
-	t := &antigravityTurn{chatProviderTurn: p, process: process, begun: map[string]bool{}}
+	t := &antigravityTurn{acpTurn: acpTurn{chatProviderTurn: p, acp: process.acpProcess}, process: process, begun: map[string]bool{}}
 	var rested, partial bool
 	defer func() {
 		if partial && !t.accepted {
@@ -215,6 +206,14 @@ func antigravityPrompts(text, handoff string) ([]string, error) {
 	return append(parts, message), nil
 }
 
+// antigravityFits tells what is wrong with a text that Antigravity would cut.
+func antigravityFits(text string) error {
+	if len(text) > antigravityPromptLimit {
+		return antigravityTooLong(text)
+	}
+	return nil
+}
+
 func antigravityTooLong(message string) error {
 	return fmt.Errorf("Antigravity takes at most %d KB of text in a message, and this one has %d KB. Attach long text as a file instead", antigravityPromptLimit/1000, (len(message)+999)/1000)
 }
@@ -248,7 +247,7 @@ func (t *antigravityTurn) exchange(ctx context.Context, content []map[string]str
 	}
 	var refusal <-chan time.Time
 	if last {
-		refusal = time.After(antigravityRefusalLimit)
+		refusal = time.After(acpRefusalLimit)
 	}
 
 	// A message sent while Antigravity works joins its turn: the request before
@@ -299,6 +298,7 @@ func (t *antigravityTurn) exchange(ctx context.Context, content []map[string]str
 			if err := json.Unmarshal(line, &message); err != nil {
 				return "", err
 			}
+			message.Error = t.process.named(message.Error)
 			if message.Method != "" {
 				replying, err := t.report(message, last, accept)
 				if err != nil {
@@ -347,7 +347,7 @@ func (t *antigravityTurn) exchange(ctx context.Context, content []map[string]str
 			if steering != nil {
 				continue
 			}
-			item, content, err := t.nextSteer(ctx)
+			item, content, err := t.nextSteer(ctx, antigravityFits)
 			if errors.Is(err, errChatDirectConfigChanged) || errors.Is(err, errChatDirectIndependent) {
 				wake = nil // The message begins the next turn.
 				continue
@@ -371,71 +371,6 @@ func (t *antigravityTurn) exchange(ctx context.Context, content []map[string]str
 				return "cancelled", ctx.Err()
 			}
 			return "", ctx.Err()
-		}
-	}
-}
-
-// nextSteer takes the next message the user sent into the running turn. It is nil
-// if there is none, or if it cannot be sent, which the message then tells.
-func (t *antigravityTurn) nextSteer(ctx context.Context) (*chatDirectInput, any, error) {
-	item, ok := t.service.nextDirect(t.execution)
-	if !ok {
-		return nil, nil, nil
-	}
-	parts, err := t.directMedia(ctx, item)
-	if errors.Is(err, errChatDirectIndependent) {
-		return nil, nil, err
-	}
-	var images []map[string]string
-	if err == nil {
-		images, err = piChatImages(parts)
-	}
-	text := chatDirectText(parts)
-	if err == nil && len(text) > antigravityPromptLimit {
-		err = antigravityTooLong(text)
-	}
-	if err != nil {
-		return nil, nil, t.service.settleDirect(item, t.execution.logicalTurn, err, false)
-	}
-	if t.execution.stopped() {
-		return nil, nil, nil
-	}
-	// Antigravity gives it a turn of its own if the current one just ended.
-	if err := t.service.markDirectSent(item, true); err != nil {
-		return nil, nil, err
-	}
-	return &item, append([]map[string]string{{"type": "text", "text": text}}, images...), nil
-}
-
-// stop asks Antigravity to abandon its turn and reports whether it came to rest,
-// with the session ready for the next one.
-func (t *antigravityTurn) stop(prompt string) bool {
-	if t.process.send(map[string]any{"jsonrpc": "2.0", "method": "session/cancel", "params": map[string]string{"sessionId": t.process.session}}) != nil {
-		return false
-	}
-	t.waiting.Range(func(id, _ any) bool {
-		_ = t.answer(id.(string), nil)
-		return true
-	})
-	deadline := time.After(piStopGrace)
-	for {
-		select {
-		case line, open := <-t.process.lines:
-			if !open {
-				return false
-			}
-			var message acpMessage
-			if json.Unmarshal(line, &message) != nil {
-				continue
-			}
-			if message.Method == "" && string(message.ID) == prompt {
-				return message.Error == nil
-			}
-			if message.Method != "" && message.ID != nil {
-				_ = t.process.refuse(message.ID)
-			}
-		case <-deadline:
-			return false
 		}
 	}
 }
@@ -467,7 +402,7 @@ func (t *antigravityTurn) report(message acpMessage, shown bool, accept func() e
 			return false, err
 		}
 		tool, args := antigravityTool(params.ToolCall)
-		server := antigravityToolServer(tool)
+		server := mcpToolServer(tool)
 		choices := map[string]string{}
 		var decisions []any
 		for _, option := range params.Options {
@@ -510,7 +445,7 @@ func (t *antigravityTurn) report(message acpMessage, shown bool, accept func() e
 		if err := accept(); err != nil {
 			return false, err
 		}
-		return true, t.askForm(message)
+		return true, t.askForm(message, "action", t.question)
 	case "session/update":
 	default:
 		if message.ID != nil {
@@ -624,23 +559,6 @@ func antigravityTool(call map[string]any) (string, map[string]any) {
 	return name, args
 }
 
-// antigravityToolServer is the MCP server in a name from antigravityTool. It is
-// empty for another tool.
-func antigravityToolServer(tool string) string {
-	qualified, _ := strings.CutPrefix(tool, "mcp__")
-	server, _, found := strings.Cut(qualified, "__")
-	if !found || qualified == tool {
-		return ""
-	}
-	return server
-}
-
-// reads tells whether a tool is one of Hearth's own that only reads.
-func (p *antigravityProcess) reads(server, tool string) bool {
-	return slices.Contains(p.launch.acpOwn, server) &&
-		slices.Contains([]string{"read_thread", "list_agents", "browser_tabs", "browser_observe"}, strings.TrimPrefix(tool, "mcp__"+server+"__"))
-}
-
 // antigravityPlan tells whether a file is the plan Antigravity asks the user about.
 // Each session has a folder for its documents, and a copied session names that of
 // the first one for what came before.
@@ -709,7 +627,7 @@ func antigravityToolResult(call map[string]any) map[string]any {
 		case "diff":
 			before, _ := part["oldText"].(string)
 			after, _ := part["newText"].(string)
-			details["patch"] = unifiedDiff(before, after)
+			details["patch"] = unifiedDiff(before, after, 1, 1)
 		case "content":
 			// A text here repeats the output.
 			if block := chatProviderObject(part, "content"); block != nil && (block["type"] != "text" || output == "") {
@@ -718,194 +636,4 @@ func antigravityToolResult(call map[string]any) map[string]any {
 		}
 	}
 	return map[string]any{"content": content, "details": details}
-}
-
-// unifiedDiff describes the change from one text to another as a single hunk.
-func unifiedDiff(before, after string) string {
-	if before == after {
-		return ""
-	}
-	lines := func(text string) []string {
-		if text == "" {
-			return nil
-		}
-		return strings.Split(strings.TrimSuffix(text, "\n"), "\n")
-	}
-	old, new := lines(before), lines(after)
-	start := 0
-	for start < len(old) && start < len(new) && old[start] == new[start] {
-		start++
-	}
-	oldEnd, newEnd := len(old), len(new)
-	for oldEnd > start && newEnd > start && old[oldEnd-1] == new[newEnd-1] {
-		oldEnd--
-		newEnd--
-	}
-	const context = 3 // Unchanged lines shown around the change.
-	from, tail := max(0, start-context), min(context, len(old)-oldEnd)
-	first := func(count int) int { // An empty side starts at the line before.
-		if count == 0 {
-			return from
-		}
-		return from + 1
-	}
-	oldCount, newCount := oldEnd+tail-from, newEnd+tail-from
-	var diff strings.Builder
-	fmt.Fprintf(&diff, "@@ -%d,%d +%d,%d @@\n", first(oldCount), oldCount, first(newCount), newCount)
-	write := func(mark string, lines []string) {
-		for _, line := range lines {
-			diff.WriteString(mark + line + "\n")
-		}
-	}
-	write(" ", old[from:start])
-	write("-", old[start:oldEnd])
-	write("+", new[start:newEnd])
-	write(" ", old[oldEnd:oldEnd+tail])
-	return diff.String()
-}
-
-// ask shows a request of Antigravity's and answers it with what respond makes of
-// the user's decision, or with cancelled if the turn stops first.
-func (t *antigravityTurn) ask(kind string, id json.RawMessage, payload map[string]any, cancelled any, respond func(decision string, answers map[string][]string) any) error {
-	key := string(id)
-	t.waiting.Store(key, cancelled)
-	return t.request(kind, key, payload, func(_ context.Context, decision string, answers map[string][]string) error {
-		if decision == "cancel" {
-			return t.answer(key, nil)
-		}
-		return t.answer(key, respond(decision, answers))
-	})
-}
-
-// answer responds to a request once. Without a result it cancels the request.
-func (t *antigravityTurn) answer(id string, result any) error {
-	cancelled, waiting := t.waiting.LoadAndDelete(id)
-	if !waiting {
-		return errors.New("Provider request is no longer active")
-	}
-	if result == nil {
-		result = cancelled
-	}
-	return t.process.respond(json.RawMessage(id), result)
-}
-
-// antigravityField is a field of a form, which becomes a question.
-type antigravityField struct {
-	id, kind string
-	choices  []string
-	// other is the field for an answer that is not one of the choices.
-	other string
-}
-
-// askForm shows a form as questions. Antigravity asks its own questions this way
-// and passes on those of MCP servers.
-func (t *antigravityTurn) askForm(message acpMessage) error {
-	cancelled := map[string]any{"action": "cancel"}
-	var form struct {
-		ToolCallID string `json:"toolCallId"`
-		Mode       string `json:"mode"`
-		Message    string `json:"message"`
-		Schema     struct {
-			Properties json.RawMessage `json:"properties"`
-			Required   []string        `json:"required"`
-		} `json:"requestedSchema"`
-	}
-	if err := json.Unmarshal(message.Params, &form); err != nil {
-		return err
-	}
-	names, properties, err := formProperties(form.Schema.Properties)
-	if err != nil || len(names) == 0 || form.Mode != "" && form.Mode != "form" {
-		return t.process.respond(message.ID, cancelled)
-	}
-	var fields []antigravityField
-	var questions []any
-	for _, name := range names {
-		property := properties[name]
-		if base, ok := strings.CutSuffix(name, "_other"); ok && properties[base] != nil {
-			continue
-		}
-		field := antigravityField{id: name, kind: chatProviderString(property, "type")}
-		question := map[string]any{"id": name, "question": cmp.Or(chatProviderString(property, "title", "description"), name), "required": slices.Contains(form.Schema.Required, name)}
-		// The message of Antigravity's own forms only counts the questions.
-		if form.Message != "" && (form.ToolCallID == "" || form.ToolCallID != t.question) {
-			question["header"] = form.Message
-		}
-		if properties[name+"_other"] != nil {
-			field.other = name + "_other"
-		}
-		choices := property
-		if field.kind == "array" {
-			choices, question["multiSelect"] = chatProviderObject(property, "items"), true
-		}
-		var options []any
-		for _, key := range []string{"oneOf", "anyOf", "enum"} {
-			for i, raw := range historyRows(choices[key]) {
-				choice := accountObject(raw)
-				if choice == nil {
-					value := fmt.Sprint(raw)
-					choice = map[string]any{"const": value, "title": value}
-					if labels := historyRows(choices["enumNames"]); i < len(labels) {
-						choice["title"] = labels[i]
-					}
-				}
-				value := fmt.Sprint(choice["const"])
-				field.choices = append(field.choices, value)
-				options = append(options, map[string]any{"value": value, "label": cmp.Or(chatProviderString(choice, "title"), value), "description": choice["description"]})
-			}
-		}
-		if field.kind == "boolean" {
-			options = []any{map[string]any{"value": "true", "label": "true"}, map[string]any{"value": "false", "label": "false"}}
-		}
-		if options != nil {
-			question["options"], question["allowCustom"] = options, field.other != ""
-		}
-		fields, questions = append(fields, field), append(questions, question)
-	}
-	payload := map[string]any{"itemId": form.ToolCallID, "questions": questions, "canCancel": true}
-	return t.ask("provider.question", message.ID, payload, cancelled, func(_ string, answers map[string][]string) any {
-		return map[string]any{"action": "accept", "content": antigravityFormAnswers(fields, answers)}
-	})
-}
-
-// antigravityFormAnswers puts answers in the types that the form's fields have.
-func antigravityFormAnswers(fields []antigravityField, answers map[string][]string) map[string]any {
-	content := map[string]any{}
-	for _, field := range fields {
-		var chosen []string
-		for _, answer := range answers[field.id] {
-			if field.other != "" && !slices.Contains(field.choices, answer) {
-				content[field.other] = answer
-			} else {
-				chosen = append(chosen, answer)
-			}
-		}
-		if len(chosen) == 0 {
-			continue
-		}
-		switch field.kind {
-		case "array":
-			content[field.id] = chosen
-		case "boolean":
-			content[field.id] = chosen[0] == "true"
-		case "number", "integer":
-			content[field.id] = chosen[0] // Whoever asked says what is wrong with it.
-			if number, err := strconv.ParseFloat(strings.TrimSpace(chosen[0]), 64); err == nil {
-				content[field.id] = number
-			}
-		default:
-			content[field.id] = chosen[0]
-		}
-	}
-	return content
-}
-
-// formProperties reads the fields of a form and their order.
-func formProperties(raw json.RawMessage) ([]string, map[string]map[string]any, error) {
-	ordered, err := parseOrderedObject(raw)
-	if err != nil {
-		return nil, nil, err
-	}
-	var fields map[string]map[string]any
-	err = json.Unmarshal(raw, &fields)
-	return ordered.keys, fields, err
 }
