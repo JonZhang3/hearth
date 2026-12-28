@@ -82,7 +82,12 @@ func (t *grokTexts) add(kind, text string) (item, shown string) {
 		t.kind = kind
 		t.count++
 	}
-	return fmt.Sprintf("%s/%d-%d", t.session, t.prompt, t.count), text
+	return t.name(), text
+}
+
+// name is the item of the last text.
+func (t *grokTexts) name() string {
+	return fmt.Sprintf("%s/%d-%d", t.session, t.prompt, t.count)
 }
 
 // end makes the next fragment a text of its own.
@@ -540,13 +545,12 @@ func (t *grokTurn) report(message acpMessage, report grokReport, accept func() e
 		if err := accept(); err != nil {
 			return false, nil, err
 		}
-		t.texts.end()
 		var known float64
 		if report.kind() == "tool_call" {
 			// The model has just ended a reply, so the count is exact.
 			known = report.Meta.TotalTokens
 		}
-		return true, nil, errors.Join(t.retry(nil), t.tool(update), t.used(known))
+		return true, nil, errors.Join(t.retry(nil), t.endText(), t.tool(update), t.used(known))
 	case "retry_state":
 		if err := accept(); err != nil {
 			return false, nil, err
@@ -559,7 +563,7 @@ func (t *grokTurn) report(message acpMessage, report grokReport, accept func() e
 	case "plan":
 		return true, nil, t.emit("grok.todo.updated", map[string]any{"plan": update["entries"]}, "")
 	case "response_completed":
-		t.texts.end()
+		return false, nil, t.endText()
 	case "auto_compact_started":
 		return true, nil, t.autoCompact("", "running", "")
 	case "auto_compact_completed":
@@ -603,11 +607,27 @@ func (t *grokTurn) text(update map[string]any) error {
 	if update["sessionUpdate"] == "agent_thought_chunk" {
 		kind, method = "thought", "item/reasoning/textDelta"
 	}
+	if t.texts.kind != kind {
+		if err := t.endText(); err != nil {
+			return err
+		}
+	}
 	item, delta := t.texts.add(kind, chatProviderString(chatProviderObject(update, "content"), "text"))
 	if delta == "" {
 		return nil
 	}
 	return t.emit(method, map[string]any{"itemId": item, "delta": delta}, "")
+}
+
+// endText makes the next fragment a text of its own. Reasoning that ended no longer
+// shows as going on.
+func (t *grokTurn) endText() error {
+	ended := t.texts
+	t.texts.end()
+	if ended.kind != "thought" {
+		return nil
+	}
+	return t.emit("item/completed", map[string]any{"item": map[string]any{"id": ended.name(), "type": "reasoning"}}, "")
 }
 
 // tool shows the state of a tool call.

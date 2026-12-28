@@ -69,6 +69,7 @@ for line in sys.stdin:
             update('tool_call_update', toolCallId='build', status='completed', rawOutput={'type':'BackgroundTaskStarted', 'task_id':'job'})
             say('building'); finish(); threading.Thread(target=job, daemon=True).start()
         elif text == 'delegate': # The subagent asks after the turn that began it.
+            update('agent_thought_chunk', content={'type':'text', 'text':'thinking'})
             begin('spawn', 'spawn_subagent', {'prompt':'look'})
             notify('_x.ai/session_notification', update={'sessionUpdate':'subagent_spawned', 'child_session_id':'child', 'attempt_id':'1', 'subagent_type':'explore', 'description':'Look around'})
             update('tool_call_update', toolCallId='spawn', status='completed', rawOutput={'type':'Text', 'text':'started'})
@@ -249,7 +250,10 @@ func TestGrokWorkOutlivesItsTurn(t *testing.T) {
 
 	// The turn goes on while the subagent works, so its question has a place.
 	f.send("delegate")
-	f.replies = append(f.replies, "delegated", "found a.txt")
+	f.replies = append(f.replies, "thinking", "delegated", "found a.txt")
+	awaitChat(t, f.storage, "the end of the reasoning", func(snapshot *c.ChatThreadSnapshot) bool {
+		return len(snapshot.PendingInteractions) == 1 && slices.ContainsFunc(snapshot.Messages, func(m c.ChatMessage) bool { return m.Content == "thinking" && m.Status == "done" })
+	})
 	asked := f.respond("chat.approval.respond", map[string]any{"decision": "accept"})
 	if !strings.Contains(string(asked.Interaction), "ls") {
 		t.Fatalf("the question of the subagent shows as %s", asked.Interaction)
