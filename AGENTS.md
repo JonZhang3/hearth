@@ -64,6 +64,7 @@ Hearth desktop coding workspace built with Go and MyGo.
 - When changing how Runtime finds a Terminal, key it by its Tab and pane IDs alone, not by the Worktree or view that shows it.
 - Keep read-only Diff views mounted and full-width across right Sidebar and Source Control tab switches. Preserve file expansion, selection, and scroll state. Recover legacy Diff drafts in ordinary file tabs before removing their write ownership.
 - Run Project commands per Worktree, not per Chat: one live run per command, shared output Terminal by Tab ID, started without a view. Closing the output in a view leaves the command running; stop it from the commands menu. Never retire a command's output Tab, so it can run again. Removing the Project stops its commands, Terminals and services only once the person agrees to the ones listed.
+- Run a command from an agent's reply through the same runs, with an ID made from its Chat, message and place. Offer it only for what is surely a complete command in a finished reply. Give its result, success or failure, to that Chat's agent once, after the current Turn. Wait for the person when the output held a suspected secret, and never send such output unmasked. Send nothing of a command the person stopped. Closing the Chat stops its commands with its other services. [Command results](apps/desktop/internal/runtime/script_handover.go)
 - Keep shutdown owned by the Hearth desktop. Resolve dirty drafts before Runtime teardown. The Runtime ignores `SIGINT` and handles `SIGTERM` for graceful shutdown.
 
 ## Testing

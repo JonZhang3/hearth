@@ -510,8 +510,7 @@ func (d *desktop) renderTerminalView(ctx *n.Context, tab *c.TerminalTab, view *d
 			view.refocus = false
 		}
 		if view.exited {
-			n.Text(ctx, d.tr.ChatResponseExitCode()).Padding(4, 8)
-			n.Text(ctx, strconv.Itoa(view.exitCode)).Padding(0, 8, 4, 8)
+			n.Text(ctx, commandOutcome(d.tr, view.exitCode)).Padding(4, 8)
 		}
 		// Agents take input at the bottom of their screen, so the notice sits
 		// where the person is looking.
@@ -639,6 +638,9 @@ func (d *desktop) terminalFailureAction(ctx *n.Context, worktree string, tab *c.
 	}
 	if commandNotRunning(view.failure) {
 		id, _ := c.ScriptRunScriptID(tab.ID)
+		if c.IsReplyCommand(id) {
+			return // It runs again from the reply that holds it.
+		}
 		if d.theme.Button(ctx, u.ButtonOptions{Label: d.tr.ScriptsRun(tab.Title), Variant: u.ButtonOutline, Size: "sm", Disabled: d.commandRuns.busy[worktree+":"+id]}).Clicked() {
 			d.commandAction(false, worktree, c.ScriptDefinition{ID: id})
 		}

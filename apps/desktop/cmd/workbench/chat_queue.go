@@ -230,7 +230,7 @@ func (d *desktop) chatQueueBanner(ctx *n.Context, view *chatView, queue *c.ChatM
 					details.show(item)
 					ctx.AnimationFrame()
 				}
-				edit := t.Button(ctx.Key("edit"), u.ButtonOptions{Label: tr.ChatQueueEdit(), Variant: u.ButtonGhost, Size: "icon-xs", Disabled: editDisabled, Children: func() {
+				edit := t.Button(ctx.Key("edit"), u.ButtonOptions{Label: tr.ChatQueueEdit(), Variant: u.ButtonGhost, Size: "icon-xs", Disabled: editDisabled || c.IsChatSystemMessage(item.Content), Children: func() {
 					n.Icon(ctx, icons.Get("Edit02Icon", false)).Size(14, 14)
 				}}).Shrink(0)
 				if edit.Clicked() {
@@ -291,6 +291,9 @@ func chatQueuePauseReason(tr i18n.Translator, queue *c.ChatMessageQueue) string 
 }
 
 func chatQueuePreview(tr i18n.Translator, item c.ChatQueuedMessage) (preview string, details []string) {
+	if result, ok := c.ReadCommandResult(item.Content); ok {
+		return tr.ChatCommandResult(chatQueueExcerpt(result.Command)), nil
+	}
 	var doc struct{ Images, Files, PastedTexts, Contexts []json.RawMessage }
 	_ = json.Unmarshal(item.Document, &doc)
 	parts := make([]string, 0, 3)
@@ -342,9 +345,13 @@ type chatQueueDetails struct {
 
 func (state *chatQueueDetails) show(item c.ChatQueuedMessage) {
 	state.item, state.open, state.content = item, true, nil
-	if strings.TrimSpace(item.Content) != "" {
+	content := item.Content
+	if result, ok := c.ReadCommandResult(content); ok {
+		content = result.Command + "\n\n" + result.Output
+	}
+	if strings.TrimSpace(content) != "" {
 		state.content = &editor.State{
-			Buffer: editor.NewBuffer(item.Content), ReadOnly: true, SoftWrap: true,
+			Buffer: editor.NewBuffer(content), ReadOnly: true, SoftWrap: true,
 			LineNumbers: editor.LineNumbersOff, NoFolding: true, NoActiveLine: true,
 			NoIndentGuides: true, NoScrollPastEnd: true,
 		}

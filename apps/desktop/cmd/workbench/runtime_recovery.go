@@ -77,6 +77,10 @@ func (d *desktop) recoverRuntime() {
 			for _, file := range d.explorer.files {
 				d.writeFileDraft(file)
 			}
+			// The commands ended with the Runtime that ran them. Those on an
+			// SSH host are read again once it is connected.
+			d.commandRuns.runs, d.commandRuns.loaded, d.commandRuns.epochs = nil, nil, nil
+			d.commandRuns.replies = nil
 			// A restarted Runtime no longer owns the old local PTY streams.
 			// Restored tabs attach freshly along the normal view path.
 			for id := range d.terminals {

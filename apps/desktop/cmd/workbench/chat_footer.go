@@ -113,9 +113,12 @@ func chatTimelineEntries(snapshot *c.ChatThreadSnapshot) []chatTimelineEntry {
 		if title, pending := chatBrowserCompletion(m); title != "" || pending {
 			continue
 		}
-		// The Runtime hands an Agent's result back as input; the Agent's row shows it.
+		// The Runtime hands an Agent's result back as input; the Agent's row shows
+		// it. A command's result has a row, as it can be far from the command.
 		if m.Role == "user" && (m.Source == "agent-notification" || c.IsChatSystemMessage(m.Content)) {
-			continue
+			if _, ok := c.ReadCommandResult(m.Content); !ok {
+				continue
+			}
 		}
 		entries = append(entries, chatTimelineEntry{ordinal: m.Ordinal, message: m})
 	}

@@ -169,7 +169,7 @@ func (d *desktop) settleFileDrafts(ctx context.Context, worktree string) (map[st
 }
 
 func (e *chatEnding) runs() bool {
-	return e.responding || e.unavailable || len(e.found.Terminals) > 0 || len(e.found.Services) > 0
+	return e.responding || e.unavailable || len(e.found.Terminals) > 0 || len(e.found.Services) > 0 || len(e.found.Commands) > 0
 }
 
 func (d *desktop) askChatEndingRunning(e *chatEnding) {
@@ -195,7 +195,7 @@ func (d *desktop) settleChatEnding(e *chatEnding, confirmed bool) {
 }
 
 // stopChatEnding ends what Runtime does not end with the Chat's view: shells
-// on an SSH host and the services it started.
+// on an SSH host, the commands run from its replies and the services it started.
 func (d *desktop) stopChatEnding(e *chatEnding) {
 	e.asking, e.confirmed = "", true
 	go func() {
@@ -225,6 +225,10 @@ func (d *desktop) stopChatEnding(e *chatEnding) {
 			err = errors.Join(err, d.client.Request(ctx, "terminal.close", c.TerminalRequest{
 				ConnectionProfileID: tab.ConnectionProfileID, WorktreeID: tab.WorktreeID, TabID: tab.TabID, ConfirmedRunningProcess: true,
 			}, &result))
+		}
+		for _, run := range e.found.Commands {
+			_, stopErr := d.client.StopScriptRun(ctx, c.ScriptRunInput{WorktreeID: run.WorktreeID, ScriptID: run.ScriptID})
+			err = errors.Join(err, stopErr)
 		}
 		if err == nil && len(services) > 0 {
 			input := e.input
@@ -415,6 +419,9 @@ func (e *chatEnding) rows(d *desktop) []runningRow {
 			}
 		}
 		rows = append(rows, runningRow{"ComputerTerminal01Icon", terminalTerminationName(tab.TerminalTarget), strings.Join(names, ", ")})
+	}
+	for _, run := range e.found.Commands {
+		rows = append(rows, runningRow{"ComputerTerminal01Icon", run.Name, ""})
 	}
 	for _, service := range e.found.Services {
 		ports := make([]string, len(service.Ports))

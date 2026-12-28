@@ -1273,6 +1273,20 @@ func TestHandoffTellsCommandsAndChangedFiles(t *testing.T) {
 	run("failed", c.ChatActivity{Title: "Bash", Detail: "output-start" + strings.Repeat("长", 3000) + "output-end", Tool: &c.ChatToolPresentation{Action: "run"}, Payload: map[string]any{"target": "go test ./...", "exitCode": 2}})
 	run("done", c.ChatActivity{Title: "Read", Detail: "file content", Tool: &c.ChatToolPresentation{Action: "read"}, Payload: map[string]any{"target": "secret.go"}})
 	run("running", command("sleep 100", ""))
+	// The person ran this one from a reply.
+	ran, err := c.FormatChatSystemMessage(c.CommandResult{Kind: c.CommandResultKind, Command: "make lint", ExitCode: 3, Output: "lint broken"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := storage.mutateChat("chat", func(th *c.ChatThread, w *chatWrite) error {
+		for _, content := range []string{ran, "not a system message"} {
+			w.Messages = append(w.Messages, c.ChatMessage{ID: uuid.NewString(), ThreadID: th.ID, Ordinal: th.NextOrdinal, Role: "user", Source: "agent-notification", Status: "done", Content: content, CreatedAt: chatNow(), UpdatedAt: chatNow()})
+			th.NextOrdinal++
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
 	seedConversation(t, storage, "and", "answer two")
 	change("turn-2", "both.go", "new.go")
 
@@ -1280,7 +1294,7 @@ func TestHandoffTellsCommandsAndChangedFiles(t *testing.T) {
 	all := switchPrompt{Text: handoff(0)}
 	f.carries(switchPrompt{Text: all.Text + "\nend"}, "\nend", "User: question one", "Assistant: answer one",
 		"[Command run by the agent, done]\ngo build ./...\n[Its output]\nbuilt", "User: question two",
-		"[Command run by the agent, exit code 2]\ngo test ./...\n[End of its output]\n", "output-end", "Assistant: answer two", "</earlier_conversation>", "old.go\nnew.go\nboth.go")
+		"[Command run by the agent, exit code 2]\ngo test ./...\n[End of its output]\n", "output-end", "[Command run by the user, exit code 3]\nmake lint\n[Its output]\nlint broken", "Assistant: answer two", "</earlier_conversation>", "old.go\nnew.go\nboth.go")
 	f.lacks(all, "output-start", "file content", "sleep 100")
 
 	// A session the Chat comes back to is told only what it missed.

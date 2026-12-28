@@ -3,13 +3,17 @@ package runtime
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net"
 	"os"
 	"path/filepath"
+	goruntime "runtime"
+	"slices"
 	"testing"
 	"time"
 
 	c "github.com/JonZhang3/hearth/internal/contracts"
+	"github.com/JonZhang3/hearth/internal/core"
 )
 
 // A Worktree runs each command once at a time, with no view open: running it
@@ -309,9 +313,326 @@ func TestCommandRunsOnTheHostThatOwnsTheWorktree(t *testing.T) {
 	if runs := call("script.run.list").([]c.ScriptRun); len(runs) != 1 || runs[0].State != "exited" || !runs[0].Stopped {
 		t.Fatal("the host's command did not stop", runs)
 	}
+	// A command from a reply runs there as well, for the same Chat.
+	reply := c.ReplyCommand{ThreadID: "chat", MessageID: "message", Command: "pwd > replied"}
+	params, _ := json.Marshal(c.ScriptRunInput{WorktreeID: "worktree", ScriptID: c.ReplyCommandID("chat", "message", 0, reply.Command), Reply: &reply})
+	if _, err := desktop.Handle(ctx, c.Request{Method: "script.run.start", Params: params}); err != nil {
+		t.Fatal(err)
+	}
+	for !fileExists(filepath.Join(hostRoot, "replied")) {
+		if ctx.Err() != nil {
+			t.Fatal("the reply's command did not run in the host's checkout")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if runs := host.runs.list("worktree"); len(desktop.runs.list("worktree")) != 0 || !slices.ContainsFunc(runs, func(run c.ScriptRun) bool { return run.ThreadID == "chat" }) {
+		t.Fatal("the host does not know the Chat its command belongs to", runs)
+	}
+	// The desktop knows when nobody looks at the output, which the host keeps.
+	key := scriptRunKey{"worktree", c.ReplyCommandID("chat", "message", 0, reply.Command)}
+	waitUntil(t, "the host's command ended", func() bool { return host.runs.get(key).State == "exited" })
+	// This desktop was not there when the command ended, so it learns that from
+	// the host's list.
+	events, err := NewRuntimeEventBus("test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(desktop.releaseOutputAfter(10*time.Millisecond, events, desktop.runs.terminals.sessions))
+	call("script.run.list")
+	waitUntil(t, "the host released the output", func() bool { return host.runs.get(key).OutputReleased })
 }
 
 func fileExists(path string) bool {
 	_, err := os.Stat(path)
 	return err == nil
+}
+
+// A command run from a reply gives its result to that Chat's agent once, when
+// it succeeds and when it fails, and after the current Turn when the agent is
+// busy. The agent gets nothing of a command the person stopped or interrupted, and
+// output with a suspected secret only when the person agrees, and then masked. A
+// result the agent could not take can be handed over again. One that comes while
+// the agent carries out a plan waits for its end, and one for a reply that was
+// taken back is not sent by itself.
+func TestReplyCommandHandsItsResultToTheAgent(t *testing.T) {
+	t.Parallel()
+	if goruntime.GOOS == "windows" {
+		t.Skip("the commands are written for a POSIX shell")
+	}
+	agent := switchStandIns[0]
+	f := newSwitchFixture(t, agent)
+	seedReply(t, f.storage, c.ChatMessage{ID: "message"})
+	terminals := NewTerminalService(f.storage, sqliteChatViews(t, f.storage), &RetiredTerminalTabs{})
+	t.Cleanup(terminals.Close)
+	scripts := NewScriptService(f.storage)
+	scripts.AttachRuns(terminals, nil)
+	scripts.AttachChats(f.service)
+
+	call := func(method string, input c.ScriptRunInput) *c.ScriptRun {
+		t.Helper()
+		params, _ := json.Marshal(input)
+		value, err := scripts.Handle(t.Context(), c.Request{Method: method, Params: params})
+		if err != nil {
+			t.Fatal(method, err)
+		}
+		run, _ := value.(*c.ScriptRun)
+		return run
+	}
+	position, reply := 0, "message"
+	start := func(command string) c.ScriptRunInput {
+		t.Helper()
+		position++
+		input := c.ScriptRunInput{WorktreeID: "ws", ScriptID: c.ReplyCommandID("chat", "message", position, command), Reply: &c.ReplyCommand{ThreadID: "chat", MessageID: reply, Command: command}}
+		if run := call("script.run.start", input); run.State != "running" || run.ThreadID != "chat" {
+			t.Fatal("the reply's command did not start for its Chat", run)
+		}
+		return c.ScriptRunInput{WorktreeID: input.WorktreeID, ScriptID: input.ScriptID}
+	}
+	settled := func(input c.ScriptRunInput, want c.ScriptHandover) *c.ScriptRun {
+		t.Helper()
+		key := scriptRunKey{input.WorktreeID, input.ScriptID}
+		for deadline := time.Now().Add(20 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+			run := scripts.runs.get(key)
+			if run.State == "exited" && run.Handover == want {
+				return run
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("the result's handover is %+v, want %q", run, want)
+			}
+		}
+	}
+	// received waits until the agent took count messages, and reads the last.
+	received := func(count int) c.CommandResult {
+		t.Helper()
+		for deadline := time.Now().Add(20 * time.Second); len(f.prompts(agent)) < count; time.Sleep(10 * time.Millisecond) {
+			if time.Now().After(deadline) {
+				t.Fatalf("the agent took %d messages, want %d", len(f.prompts(agent)), count)
+			}
+		}
+		prompts := f.prompts(agent)
+		result, ok := c.ReadCommandResult(prompts[count-1].Text)
+		if !ok || len(prompts) != count {
+			t.Fatalf("the agent did not get one command result: %+v", prompts)
+		}
+		return result
+	}
+
+	settled(start("echo built"), c.ScriptHandoverSent)
+	if result := received(1); result.Command != "echo built" || result.ExitCode != 0 || result.Output != "built" {
+		t.Fatalf("the agent got another result: %+v", result)
+	}
+
+	// The agent still works on the failure when the next command ends.
+	release := f.mark(agent, "hold")
+	settled(start("echo broken >&2; exit 3"), c.ScriptHandoverSent)
+	if result := received(2); result.ExitCode != 3 || result.Output != "broken" {
+		t.Fatalf("the agent did not learn of the failure: %+v", result)
+	}
+	settled(start("echo later"), c.ScriptHandoverSent)
+	if count := len(f.prompts(agent)); count != 2 {
+		t.Fatal("a result interrupted the running Turn", count)
+	}
+	release()
+	if result := received(3); result.Output != "later" {
+		t.Fatalf("the waiting result was lost: %+v", result)
+	}
+
+	stopped := start("echo started; sleep 30")
+	// Closing the Chat first asks about the command that still runs for it.
+	resources := NewChatResources(f.storage, sqliteChatViews(t, f.storage), terminals, scripts, NewWebServerMonitor(0, f.storage, NewWorktreeResources()), nil)
+	ending, err := resources.inspectEnding(t.Context(), c.ChatResourcesRequest{WorktreeID: "ws", ThreadID: "chat"})
+	if err != nil || len(ending.Commands) != 1 || ending.Commands[0].ScriptID != stopped.ScriptID {
+		t.Fatal("closing the Chat would leave its command running", ending, err)
+	}
+	if run := call("script.run.stop", stopped); !run.Stopped || run.Handover != "" {
+		t.Fatal("a stopped command's result was handed over", run)
+	}
+	settled(start("exit 130"), c.ScriptHandoverHeld)
+
+	const token = "ghp_0123456789abcdefghijABCDEFGHIJ012345"
+	secret := start("echo login " + token + " ok")
+	if run := settled(secret, c.ScriptHandoverHeld); !run.SecretsMasked {
+		t.Fatal("the person is not told of the suspected secret", run)
+	}
+	if count := len(f.prompts(agent)); count != 3 {
+		t.Fatal("a result was sent without the person's agreement", count)
+	}
+	for range 2 { // A second click must not send it twice.
+		if run := call("script.run.handOver", secret); run.Handover != c.ScriptHandoverSent {
+			t.Fatal("the agreed result was not handed over", run)
+		}
+	}
+	if result := received(4); result.Output != "login "+maskedSecret+" ok" || !result.SecretsMasked {
+		t.Fatalf("the agent got the secret: %+v", result)
+	}
+
+	// The Chat accepts the message, but the agent cannot take it.
+	accept := f.mark(agent, "refuse")
+	lost := start("echo again")
+	settled(lost, c.ScriptHandoverFailed)
+	accept()
+	call("script.run.handOver", lost)
+	if result := received(5); result.Output != "again" {
+		t.Fatalf("the lost result was not handed over again: %+v", result)
+	}
+	settled(lost, c.ScriptHandoverSent)
+	waitUntil(t, "the agent is done with it", func() bool { return !f.service.working("chat") })
+
+	// The agent carries out an accepted plan when the command ends.
+	plan := chatPlanSource{ThreadID: "chat", MessageID: "plan", RequestID: "decision"}
+	seedReply(t, f.storage, c.ChatMessage{ID: plan.MessageID, ProposedPlan: true})
+	if err := f.storage.mutateChat("chat", func(thread *c.ChatThread, _ *chatWrite) error {
+		thread.PendingPlanRequest, _ = json.Marshal(c.ChatPlanRequest{ID: plan.RequestID, MessageID: plan.MessageID, TurnID: "planning"})
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	release = f.mark(agent, "hold")
+	document, _ := json.Marshal(map[string]chatPlanSource{"sourcePlan": plan})
+	if _, err := f.service.StartTurn(c.ChatSendInput{ThreadID: "chat", CommandID: "implement", MessageID: "implement", Content: "Implement the plan", CreatedAt: chatNow(), Document: document}); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, "the agent carried out the plan", func() bool { return len(f.prompts(agent)) == 6 })
+	settled(start("echo meanwhile"), c.ScriptHandoverSent)
+	release()
+	if result := received(7); result.Output != "meanwhile" {
+		t.Fatalf("the result did not reach the agent after the plan: %+v", result)
+	}
+
+	// A reply that was taken back is nothing the agent still knows of.
+	reply = "taken back"
+	settled(start("echo late"), c.ScriptHandoverHeld)
+}
+
+// seedReply adds a finished reply of the agent to Chat "chat".
+func seedReply(t *testing.T, storage *SQLiteStorage, message c.ChatMessage) {
+	t.Helper()
+	message.ThreadID, message.LogicalTurnID, message.Role, message.Status, message.Stream = "chat", "planning", "assistant", "done", "assistant"
+	message.Content, message.CreatedAt, message.UpdatedAt = "a reply", chatNow(), chatNow()
+	if err := storage.mutateChat("chat", func(_ *c.ChatThread, write *chatWrite) error {
+		write.Messages = append(write.Messages, message)
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// The output of a reply's command can be long, so it must not stay in memory
+// for good, nor go while the person still looks at it.
+func TestReplyCommandOutputGoesOnceNobodyLooks(t *testing.T) {
+	t.Parallel()
+	if goruntime.GOOS == "windows" {
+		t.Skip("the commands are written for a POSIX shell")
+	}
+	f := newSwitchFixture(t, switchStandIns[0])
+	seedReply(t, f.storage, c.ChatMessage{ID: "message"})
+	views := sqliteChatViews(t, f.storage)
+	terminals := NewTerminalService(f.storage, views, &RetiredTerminalTabs{})
+	t.Cleanup(terminals.Close)
+	events, err := NewRuntimeEventBus("test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	scripts := NewScriptService(f.storage)
+	scripts.AttachRuns(terminals, events)
+	scripts.AttachChats(f.service)
+
+	position := 0
+	// finish runs a command to its end, with its Terminal open or not.
+	finish := func(open bool) scriptRunKey {
+		t.Helper()
+		position++
+		command := fmt.Sprintf("echo %d", position)
+		key := scriptRunKey{"ws", c.ReplyCommandID("chat", "message", position, command)}
+		if open {
+			changeView(t, views, func(view *c.ChatView) (*c.ChatView, error) {
+				tab := &c.TerminalTab{ViewTabBase: c.ViewTabBase{ID: c.ScriptRunTabID(key.script), Kind: "terminal", Title: command, CreatedAt: chatNow()},
+					ActivePaneID: c.ScriptRunPaneID, Layout: c.TerminalLayoutNode{Kind: "leaf", PaneID: c.ScriptRunPaneID},
+					Panes: []c.TerminalPaneConfig{{ID: c.ScriptRunPaneID, Target: c.TerminalExecutionTarget{Kind: "local"}, Cwd: c.TerminalCwd{Kind: "worktree"}, CreatedAt: chatNow()}}}
+				return core.InsertViewTab(view, tab, "")
+			})
+		}
+		params, _ := json.Marshal(c.ScriptRunInput{WorktreeID: key.worktree, ScriptID: key.script, Reply: &c.ReplyCommand{ThreadID: "chat", MessageID: "message", Command: command}})
+		if _, err := scripts.Handle(t.Context(), c.Request{Method: "script.run.start", Params: params}); err != nil {
+			t.Fatal(err)
+		}
+		waitUntil(t, "the command ended", func() bool { return scripts.runs.get(key).Handover == c.ScriptHandoverSent })
+		if run := scripts.runs.get(key); run.ResultMessageID == "" {
+			t.Fatal("the reply cannot be traced to its command", run)
+		}
+		return key
+	}
+	// kept reports whether the output is there, as the run tells it.
+	kept := func(key scriptRunKey) bool {
+		t.Helper()
+		_, there := terminals.commandText(key)
+		return there && !scripts.runs.get(key).OutputReleased
+	}
+
+	stop := scripts.releaseOutputAfter(time.Hour, events, views)
+	unopened, opened := finish(false), finish(true)
+	changeView(t, views, func(view *c.ChatView) (*c.ChatView, error) {
+		return core.RemoveViewTab(view, c.ScriptRunTabID(opened.script))
+	})
+	waitUntil(t, "a closed Terminal's output was gone", func() bool { return !kept(opened) })
+	if !kept(unopened) {
+		t.Fatal("output nobody opened went before its time")
+	}
+	stop()
+
+	const keep = 200 * time.Millisecond
+	t.Cleanup(scripts.releaseOutputAfter(keep, events, views))
+	unopened, opened = finish(false), finish(true)
+	waitUntil(t, "output nobody opened was gone", func() bool { return !kept(unopened) })
+	time.Sleep(2 * keep)
+	if !kept(opened) {
+		t.Fatal("output went while its Terminal was open")
+	}
+}
+
+// changeView changes the view that Worktree "ws" presents.
+func changeView(t *testing.T, views *ChatViewStore, change func(*c.ChatView) (*c.ChatView, error)) {
+	t.Helper()
+	view, err := views.GetActiveView("ws")
+	if err == nil {
+		view, err = change(view)
+	}
+	if err == nil {
+		_, err = views.UpdateWorktree(view)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Masking is the last guard before a command's output leaves the computer. It
+// must catch the known formats of secrets, and leave ordinary output as it is,
+// or every result would wait for the person.
+func TestSecretsInCommandOutputAreMasked(t *testing.T) {
+	t.Parallel()
+	environment := []string{"DEPLOY_TOKEN=hunter-two-plain", "PATH=/usr/bin:/bin", "SSH_KEY_FILE=/home/me/.ssh/id", "AWS_SECRET_ACCESS_KEY=/bPxRfiCYEXAMPLEKEY"}
+	for text, want := range map[string]string{
+		"using hunter-two-plain now":                                  "using [REDACTED] now",
+		"Authorization: Bearer abcdefghijklmnop1234":                  "Authorization: Bearer [REDACTED]",
+		"postgres://app:s3cret@db.example.com/app":                    "postgres://app:[REDACTED]@db.example.com/app",
+		"key AKIAIOSFODNN7EXAMPLE":                                    "key [REDACTED]",
+		"DB_PASSWORD=correct horse":                                   "DB_PASSWORD=[REDACTED]",
+		"starts like a path: /bPxRfiCYEXAMPLEKEY":                     "starts like a path: [REDACTED]",
+		`"SecretAccessKey": "wJalrXUtnFEMI/K7MDENG",`:                 `"SecretAccessKey": "[REDACTED]",`,
+		"//registry.example.com/:_authToken=a1b2c3d4e5":               "//registry.example.com/:_authToken=[REDACTED]",
+		`{"client_secret": "a1b2c3d4e5"}`:                             `{"client_secret": "[REDACTED]"}`,
+		"-----BEGIN PRIVATE KEY-----\nabc\n-----END PRIVATE KEY-----": "[REDACTED]",
+	} {
+		if got, masked := maskSecrets(text, environment); got != want || !masked {
+			t.Errorf("%q became %q", text, got)
+		}
+	}
+	for _, text := range []string{
+		"PATH is /usr/bin:/bin", "read /home/me/.ssh/id", "https://example.com:8080/a@b", "MAX_TOKENS=4096",
+		"token := parser.next(1)", "ok  	example.com/pkg	0.012s", "commit 3f2a1c9e8b7d6f5a4c3b2a1908f7e6d5c4b3a291", "password: required",
+	} {
+		if got, masked := maskSecrets(text, environment); masked {
+			t.Errorf("ordinary output %q became %q", text, got)
+		}
+	}
 }

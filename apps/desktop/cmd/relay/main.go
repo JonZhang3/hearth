@@ -319,6 +319,7 @@ func run() (err error) {
 	defer navigation.Close()
 	files.AttachFileEvents(server.Events)
 	scripts.AttachRuns(terminals, server.Events)
+	scripts.AttachChats(chats)
 	scripts.AttachPorts(webServers)
 	// Chat updates reach the desktop on the Relay event stream so its
 	// windows follow turns that run here.

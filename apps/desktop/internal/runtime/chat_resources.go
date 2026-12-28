@@ -234,6 +234,15 @@ func (r *ChatResources) inspectEnding(ctx context.Context, input c.ChatResources
 		return nil, err
 	}
 	ending.Services = append(ending.Services, tasks...)
+	runs, err := r.scripts.running(ctx, input.WorktreeID)
+	if err != nil {
+		return nil, err
+	}
+	for _, run := range runs {
+		if owner.threads[run.ThreadID] {
+			ending.Commands = append(ending.Commands, run)
+		}
+	}
 	return ending, ctx.Err()
 }
 

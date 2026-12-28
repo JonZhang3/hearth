@@ -89,6 +89,14 @@ func (client *Client) StopScriptRun(ctx context.Context, input c.ScriptRunInput)
 	return result, err
 }
 
+// HandOverScriptRun gives the result of a reply's finished command to the
+// Chat's agent once the person agreed.
+func (client *Client) HandOverScriptRun(ctx context.Context, input c.ScriptRunInput) (*c.ScriptRun, error) {
+	var result *c.ScriptRun
+	err := client.Request(ctx, "script.run.handOver", input, &result)
+	return result, err
+}
+
 // StopWorktreeScriptRuns stops every command running in a Worktree.
 func (client *Client) StopWorktreeScriptRuns(ctx context.Context, worktreeID string) error {
 	return client.Request(ctx, "script.run.stopAll", map[string]string{"worktreeId": worktreeID}, nil)
