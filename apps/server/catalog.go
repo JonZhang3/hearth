@@ -136,7 +136,7 @@ func publishCatalog(ctx context.Context, pool *pgxpool.Pool, out io.Writer, key 
 				}
 				// The primary key refuses the second of two people who publish at once.
 				if _, err := tx.Exec(ctx, `
-					INSERT INTO hearth.plugin_versions (id, revision, language, summary, withdrawn, definition, signature)
+					INSERT INTO hearth.plugins (id, revision, language, summary, withdrawn, definition, signature)
 					VALUES ($1, $2, $3, $4, $5, $6, $7)`,
 					plugin.ID, plugin.Revision, language, plugin.Summary, plugin.Withdrawn, definition, signature); err != nil {
 					return err
@@ -156,8 +156,8 @@ func publishCatalog(ctx context.Context, pool *pgxpool.Pool, out io.Writer, key 
 // language.
 func publishedVersions(ctx context.Context, db querier, key ed25519.PublicKey) (map[string]map[string]plugincatalog.Plugin, error) {
 	rows, err := db.Query(ctx, `
-		SELECT id, language, definition, signature FROM hearth.plugin_versions v
-		WHERE revision = (SELECT max(revision) FROM hearth.plugin_versions WHERE id = v.id)`)
+		SELECT id, language, definition, signature FROM hearth.plugins v
+		WHERE revision = (SELECT max(revision) FROM hearth.plugins WHERE id = v.id)`)
 	if err != nil {
 		return nil, err
 	}
@@ -199,7 +199,7 @@ func listPlugins(ctx context.Context, db querier, language, after string, limit 
 	// A withdrawn plugin keeps its place, as it may be the one a page ended with.
 	rows, err := db.Query(ctx, `
 		WITH current AS (
-			SELECT DISTINCT ON (id) id, summary, withdrawn FROM hearth.plugin_versions
+			SELECT DISTINCT ON (id) id, summary, withdrawn FROM hearth.plugins
 			WHERE language IN ($1, $2) ORDER BY id, revision DESC, language = $1 DESC
 		), placed AS (
 			SELECT *, (array_position($3::text[], summary ->> 'category'), lower(summary ->> 'name') COLLATE "C", id) AS place FROM current
@@ -234,7 +234,7 @@ type publishedPlugin struct {
 func readPlugin(ctx context.Context, db querier, id, language string) (publishedPlugin, error) {
 	var plugin publishedPlugin
 	err := db.QueryRow(ctx, `
-		SELECT revision, language, definition, signature FROM hearth.plugin_versions
+		SELECT revision, language, definition, signature FROM hearth.plugins
 		WHERE id = $1 AND language IN ($2, $3) ORDER BY revision DESC, language = $2 DESC LIMIT 1`,
 		id, language, plugincatalog.DefaultLanguage).
 		Scan(&plugin.revision, &plugin.language, &plugin.definition, &plugin.signature)

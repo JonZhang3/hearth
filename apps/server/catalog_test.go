@@ -387,7 +387,7 @@ func TestUnsafePluginsAreRefused(t *testing.T) {
 		t.Fatal(errs)
 	}
 	var published int
-	if err := s.db.QueryRow(t.Context(), "SELECT count(*) FROM hearth.plugin_versions").Scan(&published); err != nil || published != 3*5 {
+	if err := s.db.QueryRow(t.Context(), "SELECT count(*) FROM hearth.plugins").Scan(&published); err != nil || published != 3*5 {
 		t.Fatalf("three plugins in five languages have %d versions: %v", published, err)
 	}
 
