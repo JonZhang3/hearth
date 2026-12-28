@@ -5,14 +5,16 @@ import (
 	"slices"
 
 	"github.com/JonZhang3/hearth/apps/desktop/internal/app"
+	"github.com/JonZhang3/hearth/apps/desktop/internal/i18n"
 	"github.com/JonZhang3/hearth/apps/desktop/internal/icons"
 	u "github.com/JonZhang3/hearth/apps/desktop/internal/ui"
 	c "github.com/JonZhang3/hearth/internal/contracts"
 	n "github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/editor"
 )
 
 // sourceDiffScopes holds the menu that chooses which changes a Diff shows, and what the menu
-// asked for when it opened. It outlives a change of scope.
+// asked for when it opened.
 type sourceDiffScopes struct {
 	menu u.ContextMenuState
 	// commits are those that the target lacks, or the recent ones if there is no target.
@@ -84,26 +86,27 @@ func (d *desktop) sourceDiffEntries(ctx context.Context, tab *c.GitDiffTab) ([]c
 	return entries, err
 }
 
-// rescopeSourceDiff starts the Diff of a Tab again for other changes. Only the way it is
-// displayed carries over: its files, their find text and its scroll position do not.
-func (d *desktop) rescopeSourceDiff(old *sourceDiffView, tab *c.GitDiffTab) *sourceDiffView {
-	if old.persist != nil {
-		old.persist.Stop()
-	}
-	for _, file := range old.files {
-		file.media.close()
-	}
-	v := &sourceDiffView{
-		tab: tab, files: map[string]*sourceDiffFile{}, scopes: old.scopes,
-		prefs:  app.DiffTabPreference{FollowDefaultLayout: old.prefs.FollowDefaultLayout},
-		inline: old.inline, wrap: old.wrap, full: old.full, words: old.words, ignore: old.ignore,
-		expandAll:    tab.ExpandAll != nil && *tab.ExpandAll,
-		focusRequest: optionalID(tab.FocusRequest),
-	}
-	d.sourceControl.diffs[tab.ID] = v
+// rescopeSourceDiff makes a Diff load other changes. The files it shows stay until those have
+// arrived, so the view is never empty in between. Only the way it is displayed carries over.
+func (d *desktop) rescopeSourceDiff(v *sourceDiffView, tab *c.GitDiffTab) {
+	v.tab = tab
+	v.prefs = app.DiffTabPreference{FollowDefaultLayout: v.prefs.FollowDefaultLayout}
+	v.expandAll = tab.ExpandAll != nil && *tab.ExpandAll
+	v.focusRequest = optionalID(tab.FocusRequest)
+	v.focused, v.pendingFocus, v.settlingFocus, v.findFile, v.turnRevision = "", "", "", "", ""
+	v.restoring, v.failure = false, i18n.UserMessage{}
 	d.reloadSourceDiff(v)
-	d.saveSourceDiff(v)
-	return v
+}
+
+// showSourceDiffScope starts the view of newly loaded changes at its top. A file that was
+// shown before keeps its content until the new one has loaded.
+func (v *sourceDiffView) showSourceDiffScope() {
+	v.list = n.ListState{}
+	for _, file := range v.files {
+		file.open, file.hunkIndex = v.expandAll, -1
+		file.findInput, file.reveal = "", nil
+		file.state.SetSelectedLines(editor.DiffLineRange{}, false)
+	}
 }
 
 // chooseSourceDiffScope makes a Diff show other changes in the same Tab.
@@ -172,7 +175,7 @@ func (d *desktop) loadSourceDiffScopes(s *sourceWorktree, scopes *sourceDiffScop
 // sourceDiffScopeMenu names the changes that a Diff shows and offers the others: the last
 // turn of the Chat, the changes in the Worktree by area, and the commits.
 func (d *desktop) sourceDiffScopeMenu(ctx *n.Context, v *sourceDiffView) {
-	t, tr, scopes := d.theme, d.tr, v.scopes
+	t, tr, scopes := d.theme, d.tr, &v.scopes
 	s := d.sourceWorktreeFor(v.tab.WorktreeID)
 	chat, shown := d.sourceDiffChat(), optionalID(v.tab.Collection)
 	if shown == "turn" && v.tab.Source.TurnID != nil {
@@ -223,8 +226,9 @@ func (d *desktop) sourceDiffScopeMenu(ctx *n.Context, v *sourceDiffView) {
 	}}).MinWidth(0).MaxWidth(280)
 	wasOpen := scopes.menu.Open
 	choice := t.ContextMenu(ctx, &scopes.menu, trigger, actions)
-	if scopes.menu.Open {
-		d.loadSourceDiffScopes(s, scopes, !wasOpen, chat)
+	// The subject of a commit is only known from the list, which a restored Tab has not read yet.
+	if scopes.menu.Open || shown == "commit" && scopes.commitsTarget == nil {
+		d.loadSourceDiffScopes(s, scopes, scopes.menu.Open && !wasOpen, chat)
 	}
 
 	src := c.GitDiffSource{Kind: "status", Area: "unstaged", Path: v.tab.Source.Path}

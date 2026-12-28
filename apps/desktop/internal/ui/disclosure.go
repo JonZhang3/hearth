@@ -76,7 +76,12 @@ func (t *Theme) disclosure(c *n.Context, s *DisclosureState, open, sidebar bool,
 		s.progress = s.from + (target-s.from)*float32(disclosureEase(sidebar)(float32(elapsed)/float32(200*time.Millisecond)))
 		c.AnimationFrame()
 	}
-	wrapper := n.Column(c).FillWidth().Height(s.height * s.progress).Clip().Opacity(s.progress).IgnoreInput(!open).AccessHidden(!open)
+	wrapper := n.Column(c).FillWidth().Clip().Opacity(s.progress).IgnoreInput(!open).AccessHidden(!open)
+	// Content that is open from the start has its own height until it is measured. A height
+	// of zero would show it folded for a frame.
+	if s.height > 0 || s.progress < 1 {
+		wrapper.Height(s.height * s.progress)
+	}
 	wrapper.Children(func() {
 		inner := n.Column(c).FillWidth().Shrink(0)
 		inner.Children(content)

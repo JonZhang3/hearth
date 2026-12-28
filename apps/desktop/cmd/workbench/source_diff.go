@@ -5,6 +5,7 @@ import (
 	"path"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/JonZhang3/hearth/apps/desktop/internal/app"
@@ -20,12 +21,18 @@ import (
 	"github.com/egoist/mygo/ui/editor"
 )
 
+const (
+	firstSourceDiffFiles     = 8
+	firstSourceDiffFilesWait = 3 * time.Second
+)
+
 type sourceDiffView struct {
 	prefs     app.DiffTabPreference
 	persist   *time.Timer
 	restoring bool
 
 	tab                                          *c.GitDiffTab
+	shown                                        *c.GitDiffTab // The Tab as it was when its entries were loaded.
 	files                                        map[string]*sourceDiffFile
 	list                                         n.ListState
 	focusRequest, focused, pendingFocus          string
@@ -39,7 +46,7 @@ type sourceDiffView struct {
 	entries                                      []c.SourceControlDiffEntry
 	expandAll, wrap, inline, full, words, ignore bool
 	menu                                         u.ContextMenuState
-	scopes                                       *sourceDiffScopes
+	scopes                                       sourceDiffScopes
 	jumpPopup                                    u.MorphPopoverState
 	jumpCommand                                  u.CommandState
 	query                                        string
@@ -68,25 +75,19 @@ func sourceDiffKey(src c.GitDiffSource) string {
 	return src.Kind + "\x00" + src.Area + "\x00" + src.Path
 }
 
-// oneRowPerPath reports whether the Diff shows a group of Worktree changes. A path is there
-// once, whatever its area.
-func (v *sourceDiffView) oneRowPerPath() bool {
-	return v.tab != nil && v.tab.Collection != nil && v.tab.Source.Kind == "status"
-}
-
-func (v *sourceDiffView) fileKey(src c.GitDiffSource) string {
-	if v.oneRowPerPath() && src.Kind == "status" {
+// sourceDiffFileKey names a file in a Diff. A path is there once, whatever its area.
+func sourceDiffFileKey(src c.GitDiffSource) string {
+	if src.Kind == "status" {
 		src.Area = ""
 	}
 	return sourceDiffKey(src)
 }
 
-func (v *sourceDiffView) restoredKey(key string) string {
-	if v.oneRowPerPath() {
-		parts := strings.SplitN(key, "\x00", 3)
-		if len(parts) == 3 && parts[0] == "status" {
-			return v.fileKey(c.GitDiffSource{Kind: parts[0], Path: parts[2]})
-		}
+// restoredSourceDiffKey turns a key saved by an earlier version, which had the area, into today's.
+func restoredSourceDiffKey(key string) string {
+	parts := strings.SplitN(key, "\x00", 3)
+	if len(parts) == 3 && parts[0] == "status" {
+		return sourceDiffFileKey(c.GitDiffSource{Kind: parts[0], Path: parts[2]})
 	}
 	return key
 }
@@ -164,20 +165,20 @@ func (d *desktop) sourceDiffFor(tab *c.GitDiffTab) *sourceDiffView {
 	}
 	v := d.sourceControl.diffs[tab.ID]
 	if v != nil && !sameSourceDiffScope(v.tab, tab) {
-		v = d.rescopeSourceDiff(v, tab)
+		d.rescopeSourceDiff(v, tab)
 	}
 	if v == nil {
-		v = &sourceDiffView{tab: tab, files: map[string]*sourceDiffFile{}, words: true, wrap: true, scopes: &sourceDiffScopes{}}
-		v.focused = v.fileKey(tab.Source)
+		v = &sourceDiffView{tab: tab, files: map[string]*sourceDiffFile{}, words: true, wrap: true}
+		v.focused = sourceDiffFileKey(tab.Source)
 		v.prefs.FollowDefaultLayout = true
 		v.expandAll = tab.ExpandAll != nil && *tab.ExpandAll
 		if d.preferences != nil {
 			if prefs, ok := d.preferences.Current.SourceDiffTabs[tab.ID]; ok {
 				v.prefs = prefs
 				v.inline, v.wrap, v.full, v.words, v.ignore, v.expandAll = prefs.Inline, prefs.Wrap, prefs.Full, prefs.Words, prefs.Ignore, prefs.Expand
-				v.focused = v.restoredKey(prefs.Focus)
-				v.findFile = v.restoredKey(prefs.FindOwner)
-				v.prefs.Anchor = v.restoredKey(prefs.Anchor)
+				v.focused = restoredSourceDiffKey(prefs.Focus)
+				v.findFile = restoredSourceDiffKey(prefs.FindOwner)
+				v.prefs.Anchor = restoredSourceDiffKey(prefs.Anchor)
 				v.restoring = true
 				if tab.FocusRequest != nil {
 					v.focusRequest = *tab.FocusRequest
@@ -207,7 +208,7 @@ func (d *desktop) sourceDiffFor(tab *c.GitDiffTab) *sourceDiffView {
 				file.open = true
 			}
 		}
-		d.sourceDiffFocus(v, v.fileKey(tab.Source))
+		d.sourceDiffFocus(v, sourceDiffFileKey(tab.Source))
 	}
 	return v
 }
@@ -224,7 +225,7 @@ func (v *sourceDiffView) applyPendingFocus() {
 		return
 	}
 	for i, entry := range v.entries {
-		if key := v.fileKey(entry.GitDiffSource); key == v.pendingFocus {
+		if key := sourceDiffFileKey(entry.GitDiffSource); key == v.pendingFocus {
 			v.files[key].open = true
 			v.list.ScrollTo(i, n.Start)
 			v.settlingFocus, v.focusHeight = key, 0
@@ -241,6 +242,7 @@ func (d *desktop) reloadSourceDiff(v *sourceDiffView) {
 	}
 	v.loading = true
 	tab := v.tab
+	rescoped := v.shown != nil && !sameSourceDiffScope(v.shown, tab)
 	initial := c.SourceControlDiffEntry{GitDiffSource: tab.Source}
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 50*time.Second)
@@ -250,19 +252,33 @@ func (d *desktop) reloadSourceDiff(v *sourceDiffView) {
 		if tab.Collection != nil {
 			entries, err = d.sourceDiffEntries(ctx, tab)
 		}
+		var first []sourceDiffLoad
+		if rescoped && err == nil {
+			first = d.requestFirstSourceDiffFiles(ctx, tab.WorktreeID, entries)
+		}
 		mygo.RunOnMain(func() {
 			v.loading = false
 			if d.sourceControl.diffs[tab.ID] != v {
 				return
 			}
-			if err != nil {
+			if !sameSourceDiffScope(v.tab, tab) {
+				// Another scope was chosen meanwhile. Its own load follows below.
+			} else if err != nil {
 				v.failure = d.tr.ExplainError(err, "sourceControl.diff.loadFailed.description")
+				if rescoped {
+					v.entries = nil
+				}
 			} else {
 				v.failure = i18n.UserMessage{}
+				v.shown = tab
+				if rescoped {
+					v.showSourceDiffScope()
+					d.saveSourceDiff(v)
+				}
 				focusPath := ""
 				reopen := false
 				for _, prior := range v.entries {
-					if v.fileKey(prior.GitDiffSource) == v.focused {
+					if sourceDiffFileKey(prior.GitDiffSource) == v.focused {
 						focusPath = prior.Path
 						if file := v.files[v.focused]; file != nil {
 							reopen = file.open
@@ -273,7 +289,7 @@ func (d *desktop) reloadSourceDiff(v *sourceDiffView) {
 				v.entries = entries
 				live := map[string]bool{}
 				for _, src := range entries {
-					key := v.fileKey(src.GitDiffSource)
+					key := sourceDiffFileKey(src.GitDiffSource)
 					live[key] = true
 					f := v.files[key]
 					if f == nil {
@@ -290,10 +306,17 @@ func (d *desktop) reloadSourceDiff(v *sourceDiffView) {
 						f.stale = true
 					}
 				}
+				for i, load := range first {
+					src := entries[i].GitDiffSource
+					if f := v.files[sourceDiffFileKey(src)]; load.err == nil && !f.loading {
+						f.stale = false
+						d.showSourceDiffFile(v, src, f, load)
+					}
+				}
 				if !live[v.focused] && focusPath != "" {
 					for _, next := range entries {
 						if next.Path == focusPath {
-							v.focused = v.fileKey(next.GitDiffSource)
+							v.focused = sourceDiffFileKey(next.GitDiffSource)
 							if reopen {
 								v.files[v.focused].open = true
 							}
@@ -306,7 +329,7 @@ func (d *desktop) reloadSourceDiff(v *sourceDiffView) {
 				}
 				if v.restoring {
 					for i, src := range entries {
-						if v.fileKey(src.GitDiffSource) == v.prefs.Anchor {
+						if sourceDiffFileKey(src.GitDiffSource) == v.prefs.Anchor {
 							v.list.RestoreScrollAnchor(i, v.prefs.Inset)
 							break
 						}
@@ -353,6 +376,37 @@ func (d *desktop) refreshSourceTurnDiffs(event *c.ChatUpdatedEvent) {
 	}
 }
 
+// sourceDiffLoad is the answer to a request for the content of a file in a Diff.
+type sourceDiffLoad struct {
+	result c.SourceControlDiff
+	size   diffChangeSize
+	err    error
+}
+
+func (d *desktop) requestSourceDiffFile(ctx context.Context, worktree string, src c.GitDiffSource) sourceDiffLoad {
+	var load sourceDiffLoad
+	load.err = d.client.Request(ctx, "git.diff", c.SourceControlRequest{WorktreeID: worktree, Source: src}, &load.result)
+	if load.err == nil {
+		load.size = limitSourceDiff(&load.result)
+	}
+	return load
+}
+
+// requestFirstSourceDiffFiles reads the files at the top of a Diff at once, so that other
+// changes can take the place of the shown ones without an empty view. What takes longer than
+// firstSourceDiffFilesWait is left to the rows.
+func (d *desktop) requestFirstSourceDiffFiles(ctx context.Context, worktree string, entries []c.SourceControlDiffEntry) []sourceDiffLoad {
+	ctx, cancel := context.WithTimeout(ctx, firstSourceDiffFilesWait)
+	defer cancel()
+	loads := make([]sourceDiffLoad, min(len(entries), firstSourceDiffFiles))
+	var done sync.WaitGroup
+	for i := range loads {
+		done.Go(func() { loads[i] = d.requestSourceDiffFile(ctx, worktree, entries[i].GitDiffSource) })
+	}
+	done.Wait()
+	return loads
+}
+
 func (d *desktop) loadSourceDiffFile(v *sourceDiffView, src c.GitDiffSource, f *sourceDiffFile) {
 	if f.loading {
 		return
@@ -362,84 +416,85 @@ func (d *desktop) loadSourceDiffFile(v *sourceDiffView, src c.GitDiffSource, f *
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 50*time.Second)
 		defer cancel()
-		var result c.SourceControlDiff
-		err := d.client.Request(ctx, "git.diff", c.SourceControlRequest{WorktreeID: worktree, Source: src}, &result)
-		var size diffChangeSize
-		if err == nil {
-			size = limitSourceDiff(&result)
-		}
+		load := d.requestSourceDiffFile(ctx, worktree, src)
 		mygo.RunOnMain(func() {
 			f.loading = false
-			if err != nil {
-				f.failure = d.tr.ExplainError(err, "sourceControl.diff.loadFailed.description")
-				if src.Kind == "committed" {
-					f.rawStats = nil
-				}
-			} else {
-				f.failure = i18n.UserMessage{}
-				f.rawStats = nil
-				f.hunkIndex = -1
-				if f.result != nil && f.result.State == "patch" && result.State == "text" || result.State == "too-large" {
-					f.state = editor.DiffState{}
-				}
-				f.changedBytes = size.bytes
-				f.result = &result
-				f.media.update(&result)
-				if result.Additions != nil && result.Deletions != nil {
-					f.rawStats = &c.SourceControlLineStats{Additions: *result.Additions, Deletions: *result.Deletions}
-				}
-				if result.State == "patch" {
-					patches, err := editor.ParsePatch(result.Patch)
-					if err != nil || len(patches) != 1 {
-						f.failure = i18n.UserMessage{Text: d.tr.DiffViewerInvalid()}
-					} else {
-						f.state.SetPatch(patches[0])
-						add, del := f.state.Stats()
-						f.rawStats = &c.SourceControlLineStats{Additions: add, Deletions: del}
-					}
-				}
-				if result.State == "text" {
-					if f.state.Old == nil || f.state.New == nil {
-						f.state.Old = editor.NewBuffer(result.Original)
-						f.state.New = editor.NewBuffer(result.Modified)
-					} else {
-						if f.state.Old.String() != result.Original {
-							f.state.Old.Set(result.Original)
-						}
-						if f.state.New.String() != result.Modified {
-							f.state.New.Set(result.Modified)
-						}
-					}
-					if f.rawStats == nil && src.Kind != "committed" {
-						raw := editor.DiffState{Old: f.state.Old, New: f.state.New}
-						add, del := raw.Stats()
-						f.rawStats = &c.SourceControlLineStats{Additions: add, Deletions: del}
-					}
-				}
-				if f.state.Old != nil && f.state.New != nil {
-					lang := editorappearance.FileLanguage(src.Path)
-					f.state.Old.SetLanguage(lang)
-					f.state.New.SetLanguage(lang)
-					if !f.initialized {
-						f.initialized = true
-						key := v.fileKey(src)
-						selected, ok := v.prefs.Selections[key]
-						if !ok && src.Area != c.GitDiffAreaCombined {
-							selected, ok = v.prefs.Selections[sourceDiffKey(src)]
-						}
-						if ok {
-							side := editor.DiffNew
-							if selected.Old {
-								side = editor.DiffOld
-							}
-							f.state.SetSelectedLines(editor.DiffLineRange{Side: side, Start: selected.Start, End: selected.End}, true)
-						}
-					}
-				}
-			}
+			d.showSourceDiffFile(v, src, f, load)
 			d.window.Invalidate()
 		})
 	}()
+}
+
+// showSourceDiffFile puts the loaded content of a file into its row.
+func (d *desktop) showSourceDiffFile(v *sourceDiffView, src c.GitDiffSource, f *sourceDiffFile, load sourceDiffLoad) {
+	result := load.result
+	if load.err != nil {
+		f.failure = d.tr.ExplainError(load.err, "sourceControl.diff.loadFailed.description")
+		if src.Kind == "committed" {
+			f.rawStats = nil
+		}
+		return
+	}
+	f.failure = i18n.UserMessage{}
+	f.rawStats = nil
+	f.hunkIndex = -1
+	if f.result != nil && f.result.State == "patch" && result.State == "text" || result.State == "too-large" {
+		f.state = editor.DiffState{}
+	}
+	f.changedBytes = load.size.bytes
+	f.result = &result
+	f.media.update(&result)
+	if result.Additions != nil && result.Deletions != nil {
+		f.rawStats = &c.SourceControlLineStats{Additions: *result.Additions, Deletions: *result.Deletions}
+	}
+	if result.State == "patch" {
+		patches, err := editor.ParsePatch(result.Patch)
+		if err != nil || len(patches) != 1 {
+			f.failure = i18n.UserMessage{Text: d.tr.DiffViewerInvalid()}
+		} else {
+			f.state.SetPatch(patches[0])
+			add, del := f.state.Stats()
+			f.rawStats = &c.SourceControlLineStats{Additions: add, Deletions: del}
+		}
+	}
+	if result.State == "text" {
+		if f.state.Old == nil || f.state.New == nil {
+			f.state.Old = editor.NewBuffer(result.Original)
+			f.state.New = editor.NewBuffer(result.Modified)
+		} else {
+			if f.state.Old.String() != result.Original {
+				f.state.Old.Set(result.Original)
+			}
+			if f.state.New.String() != result.Modified {
+				f.state.New.Set(result.Modified)
+			}
+		}
+		if f.rawStats == nil && src.Kind != "committed" {
+			raw := editor.DiffState{Old: f.state.Old, New: f.state.New}
+			add, del := raw.Stats()
+			f.rawStats = &c.SourceControlLineStats{Additions: add, Deletions: del}
+		}
+	}
+	if f.state.Old != nil && f.state.New != nil {
+		lang := editorappearance.FileLanguage(src.Path)
+		f.state.Old.SetLanguage(lang)
+		f.state.New.SetLanguage(lang)
+		if !f.initialized {
+			f.initialized = true
+			key := sourceDiffFileKey(src)
+			selected, ok := v.prefs.Selections[key]
+			if !ok && src.Area != c.GitDiffAreaCombined {
+				selected, ok = v.prefs.Selections[sourceDiffKey(src)]
+			}
+			if ok {
+				side := editor.DiffNew
+				if selected.Old {
+					side = editor.DiffOld
+				}
+				f.state.SetSelectedLines(editor.DiffLineRange{Side: side, Start: selected.Start, End: selected.End}, true)
+			}
+		}
+	}
 }
 
 func (d *desktop) copySourcePatch(v *sourceDiffView) {
@@ -549,7 +604,7 @@ func (d *desktop) sourceDiffToolbar(ctx *n.Context, v *sourceDiffView) {
 	refreshing := v.loading
 	var total c.SourceControlLineStats
 	for _, entry := range v.entries {
-		file := v.files[v.fileKey(entry.GitDiffSource)]
+		file := v.files[sourceDiffFileKey(entry.GitDiffSource)]
 		allOpen = allOpen && file != nil && file.open
 		refreshing = refreshing || file != nil && file.loading
 		if stats := sourceDiffStats(entry, file); stats != nil {
@@ -651,7 +706,7 @@ func (d *desktop) sourceDiffJump(ctx *n.Context, v *sourceDiffView) {
 			folder, name := path.Split(entry.Path)
 			folder = strings.TrimSuffix(folder, "/")
 			area := d.sourceDiffSourceLabel(entry.GitDiffSource)
-			items = append(items, u.CommandItem{ID: v.fileKey(entry.GitDiffSource), Label: strings.TrimSpace(entry.Path + " " + area), Value: entry.Path, Keywords: []string{area}, Content: func() {
+			items = append(items, u.CommandItem{ID: sourceDiffFileKey(entry.GitDiffSource), Label: strings.TrimSpace(entry.Path + " " + area), Value: entry.Path, Keywords: []string{area}, Content: func() {
 				n.Box(ctx).Size(16, 16).Shrink(0).Children(func() { fileicons.Draw(ctx, entry.Path, t.Tokens.Dark) })
 				n.Text(ctx, name).SingleLine().MinWidth(0)
 				n.Text(ctx, folder).SingleLine().Grow(1).MinWidth(0).TextColor(t.Tokens.Color("muted-foreground"))
@@ -706,14 +761,14 @@ func (d *desktop) sourceDiff(ctx *n.Context, tab *c.GitDiffTab) {
 			}
 		}
 		if row, inset, ready := v.list.ScrollAnchor(); ready && row < len(v.entries) {
-			key := v.fileKey(v.entries[row].GitDiffSource)
+			key := sourceDiffFileKey(v.entries[row].GitDiffSource)
 			if key != v.prefs.Anchor || inset != v.prefs.Inset {
 				v.prefs.Anchor, v.prefs.Inset = key, inset
 				d.saveSourceDiff(v)
 			}
 		}
 		theme := d.fileEditorTheme()
-		list := n.List(ctx, &v.list, len(v.entries)).Grow(1).MinHeight(0).ItemKey(func(i int) any { return v.fileKey(v.entries[i].GitDiffSource) })
+		list := n.List(ctx, &v.list, len(v.entries)).Grow(1).MinHeight(0).ItemKey(func(i int) any { return sourceDiffFileKey(v.entries[i].GitDiffSource) })
 		list.ObserveInput(func(event n.InputEvent) {
 			if event.Kind == n.InputScroll {
 				v.settlingFocus = ""
@@ -723,7 +778,7 @@ func (d *desktop) sourceDiff(ctx *n.Context, tab *c.GitDiffTab) {
 			ctx, i := item.Context, item.Index
 			entry := v.entries[i]
 			src := entry.GitDiffSource
-			key := v.fileKey(src)
+			key := sourceDiffFileKey(src)
 			f := v.files[key]
 			fileRow := item.Element().FillWidth().MinWidth(0)
 			// An estimated jump mounts the row. Re-anchor after its real
