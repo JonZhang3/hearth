@@ -14,11 +14,15 @@ type ScriptService struct {
 	// connected is relay without connecting.
 	connected func(string) *RemoteRPCClient
 	runs      *scriptRuns
+	chats     *ChatService
 	ports     *WebServerMonitor
 }
 
 // AttachPorts lets the service report the ports running commands listen on.
 func (s *ScriptService) AttachPorts(ports *WebServerMonitor) { s.ports = ports }
+
+// AttachChats lets the results of commands run from a reply reach its Chat.
+func (s *ScriptService) AttachChats(chats *ChatService) { s.chats = chats }
 
 // AttachRelay routes discovery and runs to the Worktree's owning host.
 func (s *ScriptService) AttachRelay(relay func(context.Context, string) (*RemoteRPCClient, error)) {
@@ -48,7 +52,7 @@ func (s *ScriptService) Handle(ctx context.Context, request c.Request) (any, err
 		}
 	}
 	switch request.Method {
-	case "script.run.list", "script.run.start", "script.run.stop", "script.run.stopAll":
+	case "script.run.list", "script.run.start", "script.run.stop", "script.run.handOver", "script.run.stopAll":
 		return s.handleRun(ctx, request)
 	case "script.run.ports":
 		id, err := c.ParseChatViewGetInput(request.Params)

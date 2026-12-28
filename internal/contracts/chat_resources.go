@@ -36,4 +36,6 @@ type ChatEnding struct {
 	DirtyFiles []*FileTab        `json:"dirtyFiles"`
 	Terminals  []TerminalBusyTab `json:"terminals"`
 	Services   []ChatService     `json:"services"`
+	// Commands lists the live runs of commands in the Chat's replies.
+	Commands []ScriptRun `json:"commands,omitempty"`
 }

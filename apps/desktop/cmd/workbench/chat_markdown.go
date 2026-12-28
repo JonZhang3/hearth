@@ -52,6 +52,8 @@ type chatMarkdownState struct {
 	mediaKeys                map[chatMarkdownMediaKey]struct{}
 	copied                   map[int]time.Time
 	fade                     chatStreamFade
+	replyThread, replyID     string // the Chat and message whose commands can run; empty when none can
+	commands                 map[int]chatReplyCommand
 }
 
 // chatMessageInBubble reports whether the user wrote message. Notifications of
@@ -102,6 +104,7 @@ func (d *desktop) chatMarkdownPart(ctx *n.Context, view *chatView, message c.Cha
 	state.streaming = message.Status == "streaming"
 	state.worktree = view.snapshot.Thread.WorktreeID
 	state.worktreePath = d.chatWorktreePath(state.worktree)
+	state.replyThread, state.replyID = d.runnableReply(view, message), message.ID
 	state.localImages = d.chatWorktreeIsLocal(state.worktree)
 	state.wanted = source
 	state.document = message.Document
@@ -122,7 +125,7 @@ func (d *desktop) chatMarkdownPart(ctx *n.Context, view *chatView, message c.Cha
 	extentID, layout := cacheID, chatMarkdownLayoutInput{
 		source: source, document: message.Document,
 		width: view.scroll.layoutWidth, font: d.theme.UIFontSize, codeFont: d.theme.CodeFontSize,
-		wrapCode: d.wrapCodeBlocks(),
+		wrapCode: d.wrapCodeBlocks(), commands: len(d.commandRuns.replies[message.ID]),
 	}
 	if block != nil {
 		extentID, layout.source = block.id, block.plan.source
@@ -731,6 +734,7 @@ func (d *desktop) markdownCode(ctx *n.Context, state *chatMarkdownState, part ch
 	}
 	hasDiagram := diagram != nil && diagram.figure != nil
 	wrap := d.wrapCodeBlocks()
+	command, runnable := d.replyCommand(state, key, language, value)
 	block.Children(func() {
 		if !state.compact {
 			u.CodeBlockHeader(ctx).Children(func() {
@@ -738,6 +742,9 @@ func (d *desktop) markdownCode(ctx *n.Context, state *chatMarkdownState, part ch
 				label := n.Text(ctx, markdownLanguageLabel(language)).Grow(1).FontSize(t.UIFontSize).FontWeight(500)
 				if hasDiagram {
 					label.Unselectable()
+				}
+				if runnable {
+					d.runReplyCommandButton(ctx, state, command)
 				}
 				if !hasDiagram {
 					wrapLabel := tr.SourceControlDiffToolbarEnableWordWrap()
@@ -817,6 +824,9 @@ func (d *desktop) markdownCode(ctx *n.Context, state *chatMarkdownState, part ch
 				text.NoWrap()
 			}
 		})
+		if runnable {
+			d.replyCommandRow(ctx, state, command)
+		}
 	})
 }
 

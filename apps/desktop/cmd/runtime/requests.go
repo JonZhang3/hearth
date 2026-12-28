@@ -401,7 +401,7 @@ func (rpc *runtimeRequests) handle(ctx context.Context, request c.Request) (any,
 
 	case "sidebar.get", "sidebar.pin", "sidebar.move":
 		return rpc.sidebar.Handle(request)
-	case "script.list", "script.create", "script.update", "script.delete", "script.createMany", "script.discover", "script.availability", "script.directory.check", "script.run.ports", "script.run.list", "script.run.start", "script.run.stop", "script.run.stopAll":
+	case "script.list", "script.create", "script.update", "script.delete", "script.createMany", "script.discover", "script.availability", "script.directory.check", "script.run.ports", "script.run.list", "script.run.start", "script.run.stop", "script.run.handOver", "script.run.stopAll":
 		return rpc.scripts.Handle(ctx, request)
 	case "project.remove.inspect", "project.remove":
 		return rpc.removal.Handle(ctx, request)

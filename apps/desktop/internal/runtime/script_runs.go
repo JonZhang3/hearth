@@ -3,6 +3,7 @@ package runtime
 import (
 	"context"
 	"errors"
+	"log"
 	"os"
 	"path/filepath"
 	"slices"
@@ -26,6 +27,8 @@ type scriptRuns struct {
 	terminals *TerminalService
 	events    *RuntimeEventBus
 	runs      map[scriptRunKey]*c.ScriptRun
+	// replies holds the commands run from Chat replies, keyed like runs.
+	replies map[scriptRunKey]c.ReplyCommand
 	// exits closes once a run's exit is recorded, keyed like runs.
 	exits map[scriptRunKey]chan struct{}
 }
@@ -33,7 +36,7 @@ type scriptRuns struct {
 // AttachRuns lets the service run commands in Terminals and announce their
 // state. Without it, run methods are unavailable.
 func (s *ScriptService) AttachRuns(terminals *TerminalService, events *RuntimeEventBus) {
-	s.runs = &scriptRuns{terminals: terminals, events: events, runs: map[scriptRunKey]*c.ScriptRun{}, exits: map[scriptRunKey]chan struct{}{}}
+	s.runs = &scriptRuns{terminals: terminals, events: events, runs: map[scriptRunKey]*c.ScriptRun{}, replies: map[scriptRunKey]c.ReplyCommand{}, exits: map[scriptRunKey]chan struct{}{}}
 }
 
 func (s *ScriptService) handleRun(ctx context.Context, request c.Request) (any, error) {
@@ -64,6 +67,8 @@ func (s *ScriptService) handleRun(ctx context.Context, request c.Request) (any, 
 		return s.startRun(input, worktree, *script)
 	case "script.run.stop":
 		return s.runs.stop(ctx, input)
+	case "script.run.handOver":
+		return s.confirmHandover(scriptRunKey{input.WorktreeID, input.ScriptID})
 	}
 	return nil, sshPromptError("METHOD_NOT_FOUND", "Unknown command method.")
 }
@@ -80,11 +85,15 @@ func (s *ScriptService) runWorktree(id string) (*c.Worktree, error) {
 	return worktree, nil
 }
 
-// runnable finds a saved command and the Worktree to run it in.
+// runnable finds a command and the Worktree to run it in. One from a Chat's
+// reply comes with the input and runs at the Worktree's root.
 func (s *ScriptService) runnable(input c.ScriptRunInput) (*c.Worktree, *c.ScriptCreateInput, error) {
 	worktree, err := s.runWorktree(input.WorktreeID)
 	if err != nil {
 		return nil, nil, err
+	}
+	if input.Reply != nil {
+		return worktree, &c.ScriptCreateInput{Name: replyCommandTitle(input.Reply.Command), Command: replyCommandLine(*input.Reply), WorkingDirectory: "."}, nil
 	}
 	script, err := s.storage.GetScript(input.ScriptID)
 	if err != nil {
@@ -117,12 +126,20 @@ func (s *ScriptService) startRun(input c.ScriptRunInput, worktree *c.Worktree, s
 		return nil, err
 	}
 	run := &c.ScriptRun{WorktreeID: input.WorktreeID, ScriptID: input.ScriptID, Name: script.Name, State: "running", TabID: c.ScriptRunTabID(input.ScriptID), StartedAt: chatNow()}
+	if input.Reply != nil {
+		run.ThreadID = input.Reply.ThreadID
+	}
 	exited := make(chan struct{})
-	s.runs.put(run, exited)
+	s.runs.put(run, input.Reply, exited)
 	go func() {
 		<-term.Done()
-		s.runs.finish(key, run.StartedAt, term.ExitCode())
+		ended := s.runs.finish(key, run.StartedAt, term.ExitCode())
 		close(exited)
+		if ended != nil && ended.Handover == c.ScriptHandoverSending {
+			if _, err := s.handOver(*ended, *input.Reply, false); err != nil {
+				log.Printf("Command result was not handed over: %v", err)
+			}
+		}
 	}()
 	return run, nil
 }
@@ -211,30 +228,39 @@ func (r *scriptRuns) list(worktree string) []c.ScriptRun {
 	return result
 }
 
-func (r *scriptRuns) put(run *c.ScriptRun, exited chan struct{}) {
+func (r *scriptRuns) put(run *c.ScriptRun, reply *c.ReplyCommand, exited chan struct{}) {
 	r.mu.Lock()
 	copy := *run
 	key := scriptRunKey{run.WorktreeID, run.ScriptID}
 	r.runs[key], r.exits[key] = &copy, exited
+	if reply != nil {
+		r.replies[key] = *reply
+	}
 	r.mu.Unlock()
 	r.publish(copy)
 }
 
-// finish records a run's exit, unless a newer run of the command replaced it.
-func (r *scriptRuns) finish(key scriptRunKey, startedAt string, code int) {
+// finish records a run's exit and returns it, unless a newer run of the
+// command replaced it. The result of a reply's command goes to its agent, but
+// not when the person stopped the command.
+func (r *scriptRuns) finish(key scriptRunKey, startedAt string, code int) *c.ScriptRun {
 	r.mu.Lock()
 	run := r.runs[key]
 	if run == nil || run.StartedAt != startedAt {
 		r.mu.Unlock()
-		return
+		return nil
 	}
 	ended := chatNow()
 	// A run that was stopping exits because it was asked to.
 	run.Stopped = run.State == "stopping"
 	run.State, run.ExitCode, run.EndedAt = "exited", &code, &ended
+	if run.ThreadID != "" && !run.Stopped {
+		run.Handover = c.ScriptHandoverSending
+	}
 	copy := *run
 	r.mu.Unlock()
 	r.publish(copy)
+	return &copy
 }
 
 // stop ends a running command; an exited or unknown one is left as it is.

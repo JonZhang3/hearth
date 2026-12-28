@@ -639,6 +639,9 @@ func (d *desktop) terminalFailureAction(ctx *n.Context, worktree string, tab *c.
 	}
 	if commandNotRunning(view.failure) {
 		id, _ := c.ScriptRunScriptID(tab.ID)
+		if c.IsReplyCommand(id) {
+			return // It runs again from the reply that holds it.
+		}
 		if d.theme.Button(ctx, u.ButtonOptions{Label: d.tr.ScriptsRun(tab.Title), Variant: u.ButtonOutline, Size: "sm", Disabled: d.commandRuns.busy[worktree+":"+id]}).Clicked() {
 			d.commandAction(false, worktree, c.ScriptDefinition{ID: id})
 		}

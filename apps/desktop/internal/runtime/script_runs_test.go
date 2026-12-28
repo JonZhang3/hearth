@@ -6,6 +6,8 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	goruntime "runtime"
+	"slices"
 	"testing"
 	"time"
 
@@ -309,9 +311,169 @@ func TestCommandRunsOnTheHostThatOwnsTheWorktree(t *testing.T) {
 	if runs := call("script.run.list").([]c.ScriptRun); len(runs) != 1 || runs[0].State != "exited" || !runs[0].Stopped {
 		t.Fatal("the host's command did not stop", runs)
 	}
+	// A command from a reply runs there as well, for the same Chat.
+	reply := c.ReplyCommand{ThreadID: "chat", Command: "pwd > replied"}
+	params, _ := json.Marshal(c.ScriptRunInput{WorktreeID: "worktree", ScriptID: c.ReplyCommandID("chat", "message", 0, reply.Command), Reply: &reply})
+	if _, err := desktop.Handle(ctx, c.Request{Method: "script.run.start", Params: params}); err != nil {
+		t.Fatal(err)
+	}
+	for !fileExists(filepath.Join(hostRoot, "replied")) {
+		if ctx.Err() != nil {
+			t.Fatal("the reply's command did not run in the host's checkout")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if runs := host.runs.list("worktree"); len(desktop.runs.list("worktree")) != 0 || !slices.ContainsFunc(runs, func(run c.ScriptRun) bool { return run.ThreadID == "chat" }) {
+		t.Fatal("the host does not know the Chat its command belongs to", runs)
+	}
 }
 
 func fileExists(path string) bool {
 	_, err := os.Stat(path)
 	return err == nil
+}
+
+// A command run from a reply gives its result to that Chat's agent once, when
+// it succeeds and when it fails, and after the current Turn when the agent is
+// busy. The agent gets nothing of a command the person stopped or interrupted, and
+// output with a suspected secret only when the person agrees, and then masked.
+func TestReplyCommandHandsItsResultToTheAgent(t *testing.T) {
+	t.Parallel()
+	if goruntime.GOOS == "windows" {
+		t.Skip("the commands are written for a POSIX shell")
+	}
+	agent := switchStandIns[0]
+	f := newSwitchFixture(t, agent)
+	terminals := NewTerminalService(f.storage, sqliteChatViews(t, f.storage), &RetiredTerminalTabs{})
+	t.Cleanup(terminals.Close)
+	scripts := NewScriptService(f.storage)
+	scripts.AttachRuns(terminals, nil)
+	scripts.AttachChats(f.service)
+
+	call := func(method string, input c.ScriptRunInput) *c.ScriptRun {
+		t.Helper()
+		params, _ := json.Marshal(input)
+		value, err := scripts.Handle(t.Context(), c.Request{Method: method, Params: params})
+		if err != nil {
+			t.Fatal(method, err)
+		}
+		run, _ := value.(*c.ScriptRun)
+		return run
+	}
+	position := 0
+	start := func(command string) c.ScriptRunInput {
+		t.Helper()
+		position++
+		input := c.ScriptRunInput{WorktreeID: "ws", ScriptID: c.ReplyCommandID("chat", "message", position, command), Reply: &c.ReplyCommand{ThreadID: "chat", Command: command}}
+		if run := call("script.run.start", input); run.State != "running" || run.ThreadID != "chat" {
+			t.Fatal("the reply's command did not start for its Chat", run)
+		}
+		return c.ScriptRunInput{WorktreeID: input.WorktreeID, ScriptID: input.ScriptID}
+	}
+	settled := func(input c.ScriptRunInput, want c.ScriptHandover) *c.ScriptRun {
+		t.Helper()
+		key := scriptRunKey{input.WorktreeID, input.ScriptID}
+		for deadline := time.Now().Add(20 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+			run := scripts.runs.get(key)
+			if run.State == "exited" && run.Handover == want {
+				return run
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("the result's handover is %+v, want %q", run, want)
+			}
+		}
+	}
+	// received waits until the agent took count messages, and reads the last.
+	received := func(count int) c.CommandResult {
+		t.Helper()
+		for deadline := time.Now().Add(20 * time.Second); len(f.prompts(agent)) < count; time.Sleep(10 * time.Millisecond) {
+			if time.Now().After(deadline) {
+				t.Fatalf("the agent took %d messages, want %d", len(f.prompts(agent)), count)
+			}
+		}
+		prompts := f.prompts(agent)
+		result, ok := c.ReadCommandResult(prompts[count-1].Text)
+		if !ok || len(prompts) != count {
+			t.Fatalf("the agent did not get one command result: %+v", prompts)
+		}
+		return result
+	}
+
+	settled(start("echo built"), c.ScriptHandoverSent)
+	if result := received(1); result.Command != "echo built" || result.ExitCode != 0 || result.Output != "built" {
+		t.Fatalf("the agent got another result: %+v", result)
+	}
+
+	// The agent still works on the failure when the next command ends.
+	release := f.mark(agent, "hold")
+	settled(start("echo broken >&2; exit 3"), c.ScriptHandoverSent)
+	if result := received(2); result.ExitCode != 3 || result.Output != "broken" {
+		t.Fatalf("the agent did not learn of the failure: %+v", result)
+	}
+	settled(start("echo later"), c.ScriptHandoverSent)
+	if count := len(f.prompts(agent)); count != 2 {
+		t.Fatal("a result interrupted the running Turn", count)
+	}
+	release()
+	if result := received(3); result.Output != "later" {
+		t.Fatalf("the waiting result was lost: %+v", result)
+	}
+
+	stopped := start("echo started; sleep 30")
+	// Closing the Chat first asks about the command that still runs for it.
+	resources := NewChatResources(f.storage, sqliteChatViews(t, f.storage), terminals, scripts, NewWebServerMonitor(0, f.storage, NewWorktreeResources()), nil)
+	ending, err := resources.inspectEnding(t.Context(), c.ChatResourcesRequest{WorktreeID: "ws", ThreadID: "chat"})
+	if err != nil || len(ending.Commands) != 1 || ending.Commands[0].ScriptID != stopped.ScriptID {
+		t.Fatal("closing the Chat would leave its command running", ending, err)
+	}
+	if run := call("script.run.stop", stopped); !run.Stopped || run.Handover != "" {
+		t.Fatal("a stopped command's result was handed over", run)
+	}
+	settled(start("exit 130"), c.ScriptHandoverHeld)
+
+	const token = "ghp_0123456789abcdefghijABCDEFGHIJ012345"
+	secret := start("echo login " + token + " ok")
+	if run := settled(secret, c.ScriptHandoverHeld); !run.SecretsMasked {
+		t.Fatal("the person is not told of the suspected secret", run)
+	}
+	if count := len(f.prompts(agent)); count != 3 {
+		t.Fatal("a result was sent without the person's agreement", count)
+	}
+	for range 2 { // A second click must not send it twice.
+		if run := call("script.run.handOver", secret); run.Handover != c.ScriptHandoverSent {
+			t.Fatal("the agreed result was not handed over", run)
+		}
+	}
+	if result := received(4); result.Output != "login "+maskedSecret+" ok" || !result.SecretsMasked {
+		t.Fatalf("the agent got the secret: %+v", result)
+	}
+}
+
+// Masking is the last guard before a command's output leaves the computer. It
+// must catch the known formats of secrets, and leave ordinary output as it is,
+// or every result would wait for the person.
+func TestSecretsInCommandOutputAreMasked(t *testing.T) {
+	t.Parallel()
+	environment := []string{"DEPLOY_TOKEN=hunter-two-plain", "PATH=/usr/bin:/bin", "SSH_KEY_FILE=/home/me/.ssh/id"}
+	for text, want := range map[string]string{
+		"using hunter-two-plain now":                                  "using [REDACTED] now",
+		"Authorization: Bearer abcdefghijklmnop1234":                  "Authorization: Bearer [REDACTED]",
+		"postgres://app:s3cret@db.example.com/app":                    "postgres://app:[REDACTED]@db.example.com/app",
+		"key AKIAIOSFODNN7EXAMPLE":                                    "key [REDACTED]",
+		"DB_PASSWORD=correct horse":                                   "DB_PASSWORD=[REDACTED]",
+		`{"client_secret": "a1b2c3d4e5"}`:                             `{"client_secret": "[REDACTED]"}`,
+		"-----BEGIN PRIVATE KEY-----\nabc\n-----END PRIVATE KEY-----": "[REDACTED]",
+	} {
+		if got, masked := maskSecrets(text, environment); got != want || !masked {
+			t.Errorf("%q became %q", text, got)
+		}
+	}
+	for _, text := range []string{
+		"PATH is /usr/bin:/bin", "read /home/me/.ssh/id", "https://example.com:8080/a@b", "MAX_TOKENS=4096",
+		"token := parser.next(1)", "ok  	example.com/pkg	0.012s", "commit 3f2a1c9e8b7d6f5a4c3b2a1908f7e6d5c4b3a291", "password: required",
+	} {
+		if got, masked := maskSecrets(text, environment); masked {
+			t.Errorf("ordinary output %q became %q", text, got)
+		}
+	}
 }

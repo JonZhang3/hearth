@@ -387,6 +387,7 @@ type chatMarkdownLayoutInput struct {
 	width          float32
 	font, codeFont float32
 	wrapCode       bool
+	commands       int // code blocks with the row of a command run from them
 }
 
 // chatMarkdownExtent is the height a timeline row's parsed Markdown last
@@ -396,6 +397,7 @@ type chatMarkdownExtent struct {
 	width            float32
 	font, codeFont   float32
 	wrapCode         bool
+	commands         int
 	height           float32
 }
 
@@ -410,7 +412,7 @@ type chatMarkdownPainted struct {
 }
 
 func (e chatMarkdownExtent) matches(input chatMarkdownLayoutInput) bool {
-	return e.width == input.width && e.font == input.font && e.codeFont == input.codeFont && e.wrapCode == input.wrapCode &&
+	return e.width == input.width && e.font == input.font && e.codeFont == input.codeFont && e.wrapCode == input.wrapCode && e.commands == input.commands &&
 		e.source == markdownFingerprint(input.source) && e.document == markdownFingerprint(input.document)
 }
 
@@ -432,7 +434,7 @@ func (view *chatView) trackMarkdownExtent(surface n.Element, id string) *chatMar
 		}
 		extent := chatMarkdownExtent{
 			source: painted.source, document: painted.document,
-			width: input.width, font: input.font, codeFont: input.codeFont, wrapCode: input.wrapCode, height: height,
+			width: input.width, font: input.font, codeFont: input.codeFont, wrapCode: input.wrapCode, commands: input.commands, height: height,
 		}
 		if _, ok := view.markdownExtents[id]; !ok && len(view.markdownExtents) >= chatMarkdownExtentLimit {
 			for key := range view.markdownExtents {

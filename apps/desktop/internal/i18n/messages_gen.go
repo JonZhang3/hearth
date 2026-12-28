@@ -871,6 +871,30 @@ func (t Translator) ChatChooseProject() string {
 func (t Translator) ChatChooseWorktree() string {
 	return catalog.Format(t.Locale, "chat.chooseWorktree", map[string]any{})
 }
+func (t Translator) ChatCommandHandOver() string {
+	return catalog.Format(t.Locale, "chat.command.handOver", map[string]any{})
+}
+func (t Translator) ChatCommandHandedOver() string {
+	return catalog.Format(t.Locale, "chat.command.handedOver", map[string]any{})
+}
+func (t Translator) ChatCommandNotHandedOver() string {
+	return catalog.Format(t.Locale, "chat.command.notHandedOver", map[string]any{})
+}
+func (t Translator) ChatCommandResult(command string) string {
+	return catalog.Format(t.Locale, "chat.command.result", map[string]any{"command": command})
+}
+func (t Translator) ChatCommandRun() string {
+	return catalog.Format(t.Locale, "chat.command.run", map[string]any{})
+}
+func (t Translator) ChatCommandSecretsMasked() string {
+	return catalog.Format(t.Locale, "chat.command.secretsMasked", map[string]any{})
+}
+func (t Translator) ChatCommandStop() string {
+	return catalog.Format(t.Locale, "chat.command.stop", map[string]any{})
+}
+func (t Translator) ChatCommandViewOutput() string {
+	return catalog.Format(t.Locale, "chat.command.viewOutput", map[string]any{})
+}
 func (t Translator) ChatContextLocked() string {
 	return catalog.Format(t.Locale, "chat.contextLocked", map[string]any{})
 }
@@ -2745,6 +2769,9 @@ func (t Translator) ErrorTitlesForkChat() string {
 }
 func (t Translator) ErrorTitlesGit() string {
 	return catalog.Format(t.Locale, "errorTitles.git", map[string]any{})
+}
+func (t Translator) ErrorTitlesHandOverCommand() string {
+	return catalog.Format(t.Locale, "errorTitles.handOverCommand", map[string]any{})
 }
 func (t Translator) ErrorTitlesInspectWorktree() string {
 	return catalog.Format(t.Locale, "errorTitles.inspectWorktree", map[string]any{})

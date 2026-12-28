@@ -2,6 +2,8 @@ package contracts
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -22,7 +24,54 @@ type ScriptRun struct {
 	TabID     string  `json:"tabId"`
 	StartedAt string  `json:"startedAt"`
 	EndedAt   *string `json:"endedAt,omitempty"`
+	// ThreadID names the Chat whose reply holds the command, when it is no
+	// saved one. The Chat's agent gets the result; Handover tells how far that
+	// is, and is empty while the command runs or when nothing is handed over.
+	ThreadID string         `json:"threadId,omitempty"`
+	Handover ScriptHandover `json:"handover,omitempty"`
+	// SecretsMasked marks output in which something looked like a secret. The
+	// agent only ever gets it masked, and only once the person agrees.
+	SecretsMasked bool `json:"secretsMasked,omitempty"`
 }
+
+// ScriptHandover is the state of giving a command's result to a Chat's agent.
+type ScriptHandover string
+
+const (
+	ScriptHandoverSending ScriptHandover = "sending"
+	ScriptHandoverSent    ScriptHandover = "sent"
+	// ScriptHandoverHeld waits for the person to agree.
+	ScriptHandoverHeld   ScriptHandover = "held"
+	ScriptHandoverFailed ScriptHandover = "failed"
+)
+
+// ReplyCommand is a command an agent wrote in its reply, which the person runs
+// from there.
+type ReplyCommand struct {
+	ThreadID string `json:"threadId"`
+	Command  string `json:"command"`
+	// PowerShell runs the command there instead of in the user's shell.
+	PowerShell bool `json:"powershell,omitempty"`
+}
+
+// replyCommandPrefix starts the ID of a reply's command, which no saved
+// command's ID does.
+const replyCommandPrefix = "reply:"
+
+// MaxReplyCommandBytes bounds a command run from a reply. Its encoded form
+// still fits the command line of cmd.exe.
+const MaxReplyCommandBytes = 2048
+
+// ReplyCommandID names the command at a position of a Chat message. The same
+// place in the same message always has the same ID, so its last run is found
+// again.
+func ReplyCommandID(threadID, messageID string, position int, command string) string {
+	sum := sha256.Sum256(fmt.Appendf(nil, "%s\x00%s\x00%d\x00%s", threadID, messageID, position, command))
+	return replyCommandPrefix + hex.EncodeToString(sum[:16])
+}
+
+// IsReplyCommand reports the ID of a command run from a Chat's reply.
+func IsReplyCommand(scriptID string) bool { return strings.HasPrefix(scriptID, replyCommandPrefix) }
 
 // ScriptRunTabID names the shared Terminal that shows a command's output in a
 // Worktree. It is the same in every view, so they all show one process.
@@ -86,6 +135,8 @@ type ScriptRunPorts struct {
 type ScriptRunInput struct {
 	WorktreeID string `json:"worktreeId"`
 	ScriptID   string `json:"scriptId"`
+	// Reply starts a command that is not saved but written in a Chat's reply.
+	Reply *ReplyCommand `json:"reply,omitempty"`
 }
 
 // ScriptHostRunInput starts a command on the SSH host that owns the Worktree,
@@ -112,7 +163,7 @@ type ScriptHostDirectory struct {
 // its Worktrees.
 func IsRemoteScriptMethod(method string) bool {
 	switch method {
-	case "script.run.start", "script.run.stop", "script.run.stopAll", "script.run.list", "script.run.ports", "script.availability", "script.directory.check", "worktree.webServers":
+	case "script.run.start", "script.run.stop", "script.run.handOver", "script.run.stopAll", "script.run.list", "script.run.ports", "script.availability", "script.directory.check", "worktree.webServers":
 		return true
 	}
 	return false
@@ -124,12 +175,14 @@ func parseRemoteScriptRequest(method string, data []byte) (json.RawMessage, erro
 	switch method {
 	case "script.run.start":
 		o := readSchemaObject(data)
-		input := ScriptHostRunInput{ScriptRunInput: ScriptRunInput{WorktreeID: o.text("worktreeId", 1, -1), ScriptID: o.text("scriptId", 1, -1)}, Name: o.text("name", 1, -1), Command: o.text("command", 1, -1)}
+		run, invalidRun := ParseScriptRunInput(data)
+		o.accept("scriptId", invalidRun)
+		input := ScriptHostRunInput{ScriptRunInput: run, Name: o.text("name", 1, -1), Command: o.text("command", 1, -1)}
 		directory, invalid := NormalizeScriptWorkingDirectory(o.text("workingDirectory", 0, 1024))
 		o.accept("workingDirectory", invalid)
 		input.WorkingDirectory = directory
 		value, err = input, o.err
-	case "script.run.stop":
+	case "script.run.stop", "script.run.handOver":
 		value, err = ParseScriptRunInput(data)
 	case "script.availability":
 		var input ScriptHostAvailabilityInput
@@ -160,7 +213,7 @@ func parseRemoteScriptResult(method string, data []byte) (any, error) {
 	switch method {
 	case "script.run.start":
 		return parseScriptRun(data)
-	case "script.run.stop":
+	case "script.run.stop", "script.run.handOver":
 		// Nothing had run.
 		if bytes.Equal(bytes.TrimSpace(data), []byte("null")) {
 			return nil, nil
@@ -205,6 +258,18 @@ func parseRemoteScriptResult(method string, data []byte) (any, error) {
 func ParseScriptRunInput(data []byte) (ScriptRunInput, error) {
 	o := readSchemaObject(data)
 	input := ScriptRunInput{WorktreeID: o.text("worktreeId", 1, -1), ScriptID: o.text("scriptId", 1, -1)}
+	if _, reply := o.fields["reply"]; reply {
+		r := o.child("reply")
+		input.Reply = &ReplyCommand{ThreadID: r.text("threadId", 1, -1), Command: r.text("command", 1, MaxReplyCommandBytes)}
+		if _, ok := r.fields["powershell"]; ok {
+			input.Reply.PowerShell = r.boolean("powershell")
+		}
+		o.accept("reply", r.err)
+		// Neither kind of command can take the place of the other.
+		if !IsReplyCommand(input.ScriptID) {
+			o.fail("scriptId", "expected the ID of a reply's command")
+		}
+	}
 	return input, o.err
 }
 

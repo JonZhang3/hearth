@@ -375,6 +375,7 @@ func runRuntime(ctx context.Context, options runtimeOptions) (err error) {
 	scripts.AttachRelay(remoteHosts.Relay)
 	scripts.AttachConnected(remoteHosts.Connected)
 	scripts.AttachRuns(terminals, events)
+	scripts.AttachChats(chats)
 	scripts.AttachPorts(webServers)
 	worktreeUpdates := r.NewWorktreeUpdateService(storage, r.NewRemoteWorktreeUpdateRouter(storage, remoteHosts.Relay, r.NewRemoteWorktreeStatus(events)), queue)
 	resources.AttachRemote(bindings)
