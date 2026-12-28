@@ -795,7 +795,12 @@ func (d *desktop) chatComposerActionDrawer(ctx *n.Context, view *chatView, compo
 							title = item.group // The Provider of a model.
 						}
 					}
-					n.Text(ctx, title).Padding(12, 8, 4, 8).FontSize(t.CaptionFontSize()).FontWeight(500).TextColor(t.Tokens.Color("muted-foreground"))
+					n.Row(ctx.Key("group:"+group)).FillWidth().Padding(12, 8, 4, 8).AlignItems(n.Center).FontSize(t.CaptionFontSize()).TextColor(t.Tokens.Color("muted-foreground")).Children(func() {
+						n.Text(ctx, title).SingleLine().Grow(1).MinWidth(0).FontWeight(500)
+						if group == "agents" {
+							d.composerAgentKeys(ctx)
+						}
+					})
 				}
 				row := d.theme.ButtonBase(ctx.Key(item.id), false).KeepFocus().Role(n.RoleOption).
 					IgnoreInput(pathPending).AccessHidden(pathPending).

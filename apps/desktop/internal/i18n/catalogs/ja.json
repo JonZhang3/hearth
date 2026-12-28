@@ -568,6 +568,7 @@
   "chatComposer.threadId": "スレッド ID",
   "chatComposer.uploadAttachment": "添付ファイルをアップロード",
   "chatComposer.uploadAttachmentDescription": "画像またはファイルをアップロード",
+  "chatComposer.useAgent": "使用",
   "chatComposer.variant": "Variant",
   "chatDetails.agentWorking": "エージェント実行中",
   "chatDetails.backgroundTasks": "バックグラウンドタスク",

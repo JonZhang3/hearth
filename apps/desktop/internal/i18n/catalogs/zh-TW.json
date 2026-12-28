@@ -568,6 +568,7 @@
   "chatComposer.threadId": "對話 ID",
   "chatComposer.uploadAttachment": "上傳附件",
   "chatComposer.uploadAttachmentDescription": "上傳圖片或檔案",
+  "chatComposer.useAgent": "使用",
   "chatComposer.variant": "Variant",
   "chatDetails.agentWorking": "智能體執行中",
   "chatDetails.backgroundTasks": "背景工作",

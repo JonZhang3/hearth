@@ -316,6 +316,20 @@ func (d *desktop) composerStepActions(view *chatView) []chatComposerAction {
 	return items
 }
 
+// composerAgentKeys tells next to the heading of the agents what the keys do. It
+// takes no height, so that the heading keeps that of the others.
+func (d *desktop) composerAgentKeys(ctx *n.Context) {
+	const keyHeight = 20
+	n.Row(ctx).Height(0).Shrink(0).Gap(12).AlignItems(n.Center).Children(func() {
+		for _, hint := range [][2]string{{"↵", d.tr.ChatComposerUseAgent()}, {"→", d.tr.ChatComposerSelectModel()}} {
+			n.Row(ctx.Key(hint[0])).Height(keyHeight).Shrink(0).Gap(5).AlignItems(n.Center).Children(func() {
+				d.theme.Kbd(ctx, hint[0], false).AccessHidden(true)
+				n.Text(ctx, hint[1]).SingleLine()
+			})
+		}
+	})
+}
+
 // composerStepHeader names what the open step is about. Clicking it goes back.
 func (d *desktop) composerStepHeader(ctx *n.Context, view *chatView, step composerAgentStep, open bool) {
 	t := d.theme

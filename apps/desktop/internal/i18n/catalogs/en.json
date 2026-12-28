@@ -568,6 +568,7 @@
   "chatComposer.threadId": "Thread ID",
   "chatComposer.uploadAttachment": "Upload attachments",
   "chatComposer.uploadAttachmentDescription": "Upload images or files",
+  "chatComposer.useAgent": "Use",
   "chatComposer.variant": "Variant",
   "chatDetails.agentWorking": "Agent working",
   "chatDetails.backgroundTasks": "Background tasks",

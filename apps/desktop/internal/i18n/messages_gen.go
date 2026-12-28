@@ -1708,6 +1708,9 @@ func (t Translator) ChatComposerUploadAttachment() string {
 func (t Translator) ChatComposerUploadAttachmentDescription() string {
 	return catalog.Format(t.Locale, "chatComposer.uploadAttachmentDescription", map[string]any{})
 }
+func (t Translator) ChatComposerUseAgent() string {
+	return catalog.Format(t.Locale, "chatComposer.useAgent", map[string]any{})
+}
 func (t Translator) ChatComposerVariant() string {
 	return catalog.Format(t.Locale, "chatComposer.variant", map[string]any{})
 }
