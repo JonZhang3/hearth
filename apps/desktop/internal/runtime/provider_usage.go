@@ -75,7 +75,10 @@ func (s *ProviderUsage) Start() {
 		return
 	}
 	s.worker(func() {
-		_ = s.autoRefresh(c.ProviderUsageRefresh{}, providerUsageInterval)
+		// Readings live in memory only, so a new Runtime has none. This one read
+		// happens even with automatic refresh off, or the desktop would show no
+		// usage until the user opens the usage panel.
+		_, _ = s.refresh(s.ctx, c.ProviderUsageRefresh{}, providerUsageInterval)
 		timer := time.NewTimer(0)
 		defer timer.Stop()
 		// Read the active accounts from storage only when the timer fires; cache
@@ -173,8 +176,9 @@ func (s *ProviderUsage) Close() {
 	s.workers.Wait()
 }
 
-// autoRefresh is the entry point of every read the user did not ask for, so
-// that turning them off leaves only opening the usage panel and its buttons.
+// autoRefresh is the entry point of every read the user did not ask for, except
+// the first one of Start. Turning them off leaves that one, opening the usage
+// panel and its buttons.
 func (s *ProviderUsage) autoRefresh(input c.ProviderUsageRefresh, age time.Duration) error {
 	settings, err := s.storage.GetProviderApplicationSettings()
 	if err != nil || !settings.AutoRefreshUsage {

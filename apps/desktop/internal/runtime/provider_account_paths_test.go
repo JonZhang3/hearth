@@ -1529,9 +1529,10 @@ done
 	}
 }
 
-// Turning automatic refresh off means no Provider is asked for usage until the
-// user opens the usage panel or presses refresh.
-func TestUsageIsReadOnlyOnRequestWhenAutomaticRefreshIsOff(t *testing.T) {
+// Turning automatic refresh off means a Provider is asked for usage once when
+// Hearth starts, and then only when the user opens the usage panel or presses
+// refresh.
+func TestUsageIsReadAtStartupAndOnRequestWhenAutomaticRefreshIsOff(t *testing.T) {
 	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("test fixture uses POSIX shell")
@@ -1575,7 +1576,23 @@ func TestUsageIsReadOnlyOnRequestWhenAutomaticRefreshIsOff(t *testing.T) {
 	defer bus.Close()
 	usage := NewProviderUsage(context.Background(), storage, owner, bus, NewProviderBackgroundPolicy(nil))
 	defer usage.Close()
-	usage.started.Store(true)
+	events := bus.Subscribe()
+	usage.Start()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	// The stand-in fails, so the startup read ends with a reading that says so.
+	for status := ""; status != "unavailable" && status != "error"; {
+		event, err := events.Next(ctx)
+		if err != nil {
+			t.Fatal("usage was not read at startup", err)
+		}
+		if value := event.Event.ProviderUsage; value != nil {
+			status = value.Status
+		}
+	}
+	if err := os.Remove(asked); err != nil {
+		t.Fatal("the startup read did not ask the Provider", err)
+	}
 	usage.refreshAfterTurn("codex", nil)
 	_ = usage.RefreshAllAccounts("codex")
 	handle := func(method, params string) {
@@ -1585,7 +1602,7 @@ func TestUsageIsReadOnlyOnRequestWhenAutomaticRefreshIsOff(t *testing.T) {
 		}
 	}
 	handle("list", `{}`)
-	usage.workers.Wait()
+	time.Sleep(200 * time.Millisecond) // An unwanted read would start by now.
 	if _, err := os.Stat(asked); !os.IsNotExist(err) {
 		t.Fatal("usage was read without a request", err)
 	}
@@ -1595,12 +1612,10 @@ func TestUsageIsReadOnlyOnRequestWhenAutomaticRefreshIsOff(t *testing.T) {
 	}
 	// A sign-in can replace the account's owner. No read follows, so the
 	// desktop must be told to drop the previous owner's usage.
-	events := bus.Subscribe()
+	events = bus.Subscribe()
 	if err := usage.RefreshAllAccounts("codex"); err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
 	event, err := events.Next(ctx)
 	if err != nil || event.Event.ProviderUsage == nil || event.Event.ProviderUsage.ProviderInstanceID != "codex" || event.Event.ProviderUsage.Status != c.ProviderUsageUnread {
 		t.Fatalf("the previous owner's usage was not cleared: %+v, %v", event.Event.ProviderUsage, err)

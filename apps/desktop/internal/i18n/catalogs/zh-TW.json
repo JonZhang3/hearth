@@ -2133,7 +2133,7 @@
   "settings.providers.updateChecks": "自動檢查智能體更新",
   "settings.providers.updateChecksDescription": "定期從每個智能體的官方發佈渠道檢查新版本。",
   "settings.providers.usageRefresh": "自動重新整理帳戶額度",
-  "settings.providers.usageRefreshDescription": "定期查詢目前帳戶的額度。關閉後僅在開啟額度面板或手動重新整理時查詢。",
+  "settings.providers.usageRefreshDescription": "定期查詢目前帳戶的額度。關閉後僅在啟動 Hearth、開啟額度面板或手動重新整理時查詢。",
   "settings.providers.updateSucceeded": "{name} 已更新至 {version}",
   "settings.providers.version": "版本 {version}",
   "settings.providers.variableName": "名稱",
