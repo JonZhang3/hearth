@@ -408,7 +408,7 @@ func scanHistoryFile(ctx context.Context, path, cwd string, config c.ProviderIns
 					a := result.activities[idx]
 					if a.Status == "done" && a.Tool != nil {
 						for _, change := range a.Tool.Changes {
-							result.recordHistoryEdit(&piDiffRows, turn, stamp, change.Path)
+							result.recordHistoryEdits(&piDiffRows, turn, stamp, fileEdit{Path: change.Path})
 						}
 					}
 				}

@@ -1634,7 +1634,7 @@ func openCodeAssistantFinished(info map[string]any) bool {
 func (p *chatProviderTurn) emitOpenCodePart(id string, part map[string]any) error {
 	switch part["type"] {
 	case "patch":
-		return p.emit("provider.editedFiles", map[string]any{"files": openCodeEditedParts(part)}, "")
+		return p.edited(openCodeEditedParts(part)...)
 	case "tool":
 		return p.emitOpenCodeTool(id, part)
 	case "text", "reasoning":
@@ -1678,10 +1678,8 @@ func (p *chatProviderTurn) emitOpenCodeTool(id string, part map[string]any) erro
 	if status == "error" {
 		status = "failed"
 	}
-	if files := openCodeEditedParts(part); len(files) > 0 {
-		if err := p.emit("provider.editedFiles", map[string]any{"files": files}, ""); err != nil {
-			return err
-		}
+	if err := p.edited(openCodeEditedParts(part)...); err != nil {
+		return err
 	}
 	return p.emit(method, map[string]any{"item": map[string]any{"id": id, "activityPhase": part["activityPhase"], "type": "tool", "command": part["tool"], "status": status, "input": state["input"], "nativePart": part}}, "")
 }

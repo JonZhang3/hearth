@@ -1,8 +1,10 @@
 package runtime
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -733,35 +735,214 @@ func TestTurnNetDiffSupersedesAcknowledgedEdits(t *testing.T) {
 	t.Parallel()
 	e := &chatExecution{turnRoot: t.TempDir(), logicalTurn: "turn", activities: map[string]*c.ChatActivity{}}
 	thread := &c.ChatThread{ID: "chat"}
-	report := func(aggregate bool, files ...c.SourceControlDiff) *chatWrite {
+	edit := func(files ...fileEdit) *chatWrite {
 		t.Helper()
 		w := new(chatWrite)
-		if aggregate {
-			items, err := prepareTurnEvidence(files)
-			if err != nil {
-				t.Fatal(err)
-			}
-			e.recordNetDiff(thread, w, items, chatNow())
-		} else if err := e.recordEditedPaths(thread, w, files, chatNow()); err != nil {
+		items, changed, err := e.recordEdits(files)
+		if err != nil {
 			t.Fatal(err)
+		}
+		if changed {
+			e.writeTurnFiles(thread, w, items, chatNow())
 		}
 		return w
 	}
-	report(false, c.SourceControlDiff{Path: filepath.Join(e.turnRoot, "before")})
-	w := report(false, c.SourceControlDiff{Path: "after", PreviousPath: "before"}, c.SourceControlDiff{Path: "after"}, c.SourceControlDiff{Path: "../outside"})
+	aggregate := func(files ...c.SourceControlDiff) *chatWrite {
+		t.Helper()
+		w := new(chatWrite)
+		items, err := prepareTurnEvidence(files)
+		if err != nil {
+			t.Fatal(err)
+		}
+		e.recordNetDiff(thread, w, items, chatNow())
+		return w
+	}
+	edit(fileEdit{Path: filepath.Join(e.turnRoot, "before")})
+	w := edit(fileEdit{Path: "after", PreviousPath: "before"}, fileEdit{Path: "after"}, fileEdit{Path: "../outside"})
 	if len(w.Evidence) != 1 || w.Evidence[0].path != "after" {
 		t.Fatalf("wrong rename evidence: %+v", w.Evidence)
 	}
-	w = report(true, c.SourceControlDiff{Path: "net", State: "patch", Patch: "@@ -1 +1 @@\n-old\n+new\n"})
+	w = aggregate(c.SourceControlDiff{Path: "net", State: "patch", Patch: "@@ -1 +1 @@\n-old\n+new\n"})
 	if len(w.Evidence) != 1 || w.Evidence[0].path != "net" {
 		t.Fatal("net diff retained intermediate edits")
 	}
-	w = report(true)
+	w = aggregate()
 	if w.EvidenceTurnID != "turn" || len(w.Evidence) != 0 {
 		t.Fatal("empty net diff did not withdraw the stored evidence")
 	}
-	if w = report(false, c.SourceControlDiff{Path: "after"}); w.EvidenceTurnID != "" {
+	if w = edit(fileEdit{Path: "after"}); w.EvidenceTurnID != "" {
 		t.Fatal("late acknowledgment restored a reverted edit")
+	}
+}
+
+// Agents tell a change in their own ways, as their CLIs report it here. A past turn must
+// show exactly what it changed in a file, whatever the number and order of its edits, and
+// say that it does not know rather than show a wrong change.
+func TestTurnShowsTheNetChangeOfReportedEdits(t *testing.T) {
+	t.Parallel()
+	decode := func(raw string) map[string]any {
+		t.Helper()
+		var value map[string]any
+		if err := json.Unmarshal([]byte(raw), &value); err != nil {
+			t.Fatal(err)
+		}
+		return value
+	}
+	claude := func(name, result string) []fileEdit { return claudeFileEdits(name, nil, decode(result)) }
+	antigravity := func(diff string) []fileEdit { return antigravityFileEdits(decode(`{"content":[` + diff + `]}`)) }
+	grok := func(diff string) []fileEdit { return grokFileEdits(decode(`{"content":[` + diff + `]}`)) }
+	deleted := func(text *string) []fileEdit {
+		call := decode(`{"_meta":{"x.ai/tool":{"kind":"delete","name":"Delete"}},"rawInput":{"path":"a"}}`)
+		call["deletedText"] = text
+		return grokFileEdits(call)
+	}
+	pi := func(args, details string, before *string) []fileEdit {
+		return []fileEdit{piFileEdit(decode(args), map[string]any{"details": decode(details)}, before)}
+	}
+	// step is an edit and what the file holds when it is reported.
+	type step struct {
+		edits []fileEdit
+		disk  string
+	}
+	for name, test := range map[string]struct {
+		steps             []step
+		original, changed string
+		state             string // "text" unless given; "none" if the turn left no change.
+	}{
+		"Claude edits twice": {
+			steps: []step{
+				{claude("Edit", `{"filePath":"a","oldString":"b","newString":"\tB","originalFile":"a\n\tb\nc\nd\n","structuredPatch":[{}]}`), ""},
+				{claude("Edit", `{"filePath":"a","oldString":"c","newString":"","originalFile":"a\n\t\tB\nc\nd\n","structuredPatch":[{}]}`), ""},
+			},
+			original: "a\n\tb\nc\nd\n", changed: "a\n\t\tB\nd\n",
+		},
+		"Claude replaces everywhere": {
+			steps:    []step{{claude("Edit", `{"filePath":"a","oldString":"x","newString":"y","originalFile":"x x\nx","replaceAll":true}`), ""}},
+			original: "x x\nx", changed: "y y\ny",
+		},
+		"Claude creates a file and edits it": {
+			steps: []step{
+				{claude("Write", `{"type":"create","filePath":"a","content":"one\n","structuredPatch":[],"originalFile":null}`), ""},
+				{claude("Edit", `{"filePath":"a","oldString":"one","newString":"two","originalFile":"one\n"}`), ""},
+			},
+			changed: "two\n",
+		},
+		"Claude leaves out a large file": {
+			steps: []step{{claude("Edit", `{"filePath":"a","oldString":"x","newString":"y","originalFile":null}`), ""}},
+			state: "missing",
+		},
+		"Claude edits a notebook": {
+			steps:    []step{{claude("NotebookEdit", `{"notebook_path":"a","original_file":"{1}","updated_file":"{2}"}`), ""}},
+			original: "{1}", changed: "{2}",
+		},
+		"Antigravity creates a file and edits it": {
+			steps: []step{
+				{antigravity(`{"type":"diff","path":"a","newText":"one\n"}`), ""},
+				{antigravity(`{"type":"diff","path":"a","oldText":"one\n","newText":"one\ntwo\n"}`), ""},
+			},
+			changed: "one\ntwo\n",
+		},
+		"Antigravity adds the last line end": {
+			steps:    []step{{antigravityFileEdits(decode(`{"rawInput":{"Path":"a","Content":"new\nend\n","Overwrite":true},"content":[{"type":"diff","path":"a","oldText":"old\nend","newText":"new\nend"}]}`)), ""}},
+			original: "old\nend", changed: "new\nend\n",
+		},
+		"Antigravity undoes its edit": {
+			steps: []step{
+				{antigravity(`{"type":"diff","path":"a","oldText":"one\n","newText":"two\n"}`), ""},
+				{antigravity(`{"type":"diff","path":"a","oldText":"two\n","newText":"one\n"}`), ""},
+			},
+			state: "none",
+		},
+		"Grok replaces a part of a line and removes another": {
+			steps: []step{
+				{grok(`{"type":"diff","path":"a","oldText":"two","newText":"2","_meta":{"details":[{"old_string":"two","old_line":2,"new_string":"2","new_line":2,"context_before":"one\n","context_after":"three\n","line_prefix":"line "}]}}`), "one\r\nline 2 end\r\nthree\r\nfour\r\n"},
+				{grok(`{"type":"diff","path":"a","oldText":"three\n","newText":"","_meta":{"details":[{"old_string":"three\n","old_line":3,"new_string":"","new_line":3,"context_before":"one\nline 2 end\n","context_after":"","line_prefix":""}]}}`), "one\r\nline 2 end\r\nfour\r\n"},
+			},
+			original: "one\nline two end\nthree\nfour\n", changed: "one\nline 2 end\nfour\n",
+		},
+		"Grok replaces in several places": {
+			steps:    []step{{grok(`{"type":"diff","path":"a","oldText":"x","newText":"yy\nz","_meta":{"details":[{"old_string":"x","old_line":2,"new_string":"yy\nz","new_line":2,"context_before":"a\n","context_after":"b\nyy\nz\n","line_prefix":""},{"old_string":"x","old_line":5,"new_string":"yy\nz","new_line":5,"context_before":"yy\nz\nb\n","context_after":"c\n","line_prefix":""}]}}`), "a\nyy\nz\nb\nyy\nz\nc\n"}},
+			original: "a\nx\nb\nx\nc\n", changed: "a\nyy\nz\nb\nyy\nz\nc\n",
+		},
+		"Grok overwrites a file": {
+			steps:    []step{{grok(`{"type":"diff","path":"a","oldText":"old\nend","newText":"new\n"}`), "new\n"}},
+			original: "old\nend", changed: "new\n",
+		},
+		"Grok deletes a file": {
+			steps:    []step{{deleted(new("gone\nnow\n")), ""}},
+			original: "gone\nnow\n",
+		},
+		"Grok deleted a file before it was read": {
+			steps: []step{{deleted(nil), ""}},
+			state: "missing",
+		},
+		// Two calls at once: the first report finds the change of the second on the disk.
+		"Grok edits a file twice at once": {
+			steps: []step{
+				{grok(`{"type":"diff","path":"a","_meta":{"details":[{"old_string":"one","new_string":"1\n1","new_line":1}]}}`), "1\n1\n2\n"},
+				{grok(`{"type":"diff","path":"a","_meta":{"details":[{"old_string":"two","new_string":"2","new_line":3}]}}`), "1\n1\n2\n"},
+			},
+			original: "one\ntwo\n", changed: "1\n1\n2\n",
+		},
+		"Another program changed the file since": {
+			steps: []step{{grok(`{"type":"diff","path":"a","_meta":{"details":[{"old_string":"one","new_string":"1","new_line":1}]}}`), "formatted\n1\n"}},
+			state: "missing",
+		},
+		"Pi edits a file without a line feed at its end": {
+			steps:    []step{{pi(`{"path":"a"}`, `{"patch":"--- a\n+++ a\n@@ -1,2 +1,2 @@\n one\n-two\n\\ No newline at end of file\n+2\n"}`, nil), "one\n2\n"}},
+			original: "one\ntwo", changed: "one\n2\n",
+		},
+		"Pi overwrites a file": {
+			steps:    []step{{pi(`{"path":"a","content":"new\n"}`, `{}`, new("old\n")), "new\n"}},
+			original: "old\n", changed: "new\n",
+		},
+		"Pi writes what the file already held": {
+			steps: []step{{pi(`{"path":"a","content":"same\n"}`, `{}`, new("same\r\n")), "same\n"}},
+			state: "none",
+		},
+		"Pi writes over a file and edits it": {
+			steps: []step{
+				{pi(`{"path":"a","content":"new\n"}`, `{}`, nil), "new\n"},
+				{pi(`{"path":"a"}`, `{"patch":"@@ -1 +1 @@\n-new\n+newer\n"}`, nil), "newer\n"},
+			},
+			state: "missing", // What the first write replaced is not known.
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			db, _ := sqliteFixture(t)
+			seedSQLiteWorktrees(t, db, "ws")
+			seedSQLiteThread(t, db, "ws", "chat", nil)
+			e := &chatExecution{turnRoot: t.TempDir(), logicalTurn: "turn", activities: map[string]*c.ChatActivity{}}
+			for _, step := range test.steps {
+				if err := os.WriteFile(filepath.Join(e.turnRoot, "a"), []byte(step.disk), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				evidence, _, err := e.recordEdits(step.edits)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := db.mutateChat("chat", func(thread *c.ChatThread, write *chatWrite) error {
+					e.writeTurnFiles(thread, write, evidence, chatNow())
+					return nil
+				}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			files, _, err := db.readStoredTurnEvidence(t.Context(), "ws", c.GitDiffSource{ThreadID: "chat", TurnID: new("turn"), Path: "a"}, false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if test.state == "none" {
+				if len(files) != 0 {
+					t.Fatalf("a change is left: %+v", files)
+				}
+				return
+			}
+			if len(files) != 1 || files[0].State != cmp.Or(test.state, "text") || files[0].Original != test.original || files[0].Modified != test.changed {
+				t.Fatalf("got %+v", files)
+			}
+		})
 	}
 }
 

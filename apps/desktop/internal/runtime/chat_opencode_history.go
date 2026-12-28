@@ -116,10 +116,9 @@ func (t *historyTranscript) decodeOpenCodeHistory(rows []openCodeMessage) {
 					if edits[turn] == nil {
 						edits[turn] = map[string]c.SourceControlDiff{}
 					}
-					f.PreviousPath = turnFilePath(t.worktreePath, f.PreviousPath)
-					delete(edits[turn], f.PreviousPath)
-					f.State = "missing"
-					edits[turn][f.Path] = f
+					previous := turnFilePath(t.worktreePath, f.PreviousPath)
+					delete(edits[turn], previous)
+					edits[turn][f.Path] = c.SourceControlDiff{Path: f.Path, PreviousPath: previous, State: "missing"}
 				}
 			}
 			if part["type"] == "patch" || part["synthetic"] == true {

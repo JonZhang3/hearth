@@ -953,16 +953,13 @@ func (t *openCode2Turn) usage(tokens map[string]any) error {
 }
 
 func (t *openCode2Turn) edited(files any) error {
-	var changed []c.SourceControlDiff
+	var changed []fileEdit
 	for _, raw := range historyRows(files) {
 		if path, ok := raw.(string); ok {
-			changed = append(changed, c.SourceControlDiff{Path: path})
+			changed = append(changed, fileEdit{Path: path})
 		}
 	}
-	if len(changed) == 0 {
-		return nil
-	}
-	return t.p.emit("provider.editedFiles", map[string]any{"files": changed}, "")
+	return t.p.edited(changed...)
 }
 
 // event applies one event of the server, which reports all of its sessions.

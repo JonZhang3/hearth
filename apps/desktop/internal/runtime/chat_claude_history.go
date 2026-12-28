@@ -237,12 +237,8 @@ func (s *claudeHistoryState) blocks(t *historyTranscript, row map[string]any, ro
 		if a.Status != "done" {
 			continue
 		}
-		if a.Tool != nil && len(a.Tool.Changes) > 0 {
-			for _, change := range a.Tool.Changes {
-				t.recordHistoryEdit(&s.diffRows, turn, stamp, change.Path)
-			}
-		}
 		tool := map[string]any{"name": a.Title, "input": a.Payload["input"]}
+		t.recordHistoryEdits(&s.diffRows, turn, stamp, claudeFileEdits(a.Title, chatProviderObject(tool, "input"), metadata)...)
 		next, changed := updateClaudeChatTasks(s.tasks, tool, metadata)
 		if !changed {
 			continue
@@ -271,29 +267,43 @@ func (s *claudeHistoryState) blocks(t *historyTranscript, row map[string]any, ro
 	t.collectImages(role, blocks, before, item, turn, stamp)
 }
 
-func (t *historyTranscript) recordHistoryEdit(diffRows *map[string]int, turn, stamp, path string) {
-	path = turnFilePath(t.worktreePath, path)
-	if path == "" {
-		return
+// recordHistoryEdits adds files that a tool call changed to those of its turn. The files on
+// disk have changed since, so only an agent that tells the whole file has its changes shown.
+func (t *historyTranscript) recordHistoryEdits(diffRows *map[string]int, turn, stamp string, edits ...fileEdit) {
+	for _, edit := range edits {
+		path := turnFilePath(t.worktreePath, edit.Path)
+		if path == "" {
+			continue
+		}
+		if t.editedFiles == nil {
+			t.editedFiles = map[string]map[string]*turnFile{}
+			*diffRows = map[string]int{}
+		}
+		files := t.editedFiles[turn]
+		if files == nil {
+			files = map[string]*turnFile{}
+			t.editedFiles[turn] = files
+			(*diffRows)[turn] = len(t.activities)
+			t.activity("tool", "turn-diff:"+turn, turn, stamp, "done", map[string]any{"firstPath": path})
+			a := &t.activities[len(t.activities)-1]
+			a.Title, a.EventType = "Diff", c.ChatTurnDiffUpdated
+		}
+		if files[path] == nil {
+			files[path] = &turnFile{}
+		}
+		edit.Parts = nil
+		if edit.Before != nil && edit.After != nil {
+			t.editedBytes += len(*edit.Before) + len(*edit.After)
+		}
+		if t.editedBytes > historyEditLimit {
+			edit.Before, edit.After = nil, nil
+		}
+		files[path].record("", path, edit)
+		a := &t.activities[(*diffRows)[turn]]
+		a.Payload["fileCount"] = len(files)
+		a.Payload["firstPath"] = min(chatProviderString(a.Payload, "firstPath"), path)
+		a.UpdatedAt = stamp
 	}
-	if t.editedFiles == nil {
-		t.editedFiles = map[string]map[string]bool{}
-		*diffRows = map[string]int{}
-	}
-	paths := t.editedFiles[turn]
-	if paths == nil {
-		paths = map[string]bool{}
-		t.editedFiles[turn] = paths
-		(*diffRows)[turn] = len(t.activities)
-		t.activity("tool", "turn-diff:"+turn, turn, stamp, "done", map[string]any{"firstPath": path})
-		a := &t.activities[len(t.activities)-1]
-		a.Title, a.EventType = "Diff", c.ChatTurnDiffUpdated
-	}
-	paths[path] = true
-	a := &t.activities[(*diffRows)[turn]]
-	a.Payload["fileCount"] = len(paths)
-	a.Payload["firstPath"] = min(chatProviderString(a.Payload, "firstPath"), path)
-	a.UpdatedAt = stamp
 }
 
 // Only answers explicitly returned by Claude are safe to display on replay.

@@ -22,7 +22,8 @@ type historySession struct {
 
 type historyTranscript struct {
 	turnDiffs       map[string][]c.SourceControlDiff
-	editedFiles     map[string]map[string]bool
+	editedFiles     map[string]map[string]*turnFile
+	editedBytes     int // Of the texts that editedFiles was given.
 	worktreePath    string
 	session         historySession
 	messages        []c.ChatMessage
