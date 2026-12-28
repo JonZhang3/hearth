@@ -415,33 +415,36 @@ func (s *SQLiteStorage) readChatHistory(input c.ChatHistoryRead, before *int64, 
 	}
 	// Pending requests are actionable independently of the transcript page.
 	// Paging backward must not hide an approval or an unanswered question.
-	pending, err := s.conn.QueryContext(context.Background(), `SELECT snapshot_json FROM chat_activities WHERE thread_id=? AND json_extract(snapshot_json,'$.status')='pending' AND json_extract(snapshot_json,'$.kind') IN ('approval','user-input') ORDER BY created_at,activity_id`, id)
+	if result.PendingInteractions, err = s.pendingInteractionsLocked(id); err != nil {
+		return nil, err
+	}
+	return result, nil
+}
+
+// pendingInteractionsLocked returns what a Chat waits for the user to approve or
+// answer, oldest first.
+func (s *SQLiteStorage) pendingInteractionsLocked(id string) ([]c.ChatActivity, error) {
+	rows, err := s.conn.QueryContext(context.Background(), `SELECT snapshot_json FROM chat_activities WHERE thread_id=? AND json_extract(snapshot_json,'$.status')='pending' AND json_extract(snapshot_json,'$.kind') IN ('approval','user-input') ORDER BY created_at,activity_id`, id)
 	if err != nil {
 		return nil, err
 	}
-	result.PendingInteractions = []c.ChatActivity{}
-	for pending.Next() {
+	defer func() { _ = rows.Close() }()
+	pending := []c.ChatActivity{}
+	for rows.Next() {
 		var raw string
 		var item c.ChatActivity
-		if err = pending.Scan(&raw); err == nil {
-			err = json.Unmarshal([]byte(raw), &item)
+		if err := rows.Scan(&raw); err != nil {
+			return nil, err
 		}
-		if err != nil {
-			break
+		if err := json.Unmarshal([]byte(raw), &item); err != nil {
+			return nil, err
 		}
 		if len(item.Interaction) == 0 {
 			item.Interaction = projectChatInteraction(item, "")
 		}
-		result.PendingInteractions = append(result.PendingInteractions, item)
+		pending = append(pending, item)
 	}
-	if err == nil {
-		err = pending.Err()
-	}
-	_ = pending.Close()
-	if err != nil {
-		return nil, err
-	}
-	return result, nil
+	return pending, rows.Err()
 }
 
 func (s *SQLiteStorage) readChatQuestionsLocked(thread *c.ChatThread, after *c.ChatQuestionCursor) (*c.ChatQuestionIndex, error) {

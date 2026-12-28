@@ -167,6 +167,15 @@ type agentRowOptions struct {
 	readOnly bool // a historical record that cannot open or control the Agent
 }
 
+// An Agent's row starts with its avatar; what belongs to it lines up with the
+// title after that.
+const (
+	agentRowAvatar float32 = 22
+	agentRowGap    float32 = 8
+)
+
+func agentRowInset(depth int) float32 { return 8 + float32(depth)*14 }
+
 // agentRow opens an Agent; a managed Agent also offers its actions on hover.
 // The whole row is the button. Its menu button is a separate target inside
 // it, so opening the menu never opens the Agent.
@@ -176,14 +185,20 @@ func (d *desktop) agentRow(ctx *n.Context, worktree string, a c.ChatAgent, o age
 	status := ""
 	if o.status {
 		status = d.agentStatusLabel(a.Status)
+		if a.Request != nil {
+			status = d.tr.NavigationAgentActivityWaitingInput()
+			if a.Request.Kind == "approval" {
+				status = d.tr.NavigationAgentActivityWaitingPermission()
+			}
+		}
 	}
 	meta := joinAgentMeta(a.Subtitle, status, a.Progress)
-	row := n.Row(ctx.Key(a.ID)).FillWidth().MinHeight(44).Padding(6, 4, 6, 8+float32(o.depth)*14).Gap(8).AlignItems(n.Center)
+	row := n.Row(ctx.Key(a.ID)).FillWidth().MinHeight(44).Padding(6, 4, 6, agentRowInset(o.depth)).Gap(agentRowGap).AlignItems(n.Center)
 	if !o.readOnly && d.chatPressableRow(row, agentTitle(a)) {
 		d.openChatAgent(worktree, a)
 	}
 	row.Children(func() {
-		t.AgentAvatar(ctx, u.AgentAvatarSeed(a.ParentThreadID, a.ID), 22, a.Status)
+		t.AgentAvatar(ctx, u.AgentAvatarSeed(a.ParentThreadID, a.ID), agentRowAvatar, a.Status)
 		n.Column(ctx).Grow(1).MinWidth(0).Children(func() {
 			n.Row(ctx).FillWidth().Gap(6).Children(func() {
 				if o.prefix != "" {
@@ -722,6 +737,57 @@ func (d *desktop) agentStatusLabel(status string) string {
 	}
 }
 
+// agentRequestActivity is the latest record of an Agent in the timeline, whose
+// row is the one that shows what the Agent asks.
+func agentRequestActivity(snapshot *c.ChatThreadSnapshot, agent string) string {
+	for _, activity := range slices.Backward(snapshot.Activities) {
+		var ids []any
+		switch activity.EventType {
+		case "chat.agent.execution":
+			ids = []any{activity.Payload["agent"]}
+		case "chat.agent.summary":
+			executions, _ := activity.Payload["executions"].([]any)
+			for _, execution := range executions {
+				record, _ := execution.(map[string]any)
+				ids = append(ids, record["agent"])
+			}
+		}
+		if slices.ContainsFunc(ids, func(value any) bool {
+			record, _ := value.(map[string]any)
+			return record["id"] == agent
+		}) {
+			return activity.ID
+		}
+	}
+	return ""
+}
+
+// agentRequest shows what a child asks under its row and sends the answer to
+// the child's own Chat. The answers being typed belong to a view of their own,
+// not to the parent's draft.
+func (d *desktop) agentRequest(ctx *n.Context, parent *chatView, a c.ChatAgent, inset float32) {
+	key := a.Request.ThreadID + "\x00" + a.Request.ID + "\x00" + a.Request.RequestID
+	view := parent.agentRequests[a.ID]
+	if view == nil || view.agentRequest != key {
+		view = &chatView{agentRequest: key, worktreeID: parent.worktreeID, snapshot: &c.ChatThreadSnapshot{
+			Thread:              c.ChatThread{ID: a.Request.ThreadID, Status: "running"},
+			PendingInteractions: []c.ChatActivity{*a.Request},
+		}}
+		if parent.agentRequests == nil {
+			parent.agentRequests = map[string]*chatView{}
+		}
+		parent.agentRequests[a.ID] = view
+	}
+	// An answered request stays away until the parent lists the next one.
+	activity, _ := pendingChatInteraction(view)
+	if activity == nil {
+		return
+	}
+	n.Column(ctx).FillWidth().Padding(0, 4, 8, inset).Children(func() {
+		d.chatInteraction(ctx, view, activity, a.Requests, true, false)
+	})
+}
+
 // chatAgentActivity lists the Agents a Turn created or continued; a Turn's
 // summary folds them, open while any of them still works.
 func (d *desktop) chatAgentActivity(ctx *n.Context, view *chatView, activity c.ChatActivity) {
@@ -778,6 +844,9 @@ func (d *desktop) chatAgentActivity(ctx *n.Context, view *chatView, activity c.C
 				}
 			}
 			d.agentRow(ctx, worktree, a, agentRowOptions{prefix: prefix, depth: depths[a.ID], status: true, readOnly: payload.Historical})
+			if a.Request != nil && !payload.Historical && agentRequestActivity(view.snapshot, a.ID) == activity.ID {
+				d.agentRequest(ctx.Key("request:"+a.ID), view, a, agentRowInset(depths[a.ID])+agentRowAvatar+agentRowGap)
+			}
 		}
 	}
 	if !summary {

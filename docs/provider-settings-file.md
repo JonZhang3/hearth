@@ -48,6 +48,7 @@
 | `chatTitleModel` | Provider 没给标题时，用来生成 Chat 标题的模型；不设置时沿用当前 Chat 的模型 | Chat |
 | `promptSuggestions` | 一轮对话结束后，在空的输入框里显示建议的下一句。默认打开，对所有 Provider 生效 | Chat |
 | `promptSuggestionModel` | 给自身不提供建议的 Provider 生成建议的模型；不设置时沿用当前 Chat 的模型。只对本机的 Chat 生效，SSH 主机上的 Chat 使用该主机自己的设置 | Chat |
+| `agentModels` | 模型分工：哪些模型适合做什么。对话里的智能体遇到适合的工作时，用 `create_agent` 交给对应的模型。最多 20 条，每条说明不超过 500 个字符；默认为空 | Chat |
 | `commitMessageModel`、`commitMessagePrompt` | 在源代码管理里生成提交信息时用的模型和提示词 | Git |
 | `disabledSkillIds` | 被关掉的技能。存的是哈希值，手改时无法辨认 | 技能 |
 | `disabledPluginIds` | 被关掉的插件 | 插件 |
@@ -60,6 +61,10 @@ default_model = { provider = "codex", model = "gpt-6.2-sol", options = { reasoni
 title_model = { provider = "claude", model = "claude-haiku-5-5" }
 prompt_suggestions = true
 prompt_suggestion_model = { provider = "codex", model = "gpt-6.2-sol", options = { reasoningEffort = "low" } }
+agent_models = [
+  { provider = "codex", model = "gpt-6.3-astra", options = { reasoningEffort = "high" }, use_for = "代码审查、排查复杂问题" },
+  { provider = "claude", model = "claude-haiku-5-5", use_for = "编写测试、简单文案" },
+]
 
 [git.commit_message]
 model = { provider = "codex", model = "gpt-6.2-sol", options = { reasoningEffort = "low" } }

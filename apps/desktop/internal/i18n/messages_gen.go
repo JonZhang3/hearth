@@ -1915,6 +1915,12 @@ func (t Translator) ChatResponseActionsToolComplete() string {
 func (t Translator) ChatResponseActionsToolIdle() string {
 	return catalog.Format(t.Locale, "chatResponse.actions.tool.idle", map[string]any{})
 }
+func (t Translator) ChatResponseAgentRequest(agent string, title string, permission string) string {
+	return catalog.Format(t.Locale, "chatResponse.agentRequest", map[string]any{"agent": agent, "title": title, "permission": permission})
+}
+func (t Translator) ChatResponseAgentRequestOwnRules(agent string, title string) string {
+	return catalog.Format(t.Locale, "chatResponse.agentRequestOwnRules", map[string]any{"agent": agent, "title": title})
+}
 func (t Translator) ChatResponseAllowNetwork() string {
 	return catalog.Format(t.Locale, "chatResponse.allowNetwork", map[string]any{})
 }
@@ -6312,6 +6318,27 @@ func (t Translator) SettingsProvidersAccounts() string {
 }
 func (t Translator) SettingsProvidersAgentDir() string {
 	return catalog.Format(t.Locale, "settings.providers.agentDir", map[string]any{})
+}
+func (t Translator) SettingsProvidersAgentModels() string {
+	return catalog.Format(t.Locale, "settings.providers.agentModels", map[string]any{})
+}
+func (t Translator) SettingsProvidersAgentModelsAdd() string {
+	return catalog.Format(t.Locale, "settings.providers.agentModelsAdd", map[string]any{})
+}
+func (t Translator) SettingsProvidersAgentModelsDescription() string {
+	return catalog.Format(t.Locale, "settings.providers.agentModelsDescription", map[string]any{})
+}
+func (t Translator) SettingsProvidersAgentModelsModel() string {
+	return catalog.Format(t.Locale, "settings.providers.agentModelsModel", map[string]any{})
+}
+func (t Translator) SettingsProvidersAgentModelsRemove() string {
+	return catalog.Format(t.Locale, "settings.providers.agentModelsRemove", map[string]any{})
+}
+func (t Translator) SettingsProvidersAgentModelsUseFor() string {
+	return catalog.Format(t.Locale, "settings.providers.agentModelsUseFor", map[string]any{})
+}
+func (t Translator) SettingsProvidersAgentModelsUseForPlaceholder() string {
+	return catalog.Format(t.Locale, "settings.providers.agentModelsUseForPlaceholder", map[string]any{})
 }
 func (t Translator) SettingsProvidersAvailability() string {
 	return catalog.Format(t.Locale, "settings.providers.availability", map[string]any{})

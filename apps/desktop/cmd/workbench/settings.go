@@ -192,6 +192,9 @@ func (d *desktop) closeSettings(ctx *n.Context) {
 	if d.settings.section == "git" {
 		d.commitSourcePrompt()
 	}
+	if d.settings.section == "providers" {
+		d.commitAgentModels()
+	}
 	d.settings.source.picker.open = false
 	d.settings.skills.detailOpen = false
 	d.settings.skills.detailVersion++
@@ -613,6 +616,9 @@ func (d *desktop) selectSettingsSection(section, reveal string) {
 	if state.section == "git" && section != "git" {
 		d.commitSourcePrompt()
 		state.source.picker.open = false
+	}
+	if state.section == "providers" {
+		d.commitAgentModels()
 	}
 	if section == "ssh" && state.section != section {
 		state.ssh.loaded = false

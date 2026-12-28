@@ -72,6 +72,9 @@ func (p *chatProviderTurn) runClaude(parent context.Context) error {
 					p.input = slices.Insert(p.input, 0, codex.TurnInput{Type: "text", Text: p.handoff})
 				}
 			}
+			if modelsErr := p.tellAgentModels(ctx, nil); modelsErr != nil {
+				return modelsErr
+			}
 			log.Printf("Claude session of Chat %s is gone; continuing from the Chat's own history", p.thread.ID)
 			p.resume, p.priorAssistant, p.claudeRewind = "", "", ""
 			start()
@@ -677,11 +680,13 @@ func (p *chatProviderTurn) runClaude(parent context.Context) error {
 				}
 				break
 			}
-			switch chatProviderString(request, "tool_name") {
-			case "mcp__" + process.launch.agentServer + "__read_thread":
-				// Hearth itself decides which Chats this one may read, so
-				// there is nothing left to ask the user.
+			if server := mcpToolServer(chatProviderString(request, "tool_name")); server != "" && server == process.launch.agentServer {
+				// Hearth itself decides which Chats this one may read and what
+				// its agents may do, so there is nothing left to ask the user.
 				err = controls(id, map[string]any{"behavior": "allow", "updatedInput": input})
+				break
+			}
+			switch chatProviderString(request, "tool_name") {
 			case "ExitPlanMode":
 				text := chatProviderString(input, "plan")
 				if text != "" {

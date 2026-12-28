@@ -272,6 +272,20 @@ func (service *ChatService) projectAgentSummary(id string) (c.ChatSummary, bool,
 		permission = permission || a.Kind == "approval"
 		input = input || a.Kind == "user-input"
 	}
+	// A child's request is shown and answered in the Chat the user started. That
+	// Chat waits for the user, and tells so once, while the child is at work.
+	if t.CreatedBy == "agent" && t.ParentThreadID != nil {
+		permission, input = false, false
+	}
+	for _, a := range snapshot.Agents {
+		if t.CreatedBy == "agent" {
+			break
+		}
+		if a.Request != nil {
+			permission = permission || a.Request.Kind == "approval"
+			input = input || a.Request.Kind == "user-input"
+		}
+	}
 	if input {
 		activity = "waiting-input"
 	}

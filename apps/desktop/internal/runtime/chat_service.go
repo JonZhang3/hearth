@@ -76,6 +76,9 @@ type ChatService struct {
 	// sideSummaries holds the last side chat summary each parent presented,
 	// keyed by side chat Thread ID, so streaming does not republish parents.
 	sideSummaries sync.Map
+	// agentRequests holds what each waiting child last asked its user for, as
+	// its parent presents it.
+	agentRequests sync.Map
 	// codexHosts are the shared Codex app-servers, one per account.
 	// Bound transient rollout decoding memory when several image rows enter the viewport.
 	codexImageReads chan struct{}
@@ -141,6 +144,7 @@ func (service *ChatService) publish(id string) (*c.ChatThreadSnapshot, error) {
 	if err == nil {
 		service.publishAgentWatches(snapshot)
 		service.publishSideChatParent(snapshot.Thread)
+		service.publishAgentRequests(snapshot)
 	}
 	return snapshot, err
 }

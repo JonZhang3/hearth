@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/base64"
@@ -20,6 +21,9 @@ func managedAgent(parent string, t c.ChatThread) c.ChatAgent {
 	status := t.Status
 	if status == "idle" && t.LatestTurn != nil && t.LatestTurn.State == "done" {
 		status = "completed"
+	}
+	if queue := t.MessageQueue; t.Status != "running" && queue != nil && !queue.Paused && len(queue.Items) > 0 {
+		status = "pending"
 	}
 	a := c.ChatAgent{ID: t.ID, Kind: "managed", WorktreeID: t.WorktreeID, ParentThreadID: parent, ThreadID: &t.ID, Title: t.Title, Status: status, ProviderInstanceID: t.ProviderInstanceID, ModelID: t.ModelID, DetailMode: "chat-thread", CreatedAt: t.CreatedAt, UpdatedAt: t.UpdatedAt}
 	if t.ParentThreadID != nil && *t.ParentThreadID != parent {
@@ -64,7 +68,59 @@ func (s *SQLiteStorage) chatAgentsLocked(parent string) ([]c.ChatAgent, error) {
 		}
 		out = append(out, a)
 	}
-	return out, rows.Err()
+	if err := cmp.Or(rows.Err(), rows.Close()); err != nil {
+		return nil, err
+	}
+	for i := range out {
+		if out[i].Kind != "managed" || out[i].Status != "running" {
+			continue
+		}
+		requests, err := s.pendingInteractionsLocked(out[i].ID)
+		if err != nil {
+			return nil, err
+		}
+		if len(requests) > 0 {
+			out[i].Status, out[i].Request, out[i].Requests = "waiting", &requests[0], len(requests)
+		}
+	}
+	return out, nil
+}
+
+// agentLimit is how many children of one Chat may work at a time, those of its
+// children included, so that agents cannot multiply without end.
+const agentLimit = 8
+
+// checkAgentLimitLocked refuses more work once a Chat's children are as many as
+// may work at a time. id is the child to get the work, empty for a new one.
+func (s *SQLiteStorage) checkAgentLimitLocked(parent, id string) error {
+	// Count from the Chat the user started, whose children may have their own.
+	for range 32 { // Damaged data could form a circle.
+		thread, err := s.chatThreadLocked(parent)
+		if err != nil {
+			return err
+		}
+		if thread.CreatedBy != "agent" || thread.ParentThreadID == nil {
+			break
+		}
+		parent = *thread.ParentThreadID
+	}
+	agents, err := s.chatAgentsLocked(parent)
+	if err != nil {
+		return err
+	}
+	working := 0
+	for _, a := range agents {
+		if a.Kind == "managed" && slices.Contains([]string{"pending", "running", "waiting"}, a.Status) {
+			if a.ID == id {
+				return nil
+			}
+			working++
+		}
+	}
+	if working >= agentLimit {
+		return fmt.Errorf("%d agents already work for this chat, which is the most at a time. Wait for one to report, or do the task yourself", working)
+	}
+	return nil
 }
 
 type chatAgentRequest struct {
@@ -74,6 +130,9 @@ type chatAgentRequest struct {
 	ParentThreadID, ThreadID, AgentID, Title, Prompt, Action string
 	ProviderInstanceID, ModelID                              *string
 	ModelOptions                                             map[string]any
+	// Confirmed tells that the user agreed to an agent whose permissions don't
+	// match the parent's.
+	Confirmed bool
 }
 
 func (s *ChatService) handleAgent(ctx context.Context, req c.Request) (any, error) {
@@ -195,6 +254,9 @@ func (s *ChatService) promptAgent(parent *c.ChatThread, id, prompt, command stri
 	replay := err == nil
 	if errors.Is(err, sql.ErrNoRows) {
 		err = s.storage.transaction(func() error {
+			if err := s.storage.checkAgentLimitLocked(parent.ID, id); err != nil {
+				return err
+			}
 			return s.storage.recordAgentTaskLocked(parent.ID, id, command, strings.TrimSpace(prompt), owner)
 		})
 	}
@@ -211,7 +273,10 @@ func (s *ChatService) promptAgent(parent *c.ChatThread, id, prompt, command stri
 		}
 		return s.StartTurn(input)
 	}
-	result, err := s.StartTurn(input)
+	var result *c.ChatTurnStartResult
+	if err = s.followParentPlan(*parent, id); err == nil {
+		result, err = s.StartTurn(input)
+	}
 	if err != nil {
 		s.storage.mu.Lock()
 		_, _ = s.storage.conn.ExecContext(context.Background(), `UPDATE chat_agent_commands SET status='canceled',updated_at=? WHERE command_id=? AND status='pending'`, chatNow(), command)
@@ -236,6 +301,30 @@ func (s *ChatService) promptAgent(parent *c.ChatThread, id, prompt, command stri
 	return result, err
 }
 
+// followParentPlan puts a child in the plan mode of the parent's Turn or takes
+// it out, so that it neither changes files while its parent plans nor only plans
+// when it should carry the plan out.
+func (s *ChatService) followParentPlan(parent c.ChatThread, id string) error {
+	parent, err := runningChatConfiguration(parent)
+	if err != nil {
+		return err
+	}
+	child, err := s.storage.ReadChatSnapshot(id, 1, nil)
+	mode := cmp.Or(parent.InteractionMode, "default")
+	if err != nil || child.Thread.InteractionMode == mode {
+		return err
+	}
+	if instance := child.Thread.ProviderInstanceID; mode == "plan" && s.registry != nil && instance != nil {
+		if snapshot := s.registry.Snapshot(*instance); snapshot == nil || snapshot.SupportsPlan == nil || !*snapshot.SupportsPlan {
+			return errors.New("This chat is planning, and the agent has no plan mode. Give it the task once the plan is done")
+		}
+	}
+	return s.storage.mutateChat(id, func(t *c.ChatThread, _ *chatWrite) error {
+		t.InteractionMode = mode
+		return nil
+	})
+}
+
 func (s *ChatService) createAgent(ctx context.Context, parent c.ChatThread, q chatAgentRequest, command string) (c.ChatAgent, error) {
 	var empty c.ChatAgent
 	title, prompt := strings.TrimSpace(q.Title), strings.TrimSpace(q.Prompt)
@@ -251,10 +340,8 @@ func (s *ChatService) createAgent(ctx context.Context, parent c.ChatThread, q ch
 	if b == nil || b.Host.Kind != "local" {
 		return empty, errors.New("Agent requires a local Worktree")
 	}
-	if parent.Status == "running" && len(parent.TurnConfiguration) > 0 {
-		if err := json.Unmarshal(parent.TurnConfiguration, &parent); err != nil {
-			return empty, err
-		}
+	if parent, err = runningChatConfiguration(parent); err != nil {
+		return empty, err
 	}
 	provider, model, options, account := parent.ProviderInstanceID, parent.ModelID, parent.ModelOptions, parent.ProviderAccountID
 	if (q.ProviderInstanceID == nil) != (q.ModelID == nil) {
@@ -276,6 +363,7 @@ func (s *ChatService) createAgent(ctx context.Context, parent c.ChatThread, q ch
 	if session != nil && session.ProviderInstanceID == *provider {
 		account = session.ProviderAccountID
 	}
+	permission := agentPermission{mode: parent.RuntimeMode, auto: parent.AutoAcceptPermissions}
 	if s.registry != nil {
 		view, err := s.registry.Capture()
 		if err != nil {
@@ -283,6 +371,20 @@ func (s *ChatService) createAgent(ctx context.Context, parent c.ChatThread, q ch
 		}
 		if !view.KnownSelection(c.ModelSelection{InstanceID: *provider, Model: *model, Options: options}, true) {
 			return empty, sshPromptError("PROVIDER_MODEL_UNAVAILABLE", "The selected model is unavailable.")
+		}
+		target := view.find(*provider)
+		if parent.InteractionMode == "plan" && (target.Snapshot.SupportsPlan == nil || !*target.Snapshot.SupportsPlan) {
+			return empty, fmt.Errorf("This chat is planning, and %s has no plan mode. Choose another agent or do the task yourself", target.agentName())
+		}
+		var from *c.ProviderSnapshot
+		if parent.ProviderInstanceID != nil {
+			if entry := view.find(*parent.ProviderInstanceID); entry != nil {
+				from = entry.Snapshot
+			}
+		}
+		permission = childPermission(parent, from, target.Snapshot)
+		if !permission.fits && !q.Confirmed {
+			return empty, fmt.Errorf("The user has to agree before %s works for this chat", target.agentName())
 		}
 	}
 	if options == nil {
@@ -293,7 +395,7 @@ func (s *ChatService) createAgent(ctx context.Context, parent c.ChatThread, q ch
 		command = uuid.NewString()
 	}
 	childID := uuid.NewSHA1(uuid.NameSpaceOID, []byte("hearth/agent/"+parent.ID+"/"+command)).String()
-	thread := c.ChatThread{ID: childID, WorktreeID: worktree, ParentThreadID: &parent.ID, CreatedBy: "agent", ManualTitle: true, Title: title, ProviderInstanceID: provider, ModelID: model, ModelOptions: options, ProviderAccountID: account, RuntimeMode: parent.RuntimeMode, InteractionMode: "default", AutoAcceptPermissions: parent.AutoAcceptPermissions, Status: "idle", CreatedAt: stamp, UpdatedAt: stamp, NextOrdinal: 1, MessageQueue: &c.ChatMessageQueue{Items: []c.ChatQueuedMessage{{CommandID: command, MessageID: uuid.NewString(), Content: prompt, CreatedAt: stamp}}}}
+	thread := c.ChatThread{ID: childID, WorktreeID: worktree, ParentThreadID: &parent.ID, CreatedBy: "agent", ManualTitle: true, Title: title, ProviderInstanceID: provider, ModelID: model, ModelOptions: options, ProviderAccountID: account, RuntimeMode: permission.mode, InteractionMode: cmp.Or(parent.InteractionMode, "default"), AutoAcceptPermissions: permission.auto, Status: "idle", CreatedAt: stamp, UpdatedAt: stamp, NextOrdinal: 1, MessageQueue: &c.ChatMessageQueue{Items: []c.ChatQueuedMessage{{CommandID: command, MessageID: uuid.NewString(), Content: prompt, CreatedAt: stamp}}}}
 	raw, err := json.Marshal(thread)
 	if err != nil {
 		return empty, err
@@ -315,6 +417,9 @@ func (s *ChatService) createAgent(ctx context.Context, parent c.ChatThread, q ch
 			return nil
 		}
 		if !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		if err := s.storage.checkAgentLimitLocked(parent.ID, ""); err != nil {
 			return err
 		}
 		err = s.storage.insertChatThreadLocked(ctx, &thread, string(raw), stamp)

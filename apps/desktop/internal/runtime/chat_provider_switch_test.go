@@ -28,7 +28,7 @@ import (
 // It gives each session it starts an ID of its own, refuses to resume one it
 // does not know, and writes every message it takes to the file "prompts" of its
 // directory, as a switchPrompt per line. It answers "<instance>:<last line of the
-// message>". While the file "refuse" exists it takes no message, and while
+// message>", passing over what Hearth added to it. While the file "refuse" exists it takes no message, and while
 // "hold" exists it does not finish an answer. What a Provider takes into its
 // history besides messages comes at the start of the next one it logs.
 type switchStandIn struct {
@@ -58,7 +58,7 @@ def exists(name): return os.path.exists(os.path.join(root, name))
 def out(**event): print(json.dumps(event), flush=True)
 def take(session, text):
     with open(os.path.join(root, 'prompts'), 'a') as log: log.write(json.dumps({'session': session, 'text': text}) + '\n')
-    return instance + ':' + text.strip().split('\n')[-1]
+    return instance + ':' + text.split('\n\n<hearth-system>')[0].strip().split('\n')[-1]
 def hold():
     while exists('hold'): time.sleep(.005)
 `
@@ -385,6 +385,7 @@ func (s *switchServer) take(session, text string) (string, bool) {
 	}
 	defer func() { _ = file.Close() }()
 	_, _ = file.Write(append(raw, '\n'))
+	text, _, _ = strings.Cut(text, "\n\n<hearth-system>")
 	lines := strings.Split(strings.TrimSpace(text), "\n")
 	return s.instance + ":" + lines[len(lines)-1], true
 }
@@ -1056,6 +1057,181 @@ func TestProviderChangeWaitsForTheTurn(t *testing.T) {
 			_, bravo := f.ask(to, "bravo")
 			f.carries(bravo, "bravo", "User: alpha", from.name+":alpha")
 		})
+	}
+}
+
+// Every Provider learns which model the user wants for which work, as soon as a
+// session has a message and again when the list changes. One that already knows
+// the list is not told again, unless a compaction may have taken it away: an
+// agent without it would keep work the user wants another model to do.
+func TestEveryProviderLearnsWhichModelSuitsWhat(t *testing.T) {
+	t.Parallel()
+	eachSwitch(t, func(t *testing.T, from, to switchStandIn) {
+		f := newSwitchFixture(t, from, to)
+		list := func(models ...c.AgentModel) {
+			t.Helper()
+			settings, err := f.storage.GetProviderApplicationSettings()
+			if err != nil {
+				t.Fatal(err)
+			}
+			settings.AgentModels = models
+			if _, err := f.storage.SaveProviderApplicationSettings(*settings); err != nil {
+				t.Fatal(err)
+			}
+		}
+		// told checks that a message came whole, with or without the list.
+		told := func(of switchStandIn, content, work string) {
+			t.Helper()
+			_, prompt := f.ask(of, content)
+			if !strings.Contains(prompt.Text, content) || strings.Contains(prompt.Text, "agent-models") != (work != "") || !strings.Contains(prompt.Text, work) {
+				t.Fatalf("%s should have read %q beside its message:\n%s", of.name, work, prompt.Text)
+			}
+		}
+		model := c.ModelSelection{InstanceID: to.id(), Model: to.model}
+		told(from, "alpha", "")
+		list(c.AgentModel{Model: model, UseFor: "drawing pictures"})
+		told(from, "bravo", "drawing pictures")
+		told(from, "charlie", "")
+		list(c.AgentModel{Model: model, UseFor: "reviewing code"})
+		told(from, "delta", "reviewing code")
+		told(from, "echo", "")
+		seedCompaction(t, f.storage, "done")
+		told(from, "foxtrot", "reviewing code")
+		told(from, "golf", "")
+		f.choose(to)
+		told(to, "hotel", "reviewing code")
+		told(to, "india", "")
+		f.choose(from)
+		told(from, "juliett", "")
+		list()
+		told(from, "kilo", "no longer applies")
+		told(from, "lima", "")
+	})
+}
+
+// An agent can give work to any other agent. The child runs with a permission
+// its own Provider has and that lets it do no more than the parent may, or the
+// user agrees first, once. Its answer continues the parent's Turn, and only the
+// parent can read the rest of what it did.
+func TestAgentGivesWorkToAnotherAgent(t *testing.T) {
+	t.Parallel()
+	eachSwitch(t, func(t *testing.T, from, to switchStandIn) {
+		f := newSwitchFixture(t, from, to)
+		release := f.mark(from, "hold")
+		f.send("alpha")
+		waitUntil(t, from.name+" has the message", func() bool { return len(f.prompts(from)) == 1 })
+		tools := map[string]agentTool{"read_thread": threadReaderTool()}
+		for _, tool := range agentTools() {
+			tools[tool.Name] = tool
+		}
+		type answer struct {
+			text string
+			err  error
+		}
+		create := func(prompt string) chan answer {
+			done := make(chan answer, 1)
+			go func() {
+				text, err := f.service.callAgentTool(t.Context(), "chat", tools["create_agent"], json.RawMessage(mcpJSON(map[string]string{"title": prompt, "prompt": prompt, "agent": to.id()})))
+				done <- answer{text, err}
+			}()
+			return done
+		}
+		view, err := f.service.registry.Capture()
+		if err != nil {
+			t.Fatal(err)
+		}
+		parent, err := f.storage.ReadChatSnapshot("chat", 1, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		permission := childPermission(parent.Thread, view.find(from.id()).Snapshot, view.find(to.id()).Snapshot)
+		first := create("bravo")
+		if !permission.fits {
+			asked := awaitChat(t, f.storage, "the question about "+to.name, func(s *c.ChatThreadSnapshot) bool { return len(s.PendingInteractions) == 1 })
+			if len(asked.Agents) != 0 {
+				t.Fatal("the child worked before the user agreed")
+			}
+			params := json.RawMessage(mcpJSON(map[string]string{"threadId": "chat", "requestId": asked.PendingInteractions[0].RequestID, "decision": "accept"}))
+			if _, err := f.service.respondInteraction(t.Context(), c.Request{Method: "chat.approval.respond", Params: params}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if got := <-first; got.err != nil {
+			t.Fatal(got.text, got.err)
+		}
+		// The same agent again needs no second question.
+		second := <-create("charlie")
+		if second.err != nil {
+			t.Fatal(second.text, second.err)
+		}
+		var child c.ChatAgent
+		if err := json.Unmarshal([]byte(second.text), &child); err != nil {
+			t.Fatal(err)
+		}
+		waitUntil(t, to.name+" has both tasks", func() bool { return len(f.prompts(to)) == 2 })
+		for _, prompt := range f.prompts(to) {
+			if prompt.Text != "bravo" && prompt.Text != "charlie" {
+				t.Fatalf("the child received more than its task: %q", prompt.Text)
+			}
+		}
+		snapshot, err := f.storage.ReadChatSnapshot(child.ID, 5, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if thread := snapshot.Thread; *thread.ProviderInstanceID != to.id() || !slices.Contains(*view.find(to.id()).Snapshot.RuntimeModes, thread.RuntimeMode) {
+			t.Fatalf("the child runs %s with the permission %q", *thread.ProviderInstanceID, thread.RuntimeMode)
+		}
+		release()
+		waitUntil(t, from.name+" has the results", func() bool {
+			var read string
+			for _, prompt := range f.prompts(from)[1:] {
+				read += prompt.Text
+			}
+			return strings.Contains(read, to.name+":bravo") && strings.Contains(read, to.name+":charlie") && strings.Contains(read, child.ID)
+		})
+		if page, err := f.service.callAgentTool(t.Context(), "chat", tools["read_thread"], json.RawMessage(mcpJSON(map[string]string{"threadId": child.ID}))); err != nil || !strings.Contains(page, to.name+":charlie") {
+			t.Fatalf("the parent can't read its child: %s %v", page, err)
+		}
+		seedSQLiteThread(t, f.storage, "ws", "other", map[string]any{"messageCount": 1})
+		if page, err := f.service.callAgentTool(t.Context(), "other", tools["read_thread"], json.RawMessage(mcpJSON(map[string]string{"threadId": child.ID}))); err == nil {
+			t.Fatalf("another Chat read the child: %s", page)
+		}
+		awaitChat(t, f.storage, "the end of the Turn", func(s *c.ChatThreadSnapshot) bool { return s.Thread.Status != "running" })
+	})
+}
+
+// A child must never get more permission than its parent without the user's
+// yes, whatever either Provider calls its modes.
+func TestChildPermissionIsNeverWiderThanItsParents(t *testing.T) {
+	t.Parallel()
+	modes := map[string][]string{
+		"claude": {"claude-default", "claude-accept-edits", "claude-auto", "claude-bypass"}, "codex": {"codex-default", "codex-auto-review", "codex-full-access"},
+		"antigravity": {"antigravity-default", "antigravity-accept-edits"}, "grok": {"grok-default", "grok-auto", "grok-always-approve"},
+		"pi": {"provider-default"}, "opencode": {"provider-default"},
+	}
+	snapshot := func(kind string) *c.ProviderSnapshot {
+		own, auto := modes[kind], kind == "opencode"
+		return &c.ProviderSnapshot{Kind: kind, RuntimeModes: &own, SupportsAutoAcceptPermissions: &auto}
+	}
+	for _, kind := range c.ProviderKinds {
+		if modes[kind] == nil {
+			t.Fatalf("add the modes of %q, and their levels to runtimeModeLevels", kind)
+		}
+		for _, mode := range modes[kind] {
+			for _, target := range c.ProviderKinds {
+				got := childPermission(c.ChatThread{RuntimeMode: mode}, snapshot(kind), snapshot(target))
+				if !slices.Contains(modes[target], got.mode) {
+					t.Errorf("%s in %s starts %s in %q, which it doesn't have", kind, mode, target, got.mode)
+				}
+				if kind == target || !got.fits {
+					continue
+				}
+				// A Provider without modes of its own compares to no level.
+				if level, own := runtimeModeLevels[got.mode], runtimeModeLevels[mode]; level == 0 && own != 4 || own > 0 && level > own || own == 0 && level > 1 {
+					t.Errorf("%s in %s starts %s in %s without asking", kind, mode, target, got.mode)
+				}
+			}
+		}
 	}
 }
 

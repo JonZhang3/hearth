@@ -61,7 +61,11 @@ func (d *desktop) routeProviderSettingsReveal(entries []c.ProviderSettingsEntry)
 	if !strings.HasPrefix(reveal, "provider-") {
 		return
 	}
-	// General rows share the prefix; they are on the list page.
+	// These share the prefix; they are on the list page.
+	if reveal == agentModelsRow {
+		s.selected = ""
+		return
+	}
 	for _, row := range d.providerGeneralRows() {
 		if row.id == reveal {
 			s.selected = ""
@@ -160,6 +164,7 @@ func (d *desktop) providerListPage(ctx *n.Context, entries []c.ProviderSettingsE
 				d.settingRow(ctx, row, width)
 			}
 		})
+		d.agentModelsSection(ctx.Key("agent-models"), width)
 		d.providerSettingsSection(ctx, tr.SettingsSectionsProviders(), func() {
 			if len(entries) == 0 {
 				label := tr.SettingsProvidersEmpty()
@@ -568,7 +573,7 @@ func (d *desktop) providerConfigurationTab(ctx *n.Context, entry c.ProviderSetti
 
 func (d *desktop) providerSettingsSearchRows() []settingRow {
 	tr := d.tr
-	rows := d.providerGeneralRows()
+	rows := append(d.providerGeneralRows(), settingRow{id: agentModelsRow, section: "providers", label: tr.SettingsProvidersAgentModels(), description: tr.SettingsProvidersAgentModelsDescription(), searchOnly: true})
 	for _, entry := range d.sidebarProviders.entries {
 		id := "provider-" + entry.Config.InstanceID
 		keywords := []string{entry.Config.DisplayName, entry.Config.Kind}

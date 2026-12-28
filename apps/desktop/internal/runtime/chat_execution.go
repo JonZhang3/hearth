@@ -38,6 +38,7 @@ type chatExecution struct {
 	browserRoute       c.BrowserAgentHost
 	browserSource      browserToolSource
 	managedChild       bool
+	agentModels        string // The list of models this message brings; see agentModelNote.
 	providerAgents     map[string]bool
 	piTerminalAt       map[string]time.Time
 	actionQuestions    bool // A standalone Composer action routes its dialogs through the owning Chat.
@@ -793,6 +794,11 @@ func (service *ChatService) runTurn(ctx context.Context, execution *chatExecutio
 		finish(err)
 		return
 	}
+	agentModels, identity, err := service.agentModelNote(ctx, thread, native)
+	if err != nil {
+		finish(err)
+		return
+	}
 	if native == nil {
 		native = &chatNativeSession{ThreadID: thread.ID, ProviderInstanceID: config.InstanceID, Provider: "codex", ProviderAccountID: thread.ProviderAccountID, CWD: worktree.Path, RuntimeMode: thread.RuntimeMode, CreatedAt: chatNow()}
 	}
@@ -974,6 +980,11 @@ func (service *ChatService) runTurn(ctx context.Context, execution *chatExecutio
 			turnInput = slices.Insert(turnInput, 0, codex.TurnInput{Type: "text", Text: handoff.text()})
 		}
 	}
+	if agentModels != "" {
+		// After the message, which Codex shows as the name of the session.
+		turnInput = append(turnInput, codex.TurnInput{Type: "text", Text: agentModels})
+		execution.agentModels = identity
+	}
 	result, err := session.Start(ctx, codex.TurnOptions{ThreadID: opened.Thread.ID, RuntimeMode: thread.RuntimeMode, Selection: selection, InteractionMode: thread.InteractionMode, StandardTier: host.standardTier(opened.Thread.ID), Input: turnInput})
 	if err != nil {
 		execution.reportStopFailure(err)
@@ -996,6 +1007,7 @@ func (service *ChatService) runTurn(ctx context.Context, execution *chatExecutio
 		}
 		if message != nil && message.ThreadID == thread.ID {
 			service.storage.recordAcceptedChatConfigurationLocked(current, write, message, thread.ModelID, thread.ProviderAccountID)
+			message.AgentModels = execution.agentModels
 			message.Status = "done"
 			if result.Turn.ID != "" && message.Source != "agent-notification" {
 				boundary := chatEditBoundary{Provider: "codex", SourceThreadID: thread.ID, SessionID: opened.Thread.ID, Kind: "before-turn", NativeID: result.Turn.ID}

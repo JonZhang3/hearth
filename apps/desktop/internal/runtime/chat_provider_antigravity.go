@@ -418,7 +418,7 @@ func (t *antigravityTurn) report(message acpMessage, shown bool, accept func() e
 		// Antigravity asks each time an MCP tool is called and offers no lasting
 		// choice. Hearth's own tools that change nothing need none, and Hearth
 		// remembers the user's choice for the others.
-		if _, allowed := t.process.allowed.Load(tool); server != "" && choices["accept"] != "" && (allowed || t.process.reads(server, tool) || t.service.mcp.unprompted(tool, claudeToolName)) {
+		if _, allowed := t.process.allowed.Load(tool); server != "" && choices["accept"] != "" && (allowed || t.process.unprompted(server, tool) || t.service.mcp.unprompted(tool, claudeToolName)) {
 			return true, t.process.respond(message.ID, respond("accept"))
 		}
 		if server != "" && choices["accept"] != "" && choices["acceptForSession"] == "" {

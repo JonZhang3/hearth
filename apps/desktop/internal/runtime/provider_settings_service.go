@@ -3,6 +3,8 @@ package runtime
 import (
 	"context"
 	"encoding/json"
+	"reflect"
+	"slices"
 
 	c "github.com/JonZhang3/hearth/internal/contracts"
 )
@@ -74,6 +76,14 @@ func (s *ProviderSettingsService) Update(ctx context.Context, patch c.ProviderAp
 			}
 			if _, changed := validated[item.key]; changed && item.model != nil && !known(*item.model, true) {
 				return nil, sshPromptError("MODEL_NOT_FOUND", item.message)
+			}
+		}
+		// A model that is unavailable now stays in the list; only a new choice
+		// must be one the Provider offers.
+		for _, entry := range next.AgentModels {
+			kept := slices.ContainsFunc(current.AgentModels, func(old c.AgentModel) bool { return reflect.DeepEqual(old.Model, entry.Model) })
+			if _, changed := validated["agentModels"]; changed && !kept && !s.effects.KnownSelection(entry.Model, true) {
+				return nil, sshPromptError("MODEL_NOT_FOUND", "The selected model or effort is unavailable.")
 			}
 		}
 		var saved *c.ProviderApplicationSettings

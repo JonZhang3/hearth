@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	c "github.com/JonZhang3/hearth/internal/contracts"
 	"github.com/google/uuid"
@@ -218,19 +219,11 @@ func (s *SQLiteStorage) enqueueAgentResultLocked(child *c.ChatThread) error {
 	}
 	stamp := chatNow()
 	turn := child.LatestTurn.TurnID
-	var report string
-	err = s.conn.QueryRowContext(ctx, `SELECT substr(json_extract(snapshot_json,'$.content'),1,2000) FROM chat_messages WHERE thread_id=?
-		AND json_extract(snapshot_json,'$.logicalTurnId')=? AND json_extract(snapshot_json,'$.role')='assistant'
-		AND json_extract(snapshot_json,'$.stream')='assistant' AND trim(json_extract(snapshot_json,'$.content'))!=''
-		ORDER BY json_extract(snapshot_json,'$.ordinal') DESC LIMIT 1`, child.ID, turn).Scan(&report)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+	result, err := s.agentResultLocked(child, turn, outcome)
+	if err != nil {
 		return err
 	}
-	payload := map[string]string{"kind": "agent-notification", "agent": child.Title, "outcome": outcome}
-	if report = strings.TrimSpace(report); report != "" {
-		payload["report"] = report
-	}
-	text, err := c.FormatChatSystemMessage(payload)
+	text, err := c.FormatChatSystemMessage(result)
 	if err != nil {
 		return err
 	}
@@ -238,6 +231,107 @@ func (s *SQLiteStorage) enqueueAgentResultLocked(child *c.ChatThread) error {
 	_, err = s.conn.ExecContext(ctx, `INSERT OR IGNORE INTO chat_agent_commands(command_id,parent_thread_id,thread_id,prompt,status,created_at,updated_at,root_thread_id,root_turn_id,owner_turn_id,kind)
 		VALUES(?,?,?,?,'pending',?,?,?,?,?,'notification')`, "child:"+child.ID+":"+turn, parent, parent, text, stamp, stamp, parent, owner, owner)
 	return err
+}
+
+// agentResult is what a parent reads of a task its child finished.
+type agentResult struct {
+	Kind    string `json:"kind"`
+	AgentID string `json:"agentId"`
+	Agent   string `json:"agent"`
+	Outcome string `json:"outcome"`
+	// Reason says why the child failed.
+	Reason string `json:"reason,omitempty"`
+	Report string `json:"report,omitempty"`
+	// Rest tells how to read what did not fit in Report.
+	Rest string `json:"rest,omitempty"`
+	// Images are the files the child generated, which its words may not name.
+	Images []string `json:"images,omitempty"`
+}
+
+// agentReportLimit bounds in bytes the reports a parent gets at once. The parent
+// can read a child's conversation for more.
+const agentReportLimit = 16_000
+
+// agentResultLocked reads what a child's Turn came to: its plan or last words,
+// the images it made, and why it failed.
+func (s *SQLiteStorage) agentResultLocked(child *c.ChatThread, turn, outcome string) (agentResult, error) {
+	result := agentResult{Kind: "agent-notification", AgentID: child.ID, Agent: child.Title, Outcome: outcome}
+	ctx := context.Background()
+	err := s.conn.QueryRowContext(ctx, `SELECT trim(json_extract(snapshot_json,'$.content')) FROM chat_messages WHERE thread_id=?
+		AND json_extract(snapshot_json,'$.logicalTurnId')=? AND json_extract(snapshot_json,'$.role')='assistant'
+		AND json_extract(snapshot_json,'$.stream')='assistant' AND trim(json_extract(snapshot_json,'$.content'))!=''
+		ORDER BY COALESCE(json_extract(snapshot_json,'$.proposedPlan'),0) DESC, json_extract(snapshot_json,'$.ordinal') DESC LIMIT 1`, child.ID, turn).Scan(&result.Report)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return result, err
+	}
+	result.trim(agentReportLimit)
+	if outcome == "failed" || outcome == "failed to start" {
+		err = s.conn.QueryRowContext(ctx, `SELECT substr(COALESCE(json_extract(snapshot_json,'$.title'),''),1,500) FROM chat_activities WHERE thread_id=?
+			AND json_extract(snapshot_json,'$.logicalTurnId')=? AND json_extract(snapshot_json,'$.eventType')='turn.failed'
+			ORDER BY json_extract(snapshot_json,'$.ordinal') DESC LIMIT 1`, child.ID, turn).Scan(&result.Reason)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return result, err
+		}
+	}
+	rows, err := s.conn.QueryContext(ctx, `SELECT DISTINCT json_extract(snapshot_json,'$.payload.savedPath') FROM chat_activities WHERE thread_id=?
+		AND json_extract(snapshot_json,'$.logicalTurnId')=? AND json_extract(snapshot_json,'$.tool.action')='generate-image'
+		AND json_extract(snapshot_json,'$.payload.savedPath')<>'' ORDER BY json_extract(snapshot_json,'$.ordinal') LIMIT 20`, child.ID, turn)
+	if err != nil {
+		return result, err
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var path string
+		if err := rows.Scan(&path); err != nil {
+			return result, err
+		}
+		result.Images = append(result.Images, path)
+	}
+	return result, rows.Err()
+}
+
+// trim keeps the first bytes of a report, whole characters only.
+func (r *agentResult) trim(limit int) {
+	if len(r.Report) <= limit {
+		return
+	}
+	for limit > 0 && !utf8.RuneStart(r.Report[limit]) {
+		limit--
+	}
+	r.Report = r.Report[:limit]
+	r.Rest = "The report goes on. Read all of it with read_thread, passing agentId as threadId."
+}
+
+// joinAgentResults puts the results that wait for a parent in one message. They
+// share the limit: short reports leave their part to longer ones.
+func joinAgentResults(texts []string) (string, error) {
+	results := make([]agentResult, 0, len(texts))
+	for _, text := range texts {
+		var result agentResult
+		if err := c.ReadChatSystemMessage(text, &result); err != nil {
+			return "", err
+		}
+		results = append(results, result)
+	}
+	order := make([]*agentResult, len(results))
+	for i := range results {
+		order[i] = &results[i]
+	}
+	slices.SortStableFunc(order, func(a, b *agentResult) int { return len(a.Report) - len(b.Report) })
+	left := agentReportLimit
+	for i, result := range order {
+		result.trim(left / (len(order) - i))
+		left -= len(result.Report)
+	}
+	joined := make([]string, len(results))
+	for i, result := range results {
+		text, err := c.FormatChatSystemMessage(result)
+		if err != nil {
+			return "", err
+		}
+		joined[i] = text
+	}
+	return strings.Join(joined, "\n\n"), nil
 }
 
 // settleAgentTurnLocked runs when a Provider Turn of the Chat ends. It keeps
@@ -341,7 +435,10 @@ func (s *ChatService) advanceAgentTurn(id string) (input *c.ChatSendInput, finis
 				return err
 			}
 			stamp := chatNow()
-			content := strings.Join(results, "\n\n")
+			content, err := joinAgentResults(results)
+			if err != nil {
+				return err
+			}
 			input = &c.ChatSendInput{ThreadID: id, CommandID: uuid.NewString(), MessageID: uuid.NewString(), Content: content, CreatedAt: stamp, Source: "agent-notification"}
 			if thread.IsSideChat() {
 				if err := s.storage.captureSideReferenceLocked(thread, *input); err != nil {

@@ -112,14 +112,23 @@ func (d *desktop) respondInteraction(view *chatView, activity c.ChatActivity, de
 			d.showChatError(d.tr.ErrorTitlesSendAnswer(), err)
 			if err == nil {
 				delete(view.questions, activity.ID)
-				d.acceptChat(view, snapshot)
+				if view.agentRequest != "" {
+					view.snapshot.PendingInteractions = []c.ChatActivity{}
+				} else {
+					d.acceptChat(view, snapshot)
+				}
 			}
 			d.window.Invalidate()
 		})
 	}()
 }
 
+// saveQuestions keeps answers in the Chat's draft. What a child asks has none:
+// its answers stay in memory until they are sent.
 func (d *desktop) saveQuestions(view *chatView, activity c.ChatActivity, state *chatQuestionState, questions []chatQuestion) {
+	if view.draft == nil {
+		return
+	}
 	document := map[string]json.RawMessage{}
 	_ = json.Unmarshal(view.draft.Snapshot().Document, &document)
 	if document["version"] == nil {
@@ -146,6 +155,9 @@ func (d *desktop) saveQuestions(view *chatView, activity c.ChatActivity, state *
 	view.draft.Set(view.input, raw)
 	d.flushChat(view)
 }
+
+// chatInteraction shows what an agent asks: as a card in the Composer's place,
+// or without a frame under the row of the child that asks.
 func (d *desktop) chatInteraction(ctx *n.Context, view *chatView, activity *c.ChatActivity, count int, interactive, focus bool) {
 	busy := view.interactionBusy || !interactive
 	focusButton := func(button n.Element, disabled bool) {
@@ -155,10 +167,14 @@ func (d *desktop) chatInteraction(ctx *n.Context, view *chatView, activity *c.Ch
 		}
 	}
 	t, tr := d.theme, d.tr
-	panel := n.Column(ctx).Key(activity.ID).FillWidth().Gap(8).Padding(12).Radius(u.Radius3XL).Border(1, t.Tokens.Color("edge-strong")).Background(t.Tokens.Color("card"))
+	inline := view.agentRequest != ""
+	panel := n.Column(ctx).Key(activity.ID).FillWidth().Gap(8)
+	if !inline {
+		panel.Padding(12).Radius(u.Radius3XL).Border(1, t.Tokens.Color("edge-strong")).Background(t.Tokens.Color("card"))
+	}
 	panel.Children(func() {
 		if activity.Kind == "approval" {
-			d.chatApprovalCard(ctx, panel, *activity, count, view.interactionBusy, busy || activity.RequestID == "", focus, func(id string) {
+			d.chatApprovalCard(ctx, panel, *activity, count, view.interactionBusy, busy || activity.RequestID == "", focus, inline, func(id string) {
 				d.respondInteraction(view, *activity, id, nil)
 			})
 			return
@@ -176,7 +192,9 @@ func (d *desktop) chatInteraction(ctx *n.Context, view *chatView, activity *c.Ch
 			var doc struct {
 				Interactions map[string]json.RawMessage `json:"interactions"`
 			}
-			_ = json.Unmarshal(view.draft.Snapshot().Document, &doc)
+			if view.draft != nil {
+				_ = json.Unmarshal(view.draft.Snapshot().Document, &doc)
+			}
 			_ = json.Unmarshal(doc.Interactions[activity.ID], state)
 			if state.Answers == nil {
 				state.Answers = map[string]chatAnswer{}
@@ -244,16 +262,19 @@ func (d *desktop) chatInteraction(ctx *n.Context, view *chatView, activity *c.Ch
 			n.Column(ctx).Grow(1).MinWidth(0).Clip().Children(func() {
 				n.Text(ctx, q.Question).FillWidth().Wrap().FontSize(t.UIFontSize).FontWeight(500).Translate(x, 0).Opacity(opacity)
 			})
-			if t.Button(ctx, u.ButtonOptions{Label: tr.ChatResponsePrevious(), Variant: u.ButtonGhost, Size: "icon-xs", Children: func() { n.Icon(ctx, icons.Get("ArrowLeft01Icon", false)).Size(14, 14) }, Disabled: busy || step == 0}).Clicked() {
-				state.Step--
-				d.saveQuestions(view, *activity, state, questions)
+			if !inline || len(questions) > 1 {
+				if t.Button(ctx, u.ButtonOptions{Label: tr.ChatResponsePrevious(), Variant: u.ButtonGhost, Size: "icon-xs", Children: func() { n.Icon(ctx, icons.Get("ArrowLeft01Icon", false)).Size(14, 14) }, Disabled: busy || step == 0}).Clicked() {
+					state.Step--
+					d.saveQuestions(view, *activity, state, questions)
+				}
+				n.Text(ctx, fmt.Sprintf("%d / %d", step+1, len(questions))).FontSize(t.CaptionFontSize()).FontWeight(400).FontFeatures("tnum")
+				if t.Button(ctx, u.ButtonOptions{Label: tr.ChatResponseNext(), Variant: u.ButtonGhost, Size: "icon-xs", Children: func() { n.Icon(ctx, icons.Get("ArrowRight01Icon", false)).Size(14, 14) }, Disabled: busy || step == len(questions)-1}).Clicked() {
+					state.Step++
+					d.saveQuestions(view, *activity, state, questions)
+				}
 			}
-			n.Text(ctx, fmt.Sprintf("%d / %d", step+1, len(questions))).FontSize(t.CaptionFontSize()).FontWeight(400).FontFeatures("tnum")
-			if t.Button(ctx, u.ButtonOptions{Label: tr.ChatResponseNext(), Variant: u.ButtonGhost, Size: "icon-xs", Children: func() { n.Icon(ctx, icons.Get("ArrowRight01Icon", false)).Size(14, 14) }, Disabled: busy || step == len(questions)-1}).Clicked() {
-				state.Step++
-				d.saveQuestions(view, *activity, state, questions)
-			}
-			if t.Button(ctx, u.ButtonOptions{Label: tr.ChatStop(), Variant: u.ButtonGhost, Size: "icon-xs", Disabled: busy, Children: func() { n.Icon(ctx, icons.Get("Cancel01Icon", false)).Size(14, 14) }}).Clicked() {
+			// A child is stopped from its own menu.
+			if !inline && t.Button(ctx, u.ButtonOptions{Label: tr.ChatStop(), Variant: u.ButtonGhost, Size: "icon-xs", Disabled: busy, Children: func() { n.Icon(ctx, icons.Get("Cancel01Icon", false)).Size(14, 14) }}).Clicked() {
 				d.stopChatFromComposer(view)
 			}
 		})

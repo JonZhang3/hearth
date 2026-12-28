@@ -14,8 +14,9 @@ import (
 )
 
 func recordCompletedChatPlan(thread *c.ChatThread, messages []c.ChatMessage) {
+	// A child's plan is its report to the parent, not a question to the user.
 	var frozen struct{ InteractionMode string }
-	if json.Unmarshal(thread.TurnConfiguration, &frozen) != nil || frozen.InteractionMode != "plan" {
+	if thread.CreatedBy == "agent" || json.Unmarshal(thread.TurnConfiguration, &frozen) != nil || frozen.InteractionMode != "plan" {
 		return
 	}
 	var selected *c.ChatMessage

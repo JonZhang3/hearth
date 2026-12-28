@@ -1,0 +1,475 @@
+package runtime
+
+import (
+	"cmp"
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"maps"
+	"slices"
+	"strings"
+
+	c "github.com/JonZhang3/hearth/internal/contracts"
+	"github.com/JonZhang3/hearth/internal/core"
+	"github.com/google/uuid"
+)
+
+// agentModelNote is what a message tells its Provider about the user's list of
+// models beside the message itself, and the identity recorded with the message
+// once the Provider took it. Both are empty if the session knows the list.
+//
+// The list goes with a message and not in a session's instructions, which every
+// Provider keeps as they were when the session began. The message is the only
+// record that the session knows it: a rewind that takes the message back also
+// takes back that record, and so does a compaction, which may drop the text.
+func (service *ChatService) agentModelNote(ctx context.Context, thread c.ChatThread, native *chatNativeSession) (note, identity string, err error) {
+	if thread.IsSideChat() || thread.CreatedBy == "agent" || thread.ProviderInstanceID == nil {
+		return "", "", nil
+	}
+	settings, err := service.storage.GetProviderApplicationSettings()
+	if err != nil {
+		return "", "", err
+	}
+	identity = "none"
+	if len(settings.AgentModels) > 0 {
+		raw, err := json.Marshal(settings.AgentModels)
+		if err != nil {
+			return "", "", err
+		}
+		identity = uuid.NewSHA1(uuid.NameSpaceOID, raw).String()
+	}
+	known := "none"
+	// A session that has yet to take a message of the Chat knows nothing.
+	if native != nil && (!native.HandoffPending || native.HandoffFrom > 0) {
+		if known, err = service.storage.knownAgentModels(ctx, thread.ID, *thread.ProviderInstanceID); err != nil {
+			return "", "", err
+		}
+	}
+	if known == identity {
+		return "", "", nil
+	}
+	type entry struct {
+		Agent  string `json:"agent"`
+		Model  string `json:"model"`
+		Effort string `json:"effort,omitempty"`
+		Suits  string `json:"suits,omitempty"`
+	}
+	payload := struct {
+		Kind   string  `json:"kind"`
+		Note   string  `json:"note"`
+		Models []entry `json:"models,omitempty"`
+	}{Kind: "agent-models", Note: "The user removed the list of models that suit certain work. Any earlier list no longer applies."}
+	if len(settings.AgentModels) > 0 {
+		payload.Note = "From the user's settings, not part of the message: which models suit which work. It replaces any earlier list. " +
+			"The user explicitly asks for this delegation: when a task, or a separable part of it, clearly matches what a model suits, give it to that model with create_agent, passing agent, model and effort as listed. " +
+			"Do the work yourself when you are that model or nothing matches. What the user says in this chat comes first."
+		for _, model := range settings.AgentModels {
+			payload.Models = append(payload.Models, entry{model.Model.InstanceID, model.Model.Model, core.GetReasoningEffort(&model.Model), model.UseFor})
+		}
+	}
+	note, err = c.FormatChatSystemMessage(payload)
+	return note, identity, err
+}
+
+// knownAgentModels is the identity of the list a Provider instance was last told
+// in a Chat, or "none".
+func (s *SQLiteStorage) knownAgentModels(ctx context.Context, thread, instance string) (string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	known := "none"
+	err := s.conn.QueryRowContext(ctx, `SELECT json_extract(m.snapshot_json,'$.agentModels') FROM chat_messages m
+		WHERE m.thread_id=?1 AND json_extract(m.snapshot_json,'$.agentModels')<>'' AND json_extract(m.snapshot_json,'$.acceptedProviderId')=?2
+		AND NOT EXISTS(SELECT 1 FROM chat_activities a WHERE a.thread_id=?1 AND json_extract(a.snapshot_json,'$.kind')='compaction'
+			AND json_extract(a.snapshot_json,'$.ordinal')>json_extract(m.snapshot_json,'$.ordinal'))
+		ORDER BY json_extract(m.snapshot_json,'$.ordinal') DESC LIMIT 1`, thread, instance).Scan(&known)
+	if errors.Is(err, sql.ErrNoRows) {
+		err = nil
+	}
+	return known, err
+}
+
+// agentUnavailable says why an agent can take no work now, or is empty.
+func (entry ProviderSelectionEntry) agentUnavailable() string {
+	switch {
+	case !entry.Enabled:
+		return "turned off in Hearth's settings"
+	case entry.Snapshot == nil || entry.Snapshot.Status == "checking":
+		return "still being checked"
+	case !entry.Snapshot.Installed:
+		return "not installed"
+	case entry.Snapshot.Status == "unauthenticated":
+		return "not signed in"
+	case entry.Snapshot.Status != "ready":
+		return "not ready: " + entry.Snapshot.Status
+	}
+	return ""
+}
+
+func (entry ProviderSelectionEntry) agentName() string {
+	if entry.Snapshot != nil && entry.Snapshot.DisplayName != "" {
+		return entry.Snapshot.DisplayName
+	}
+	return entry.InstanceID
+}
+
+// model finds one of an agent's models by the ID or name an agent gave.
+func (entry ProviderSelectionEntry) model(name string) *c.ProviderModel {
+	if entry.Snapshot == nil {
+		return nil
+	}
+	for _, matches := range []func(c.ProviderModel) bool{
+		func(m c.ProviderModel) bool { return m.ID == name },
+		func(m c.ProviderModel) bool { return strings.EqualFold(m.Name, name) },
+	} {
+		if i := slices.IndexFunc(entry.Snapshot.Models, func(m c.ProviderModel) bool { return m.Availability != "unavailable" && matches(m) }); i >= 0 {
+			return &entry.Snapshot.Models[i]
+		}
+	}
+	return nil
+}
+
+// defaultModel is the model an agent works with when none is named.
+func (entry ProviderSelectionEntry) defaultModel() *c.ProviderModel {
+	var first *c.ProviderModel
+	for i := range entry.Snapshot.Models {
+		model := &entry.Snapshot.Models[i]
+		if model.Availability == "unavailable" {
+			continue
+		}
+		if model.IsDefault {
+			return model
+		}
+		first = cmp.Or(first, model)
+	}
+	return first
+}
+
+// agentSelection resolves what create_agent was asked for. Without a choice the
+// child works with the parent's own selection. It never replaces a choice that
+// is unavailable: the caller must know that another model would do the work.
+func (view ProviderSelectionView) agentSelection(parent c.ModelSelection, settings *c.ProviderApplicationSettings, agent, model, effort string) (c.ModelSelection, error) {
+	var none c.ModelSelection
+	if agent == "" && model == "" && effort == "" {
+		return parent, nil
+	}
+	var entry *ProviderSelectionEntry
+	switch {
+	case agent != "":
+		if entry = view.find(agent); entry == nil {
+			if i := slices.IndexFunc(view, func(e ProviderSelectionEntry) bool { return strings.EqualFold(e.agentName(), agent) }); i >= 0 {
+				entry = &view[i]
+			}
+		}
+		if entry == nil {
+			return none, fmt.Errorf("There is no agent %q. Call list_agent_models for the agents and models that exist", agent)
+		}
+	case model == "":
+		entry = view.find(parent.InstanceID)
+	default:
+		// A model alone names its agent, the parent's own first.
+		if entry = view.find(parent.InstanceID); entry == nil || entry.model(model) == nil {
+			var offering []string
+			for i := range view {
+				if view[i].agentUnavailable() == "" && view[i].model(model) != nil {
+					entry, offering = &view[i], append(offering, view[i].InstanceID)
+				}
+			}
+			switch len(offering) {
+			case 0:
+				return none, fmt.Errorf("No available agent offers the model %q. Call list_agent_models for the models that exist", model)
+			case 1:
+			default:
+				return none, fmt.Errorf("Several agents offer the model %q: %s. Pass one of them as agent", model, strings.Join(offering, ", "))
+			}
+		}
+	}
+	if entry == nil {
+		return none, errors.New("The agent of this chat is unavailable")
+	}
+	if reason := entry.agentUnavailable(); reason != "" {
+		return none, fmt.Errorf("%s can't work now: %s", entry.agentName(), reason)
+	}
+	var chosen *c.ProviderModel
+	switch {
+	case model != "":
+		if chosen = entry.model(model); chosen == nil {
+			return none, fmt.Errorf("%s has no available model %q. Call list_agent_models for its models", entry.agentName(), model)
+		}
+	case entry.InstanceID == parent.InstanceID:
+		chosen = entry.model(parent.Model)
+	case settings.DefaultChatModel != nil && settings.DefaultChatModel.InstanceID == entry.InstanceID:
+		chosen = entry.model(settings.DefaultChatModel.Model)
+	}
+	if chosen = cmp.Or(chosen, entry.defaultModel()); chosen == nil {
+		return none, fmt.Errorf("%s offers no model now", entry.agentName())
+	}
+	selection := c.ModelSelection{InstanceID: entry.InstanceID, Model: chosen.ID}
+	// The user's own settings for this model bring its other options along.
+	sources := []c.ModelSelection{parent}
+	for _, listed := range settings.AgentModels {
+		sources = append(sources, listed.Model)
+	}
+	if settings.DefaultChatModel != nil {
+		sources = append(sources, *settings.DefaultChatModel)
+	}
+	for _, source := range sources {
+		if source.InstanceID == selection.InstanceID && source.Model == selection.Model && (effort == "" || core.GetReasoningEffort(&source) == effort) {
+			selection.Options = maps.Clone(source.Options)
+			break
+		}
+	}
+	if effort != "" {
+		if !slices.Contains(chosen.ReasoningEfforts, effort) {
+			if len(chosen.ReasoningEfforts) == 0 {
+				return none, fmt.Errorf("The model %s takes no effort", chosen.ID)
+			}
+			return none, fmt.Errorf("The model %s takes the efforts %s", chosen.ID, strings.Join(chosen.ReasoningEfforts, ", "))
+		}
+		if selection.Options == nil {
+			selection.Options = map[string]any{}
+		}
+		selection.Options[core.ReasoningEffortOptionID] = effort
+	}
+	return core.NormalizeModelSelection(selection, *chosen), nil
+}
+
+// runtimeModeLevels orders the permission modes of all Providers by how much an
+// agent may do without asking: 1 asks before every change, 2 changes files of
+// the Worktree, 3 lets the Provider judge what is safe, 4 never asks.
+var runtimeModeLevels = map[string]int{
+	"claude-default": 1, "claude-accept-edits": 2, "claude-auto": 3, "claude-bypass": 4,
+	"codex-default": 2, "codex-auto-review": 3, "codex-full-access": 4,
+	"antigravity-default": 1, "antigravity-accept-edits": 2, "antigravity-auto": 3,
+	"grok-default": 1, "grok-auto": 3, "grok-always-approve": 4,
+}
+
+// agentPermission is what a child may do without asking.
+type agentPermission struct {
+	mode string
+	auto bool
+	// fits tells that the child may do no more than its parent. Otherwise mode is
+	// the strictest the child's agent has, and the user must agree to it first.
+	fits bool
+}
+
+// childPermission carries a Chat's permission over to a child, which may work
+// for another agent. Agents name and grade their modes differently, so the child
+// gets the highest mode that is not above the parent's.
+func childPermission(parent c.ChatThread, from, to *c.ProviderSnapshot) agentPermission {
+	var modes []string
+	if to.RuntimeModes != nil {
+		modes = *to.RuntimeModes
+	}
+	auto := to.SupportsAutoAcceptPermissions != nil && *to.SupportsAutoAcceptPermissions
+	if from != nil && from.Kind == to.Kind && (len(modes) == 0 || slices.Contains(modes, parent.RuntimeMode)) {
+		return agentPermission{parent.RuntimeMode, auto && parent.AutoAcceptPermissions, true}
+	}
+	limit := runtimeModeLevels[parent.RuntimeMode]
+	if limit == 0 {
+		// OpenCode and Pi follow rules of their own, which compare to no mode.
+		// Only the strictest mode is surely no wider than those.
+		limit = 1
+		if from != nil && from.Kind == "codex" {
+			limit = 2 // What Codex does without a mode chosen.
+		} else if parent.AutoAcceptPermissions {
+			limit = 3
+		}
+	}
+	best, strictest := "", ""
+	for _, mode := range modes {
+		level := runtimeModeLevels[mode]
+		if level == 0 {
+			continue
+		}
+		if level <= limit && level > runtimeModeLevels[best] {
+			best = mode
+		}
+		if strictest == "" || level < runtimeModeLevels[strictest] {
+			strictest = mode
+		}
+	}
+	switch {
+	case best != "":
+		return agentPermission{best, false, true}
+	case limit == 4:
+		return agentPermission{"provider-default", auto, true}
+	case strictest != "":
+		return agentPermission{strictest, false, false}
+	}
+	return agentPermission{"provider-default", false, false}
+}
+
+// runningChatConfiguration is a Chat with the selection and permission its
+// running Turn started with, which may differ from what is chosen for the next.
+func runningChatConfiguration(thread c.ChatThread) (c.ChatThread, error) {
+	if thread.Status != "running" || len(thread.TurnConfiguration) == 0 || string(thread.TurnConfiguration) == "null" {
+		return thread, nil
+	}
+	thread.ModelOptions = nil // Decoding adds to a map that is there.
+	err := json.Unmarshal(thread.TurnConfiguration, &thread)
+	return thread, err
+}
+
+// requestAgent creates the child an agent asked for with create_agent. It asks
+// the user first when the child could do more than this Chat may, once per Chat
+// and agent. An agent on the user's own list of models needs no question.
+func (s *ChatService) requestAgent(ctx context.Context, parent, title, prompt, agent, model, effort string) (any, error) {
+	snapshot, err := s.storage.ReadChatSnapshot(parent, 1, nil)
+	if err != nil {
+		return nil, err
+	}
+	thread, err := runningChatConfiguration(snapshot.Thread)
+	if err != nil {
+		return nil, err
+	}
+	if thread.ProviderInstanceID == nil || thread.ModelID == nil || s.registry == nil {
+		return nil, errors.New("This chat has no agent and model yet")
+	}
+	view, err := s.registry.Capture()
+	if err != nil {
+		return nil, err
+	}
+	settings, err := s.storage.GetProviderApplicationSettings()
+	if err != nil {
+		return nil, err
+	}
+	own := c.ModelSelection{InstanceID: *thread.ProviderInstanceID, Model: *thread.ModelID, Options: thread.ModelOptions}
+	selection, err := view.agentSelection(own, settings, agent, model, effort)
+	if err != nil {
+		return nil, err
+	}
+	request := chatAgentRequest{ParentThreadID: parent, Title: title, Prompt: prompt, ProviderInstanceID: &selection.InstanceID, ModelID: &selection.Model, ModelOptions: selection.Options}
+	target := view.find(selection.InstanceID)
+	var from *c.ProviderSnapshot
+	if entry := view.find(own.InstanceID); entry != nil {
+		from = entry.Snapshot
+	}
+	if target != nil && target.Snapshot != nil {
+		permission := childPermission(thread, from, target.Snapshot)
+		request.Confirmed = permission.fits || slices.ContainsFunc(settings.AgentModels, func(m c.AgentModel) bool { return m.Model.InstanceID == selection.InstanceID })
+		if !request.Confirmed {
+			if request.Confirmed, err = s.confirmAgent(ctx, parent, target, title, prompt, permission.mode); err != nil {
+				return nil, err
+			}
+		}
+	}
+	params, err := json.Marshal(request)
+	if err != nil {
+		return nil, err
+	}
+	return s.handleAgent(ctx, c.Request{ID: uuid.NewString(), Method: "chat.agents.create", Params: params})
+}
+
+// confirmAgent asks in the Chat whether an agent whose permissions don't match
+// the Chat's may work for it. The answered question is the record of a yes.
+func (s *ChatService) confirmAgent(ctx context.Context, parent string, target *ProviderSelectionEntry, title, prompt, mode string) (bool, error) {
+	var agreed bool
+	s.storage.mu.Lock()
+	err := s.storage.conn.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM chat_activities WHERE thread_id=? AND json_extract(snapshot_json,'$.kind')='approval'
+		AND json_extract(snapshot_json,'$.payload.agentRequest.instanceId')=? AND json_extract(snapshot_json,'$.payload.agentRequest.runtimeMode')=? AND json_extract(snapshot_json,'$.payload.decision')='accept')`,
+		parent, target.InstanceID, mode).Scan(&agreed)
+	s.storage.mu.Unlock()
+	if err != nil || agreed {
+		return agreed, err
+	}
+	s.mu.Lock()
+	execution := s.live[parent]
+	s.mu.Unlock()
+	name := target.agentName()
+	if execution != nil {
+		allowed, _ := s.askInChat(ctx, parent, execution, map[string]any{
+			"message": fmt.Sprintf("Let %s work on “%s”? This chat's permission doesn't carry over to it.", name, title), "command": prompt,
+			"agentRequest": map[string]string{"instanceId": target.InstanceID, "kind": target.Snapshot.Kind, "name": name, "title": title, "runtimeMode": mode},
+		})
+		if allowed {
+			return true, nil
+		}
+	}
+	return false, fmt.Errorf("The user did not agree to let %s work for this chat. Don't ask again for this task: do it yourself, or tell the user what is missing", name)
+}
+
+// agentModelCatalog is the answer to list_agent_models.
+type agentModelCatalog struct {
+	Agents []agentModelAgent `json:"agents"`
+	// Suited repeats the user's own list, in the words of the settings.
+	Suited []agentModelSuited `json:"suited,omitempty"`
+}
+
+type agentModelAgent struct {
+	Agent       string             `json:"agent"`
+	Name        string             `json:"name"`
+	Current     bool               `json:"current,omitempty"`
+	Unavailable string             `json:"unavailable,omitempty"`
+	Models      []agentModelOption `json:"models"`
+	More        int                `json:"more,omitempty"`
+}
+
+type agentModelOption struct {
+	Model   string   `json:"model"`
+	Name    string   `json:"name,omitempty"`
+	Default bool     `json:"default,omitempty"`
+	Efforts []string `json:"efforts,omitempty"`
+}
+
+type agentModelSuited struct {
+	Agent string `json:"agent"`
+	Model string `json:"model"`
+	Suits string `json:"suits,omitempty"`
+}
+
+// agentModelListLimit is how many models of one agent an answer names. OpenCode
+// can offer hundreds.
+const agentModelListLimit = 20
+
+// listAgentModels names the agents and models create_agent takes. query keeps
+// the models whose ID or name holds it.
+func (s *ChatService) listAgentModels(parent, query string) (*agentModelCatalog, error) {
+	if s.registry == nil {
+		return nil, errors.New("No agents are available")
+	}
+	view, err := s.registry.Capture()
+	if err != nil {
+		return nil, err
+	}
+	settings, err := s.storage.GetProviderApplicationSettings()
+	if err != nil {
+		return nil, err
+	}
+	snapshot, err := s.storage.ReadChatSnapshot(parent, 1, nil)
+	if err != nil {
+		return nil, err
+	}
+	thread, err := runningChatConfiguration(snapshot.Thread)
+	if err != nil {
+		return nil, err
+	}
+	query = strings.ToLower(strings.TrimSpace(query))
+	result := &agentModelCatalog{Agents: []agentModelAgent{}}
+	for _, entry := range view {
+		agent := agentModelAgent{Agent: entry.InstanceID, Name: entry.agentName(), Unavailable: entry.agentUnavailable(), Models: []agentModelOption{},
+			Current: thread.ProviderInstanceID != nil && *thread.ProviderInstanceID == entry.InstanceID}
+		if entry.Snapshot != nil && agent.Unavailable == "" {
+			for _, model := range entry.Snapshot.Models {
+				if model.Availability == "unavailable" || !strings.Contains(strings.ToLower(model.ID+"\n"+model.Name), query) {
+					continue
+				}
+				if len(agent.Models) == agentModelListLimit {
+					agent.More++
+					continue
+				}
+				option := agentModelOption{Model: model.ID, Default: model.IsDefault, Efforts: model.ReasoningEfforts}
+				if model.Name != model.ID {
+					option.Name = model.Name
+				}
+				agent.Models = append(agent.Models, option)
+			}
+		}
+		result.Agents = append(result.Agents, agent)
+	}
+	for _, model := range settings.AgentModels {
+		result.Suited = append(result.Suited, agentModelSuited{model.Model.InstanceID, model.Model.Model, model.UseFor})
+	}
+	return result, nil
+}

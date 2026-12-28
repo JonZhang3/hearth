@@ -166,34 +166,37 @@ type ChatMessage struct {
 	// AcceptedModelID identifies the model at this position when forking history.
 	AcceptedModelID string `json:"acceptedModelId,omitempty"`
 	// AcceptedProviderID is the Provider instance that model was used with.
-	AcceptedProviderID string          `json:"acceptedProviderId,omitempty"`
-	ID                 string          `json:"id"`
-	ThreadID           string          `json:"threadId"`
-	TurnID             string          `json:"turnId,omitempty"`
-	LogicalTurnID      string          `json:"logicalTurnId,omitempty"`
-	ItemID             string          `json:"itemId,omitempty"`
-	NativeRefs         json.RawMessage `json:"nativeRefs,omitempty"`
-	EditBoundary       json.RawMessage `json:"editBoundary,omitempty"`
-	BlockID            string          `json:"blockId,omitempty"`
-	Ordinal            int             `json:"ordinal"`
-	VersionKey         string          `json:"versionKey,omitempty"`
-	TurnTiming         json.RawMessage `json:"turnTiming,omitempty"`
-	Role               string          `json:"role"`
-	Direct             bool            `json:"direct,omitempty"`
-	SentDuringTurn     bool            `json:"sentDuringTurn,omitempty"`
-	ReceiptUnknown     bool            `json:"receiptUnknown,omitempty"`
-	Source             string          `json:"source"`
-	Stream             string          `json:"stream"`
-	Content            string          `json:"content"`
-	Document           json.RawMessage `json:"document,omitempty"`
-	InteractionMode    string          `json:"interactionMode,omitempty"`
-	Status             string          `json:"status"`
-	Interrupted        bool            `json:"interrupted,omitempty"`
-	Phase              string          `json:"phase,omitempty"`
-	ProposedPlan       bool            `json:"proposedPlan,omitempty"`
-	CreatedAt          string          `json:"createdAt"`
-	UpdatedAt          string          `json:"updatedAt"`
-	LastContentAt      string          `json:"lastContentAt,omitempty"`
+	AcceptedProviderID string `json:"acceptedProviderId,omitempty"`
+	// AgentModels identifies the list of models for certain work that went to
+	// the Provider with this message. It is empty if the message brought none.
+	AgentModels     string          `json:"agentModels,omitempty"`
+	ID              string          `json:"id"`
+	ThreadID        string          `json:"threadId"`
+	TurnID          string          `json:"turnId,omitempty"`
+	LogicalTurnID   string          `json:"logicalTurnId,omitempty"`
+	ItemID          string          `json:"itemId,omitempty"`
+	NativeRefs      json.RawMessage `json:"nativeRefs,omitempty"`
+	EditBoundary    json.RawMessage `json:"editBoundary,omitempty"`
+	BlockID         string          `json:"blockId,omitempty"`
+	Ordinal         int             `json:"ordinal"`
+	VersionKey      string          `json:"versionKey,omitempty"`
+	TurnTiming      json.RawMessage `json:"turnTiming,omitempty"`
+	Role            string          `json:"role"`
+	Direct          bool            `json:"direct,omitempty"`
+	SentDuringTurn  bool            `json:"sentDuringTurn,omitempty"`
+	ReceiptUnknown  bool            `json:"receiptUnknown,omitempty"`
+	Source          string          `json:"source"`
+	Stream          string          `json:"stream"`
+	Content         string          `json:"content"`
+	Document        json.RawMessage `json:"document,omitempty"`
+	InteractionMode string          `json:"interactionMode,omitempty"`
+	Status          string          `json:"status"`
+	Interrupted     bool            `json:"interrupted,omitempty"`
+	Phase           string          `json:"phase,omitempty"`
+	ProposedPlan    bool            `json:"proposedPlan,omitempty"`
+	CreatedAt       string          `json:"createdAt"`
+	UpdatedAt       string          `json:"updatedAt"`
+	LastContentAt   string          `json:"lastContentAt,omitempty"`
 }
 
 const ChatModelChanged = "chat.model.changed"

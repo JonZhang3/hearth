@@ -42,7 +42,7 @@ type mcpLaunch struct {
 	cleanup     func()
 	expected    map[string]mcpLaunchEndpoint
 	nativeNames *mcpNativeNames
-	// agentServer names Hearth's own chat tools for Claude, whose approval
+	// agentServer names Hearth's own chat tools for a CLI whose approval
 	// requests carry only that name.
 	agentServer   string
 	browserPolicy string

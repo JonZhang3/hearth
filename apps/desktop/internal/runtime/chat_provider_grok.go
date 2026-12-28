@@ -991,7 +991,7 @@ func (t *grokTurn) askPermission(message acpMessage) error {
 	server := mcpToolServer(tool)
 	// Hearth's own tools that change nothing need no answer, and Hearth remembers the
 	// user's choice for the others.
-	if _, allowed := t.process.allowed.Load(tool); server != "" && choices["accept"] != "" && (allowed || t.process.reads(server, tool) || t.service.mcp.unprompted(tool, claudeToolName)) {
+	if _, allowed := t.process.allowed.Load(tool); server != "" && choices["accept"] != "" && (allowed || t.process.unprompted(server, tool) || t.service.mcp.unprompted(tool, claudeToolName)) {
 		return t.process.respond(message.ID, respond("accept"))
 	}
 	payload := map[string]any{"itemId": item}

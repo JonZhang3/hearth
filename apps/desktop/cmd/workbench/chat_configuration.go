@@ -794,15 +794,6 @@ func (d *desktop) modelPicker(ctx *n.Context, state *modelPickerState, opts mode
 			n.Icon(ctx, icons.Get("ArrowDown01Icon", false)).Size(14, 14)
 		}}).MinWidth(0).Shrink(1).FontWeight(400) // A narrow Composer shortens the model name.
 	}
-	if trigger.Clicked() {
-		state.open = !state.open
-		state.screen = "main"
-		state.motion = chatPickerMotion{}
-		state.query = ""
-		if opts.Load != nil {
-			opts.Load()
-		}
-	}
 	openModels := func() {
 		state.query = ""
 		state.focusList = true
@@ -811,6 +802,18 @@ func (d *desktop) modelPicker(ctx *n.Context, state *modelPickerState, opts mode
 			state.instance = entries[0].InstanceID
 		} else {
 			state.screen = "providers"
+		}
+	}
+	if trigger.Clicked() {
+		state.open = !state.open
+		state.screen = "main"
+		state.motion = chatPickerMotion{}
+		state.query = ""
+		if current.Model == "" && opts.Default == nil && len(entries) > 0 {
+			openModels() // There is nothing else to set yet.
+		}
+		if opts.Load != nil {
+			opts.Load()
 		}
 	}
 	t.MorphPopover(ctx, &state.popover, trigger, &state.open, 340, label, func() {

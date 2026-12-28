@@ -109,3 +109,36 @@ func (s *ChatService) publishChatWatches(snapshot *c.ChatThreadSnapshot, managed
 		drain()
 	}
 }
+
+// publishAgentRequests republishes the Chats above a child once what the child
+// waits for changes: they show the request, and the user answers it there.
+func (s *ChatService) publishAgentRequests(snapshot *c.ChatThreadSnapshot) {
+	thread := snapshot.Thread
+	if thread.CreatedBy != "agent" || thread.ParentThreadID == nil {
+		return
+	}
+	waiting := ""
+	if thread.Status == "running" {
+		for _, request := range snapshot.PendingInteractions {
+			waiting += request.ID + "\n"
+		}
+	}
+	var previous any
+	if waiting == "" {
+		previous, _ = s.agentRequests.LoadAndDelete(thread.ID)
+	} else {
+		previous, _ = s.agentRequests.Swap(thread.ID, waiting)
+	}
+	if previous == nil && waiting == "" || previous == any(waiting) {
+		return
+	}
+	seen := map[string]bool{thread.ID: true}
+	for parent := thread.ParentThreadID; parent != nil && !seen[*parent]; {
+		seen[*parent] = true
+		above, err := s.publish(*parent)
+		if err != nil || above.Thread.CreatedBy != "agent" {
+			return
+		}
+		parent = above.Thread.ParentThreadID
+	}
+}

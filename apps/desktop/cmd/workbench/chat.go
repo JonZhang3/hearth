@@ -88,6 +88,10 @@ type chatView struct {
 	turnChanges map[string]*chatTurnChangesState
 	// agentListOpen holds the Agent summaries the user expanded or collapsed.
 	agentListOpen map[string]bool
+	// agentRequests holds what this Chat's children ask, by Agent, each in a
+	// view of its own whose agentRequest names the request.
+	agentRequests map[string]*chatView
+	agentRequest  string
 	// agentsListState scrolls this Chat's Agents list.
 	agentsListState n.ListState
 	// agentTranscript marks a child Agent's read-only transcript, which has

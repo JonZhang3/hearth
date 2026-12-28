@@ -15,7 +15,9 @@ import (
 
 type chatApprovalOption struct{ ID, Label, Scope, Host string }
 
-func (d *desktop) chatApprovalCard(ctx *n.Context, panel n.Element, activity c.ChatActivity, count int, submitting, disabled, focus bool, respond func(string)) {
+// chatApprovalCard fills panel with a request for approval. inline is one of
+// several in the timeline, so no key answers it.
+func (d *desktop) chatApprovalCard(ctx *n.Context, panel n.Element, activity c.ChatActivity, count int, submitting, disabled, focus, inline bool, respond func(string)) {
 	t, tr := d.theme, d.tr
 	var approval struct {
 		Request, Details, Description, URL string
@@ -55,6 +57,16 @@ func (d *desktop) chatApprovalCard(ctx *n.Context, panel n.Element, activity c.C
 	details = chatNamedToolLabel(details)
 	if activity.Payload["provider"] != "opencode" { // There it can be a command.
 		request = chatApprovalRequestLabel(request)
+	}
+	var work struct{ Name, Title, RuntimeMode string }
+	raw, _ := json.Marshal(activity.Payload["agentRequest"])
+	if _ = json.Unmarshal(raw, &work); work.Name != "" {
+		if work.RuntimeMode == "provider-default" {
+			request = tr.ChatResponseAgentRequestOwnRules(work.Name, work.Title)
+		} else {
+			permission, _ := tr.ChatPermissionLabel(work.RuntimeMode)
+			request = tr.ChatResponseAgentRequest(work.Name, work.Title, permission)
+		}
 	}
 	if request != "" {
 		n.Scroll(ctx).FillWidth().MaxHeight(96).Children(func() { n.Text(ctx, request).FillWidth().Wrap().Selectable().FontSize(t.UIFontSize) })
@@ -134,6 +146,12 @@ func (d *desktop) chatApprovalCard(ctx *n.Context, panel n.Element, activity c.C
 			label := d.chatApprovalLabel(choice.Label)
 			if choice.ID == "accept" && activity.Payload["provider"] == "opencode" {
 				label = tr.ChatPermissionOpenCodeOnce()
+			} else if choice.ID == "accept" && work.Name != "" {
+				// Hearth asks once per Chat whether an agent may work for it.
+				label = tr.ChatResponseAcceptForSession()
+			}
+			if inline {
+				return t.Button(ctx.Key(choice.ID), u.ButtonOptions{Label: label, Variant: variant, Size: "sm", Disabled: disabled})
 			}
 			return t.Button(ctx.Key(choice.ID), u.ButtonOptions{Label: label, Variant: variant, Size: "sm", Disabled: disabled, Children: func() {
 				n.Text(ctx, label).SingleLine()
@@ -180,7 +198,7 @@ func (d *desktop) chatApprovalCard(ctx *n.Context, panel n.Element, activity c.C
 		})
 	})
 	// Escape in the choices menu closes the menu without answering the request.
-	if !disabled && !wasOpen && !menu.Open && deny.ID != "" && panel.Shortcut(0, n.KeyEscape) && !ctx.ShortcutRepeated() {
+	if !inline && !disabled && !wasOpen && !menu.Open && deny.ID != "" && panel.Shortcut(0, n.KeyEscape) && !ctx.ShortcutRepeated() {
 		respond(deny.ID)
 	}
 }

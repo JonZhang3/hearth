@@ -26,10 +26,14 @@ type agentTool struct {
 
 func agentTools() []agentTool {
 	var tools []agentTool
-	add := func(name, method, description string, fields ...string) {
+	// Each field is a required text. optional describes the ones that aren't.
+	add := func(name, method, description string, optional map[string]string, fields ...string) {
 		props := map[string]any{}
 		for _, f := range fields {
 			props[f] = map[string]any{"type": "string", "minLength": 1}
+		}
+		for f, about := range optional {
+			props[f] = map[string]any{"type": "string", "description": about}
 		}
 		schema := map[string]any{"type": "object", "additionalProperties": false, "properties": props}
 		if len(fields) > 0 {
@@ -37,10 +41,15 @@ func agentTools() []agentTool {
 		}
 		tools = append(tools, agentTool{name, description, schema, method})
 	}
-	add("create_agent", "create", "Create a managed child agent for a focused task. The child runs independently and reports completion back to this conversation, so do not poll it with list_agents or ask it to report.", "title", "prompt")
-	add("send_agent_input", "prompt", "Queue additional instructions for a managed child agent. Its result is reported back to this conversation when it finishes.", "agent_id", "prompt")
-	add("list_agents", "list", "List this conversation's agents and their status.")
-	add("manage_agent", "action", "Cancel, detach or archive a managed child agent.", "agent_id", "action")
+	add("create_agent", "create", "Create a managed child agent for a focused task. The child runs independently in this worktree and reports completion back to this conversation, so do not poll it with list_agents or ask it to report. It sees only the prompt, so include what it needs to know. By default it is the same agent and model as you. Pass agent and model to give the task to another, when the user asks for one or their settings name it for this work.", map[string]string{
+		"agent":  "ID of the agent, such as codex or claude. Defaults to the agent of this conversation, or the one that offers model.",
+		"model":  "ID of the model. Defaults to the agent's own default.",
+		"effort": "Reasoning effort, one of those list_agent_models names for the model.",
+	}, "title", "prompt")
+	add("list_agent_models", "models", "List the agents and models create_agent can use, and what the user finds them suited for. Not needed when the user or their settings already named the model.", map[string]string{"query": "Only models whose ID or name contains this."})
+	add("send_agent_input", "prompt", "Queue additional instructions for a managed child agent. Its result is reported back to this conversation when it finishes.", nil, "agent_id", "prompt")
+	add("list_agents", "list", "List this conversation's agents, their models and status. An agent that is waiting needs an answer or approval from the user, who sees the request in this conversation.", nil)
+	add("manage_agent", "action", "Cancel, detach or archive a managed child agent.", nil, "agent_id", "action")
 	return tools
 }
 
@@ -59,14 +68,31 @@ func (s *ChatService) callAgentTool(ctx context.Context, parent string, t agentT
 		return s.readThreadTool(ctx, parent, arguments)
 	}
 	var fields struct {
-		Title, Prompt, Action string
-		AgentID               string `json:"agent_id"`
+		Title, Prompt, Action, Agent, Model, Effort, Query string
+		AgentID                                            string `json:"agent_id"`
 	}
-	if err := json.Unmarshal(arguments, &fields); err != nil {
-		return "", err
+	if len(arguments) > 0 {
+		if err := json.Unmarshal(arguments, &fields); err != nil {
+			return "", err
+		}
 	}
-	q, _ := json.Marshal(chatAgentRequest{ParentThreadID: parent, Title: fields.Title, Prompt: fields.Prompt, ThreadID: fields.AgentID, Action: fields.Action})
-	result, err := s.handleAgent(ctx, c.Request{ID: uuid.NewString(), Method: "chat.agents." + t.method, Params: q})
+	var result any
+	var err error
+	switch t.method {
+	case "create":
+		result, err = s.requestAgent(ctx, parent, fields.Title, fields.Prompt, fields.Agent, fields.Model, fields.Effort)
+	case "models":
+		result, err = s.listAgentModels(parent, fields.Query)
+	default:
+		q, _ := json.Marshal(chatAgentRequest{ParentThreadID: parent, Prompt: fields.Prompt, ThreadID: fields.AgentID, Action: fields.Action})
+		result, err = s.handleAgent(ctx, c.Request{ID: uuid.NewString(), Method: "chat.agents." + t.method, Params: q})
+	}
+	if agents, ok := result.([]c.ChatAgent); ok {
+		// The user answers a child's request; its details are not for the parent.
+		for i := range agents {
+			agents[i].Request = nil
+		}
+	}
 	if err != nil {
 		return err.Error(), errAgentToolFailed
 	}
@@ -287,6 +313,7 @@ export default function(pi) {
 			taken, _ = mcpLaunchServers(ctx, cfg, cwd, env, args)
 		}
 		name = launch.freeServerName(hearthAgentsServer, mcpNativeNames{configured: taken})
+		launch.agentServer = name
 		launch.acpServers, launch.acpOwn = append(launch.acpServers, acpServer(name, url, auth)), []string{name}
 		if len(browserTools) > 0 {
 			launch.acpServers, launch.acpOwn = append(launch.acpServers, acpServer(browserName, browserURL, auth)), append(launch.acpOwn, browserName)
