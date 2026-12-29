@@ -44,7 +44,8 @@ func (t *Theme) Alert(ctx *n.Context, o AlertOptions) n.Element {
 		if o.Icon != nil {
 			icon := n.Box(ctx).Size(16, 16).Shrink(0)
 			if o.Action == nil {
-				icon.Translate(0, 2)
+				// In the middle of the first line.
+				icon.Translate(0, (t.UIFontSize+6-16)/2)
 			}
 			icon.Children(o.Icon)
 		}

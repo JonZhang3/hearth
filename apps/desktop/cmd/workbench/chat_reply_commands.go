@@ -183,12 +183,6 @@ func commandConnector(ctx *n.Context, color n.Color) {
 	})
 }
 
-// levelWithIcon raises a label a little. Fonts leave more room above their
-// glyphs than below, so a centered label looks lower than the icon beside it.
-func (d *desktop) levelWithIcon(label n.Element) n.Element {
-	return label.Translate(0, -.05*d.theme.UIFontSize)
-}
-
 // replyCommandRow follows a command once it has run: its output, how it ended
 // and, when the agent does not have the result, a button that gives it.
 func (d *desktop) replyCommandRow(ctx *n.Context, state *chatMarkdownState, command chatReplyCommand) {
@@ -202,7 +196,7 @@ func (d *desktop) replyCommandRow(ctx *n.Context, state *chatMarkdownState, comm
 	t, tr := d.theme, d.tr
 	input := c.ScriptRunInput{WorktreeID: state.worktree, ScriptID: command.id}
 	note := func(text, color string) {
-		d.levelWithIcon(n.Text(ctx, text)).SingleLine().MinWidth(0).FontSize(t.UIFontSize - 1.2).TextColor(t.Tokens.Color(color)).FontFeatures("tnum").Unselectable()
+		n.Text(ctx, text).SingleLine().MinWidth(0).FontSize(t.UIFontSize - 1.2).TextColor(t.Tokens.Color(color)).FontFeatures("tnum").Unselectable()
 	}
 	n.Row(ctx.Key("command-run")).MaxWidthPercent(100).MinHeight(commandRowHeight).Margin(commandRowMargin, 0, 0, 0).Padding(0, 0, 0, 14).Gap(commandLineGap).AlignItems(n.Center).Children(func() {
 		commandConnector(ctx, t.Tokens.Color("muted-foreground").Alpha(.45))
@@ -212,7 +206,7 @@ func (d *desktop) replyCommandRow(ctx *n.Context, state *chatMarkdownState, comm
 			const iconInset = 2
 			if t.Button(ctx.Key("output"), u.ButtonOptions{Label: tr.ChatCommandViewOutput(), Variant: u.ButtonGhost, Size: "sm", Disabled: !ran, Children: func() {
 				n.Icon(ctx, icons.Get("ComputerTerminal01Icon", false)).Size(14, 14).AccessHidden(true)
-				d.levelWithIcon(n.Text(ctx, tr.ChatCommandViewOutput())).SingleLine()
+				n.Text(ctx, tr.ChatCommandViewOutput()).SingleLine()
 			}}).Padding(0, 6, 0, commandLineGap-iconInset).Margin(0, 0, 0, -commandLineGap).Shrink(0).Clicked() {
 				d.openReplyCommandOutput(state.worktree, run)
 			}
@@ -236,7 +230,7 @@ func (d *desktop) replyCommandRow(ctx *n.Context, state *chatMarkdownState, comm
 				note(tr.ChatCommandSecretsMasked(), "muted-foreground")
 			}
 			if t.Button(ctx.Key("hand-over"), u.ButtonOptions{Label: tr.ChatCommandHandOver(), Variant: u.ButtonGhost, Size: "sm", Disabled: busy, Children: func() {
-				d.levelWithIcon(n.Text(ctx, tr.ChatCommandHandOver())).SingleLine()
+				n.Text(ctx, tr.ChatCommandHandOver()).SingleLine()
 				n.Icon(ctx, chatSendGlyph).Size(14, 14).AccessHidden(true)
 			}}).PaddingX(6).Shrink(0).Clicked() {
 				d.sendCommand(input, d.client.HandOverScriptRun, tr.ErrorTitlesHandOverCommand())
@@ -320,13 +314,13 @@ func (d *desktop) chatCommandResult(ctx *n.Context, id, worktree, message string
 			})
 		})
 		n.Icon(ctx, icons.Get("ComputerTerminal01Icon", false)).Size(16, 16).Margin(0, 7, 0, commandLineGap).Shrink(0).AccessHidden(true)
-		command := d.levelWithIcon(n.Text(ctx, chatQueueExcerpt(result.Command))).SingleLine().MinWidth(0)
+		command := n.Text(ctx, chatQueueExcerpt(result.Command)).SingleLine().MinWidth(0)
 		t.TooltipIfTruncated(ctx, command, command, result.Command)
 		tone := "faint-foreground"
 		if result.ExitCode != 0 {
 			tone = "destructive"
 		}
-		d.levelWithIcon(n.Text(ctx, commandOutcome(tr, result.ExitCode))).SingleLine().Margin(0, 0, 0, 10).Shrink(0).FontSize(t.UIFontSize - 1.2).FontFeatures("tnum").TextColor(t.Tokens.Color(tone))
+		n.Text(ctx, commandOutcome(tr, result.ExitCode)).SingleLine().Margin(0, 0, 0, 10).Shrink(0).FontSize(t.UIFontSize - 1.2).FontFeatures("tnum").TextColor(t.Tokens.Color(tone))
 		if run, kept := d.commandRuns.resultRun(worktree, message); kept {
 			open := t.Button(ctx.Key("output"), u.ButtonOptions{Label: tr.ChatCommandViewOutput(), Variant: u.ButtonGhost, Size: "icon-xs", Children: func() {
 				n.Icon(ctx, icons.Get("ArrowRight01Icon", false)).Size(14, 14).AccessHidden(true)

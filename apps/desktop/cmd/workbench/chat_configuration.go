@@ -1354,7 +1354,7 @@ func (d *desktop) chatModePicker(ctx *n.Context, view *chatView, compact bool) {
 			}
 			options = append(options, u.SelectOption{Value: option, Label: title, Foreground: foreground, Render: func(ctx *n.Context, item n.Element) {
 				item.Padding(10, 12).AlignItems(n.Start)
-				n.Icon(ctx, icons.Get(chatPermissionIcon(option), false)).Size(18, 18).Margin(2, 0, 0, 0).TextColor(foreground)
+				n.Icon(ctx, icons.Get(chatPermissionIcon(option), false)).Size(18, 18).Margin((t.UIFontSize*1.5-18)/2, 0, 0, 0).TextColor(foreground) // In the middle of the title's line.
 				n.Column(ctx).Grow(1).MinWidth(0).Gap(2).Margin(0, 0, 0, 2).Children(func() {
 					n.Text(ctx, title).FillWidth().FontSize(t.UIFontSize).FontWeight(400).TextColor(foreground)
 					n.Text(ctx, description).FillWidth().FontSize(t.UIFontSize).FontWeight(400).FixedLineHeight(max(16, t.UIFontSize*16/14)).TextColor(detail)

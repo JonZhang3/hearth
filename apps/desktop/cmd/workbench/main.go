@@ -1179,10 +1179,6 @@ func (d *desktop) chatViewContent(ctx *n.Context) {
 			item.NoTooltip = true
 			item.Content = func(ctx *n.Context) { d.chatContent(ctx, chat) }
 			item.Icon = func(ctx *n.Context) { d.chatTabIcon(ctx, chat) }
-			item.StyleLabel = func(label n.Element) {
-				// Optically align the title glyphs with the centered provider icon.
-				label.Translate(0, -.07*d.theme.UIFontSize)
-			}
 		}
 		if terminal, ok := tab.(*c.TerminalTab); ok && item.ID == chatTabID && !item.Disabled {
 			// An agent Terminal's own view presents it as its Chat: first,
@@ -1192,9 +1188,6 @@ func (d *desktop) chatViewContent(ctx *n.Context) {
 			item.Unclosable = true
 			item.NoTooltip = true
 			item.Icon = func(ctx *n.Context) { d.terminalAgentTabMark(ctx, terminal) }
-			item.StyleLabel = func(label n.Element) {
-				label.Translate(0, -.07*d.theme.UIFontSize)
-			}
 		}
 		items = append(items, item)
 	}
