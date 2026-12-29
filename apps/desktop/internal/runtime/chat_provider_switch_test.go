@@ -98,7 +98,7 @@ for line in sys.stdin:
         save(params['threadId'])
         with open(os.path.join(root, 'added-' + params['threadId']), 'a') as added:
             for item in params['items']:
-                kind = {'user':'input_text', 'assistant':'output_text'}[item['role']]
+                kind = {'user':'input_text', 'developer':'input_text', 'assistant':'output_text'}[item['role']]
                 added.write(json.dumps(item['role'].capitalize() + ': ' + ''.join(part['text'] for part in item['content'] if part['type'] == kind)) + '\n')
         if exists('lose-answer'): sys.exit(1)
     out(id=event['id'], result=result)
@@ -1251,6 +1251,10 @@ func TestEveryProviderLearnsTheProjectFolders(t *testing.T) {
 			_, prompt := f.ask(of, content)
 			if !strings.Contains(prompt.Text, content) || strings.Contains(prompt.Text, "project-folders") != (folder != "") || !strings.Contains(prompt.Text, folder) {
 				t.Fatalf("%s should have read %q beside its message:\n%s", of.name, folder, prompt.Text)
+			}
+			// Codex's own apps show whatever a message brings as the user's words.
+			if of.kind == "codex" && folder != "" && !strings.Contains(prompt.Text, "Developer: <hearth-system>") {
+				t.Fatalf("Codex should have read the folders outside the message:\n%s", prompt.Text)
 			}
 		}
 		worktree, err := f.storage.GetWorktree("ws")

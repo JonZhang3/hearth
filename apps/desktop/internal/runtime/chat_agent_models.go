@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/JonZhang3/hearth/apps/desktop/internal/runtime/providers/codex"
 	c "github.com/JonZhang3/hearth/internal/contracts"
 	"github.com/JonZhang3/hearth/internal/core"
 	"github.com/google/uuid"
@@ -27,6 +28,12 @@ type chatNotes struct {
 
 // noNote is the identity of a list that has nothing in it.
 const noNote = "none"
+
+// The kinds of notes, which tell them from other system messages in a session.
+const (
+	agentModelsNote    = "agent-models"
+	projectFoldersNote = "project-folders"
+)
 
 // chatNotes collects what the session, nil for a new one, has yet to learn.
 func (service *ChatService) chatNotes(ctx context.Context, thread c.ChatThread, native *chatNativeSession, cwd string) (notes chatNotes, err error) {
@@ -44,6 +51,39 @@ func (service *ChatService) chatNotes(ctx context.Context, thread c.ChatThread, 
 // record keeps with a message what its Provider learned from it.
 func (n chatNotes) record(message *c.ChatMessage) {
 	message.AgentModels, message.ProjectFolders = n.models, n.folders
+}
+
+// addCodexNotes puts the notes into the history of a Codex thread, in front of the
+// message they go with. As the developer's words they show in no app that lists the
+// thread, and never give it its name. It returns false if this Codex does not take
+// them, so that the message has to bring them. A second attempt does no harm: a
+// list replaces any earlier one.
+func addCodexNotes(ctx context.Context, client *codex.Client, thread string, notes chatNotes) (bool, error) {
+	ctx, cancel := context.WithTimeout(ctx, handoffAddLimit)
+	defer cancel()
+	err := client.AddHistory(ctx, thread, []codex.HistoryMessage{{Role: "developer", Text: notes.text}})
+	var refused *codex.RPCError
+	if errors.As(err, &refused) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+// withoutNotes is the text of a message as the user wrote it, from a session whose
+// Provider keeps the notes as a part of the message.
+func withoutNotes(text string) string {
+	for {
+		start := strings.LastIndex(text, c.ChatSystemMessageOpen)
+		if start < 0 {
+			return text
+		}
+		var note struct{ Kind string }
+		block := strings.TrimSpace(text[start:])
+		if !c.IsChatSystemMessage(block) || c.ReadChatSystemMessage(block, &note) != nil || note.Kind != agentModelsNote && note.Kind != projectFoldersNote {
+			return text
+		}
+		text = strings.TrimSpace(text[:start])
+	}
 }
 
 // knownNote is the identity of the list that the session was last told, which messages
@@ -94,7 +134,7 @@ func (service *ChatService) agentModelNote(ctx context.Context, thread c.ChatThr
 		Kind   string  `json:"kind"`
 		Note   string  `json:"note"`
 		Models []entry `json:"models,omitempty"`
-	}{Kind: "agent-models", Note: "The user removed the list of models that suit certain work. Any earlier list no longer applies."}
+	}{Kind: agentModelsNote, Note: "The user removed the list of models that suit certain work. Any earlier list no longer applies."}
 	if len(settings.AgentModels) > 0 {
 		payload.Note = "From the user's settings, not part of the message: which models suit which work. It replaces any earlier list. " +
 			"The user explicitly asks for this delegation: when a task, or a separable part of it, clearly matches what a model suits, give it to that model with create_agent, passing agent, model and effort as listed. " +

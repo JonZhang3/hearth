@@ -1016,8 +1016,15 @@ func (service *ChatService) runTurn(ctx context.Context, execution *chatExecutio
 		}
 	}
 	if notes.text != "" {
-		// After the message, which Codex shows as the name of the session.
-		turnInput = append(turnInput, codex.TurnInput{Type: "text", Text: notes.text})
+		added, err := addCodexNotes(ctx, client, opened.Thread.ID, notes)
+		if err != nil {
+			giveUp(err)
+			return
+		}
+		if !added {
+			// After the message, which Codex shows as the name of the session.
+			turnInput = append(turnInput, codex.TurnInput{Type: "text", Text: notes.text})
+		}
 		execution.notes = notes
 	}
 	result, err := session.Start(ctx, codex.TurnOptions{ThreadID: opened.Thread.ID, RuntimeMode: thread.RuntimeMode, Selection: selection, InteractionMode: thread.InteractionMode, StandardTier: host.standardTier(opened.Thread.ID), Folders: folders, Input: turnInput})

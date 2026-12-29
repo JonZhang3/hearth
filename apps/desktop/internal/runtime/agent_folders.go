@@ -221,7 +221,7 @@ func (service *ChatService) folderNote(ctx context.Context, thread c.ChatThread,
 		Kind    string        `json:"kind"`
 		Note    string        `json:"note"`
 		Folders []agentFolder `json:"folders,omitempty"`
-	}{Kind: "project-folders", Note: "The user's project now has only the folder you started in. Any earlier list of folders no longer applies."}
+	}{Kind: projectFoldersNote, Note: "The user's project now has only the folder you started in. Any earlier list of folders no longer applies."}
 	identity = noNote
 	if len(folders) > 1 {
 		payload.Folders = folders

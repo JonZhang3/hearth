@@ -254,7 +254,8 @@ func (c *Client) ForkSide(ctx context.Context, options SideForkOptions) (ThreadR
 	return result, nil
 }
 
-// HistoryMessage is a message of a conversation. Role is "user" or "assistant".
+// HistoryMessage is a message of a conversation. Role is "user", "assistant", or
+// "developer" for words that only the model reads.
 type HistoryMessage struct{ Role, Text string }
 
 // AddHistory puts messages at the end of a loaded thread's history without

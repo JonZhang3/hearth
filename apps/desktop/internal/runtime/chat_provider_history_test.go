@@ -2423,6 +2423,38 @@ func TestProviderHistoryAttachmentEnvelopeCannotReadLocalFile(t *testing.T) {
 	}
 }
 
+// What Hearth told an agent beside a message is not what the user wrote, and must
+// not stand in the message once its session is read again.
+func TestImportedMessagesLeaveOutHearthsNotes(t *testing.T) {
+	t.Parallel()
+	block := func(kind string) string {
+		text, err := c.FormatChatSystemMessage(map[string]string{"kind": kind, "note": "for the agent"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return text
+	}
+	result := block("command-result")
+	quoted := "Why did it say " + block(projectFoldersNote) + " here?"
+	for _, test := range []struct{ text, want string }{
+		{"question\n" + block(projectFoldersNote), "question"},
+		{"question\n" + block(projectFoldersNote) + "\n\n" + block(agentModelsNote), "question"},
+		{block(agentModelsNote), ""}, // Claude Code keeps it as a part of its own.
+		{result, result},
+		{quoted, quoted},
+	} {
+		var transcript historyTranscript
+		transcript.message("user", "assistant", test.text, "item", "turn", chatNow(), false)
+		got := ""
+		if len(transcript.messages) > 0 {
+			got = transcript.messages[0].Content
+		}
+		if got != test.want {
+			t.Errorf("imported %q, want %q", got, test.want)
+		}
+	}
+}
+
 // Saving a Claude file must never replace the original with a Read excerpt.
 func TestClaudeHistoryFileExportPreservesCompleteContent(t *testing.T) {
 	t.Parallel()

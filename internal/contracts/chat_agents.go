@@ -124,7 +124,8 @@ func (t ChatThread) AgentTurnState() (ChatAgentTurn, bool) {
 }
 
 const (
-	chatSystemMessageOpen  = "<hearth-system>\n"
+	// ChatSystemMessageOpen begins every message that FormatChatSystemMessage wrote.
+	ChatSystemMessageOpen  = "<hearth-system>\n"
 	chatSystemMessageClose = "\n</hearth-system>"
 )
 
@@ -135,26 +136,26 @@ func FormatChatSystemMessage(payload any) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return chatSystemMessageOpen + string(raw) + chatSystemMessageClose, nil
+	return ChatSystemMessageOpen + string(raw) + chatSystemMessageClose, nil
 }
 
 // ReadChatSystemMessage decodes the payload of a message FormatChatSystemMessage
 // wrote.
 func ReadChatSystemMessage(content string, payload any) error {
-	body := strings.TrimSuffix(strings.TrimPrefix(content, chatSystemMessageOpen), chatSystemMessageClose)
+	body := strings.TrimSuffix(strings.TrimPrefix(content, ChatSystemMessageOpen), chatSystemMessageClose)
 	return json.Unmarshal([]byte(body), payload)
 }
 
 // IsChatSystemMessage recognizes Runtime-authored input, including input
 // replayed from a Provider transcript.
 func IsChatSystemMessage(content string) bool {
-	return strings.HasPrefix(content, chatSystemMessageOpen) && strings.HasSuffix(content, chatSystemMessageClose)
+	return strings.HasPrefix(content, ChatSystemMessageOpen) && strings.HasSuffix(content, chatSystemMessageClose)
 }
 
 // ChatSystemMessagePayload is the SQL expression for the JSON inside a system
 // message whose content is the expression given.
 func ChatSystemMessagePayload(content string) string {
-	return "replace(replace(" + content + ",'" + chatSystemMessageOpen + "',''),'" + chatSystemMessageClose + "','')"
+	return "replace(replace(" + content + ",'" + ChatSystemMessageOpen + "',''),'" + chatSystemMessageClose + "','')"
 }
 
 // CommandResultKind marks the system message that holds a CommandResult.
