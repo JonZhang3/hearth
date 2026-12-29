@@ -70,6 +70,9 @@ type CommandOptions struct {
 	Focus                              bool
 	Back                               func()
 	BeforeInput, BeforeList, AfterList func()
+	// Step is called with -1 or 1 for Left or Right where the caret has nowhere
+	// to go: at the start or the end of the query, so on both sides without one.
+	Step func(delta int)
 	// InputFooter draws below the default search field, above the line that
 	// divides the field from the results.
 	InputFooter func()
@@ -136,6 +139,25 @@ func (t *Theme) Command(ctx *n.Context, state *CommandState, query *string, item
 			} else if input.Shortcut(0, n.KeyLeft) {
 				o.Back()
 			}
+		}
+		if o.Step != nil {
+			start, end := input.TextSelection()
+			length, composing := len([]rune(*query)), input.Composing()
+			input.HandleInput(func(event n.InputEvent) bool {
+				// A held key stops at the edge of the text instead of stepping on.
+				if event.Kind != n.InputKeyDown || event.Mods != 0 || event.Repeat || composing || o.Disabled || start != end {
+					return false
+				}
+				switch {
+				case event.Key == n.KeyLeft && start == 0:
+					o.Step(-1)
+				case event.Key == n.KeyRight && end == length:
+					o.Step(1)
+				default:
+					return false
+				}
+				return true
+			})
 		}
 		type ranked struct {
 			item  *CommandItem

@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"path"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf16"
@@ -112,6 +113,11 @@ func (d *desktop) quickOpenDialog(ctx *n.Context) {
 			Label: tr.QuickSearchPlaceholder(), Placeholder: tr.QuickSearchPlaceholder(), Empty: tr.QuickSearchNoResults(),
 			Inline: true, NoFilter: true, HideEmpty: searching, Disabled: !s.open, PreferFirstResult: true, FadeEdges: true, Virtualize: true,
 			Focus: focusInput, ListKey: s.category, InputFooter: func() { d.quickOpenCategories(ctx) },
+			Step: func(delta int) {
+				order := []string{quickOpenAll, quickOpenChats, quickOpenProjects}
+				i := slices.Index(order, s.category)
+				s.category = order[(i+delta+len(order))%len(order)]
+			},
 			// Below the panel's top and its search field, a short window keeps a margin.
 			MaxHeight: min(height*.6, 512, height*.8-106),
 			AfterList: func() {
