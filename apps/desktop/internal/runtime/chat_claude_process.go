@@ -204,6 +204,7 @@ func (service *ChatService) startClaudeProcess(ctx context.Context, thread c.Cha
 		return nil, err
 	}
 	args := append([]string{}, launch.arguments...)
+	var readable []string
 	if !thread.IsSideChat() {
 		folders, err := service.writableFolders(thread.WorktreeID, cwd)
 		if err != nil {
@@ -213,8 +214,7 @@ func (service *ChatService) startClaudeProcess(ctx context.Context, thread c.Cha
 		for _, folder := range folders {
 			args = append(args, "--add-dir", folder)
 		}
-		readable, err := service.readableFolders(thread.WorktreeID, cwd)
-		if err != nil {
+		if readable, err = service.readableFolders(thread.WorktreeID, cwd); err != nil {
 			launch.cleanup()
 			return nil, err
 		}
@@ -263,10 +263,7 @@ func (service *ChatService) startClaudeProcess(ctx context.Context, thread c.Cha
 		initialize["promptSuggestions"] = true
 		p.suggestion = newClaudeSuggestion()
 	}
-	if readable, err := service.readableFolders(thread.WorktreeID, cwd); err != nil {
-		p.close()
-		return nil, err
-	} else if !thread.IsSideChat() && len(readable) > 0 {
+	if len(readable) > 0 {
 		initialize["hooks"] = map[string]any{"PreToolUse": []any{map[string]any{"matcher": claudeEditTools, "hookCallbackIds": []string{claudeEditHook}, "timeout": 180}}}
 	}
 	response, err := p.control(ctx, initialize)
@@ -292,10 +289,11 @@ func (service *ChatService) startClaudeProcess(ctx context.Context, thread c.Cha
 // while no turn is reading, so other output in between is not a turn's.
 func (p *claudeProcess) control(ctx context.Context, request map[string]any) (map[string]any, error) {
 	id := uuid.NewString()
-	if err := p.send(map[string]any{"type": "control_request", "request_id": id, "request": request}); err != nil {
-		return nil, err
-	}
 	failure := errors.New("Claude Code disconnected")
+	if err := p.send(map[string]any{"type": "control_request", "request_id": id, "request": request}); err != nil {
+		// Claude may have ended already. What it wrote before tells why.
+		failure = err
+	}
 	for {
 		select {
 		case <-ctx.Done():
