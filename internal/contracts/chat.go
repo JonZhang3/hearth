@@ -171,7 +171,10 @@ type ChatMessage struct {
 	AcceptedProviderID string `json:"acceptedProviderId,omitempty"`
 	// AgentModels identifies the list of models for certain work that went to
 	// the Provider with this message. It is empty if the message brought none.
-	AgentModels     string          `json:"agentModels,omitempty"`
+	AgentModels string `json:"agentModels,omitempty"`
+	// ProjectFolders identifies the list of the Project's folders that went to the
+	// Provider with this message. It is empty if the message brought none.
+	ProjectFolders  string          `json:"projectFolders,omitempty"`
 	ID              string          `json:"id"`
 	ThreadID        string          `json:"threadId"`
 	TurnID          string          `json:"turnId,omitempty"`

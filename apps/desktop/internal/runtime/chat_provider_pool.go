@@ -507,7 +507,7 @@ func (service *ChatService) prewarmProvider(thread c.ChatThread, target *chatLau
 
 // providerLaunchFingerprint captures every input a fresh Provider process
 // reads at launch: its configuration, Worktree, environment, managed MCP
-// servers, and the settings and credential files at paths, so a new sign-in
+// servers, the other folders of the Project, and the settings and credential files at paths, so a new sign-in
 // in the Provider's own tools retires a kept process. A process is reused only while
 // all of them are unchanged. Model and permission mode are not inputs; a
 // turn applies them to the process it gets.
@@ -522,13 +522,16 @@ func (service *ChatService) providerLaunchFingerprint(config c.ProviderInstanceC
 			settings = append(settings, fmt.Sprintf("%s:%d/%d", path, info.ModTime().UnixNano(), info.Size()))
 		}
 	}
+	// A failed read shows when the process starts.
+	folders, _ := service.writableFolders(cwd)
 	raw, _ := json.Marshal(struct {
 		Config   c.ProviderInstanceConfig
 		CWD      string
 		Env      []string
 		MCP      []string
 		Settings []string
-	}{config, cwd, probeEnvironmentEntries(env), mcp, settings})
+		Folders  []string
+	}{config, cwd, probeEnvironmentEntries(env), mcp, settings, folders})
 	sum := sha256.Sum256(raw)
 	return hex.EncodeToString(sum[:])
 }

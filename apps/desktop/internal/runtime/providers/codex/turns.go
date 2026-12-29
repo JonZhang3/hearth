@@ -98,13 +98,17 @@ type TurnOptions struct {
 	// StandardTier is the service tier of a turn without Fast. Codex keeps the
 	// tier of the last turn, so turning Fast off has to name another.
 	StandardTier string
-	Input        []TurnInput
+	// Folders are absolute directories beside the thread's own that the turn may write to.
+	Folders []string
+	Input   []TurnInput
 }
 
-func permissionParams(mode string, turn bool) (map[string]any, error) {
+// permissionParams maps a permission mode to the parameters of a turn, which name the
+// writable folders beside the thread's own, or to those of a thread.
+func permissionParams(mode string, turn bool, folders []string) (map[string]any, error) {
 	params := map[string]any{"approvalPolicy": "on-request", "approvalsReviewer": "user"}
 	sandbox := "workspace-write"
-	policy := map[string]any{"type": "workspaceWrite", "writableRoots": []string{}, "networkAccess": false, "excludeTmpdirEnvVar": false, "excludeSlashTmp": false}
+	policy := map[string]any{"type": "workspaceWrite", "writableRoots": append([]string{}, folders...), "networkAccess": false, "excludeTmpdirEnvVar": false, "excludeSlashTmp": false}
 	switch mode {
 	case "provider-default", "codex-default":
 	case "read-only-generation":
@@ -158,7 +162,7 @@ func (c *Client) OpenThread(ctx context.Context, options ThreadOptions) (ThreadR
 	if options.Ephemeral && options.ResumeID != "" {
 		return result, errors.New("ephemeral threads cannot resume persisted history")
 	}
-	params, err := permissionParams(options.RuntimeMode, false)
+	params, err := permissionParams(options.RuntimeMode, false, nil)
 	if err != nil {
 		return result, err
 	}
@@ -222,7 +226,7 @@ func (c *Client) ForkSide(ctx context.Context, options SideForkOptions) (ThreadR
 	if !filepath.IsAbs(options.CWD) || options.ThreadID == "" {
 		return result, errors.New("invalid Codex side fork")
 	}
-	params, err := permissionParams(options.RuntimeMode, false)
+	params, err := permissionParams(options.RuntimeMode, false, nil)
 	if err != nil {
 		return result, err
 	}
@@ -289,7 +293,7 @@ func (c *Client) StartTurn(ctx context.Context, options TurnOptions) (TurnResult
 			return result, errors.New("invalid Codex turn input")
 		}
 	}
-	params, err := permissionParams(options.RuntimeMode, true)
+	params, err := permissionParams(options.RuntimeMode, true, options.Folders)
 	if err != nil {
 		return result, err
 	}

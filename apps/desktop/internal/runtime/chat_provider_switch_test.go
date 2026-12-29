@@ -1238,6 +1238,58 @@ func TestEveryProviderLearnsWhichModelSuitsWhat(t *testing.T) {
 	})
 }
 
+// Every Provider learns which folders the Project has, as soon as there are several and
+// again when they change, or it could not work in the ones it does not start in.
+func TestEveryProviderLearnsTheProjectFolders(t *testing.T) {
+	t.Parallel()
+	eachSwitch(t, func(t *testing.T, from, to switchStandIn) {
+		f := newSwitchFixture(t, from, to)
+		// told checks that a message came whole, with or without a list naming folder.
+		told := func(of switchStandIn, content, folder string) {
+			t.Helper()
+			_, prompt := f.ask(of, content)
+			if !strings.Contains(prompt.Text, content) || strings.Contains(prompt.Text, "project-folders") != (folder != "") || !strings.Contains(prompt.Text, folder) {
+				t.Fatalf("%s should have read %q beside its message:\n%s", of.name, folder, prompt.Text)
+			}
+		}
+		worktree, err := f.storage.GetWorktree("ws")
+		if err != nil {
+			t.Fatal(err)
+		}
+		add := func(name string) string {
+			t.Helper()
+			path := filepath.Join(f.root, name)
+			if err := os.Mkdir(path, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			binding, err := f.storage.GetProjectHostBinding(*worktree.BindingID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			binding.ID, binding.RootPath, binding.VCS = name, path, "none"
+			if err := f.storage.addProjectFolders(c.Project{ID: worktree.ProjectID}, nil, []newFolder{{binding: *binding}}); err != nil {
+				t.Fatal(err)
+			}
+			// Agents find it in the message as JSON.
+			raw, _ := json.Marshal(path)
+			return string(raw)
+		}
+		told(from, "alpha", "")
+		docs := add("docs")
+		told(from, "bravo", docs)
+		told(from, "charlie", "")
+		f.choose(to)
+		told(to, "delta", docs)
+		designs := add("designs")
+		told(to, "echo", designs)
+		f.choose(from)
+		told(from, "foxtrot", designs)
+		sqliteExec(t, f.storage, "DELETE FROM project_host_bindings WHERE id IN ('docs','designs')")
+		told(from, "golf", "no longer applies")
+		told(from, "hotel", "")
+	})
+}
+
 // An agent can give work to any other agent. The child runs with a permission
 // its own Provider has and that lets it do no more than the parent may, or the
 // user agrees first, once. Its answer continues the parent's Turn, and only the

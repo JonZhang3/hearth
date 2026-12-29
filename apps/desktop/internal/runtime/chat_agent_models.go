@@ -17,6 +17,45 @@ import (
 	"github.com/google/uuid"
 )
 
+// chatNotes is what a message tells its Provider beside itself, and what the message
+// records of it once the Provider took it.
+type chatNotes struct {
+	text    string // The notes themselves, empty if there is nothing new to tell.
+	models  string // The list of models they bring; see agentModelNote.
+	folders string // The list of folders they bring; see folderNote.
+}
+
+// noNote is the identity of a list that has nothing in it.
+const noNote = "none"
+
+// chatNotes collects what the session, nil for a new one, has yet to learn.
+func (service *ChatService) chatNotes(ctx context.Context, thread c.ChatThread, native *chatNativeSession, cwd string) (notes chatNotes, err error) {
+	models, identity, err := service.agentModelNote(ctx, thread, native)
+	if err != nil {
+		return notes, err
+	}
+	folders, listed, err := service.folderNote(ctx, thread, native, cwd)
+	if err != nil {
+		return notes, err
+	}
+	return chatNotes{text: strings.TrimSpace(folders + "\n\n" + models), models: identity, folders: listed}, nil
+}
+
+// record keeps with a message what its Provider learned from it.
+func (n chatNotes) record(message *c.ChatMessage) {
+	message.AgentModels, message.ProjectFolders = n.models, n.folders
+}
+
+// knownNote is the identity of the list that the session was last told, which messages
+// keep in a field of theirs, or noNote.
+func (service *ChatService) knownNote(ctx context.Context, thread c.ChatThread, native *chatNativeSession, field string) (string, error) {
+	// A session that has yet to take a message of the Chat knows nothing.
+	if native == nil || native.HandoffPending && native.HandoffFrom == 0 {
+		return noNote, nil
+	}
+	return service.storage.knownNote(ctx, thread.ID, *thread.ProviderInstanceID, field)
+}
+
 // agentModelNote is what a message tells its Provider about the user's list of
 // models beside the message itself, and the identity recorded with the message
 // once the Provider took it. Both are empty if the session knows the list.
@@ -33,7 +72,7 @@ func (service *ChatService) agentModelNote(ctx context.Context, thread c.ChatThr
 	if err != nil {
 		return "", "", err
 	}
-	identity = "none"
+	identity = noNote
 	if len(settings.AgentModels) > 0 {
 		raw, err := json.Marshal(settings.AgentModels)
 		if err != nil {
@@ -41,15 +80,9 @@ func (service *ChatService) agentModelNote(ctx context.Context, thread c.ChatThr
 		}
 		identity = uuid.NewSHA1(uuid.NameSpaceOID, raw).String()
 	}
-	known := "none"
-	// A session that has yet to take a message of the Chat knows nothing.
-	if native != nil && (!native.HandoffPending || native.HandoffFrom > 0) {
-		if known, err = service.storage.knownAgentModels(ctx, thread.ID, *thread.ProviderInstanceID); err != nil {
-			return "", "", err
-		}
-	}
-	if known == identity {
-		return "", "", nil
+	known, err := service.knownNote(ctx, thread, native, "agentModels")
+	if err != nil || known == identity {
+		return "", "", err
 	}
 	type entry struct {
 		Agent  string `json:"agent"`
@@ -74,17 +107,17 @@ func (service *ChatService) agentModelNote(ctx context.Context, thread c.ChatThr
 	return note, identity, err
 }
 
-// knownAgentModels is the identity of the list a Provider instance was last told
-// in a Chat, or "none".
-func (s *SQLiteStorage) knownAgentModels(ctx context.Context, thread, instance string) (string, error) {
+// knownNote is the identity of the list a Provider instance was last told in a Chat,
+// which messages keep in a field of theirs, or noNote.
+func (s *SQLiteStorage) knownNote(ctx context.Context, thread, instance, field string) (string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	known := "none"
-	err := s.conn.QueryRowContext(ctx, `SELECT json_extract(m.snapshot_json,'$.agentModels') FROM chat_messages m
-		WHERE m.thread_id=?1 AND json_extract(m.snapshot_json,'$.agentModels')<>'' AND json_extract(m.snapshot_json,'$.acceptedProviderId')=?2
+	known := noNote
+	err := s.conn.QueryRowContext(ctx, `SELECT json_extract(m.snapshot_json,'$.'||?3) FROM chat_messages m
+		WHERE m.thread_id=?1 AND json_extract(m.snapshot_json,'$.'||?3)<>'' AND json_extract(m.snapshot_json,'$.acceptedProviderId')=?2
 		AND NOT EXISTS(SELECT 1 FROM chat_activities a WHERE a.thread_id=?1 AND json_extract(a.snapshot_json,'$.kind')='compaction'
 			AND json_extract(a.snapshot_json,'$.ordinal')>json_extract(m.snapshot_json,'$.ordinal'))
-		ORDER BY json_extract(m.snapshot_json,'$.ordinal') DESC LIMIT 1`, thread, instance).Scan(&known)
+		ORDER BY json_extract(m.snapshot_json,'$.ordinal') DESC LIMIT 1`, thread, instance, field).Scan(&known)
 	if errors.Is(err, sql.ErrNoRows) {
 		err = nil
 	}

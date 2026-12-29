@@ -162,7 +162,7 @@ func (p *chatProviderTurn) started() error {
 		}
 		if message != nil && message.ThreadID == thread.ID {
 			p.service.storage.recordAcceptedChatConfigurationLocked(thread, write, message, p.thread.ModelID, p.thread.ProviderAccountID)
-			message.AgentModels = p.execution.agentModels
+			p.execution.notes.record(message)
 			message.Status, message.TurnID, message.LogicalTurnID, message.UpdatedAt = "done", p.execution.logicalTurn, p.execution.logicalTurn, chatNow()
 			write.Messages = append(write.Messages, *message)
 		}
@@ -318,7 +318,7 @@ func (service *ChatService) runOtherChatProvider(ctx context.Context, execution 
 		p.priorAssistant = native.LastAssistantUUID
 		p.claudeFork, p.claudeRewind = native.ClaudeFork, native.ClaudeRewind
 	}
-	if err := p.tellAgentModels(ctx, native); err != nil {
+	if err := p.tellNotes(ctx, native); err != nil {
 		return err
 	}
 	execution.mu.Lock()
@@ -344,22 +344,22 @@ func (service *ChatService) runOtherChatProvider(ctx context.Context, execution 
 	return cmp.Or(err, p.closeStream())
 }
 
-// tellAgentModels adds the user's list of models to the message if the session,
-// nil for a new one, has yet to learn it. A command takes everything after its
-// name as its own, so the message after it brings the list.
-func (p *chatProviderTurn) tellAgentModels(ctx context.Context, native *chatNativeSession) error {
-	if p.command != "" || p.execution.agentModels != "" {
+// tellNotes adds to the message what the session, nil for a new one, has yet to
+// learn. A command takes everything after its name as its own, so the message after
+// it brings the notes.
+func (p *chatProviderTurn) tellNotes(ctx context.Context, native *chatNativeSession) error {
+	if p.command != "" || p.execution.notes.text != "" {
 		return nil
 	}
-	note, identity, err := p.service.agentModelNote(ctx, p.thread, native)
-	if err != nil || note == "" {
+	notes, err := p.service.chatNotes(ctx, p.thread, native, p.worktree)
+	if err != nil || notes.text == "" {
 		return err
 	}
-	if p.config.Kind == "antigravity" && len(p.text())-len(p.handoff)+len(note)+len("\n\n") > antigravityPromptLimit {
+	if p.config.Kind == "antigravity" && len(p.text())-len(p.handoff)+len(notes.text)+len("\n\n") > antigravityPromptLimit {
 		return nil // A shorter message brings it.
 	}
-	p.input = append(p.input, codex.TurnInput{Type: "text", Text: note})
-	p.execution.agentModels = identity
+	p.input = append(p.input, codex.TurnInput{Type: "text", Text: notes.text})
+	p.execution.notes = notes
 	return nil
 }
 

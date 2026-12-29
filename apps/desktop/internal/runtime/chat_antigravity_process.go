@@ -16,7 +16,10 @@ import (
 )
 
 // antigravityProcess is an `agy acp` process that serves the session of one Chat.
-type antigravityProcess struct{ *acpProcess }
+type antigravityProcess struct {
+	*acpProcess
+	folders []string // What its sessions may change beside their own folder.
+}
 
 // antigravityDirectory is where Antigravity keeps its settings and sessions.
 func antigravityDirectory(env map[string]string, home string) string {
@@ -87,6 +90,10 @@ func (service *ChatService) antigravityLaunchFingerprint(config c.ProviderInstan
 
 // startAntigravityProcess launches Antigravity and opens a session, if given one.
 func (service *ChatService) startAntigravityProcess(ctx context.Context, thread c.ChatThread, config c.ProviderInstanceConfig, cwd string, env map[string]string, session string) (*antigravityProcess, error) {
+	folders, err := service.writableFolders(cwd)
+	if err != nil {
+		return nil, err
+	}
 	launch, err := service.prepareAgentLaunch(ctx, config, cwd, env, config.LaunchArgs, thread)
 	if err != nil {
 		return nil, err
@@ -95,7 +102,7 @@ func (service *ChatService) startAntigravityProcess(ctx context.Context, thread 
 	if err != nil {
 		return nil, err
 	}
-	p := &antigravityProcess{&acpProcess{lineProcess: base, name: "Antigravity", side: thread.IsSideChat()}}
+	p := &antigravityProcess{acpProcess: &acpProcess{lineProcess: base, name: "Antigravity", side: thread.IsSideChat()}, folders: folders}
 	if err = p.initialize(ctx); err == nil && session != "" {
 		err = p.open(ctx, cwd, session)
 	}
@@ -170,14 +177,18 @@ func (p *antigravityProcess) fork(ctx context.Context, cwd, session, step string
 	return forked.SessionID, err
 }
 
-// sessionParams are what each way to open a session takes: its folder and the MCP
+// sessionParams are what each way to open a session takes: its folders and the MCP
 // servers Hearth adds. The model gets the tools of Hearth's own in full, as it
 // would otherwise have to read a file before it can call one.
 func (p *antigravityProcess) sessionParams(cwd string) map[string]any {
-	return map[string]any{
+	params := map[string]any{
 		"cwd": cwd, "mcpServers": append([]map[string]any{}, p.launch.acpServers...),
 		"_meta": map[string]any{"antigravity": map[string]any{"eagerMcpServers": append([]string{}, p.launch.acpOwn...)}},
 	}
+	if len(p.folders) > 0 {
+		params["additionalDirectories"] = p.folders
+	}
+	return params
 }
 
 // prewarmAntigravity starts Antigravity for a Chat whose user writes a message.

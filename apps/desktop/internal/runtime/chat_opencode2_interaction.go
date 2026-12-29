@@ -26,7 +26,8 @@ func (t *openCode2Turn) interaction(ctx context.Context, kind string, props map[
 		return t.form(id, session, props)
 	}
 	path := "/api/session/" + session + "/permission/" + id + "/reply"
-	if t.p.thread.AutoAcceptPermissions || t.p.service.mcp.unprompted(chatProviderString(props, "action"), openCodeToolName) {
+	if t.p.thread.AutoAcceptPermissions || t.p.service.mcp.unprompted(chatProviderString(props, "action"), openCodeToolName) ||
+		t.p.mayEnter(chatProviderString(props, "action"), props["resources"]) {
 		// Match the per-turn preference without granting future requests.
 		if _, err := t.conn.request(ctx, http.MethodPost, path, map[string]string{"decision": "once"}, nil); err == nil {
 			return nil

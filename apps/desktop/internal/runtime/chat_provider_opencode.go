@@ -1277,7 +1277,8 @@ func (p *chatProviderTurn) openCodeInteraction(ctx context.Context, request open
 		if id == "" || strings.ContainsAny(id, "/\\?#%") {
 			return nil
 		}
-		if p.thread.AutoAcceptPermissions || p.service.mcp.unprompted(chatProviderString(props, "permission"), openCodeToolName) {
+		if p.thread.AutoAcceptPermissions || p.service.mcp.unprompted(chatProviderString(props, "permission"), openCodeToolName) ||
+			p.mayEnter(chatProviderString(props, "permission"), props["patterns"]) {
 			// Match the per-turn preference without granting future requests.
 			if _, err := request(ctx, "POST", "/permission/"+id+"/reply", map[string]string{"reply": "once"}, nil); err == nil {
 				return nil

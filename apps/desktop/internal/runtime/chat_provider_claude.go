@@ -72,8 +72,8 @@ func (p *chatProviderTurn) runClaude(parent context.Context) error {
 					p.input = slices.Insert(p.input, 0, codex.TurnInput{Type: "text", Text: p.handoff})
 				}
 			}
-			if modelsErr := p.tellAgentModels(ctx, nil); modelsErr != nil {
-				return modelsErr
+			if notesErr := p.tellNotes(ctx, nil); notesErr != nil {
+				return notesErr
 			}
 			log.Printf("Claude session of Chat %s is gone; continuing from the Chat's own history", p.thread.ID)
 			p.resume, p.priorAssistant, p.claudeRewind = "", "", ""

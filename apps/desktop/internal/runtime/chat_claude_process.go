@@ -185,7 +185,22 @@ func (service *ChatService) startClaudeProcess(ctx context.Context, thread c.Cha
 	if err != nil {
 		return nil, err
 	}
-	args := append(append([]string{}, launch.arguments...), "--print", "--verbose", "--input-format", "stream-json", "--output-format", "stream-json", "--include-partial-messages", "--permission-prompt-tool", "stdio", "--permission-mode", mode, "--model", selection.Model)
+	args := append([]string{}, launch.arguments...)
+	if !thread.IsSideChat() {
+		folders, err := service.writableFolders(cwd)
+		if err != nil {
+			launch.cleanup()
+			return nil, err
+		}
+		for _, folder := range folders {
+			args = append(args, "--add-dir", folder)
+		}
+		if len(folders) > 0 && env["CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD"] == "" {
+			// Claude reads the instructions of added folders only if asked to.
+			env["CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD"] = "1"
+		}
+	}
+	args = append(args, "--print", "--verbose", "--input-format", "stream-json", "--output-format", "stream-json", "--include-partial-messages", "--permission-prompt-tool", "stdio", "--permission-mode", mode, "--model", selection.Model)
 	options := claudeSelectedOptions(selection)
 	if options.effort != "" {
 		args = append(args, "--effort", options.effort)
