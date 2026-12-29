@@ -272,6 +272,12 @@ func projectChatTurnRows(snapshot *c.ChatThreadSnapshot, entries []chatTimelineE
 			if row.toolLive {
 				row.waiting = requests[call]
 			}
+			if row.waiting == "approval" && entry.activity.Status == "running" {
+				// Providers report the call before they ask, but it has not started.
+				a := *entry.activity
+				a.Status = "pending"
+				entry.activity = &a
+			}
 			if declined[[2]string{entry.turnID(), call}] && (entry.activity.Status == "failed" || entry.activity.Status == "unknown") {
 				a := *entry.activity
 				a.Status = "declined"

@@ -37,6 +37,9 @@ type composerEditor struct {
 	references string
 	metadata   json.RawMessage
 	height     float32
+	// composing reports that an input method composes text in the last
+	// paragraph, which doc does not hold yet.
+	composing bool
 }
 
 func composerEditorText(body string, raw json.RawMessage) rt.Text {
@@ -343,6 +346,20 @@ func (d *desktop) composerEditorOptions(state *composerEditor, label, placeholde
 			Selection: t.Tokens.Color("primary").Alpha(.25),
 			CodeFont:  t.UIMonospaceFont, CodeSize: 1, CodeBackground: t.Tokens.Color("muted"),
 			CodeBlockBackground: t.Tokens.Color("muted"), CodeBlockRadius: .85, CodeBlockPadding: [2]float32{.8, .55},
+		},
+		// The editor tells only here what it draws besides the document: the text
+		// of an input method. It asks again whenever that text changes.
+		Spans: func(p int, _ rt.ParagraphStyle, spans []ui.Span) []ui.Span {
+			text := state.doc.Text()
+			if p == text.ParagraphCount()-1 {
+				start, end := text.ParagraphRange(text.Len())
+				drawn := 0
+				for _, span := range spans {
+					drawn += utf8.RuneCountInString(span.Text)
+				}
+				state.composing = drawn > end-start
+			}
+			return spans
 		},
 		OnHeight: func(height float32) {
 			if state.height != height {

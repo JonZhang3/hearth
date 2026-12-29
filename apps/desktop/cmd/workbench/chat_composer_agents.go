@@ -377,12 +377,12 @@ func (d *desktop) composerOpenButton(ctx *n.Context, item chatComposerAction) bo
 
 // composerStepPlaceholder tells behind the caret that typing searches the models
 // of an agent. Text an input method still composes takes its place.
-func (d *desktop) composerStepPlaceholder(ctx *n.Context, view *chatView, line float32, composing bool) {
+func (d *desktop) composerStepPlaceholder(ctx *n.Context, view *chatView, line float32) {
 	state, doc := &view.composerMenu, view.composerRich.editor.doc
-	if composing || !state.opened || len(state.steps) == 0 || state.query != "" || state.steps[len(state.steps)-1].model != nil || state.end != doc.Text().Len() {
+	if !state.opened || len(state.steps) == 0 || state.query != "" || state.steps[len(state.steps)-1].model != nil || state.end != doc.Text().Len() {
 		return
 	}
-	if caret, ok := doc.CaretRect(); ok {
+	if caret, ok := doc.CaretRect(); ok && !view.composerRich.editor.composing { // Known once laid out.
 		n.Row(ctx.Key("composer-step-placeholder")).Absolute().Top(caret.Y).Left(caret.X + 6).Height(line).AlignItems(n.Center).PassThrough().Children(func() {
 			n.Text(ctx, d.tr.ChatComposerSearchModels()).SingleLine().FontSize(d.theme.UIFontSize).TextColor(d.theme.Tokens.Color("faint-foreground"))
 		})
