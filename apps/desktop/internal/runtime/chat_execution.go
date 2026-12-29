@@ -1390,7 +1390,7 @@ const chatPluginFallback = "If a plugin does not have relevant callable capabili
 
 // chatAgentInstruction introduces the agents a message asks for. Codex delegates
 // only what it was explicitly asked to, so it says that this is such a request.
-const chatAgentInstruction = "This request explicitly asks for the agents below. Give each its part of the work with the create_agent tool, passing profile, or agent, model and effort, as listed, or with send_agent_input when it already works for this conversation. Then go on with what it reports."
+const chatAgentInstruction = "This request explicitly asks for the agents below. Give each its part of the work with the create_agent tool, passing profile, or agent, model and effort, as listed, or with send_agent_input when it already works for this conversation. Do not do their part yourself as well: without work of your own, end your reply after handing it over. Then go on with what they report."
 
 // chatProviderPrompt applies the same separation of visible text and attached
 // context as the original Chat dispatcher. plugins describes those the message picks
