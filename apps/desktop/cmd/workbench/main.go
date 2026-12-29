@@ -477,6 +477,11 @@ func (d *desktop) beginQuit() {
 	}
 	// A setting changed just before quitting is written now, not after a delay.
 	d.preferences.Close()
+	// So is a text still being typed in Settings: its field never loses focus.
+	if d.settings.open {
+		d.commitSourcePrompt()
+		d.commitAgentModels()
+	}
 	if d.quitRequest == nil {
 		d.quitRequest = &desktopQuitRequest{}
 	}

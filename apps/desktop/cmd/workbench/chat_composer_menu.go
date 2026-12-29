@@ -739,8 +739,9 @@ func (d *desktop) chatComposerActionDrawer(ctx *n.Context, view *chatView, compo
 	if state.trigger == '@' {
 		limit = 400 // Room for a few plugins, files and Chats.
 	}
-	available := max(0, min(limit+bottomInset-overlap, composer.Bounds().Y-8+overlap))
-	if available <= overlap {
+	// The drawer ends below the Tabs, which would cover its first rows.
+	available := max(0, min(limit+bottomInset-overlap, composer.Bounds().Y-view.top-8+overlap))
+	if composer.Bounds().H == 0 {
 		ctx.AnimationFrame()
 	}
 	loading, failed := state.searchStatus()

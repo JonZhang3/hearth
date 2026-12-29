@@ -146,6 +146,7 @@ type chatView struct {
 	composerText                 n.Rect                    // the Composer's text as last laid out
 	messageColumn                n.Rect                    // the transcript's message column as last laid out
 	composerGutter               float32                   // the Composer lane's side margin
+	top                          float32                   // where the Chat begins, below the Tabs, in window DIPs
 	sendRowExtra                 float32                   // what a sent message's row shows besides its copy, as last measured
 	draftImages                  map[string]chatDraftImage // the Composer's picture cards by ID
 	timelineTop                  float32                   // the transcript list's top edge as last laid out
@@ -1197,6 +1198,7 @@ func (d *desktop) chatContent(ctx *n.Context, tab *c.ChatTab) {
 	// A Chat's frame mounts anew when it is presented, with no width on its
 	// first frame. That is not a narrow window: until it is measured, use the
 	// width the Chat area last had, so the details card keeps its place.
+	view.top = frame.LayoutBounds().Y
 	width := frame.LayoutBounds().W
 	if width > 0 {
 		d.chat.frameWidth = width

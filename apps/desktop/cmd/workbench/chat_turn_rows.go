@@ -200,7 +200,7 @@ func projectChatTurnRows(snapshot *c.ChatThreadSnapshot, entries []chatTimelineE
 	if latest != nil {
 		active = latest.TurnID
 	}
-	running := thread.Status == "running" && !snapshot.Execution.TranscriptOnly()
+	running := thread.Status == "running" && (!snapshot.Execution.TranscriptOnly() || snapshot.Execution == c.ChatExecutionAgent)
 	currentTurn := active
 	if thread.ActiveTurnID != nil && *thread.ActiveTurnID != "" {
 		currentTurn = *thread.ActiveTurnID

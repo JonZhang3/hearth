@@ -176,7 +176,7 @@ func (d *desktop) agentModelRows(ctx *n.Context, width float32) {
 			d.agentModelPicker(ctx, row, entries)
 		}, func() {
 			field := t.Input(ctx, &row.useFor, u.FieldOptions{Label: tr.SettingsProvidersAgentModelsUseFor(), Placeholder: tr.SettingsProvidersAgentModelsUseForPlaceholder()}).MaxLength(c.AgentModelUseForLimit)
-			if field.FocusLeft() {
+			if field.Submitted() || field.FocusLeft() {
 				d.commitAgentModels()
 			}
 		}, func() {

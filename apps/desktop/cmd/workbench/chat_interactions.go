@@ -324,7 +324,7 @@ func (d *desktop) chatInteraction(ctx *n.Context, view *chatView, activity *c.Ch
 			}
 			answers := n.Column(ctx.Key("answers")).FillWidth().Gap(6)
 			if compact {
-				answers = n.Row(ctx.Key("answers")).FillWidth().Wrap().Gap(6).AlignItems(n.Center)
+				answers.Row().Wrap().AlignItems(n.Center)
 			}
 			answers.Children(func() {
 				options(func() {

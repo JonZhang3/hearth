@@ -450,11 +450,14 @@ const (
 	// ChatExecutionWorktreeMissing is a read-only transcript whose local
 	// checkout is gone from disk; the Chat runs again once it returns.
 	ChatExecutionWorktreeMissing ChatExecution = "worktree-missing"
+	// ChatExecutionAgent is the read-only transcript of a child agent, which
+	// can still be at work.
+	ChatExecutionAgent ChatExecution = "agent"
 )
 
 // TranscriptOnly reports whether the desktop may only read the Chat.
 func (e ChatExecution) TranscriptOnly() bool {
-	return e == ChatExecutionHostHistory || e == ChatExecutionWorktreeRemoved || e == ChatExecutionWorktreeMissing
+	return e == ChatExecutionHostHistory || e == ChatExecutionWorktreeRemoved || e == ChatExecutionWorktreeMissing || e == ChatExecutionAgent
 }
 
 type ChatPage struct {

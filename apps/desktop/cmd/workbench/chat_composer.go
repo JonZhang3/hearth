@@ -225,7 +225,7 @@ func (d *desktop) chatComposer(ctx *n.Context, view *chatView, interactive, focu
 					if suggestion != "" {
 						d.composerSuggestionKey(ctx, view, line)
 					}
-					d.composerStepPlaceholder(ctx, view, line)
+					d.composerStepPlaceholder(ctx, view, line, input.Composing())
 				})
 				if input.FocusLeft() && draft.Dirty {
 					d.flushChat(view)

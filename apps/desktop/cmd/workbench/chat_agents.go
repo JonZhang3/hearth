@@ -853,9 +853,19 @@ func (p *agentPane) applyPage(v *c.ChatAgentDetail, rows []agentRow, older bool)
 // so a child's work reads as its parent's does.
 func (p *agentPane) present() {
 	a := p.detail.Agent
+	// The Turn at work tells live tool calls from those of an earlier Turn. An
+	// agent that only has a message queued has none.
 	status := "idle"
+	var turn *c.ChatLatestTurn
 	if a.Status == "running" || a.Status == "pending" || a.Status == "waiting" {
-		status = "running"
+		if a.Run != nil && a.Run.CompletedAt == nil {
+			turn = &c.ChatLatestTurn{TurnID: a.Run.TurnID, StartedAt: a.Run.StartedAt}
+		} else if a.Kind == "provider" && a.OriginTurnID != nil {
+			turn = &c.ChatLatestTurn{TurnID: *a.OriginTurnID, StartedAt: &a.CreatedAt}
+		}
+	}
+	if turn != nil {
+		status, turn.State = "running", "running"
 	}
 	worktree := a.WorktreeID
 	if worktree == "" {
@@ -863,11 +873,14 @@ func (p *agentPane) present() {
 	}
 	snapshot := &c.ChatThreadSnapshot{
 		Thread:           c.ChatThread{ID: "agent:" + p.tab.ParentThreadID + ":" + a.ID, WorktreeID: worktree, Title: a.Title, Status: status},
-		Execution:        c.ChatExecutionHostHistory,
+		Execution:        c.ChatExecutionAgent,
 		Messages:         []c.ChatMessage{},
 		Activities:       []c.ChatActivity{},
 		Agents:           p.detail.Children,
 		SnapshotSequence: p.detail.SnapshotSequence,
+	}
+	if turn != nil {
+		snapshot.Thread.ActiveTurnID, snapshot.Thread.LatestTurn = &turn.TurnID, turn
 	}
 	for _, row := range p.rows {
 		if row.message != nil {

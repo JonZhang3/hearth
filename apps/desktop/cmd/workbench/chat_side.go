@@ -320,6 +320,7 @@ func (d *desktop) sideChatConversation(ctx *n.Context, tab *c.SideChatTab) {
 	}
 	d.keepRemoteChatCatalog(view)
 	frame := n.Column(ctx).Fill().MinWidth(0).MinHeight(0).Background(t.Tokens.Color("background"))
+	view.top = frame.LayoutBounds().Y
 	if d.elementShortcut(frame, shortcuts.ChatFocus) && !ctx.ShortcutRepeated() {
 		view.focusComposer = true
 	}

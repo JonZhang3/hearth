@@ -43,3 +43,28 @@ func TestAgentRowKeepsCommandsOut(t *testing.T) {
 		t.Errorf("reading command: %q", got)
 	}
 }
+
+// A child's transcript shows a command that waits for approval or still runs as
+// such, and never as one whose outcome is unknown.
+func TestAgentTranscriptShowsLiveCommands(t *testing.T) {
+	turn := "turn"
+	command := &c.ChatActivity{ID: "command", TurnID: turn, ItemID: "call", Kind: "tool", Status: "running", Payload: map[string]any{"type": "commandExecution"}}
+	approval := &c.ChatActivity{ID: "approval", TurnID: turn, ItemID: "call", Kind: "approval", Status: "pending"}
+	for _, agent := range []c.ChatAgent{
+		{ID: "managed", Kind: "managed", Status: "waiting", Run: &c.ChatAgentRun{TurnID: turn}},
+		{ID: "provider", Kind: "provider", Status: "running", OriginTurnID: &turn},
+	} {
+		pane := &agentPane{detail: &c.ChatAgentDetail{Agent: agent}, rows: []agentRow{{activity: command}, {activity: approval}}}
+		pane.present()
+		snapshot := pane.view.snapshot
+		found := false
+		for _, row := range projectChatTurnRows(snapshot, chatTimelineEntries(snapshot), false) {
+			for _, member := range row.members {
+				found = found || member.toolLive && member.waiting == "approval"
+			}
+		}
+		if !found {
+			t.Errorf("%s: the command does not wait for approval", agent.ID)
+		}
+	}
+}
