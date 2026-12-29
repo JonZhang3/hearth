@@ -67,10 +67,7 @@ export function Header() {
           Hearth
         </a>
         <nav id="links">
-          <a href={`${home}#workspace`}>{header.workspace}</a>
-          <a href={`${home}#features`}>{header.parallel}</a>
-          <a href={`${home}#workflow`}>{header.workflow}</a>
-          <a href={`${home}#faq`}>{header.faq}</a>
+          <a href={`${home}#top`}>{header.home}</a>
           <a href={`/${docsLocaleFor(locale as Locale)}/docs`}>{header.docs}</a>
           <a href={repository} target="_blank" rel="noopener">
             GitHub <Icon name="external" />

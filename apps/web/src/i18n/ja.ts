@@ -5,10 +5,7 @@ export default {
   description:
     "文書の作成、調べもの、ファイルの整理、サイト作りを AI に任せられます。Hearth は Codex や Claude Code などの AI を 1 つのウィンドウにまとめ、いくつもの仕事を同時に進めます。無料で、macOS、Windows、Linux に対応しています。",
   header: {
-    workspace: "ワークスペース",
-    parallel: "並行タスク",
-    workflow: "ワークフロー",
-    faq: "FAQ",
+    home: "ホーム",
     docs: "ドキュメント",
     download: "ダウンロード",
     menu: "ナビゲーションメニュー",
