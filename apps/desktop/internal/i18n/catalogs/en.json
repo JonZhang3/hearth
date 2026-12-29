@@ -308,6 +308,7 @@
   "chat.agents.status.waitingAnswer": "Needs an answer",
   "chat.agents.status.waitingApproval": "Needs approval",
   "chat.agents.status.waiting": "Needs input",
+  "chat.agents.subagents": "Subagents",
   "chat.agents.summaryOnly": "This provider exposes task progress and results, but not a separate child transcript.",
   "chat.agents.title": "Agents",
   "chat.attachmentsDeferred": "Attachments are not available yet",

@@ -835,6 +835,9 @@ func (t Translator) ChatAgentsStatusWaitingAnswer() string {
 func (t Translator) ChatAgentsStatusWaitingApproval() string {
 	return catalog.Format(t.Locale, "chat.agents.status.waitingApproval", map[string]any{})
 }
+func (t Translator) ChatAgentsSubagents() string {
+	return catalog.Format(t.Locale, "chat.agents.subagents", map[string]any{})
+}
 func (t Translator) ChatAgentsSummaryOnly() string {
 	return catalog.Format(t.Locale, "chat.agents.summaryOnly", map[string]any{})
 }

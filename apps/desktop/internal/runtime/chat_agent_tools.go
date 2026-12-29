@@ -41,7 +41,7 @@ func agentTools() []agentTool {
 		}
 		tools = append(tools, agentTool{name, description, schema, method})
 	}
-	add("create_agent", "create", "Create a managed child agent for a focused task. The child runs independently and reports completion back to this conversation, so do not poll it with list_agents or ask it to report. It sees only the prompt, so include what it needs to know. By default it is the same agent and model as you. Pass agent and model, or the profile of a role the user set up, to give the task to another, when the user asks for one or their settings name it for this work. Children share your worktree unless you pass workspace.", map[string]string{
+	add("create_agent", "create", "Create a managed child agent for a focused task. The child runs independently and its result comes to you in a message by itself after you end your reply. So do your own part, then end your reply: do not wait for the child, poll it with list_agents, read it with read_thread or ask it to report. It sees only the prompt, so include what it needs to know. By default it is the same agent and model as you. Pass agent and model, or the profile of a role the user set up, to give the task to another, when the user asks for one or their settings name it for this work. Children share your worktree unless you pass workspace.", map[string]string{
 		"agent":   "ID of the agent, such as codex or claude. Defaults to the agent of this conversation, or the one that offers model.",
 		"model":   "ID of the model. Defaults to the agent's own default.",
 		"profile": "Name of a role from the user's settings, such as the user or the settings give it. The role brings its own agent, model and way of working, so don't pass agent, model or effort with it.",

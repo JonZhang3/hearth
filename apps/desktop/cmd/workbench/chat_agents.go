@@ -139,11 +139,20 @@ func joinAgentMeta(parts ...string) string {
 	return out
 }
 
-// chatAgentGroups shows a Chat's Agents in Chat Info, one row per status.
-func (d *desktop) chatAgentGroups(ctx *n.Context, worktree string, view *chatView) {
+// chatAgentGroups shows some of a Chat's Agents under a title in Chat Info, one row
+// per status, and nothing without any.
+func (d *desktop) chatAgentGroups(ctx *n.Context, worktree string, view *chatView, title string, agents []c.ChatAgent) {
+	if len(agents) == 0 {
+		return
+	}
 	t := d.theme
+	d.chatDetailsSeparator(ctx)
+	// Matches the side-chat group's header so both groups read alike.
+	n.Row(ctx).FillWidth().Height(chatDetailsRowHeight).PaddingX(14).AlignItems(n.Center).Children(func() {
+		n.Text(ctx, title).SingleLine().Grow(1).MinWidth(0).TextColor(t.Tokens.Color("muted-foreground")).Role(n.RoleHeading)
+	})
 	parent := view.snapshot.Thread.ID
-	for _, g := range groupAgents(view.snapshot.Agents) {
+	for _, g := range groupAgents(agents) {
 		label := d.agentGroupLabel(g.key, len(g.agents))
 		row := t.Button(ctx.Key("agents-"+g.key), u.ButtonOptions{Label: label, Variant: u.ButtonGhost, Children: func() {
 			d.agentMarks(ctx, view, g.agents, 16)

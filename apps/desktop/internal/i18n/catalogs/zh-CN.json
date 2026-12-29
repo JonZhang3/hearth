@@ -308,6 +308,7 @@
   "chat.agents.status.waitingAnswer": "等你回答",
   "chat.agents.status.waitingApproval": "等你批准",
   "chat.agents.status.waiting": "需要输入",
+  "chat.agents.subagents": "子智能体",
   "chat.agents.summaryOnly": "此 Provider 提供任务进度和结果，但不提供独立的子会话记录。",
   "chat.agents.title": "子智能体",
   "chat.attachmentsDeferred": "附件功能暂不可用",

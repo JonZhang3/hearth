@@ -271,6 +271,8 @@ type agentResult struct {
 	ImagesNote string `json:"imagesNote,omitempty"`
 	// Workspace is there for a child that worked in a Worktree of its own.
 	Workspace *agentResultWorkspace `json:"workspace,omitempty"`
+	// ReplyNote goes with the last of the results a parent gets at once.
+	ReplyNote string `json:"replyNote,omitempty"`
 }
 
 type agentResultWorkspace struct {
@@ -284,6 +286,10 @@ const agentWorkspaceNote = "This work is not in your worktree. Review it, commit
 
 // agentImagesNote leaves showing an image to the parent, so it appears once.
 const agentImagesNote = "The user has only seen a thumbnail of these. Show each image the user asked for once in your reply, as a Markdown image."
+
+// agentReplyNote keeps the outcome where the user sees it: a finished Turn shows its
+// last reply and folds away the earlier ones, even one that told the whole result.
+const agentReplyNote = "The user sees neither this message nor what you wrote earlier in this turn, only your last reply. If work remains, go on with it. Otherwise tell the outcome in full in your reply, also what you already said before, and do not refer to an earlier reply or report."
 
 // agentReportLimit bounds in bytes the reports a parent gets at once. The parent
 // can read a child's conversation for more.
@@ -390,6 +396,7 @@ func joinAgentResults(texts []string) (string, error) {
 		}
 		results = append(results, result)
 	}
+	results[len(results)-1].ReplyNote = agentReplyNote
 	order := make([]*agentResult, len(results))
 	for i := range results {
 		order[i] = &results[i]

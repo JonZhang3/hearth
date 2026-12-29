@@ -308,6 +308,7 @@
   "chat.agents.status.waitingAnswer": "回答待ち",
   "chat.agents.status.waitingApproval": "承認待ち",
   "chat.agents.status.waiting": "入力待ち",
+  "chat.agents.subagents": "サブエージェント",
   "chat.agents.summaryOnly": "この Provider はタスクの進捗と結果を提供しますが、個別の子セッション履歴は提供しません。",
   "chat.agents.title": "サブエージェント",
   "chat.attachmentsDeferred": "添付ファイルはまだ利用できません",
