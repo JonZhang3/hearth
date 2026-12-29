@@ -73,46 +73,69 @@ func (w *cloneProgressWriter) consume(chunk string, flush bool) {
 	}
 }
 
-// Clone uses the original noninteractive Git boundary and preserves partial clone
-// directories on failure so existing user files are never recursively cleaned up.
+// Clone makes a Project of a repository it gets from a remote.
 func (p *ProjectAdder) Clone(ctx context.Context, input c.ProjectCloneInput, progress func(string, int)) (*c.ProjectWithWorktrees, error) {
-	raw, err := json.Marshal(input)
+	destination, err := p.fetch(ctx, input, func(string) error { return nil }, progress)
 	if err != nil {
 		return nil, err
+	}
+	result, err := p.Add(ctx, c.ProjectAddInput{Path: destination, Mode: "detect"})
+	if err != nil {
+		return nil, err
+	}
+	if result.Project == nil {
+		return nil, sshPromptError("NOT_GIT_REPOSITORY", "The Project directory is not a Git repository.")
+	}
+	if progress != nil {
+		progress("finalizing", 100)
+	}
+	return result.Project, nil
+}
+
+// fetch clones a repository into a folder that admit accepts, and returns that folder.
+// It uses the original noninteractive Git boundary and preserves partial clone
+// directories on failure so existing user files are never recursively cleaned up.
+func (p *ProjectAdder) fetch(ctx context.Context, input c.ProjectCloneInput, admit func(folder string) error, progress func(string, int)) (string, error) {
+	raw, err := json.Marshal(input)
+	if err != nil {
+		return "", err
 	}
 	parsed, err := c.ParseProjectCloneInput(raw)
 	if err != nil {
-		return nil, sshPromptError("INVALID_PROJECT_CLONE_INPUT", "The Git remote or destination is not supported.")
+		return "", sshPromptError("INVALID_PROJECT_CLONE_INPUT", "The Git remote or destination is not supported.")
 	}
 	name, err := c.ProjectCloneDirectory(parsed.RemoteURL)
 	if err != nil {
-		return nil, err
+		return "", err
 	}
 	parent := p.expandHome(parsed.ParentPath)
 	if !filepath.IsAbs(parent) {
-		return nil, sshPromptError("PROJECT_CLONE_DESTINATION_UNAVAILABLE", "The Project parent directory is invalid.")
+		return "", sshPromptError("PROJECT_CLONE_DESTINATION_UNAVAILABLE", "The Project parent directory is invalid.")
 	}
 	if err := os.MkdirAll(parent, 0755); err != nil {
-		return nil, sshPromptError("PROJECT_CLONE_DESTINATION_UNAVAILABLE", "The Project parent directory cannot be accessed.")
+		return "", sshPromptError("PROJECT_CLONE_DESTINATION_UNAVAILABLE", "The Project parent directory cannot be accessed.")
 	}
 	parent, err = p.directory(parent)
 	if err != nil {
-		return nil, sshPromptError("PROJECT_CLONE_DESTINATION_UNAVAILABLE", "The Project parent directory cannot be accessed.")
+		return "", sshPromptError("PROJECT_CLONE_DESTINATION_UNAVAILABLE", "The Project parent directory cannot be accessed.")
 	}
 	destination := filepath.Join(parent, name)
 	if err := p.outsideWorkRoot(destination); err != nil {
-		return nil, err
+		return "", err
+	}
+	if err := admit(destination); err != nil {
+		return "", err
 	}
 	if info, err := os.Stat(destination); err == nil {
 		if !info.IsDir() {
-			return nil, sshPromptError("PROJECT_CLONE_DESTINATION_NOT_EMPTY", "The clone destination must be an empty directory.")
+			return "", sshPromptError("PROJECT_CLONE_DESTINATION_NOT_EMPTY", "The clone destination must be an empty directory.")
 		}
 		entries, err := os.ReadDir(destination)
 		if err != nil || len(entries) > 0 {
-			return nil, sshPromptError("PROJECT_CLONE_DESTINATION_NOT_EMPTY", "The clone destination must be an empty directory.")
+			return "", sshPromptError("PROJECT_CLONE_DESTINATION_NOT_EMPTY", "The clone destination must be an empty directory.")
 		}
 	} else if !errors.Is(err, os.ErrNotExist) {
-		return nil, sshPromptError("PROJECT_CLONE_DESTINATION_NOT_EMPTY", "The clone destination must be an empty directory.")
+		return "", sshPromptError("PROJECT_CLONE_DESTINATION_NOT_EMPTY", "The clone destination must be an empty directory.")
 	}
 	if progress != nil {
 		progress("preparing", 0)
@@ -129,29 +152,19 @@ func (p *ProjectAdder) Clone(ctx context.Context, input c.ProjectCloneInput, pro
 	err = command.Run()
 	writer.consume("", true)
 	if errors.Is(operation.Err(), context.DeadlineExceeded) {
-		return nil, sshPromptError("PROJECT_CLONE_TIMEOUT", "Git clone timed out.")
+		return "", sshPromptError("PROJECT_CLONE_TIMEOUT", "Git clone timed out.")
 	}
 	if errors.Is(err, exec.ErrNotFound) {
-		return nil, sshPromptError("GIT_UNAVAILABLE", "Git is required to clone a repository.")
+		return "", sshPromptError("GIT_UNAVAILABLE", "Git is required to clone a repository.")
 	}
 	if err != nil {
 		reason := strings.Join(writer.report, "\n")
 		if reason == "" {
 			reason = "Git could not clone the repository."
 		}
-		return nil, sshPromptError("PROJECT_CLONE_FAILED", reason)
+		return "", sshPromptError("PROJECT_CLONE_FAILED", reason)
 	}
-	result, err := p.Add(ctx, c.ProjectAddInput{Path: destination, Mode: "detect"})
-	if err != nil {
-		return nil, err
-	}
-	if result.Project == nil {
-		return nil, sshPromptError("NOT_GIT_REPOSITORY", "The Project directory is not a Git repository.")
-	}
-	if progress != nil {
-		progress("finalizing", 100)
-	}
-	return result.Project, nil
+	return destination, nil
 }
 
 // Sync reads the folders of a Project again. It preserves the Project's identity

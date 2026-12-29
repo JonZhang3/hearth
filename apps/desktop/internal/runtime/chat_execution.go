@@ -11,6 +11,7 @@ import (
 	"log"
 	"net/url"
 	"os"
+	"path/filepath"
 	"reflect"
 	"regexp"
 	"slices"
@@ -1467,7 +1468,14 @@ func chatProviderPrompt(input c.ChatSendInput, plugins *ServicePlugins, agent c.
 		if reference.PathKind == "directory" {
 			prefix = "Directory: "
 		}
-		parts = append(parts, prefix+reference.Label)
+		name := reference.Label
+		if reference.Path != "" {
+			// In another folder of the Project, so relative to nothing the agent has.
+			if name = reference.Path; !filepath.IsAbs(name) || len(name) > 4096 || strings.ContainsAny(name, "\x00\r\n") {
+				return "", sshPromptError("CHAT_CONTEXT_NOT_READY", "This Chat context cannot be dispatched by the native adapter yet.")
+			}
+		}
+		parts = append(parts, prefix+name)
 	}
 	if len(chats) > 0 {
 		parts = append(parts, chatReferenceInstruction+"\n"+strings.Join(chats, "\n"))

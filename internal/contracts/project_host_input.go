@@ -13,6 +13,8 @@ type ProjectCloneInput struct {
 	OperationID string `json:"operationId"`
 	RemoteURL   string `json:"remoteUrl"`
 	ParentPath  string `json:"parentPath"`
+	// ProjectID adds the repository to this Project instead of making a new one.
+	ProjectID string `json:"projectId,omitempty"`
 }
 
 // ProjectCreateInput creates a named repository under an explicit parent.
@@ -130,6 +132,9 @@ func ProjectCloneDirectory(remote string) (string, error) {
 func ParseProjectCloneInput(raw []byte) (*ProjectCloneInput, error) {
 	o := readSchemaObject(raw)
 	value := &ProjectCloneInput{OperationID: o.uuid("operationId"), RemoteURL: o.text("remoteUrl", 1, -1), ParentPath: o.text("parentPath", 1, 4096)}
+	if _, ok := o.fields["projectId"]; ok {
+		value.ProjectID = o.text("projectId", 1, -1)
+	}
 	_, err := ProjectCloneDirectory(value.RemoteURL)
 	o.accept("remoteUrl", err)
 	if !ValidProjectParent(value.ParentPath) {

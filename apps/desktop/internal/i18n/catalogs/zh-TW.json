@@ -420,7 +420,7 @@
   "chat.searchBaseBranches": "搜尋基準分支",
   "chat.searchBranches": "搜尋分支",
   "chat.suggestionHint": "建議：{text}。按 Tab 採用",
-  "chat.switchChatRunning": "另一個聊天正在此工作樹中執行。請等它完成，或開啟「新增工作樹」。",
+  "chat.switchChatRunning": "另一個可以修改此工作樹的聊天正在執行。請等它完成，或開啟「新增工作樹」。",
   "chat.switchConflict": "未提交的變更與所選分支衝突。請先提交或暫存，或開啟「新增工作樹」。",
   "chat.switchDetached": "此工作樹中有不屬於任何分支的提交。請先為它們建立分支，或開啟「新增工作樹」。",
   "chat.switchFileMissing": "所選分支中沒有 {path}，因此未切換分支。請從訊息中移除該檔案，或選擇其他分支。",

@@ -27,6 +27,9 @@ func NewProjectFolders(projects *ProjectAdder, removal *ProjectRemoval) *Project
 // several Projects at a time, so none can wait for another that waits for it.
 const projectFoldersKey = "project-folders"
 
+// errFoldersOverSSH refuses to combine an SSH host with several folders.
+var errFoldersOverSSH = sshPromptError("PROJECT_FOLDERS_SSH", "A Project on an SSH host can have only one folder.")
+
 func (s *ProjectFolders) Handle(ctx context.Context, request c.Request) (any, error) {
 	switch request.Method {
 	case "project.folders.inspect", "project.folders.add":
@@ -62,6 +65,59 @@ func (s *ProjectFolders) Handle(ctx context.Context, request c.Request) (any, er
 		})
 	}
 	return nil, errors.New("unsupported Project folder method")
+}
+
+// HandleClone clones a repository, into a new Project or as a folder of one there is.
+func (s *ProjectFolders) HandleClone(ctx context.Context, request c.Request, publish func(c.RuntimeEvent)) (any, error) {
+	input, err := c.ParseProjectCloneInput(request.Params)
+	if err != nil {
+		return nil, err
+	}
+	if input.ProjectID == "" {
+		return s.projects.HandleLocalProjectMutation(ctx, request, publish)
+	}
+	progress := cloneProgress(input.OperationID, publish)
+	// A clone can take long, so what add would refuse is refused before it.
+	path, err := s.projects.fetch(ctx, *input, func(path string) error {
+		_, folders, err := s.projects.localFolders(input.ProjectID)
+		if err != nil {
+			return err
+		}
+		bindings, err := s.projects.storage.ListProjectHostBindings(input.ProjectID)
+		if err != nil {
+			return err
+		}
+		if len(bindings) > len(folders) {
+			return errFoldersOverSSH
+		}
+		for _, folder := range folders {
+			if err := apart(folder.RootPath, path); err != nil {
+				return err
+			}
+		}
+		// A Project whose folder is gone still has its Chats.
+		if occupant, err := s.projects.storage.projectOccupantAt(path, ""); err != nil {
+			return err
+		} else if occupant != nil && occupant.used {
+			return occupant.refusal()
+		}
+		return nil
+	}, progress)
+	if err != nil {
+		return nil, err
+	}
+	result, err := s.removal.queue.Run(projectFoldersKey, func() (any, error) {
+		return s.add(ctx, c.ProjectFoldersInput{ProjectID: input.ProjectID, Paths: []string{path}})
+	})
+	if err != nil {
+		return nil, err
+	}
+	saved := result.(*c.ProjectFoldersResult)
+	if saved.Project == nil {
+		return nil, (&projectOccupant{name: saved.Merge[0].Name}).refusal()
+	}
+	progress("finalizing", 100)
+	return saved.Project, nil
 }
 
 // folder finds a local folder of a Project that has others too.
@@ -238,7 +294,7 @@ func (s *ProjectFolders) add(ctx context.Context, input c.ProjectFoldersInput) (
 		}
 	}
 	if len(present)+len(added) > 1 && slices.ContainsFunc(present, func(binding c.ProjectHostBinding) bool { return binding.Host.Kind != "local" }) {
-		return nil, sshPromptError("PROJECT_FOLDERS_SSH", "A Project on an SSH host can have only one folder.")
+		return nil, errFoldersOverSSH
 	}
 	if len(ask) > 0 {
 		return &c.ProjectFoldersResult{Status: "merge-required", Merge: ask}, nil

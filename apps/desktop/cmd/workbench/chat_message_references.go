@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"path"
@@ -178,7 +179,7 @@ func (d *desktop) markdownText(ctx *n.Context, state *chatMarkdownState, part ch
 		if ref.context != nil {
 			file := ref.context
 			if file.Kind == "file" {
-				if target, ok := resolveChatPath(file.Label, state.worktreePath, false); ok {
+				if target, ok := resolveChatPath(cmp.Or(file.Path, file.Label), state.worktreePath, false); ok {
 					label := path.Base(file.Label)
 					d.chatInlineFile(ctx, state, label, target, true, file.PathKind == "directory" || strings.HasSuffix(file.Label, "/"))
 					return

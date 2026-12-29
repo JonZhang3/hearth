@@ -241,12 +241,12 @@ func (service *ChatService) keepCheckout(from c.ChatThread, plan *c.ChatCheckout
 	return service.publish(from.ID)
 }
 
-// draftWorktreePaths lists the files and directories a draft names, relative
-// to its Worktree.
+// draftWorktreePaths lists the files and directories a draft names in its
+// Worktree, relative to it.
 func draftWorktreePaths(document json.RawMessage) []string {
 	var paths []string
 	for _, reference := range core.ReadChatDocument("", document).Contexts {
-		if reference.Kind != "file" || reference.PathKind == "" || !safeFileRelative(reference.Label) {
+		if reference.Kind != "file" || reference.PathKind == "" || reference.Path != "" || !safeFileRelative(reference.Label) {
 			continue
 		}
 		if path := normalizedFilePath(reference.Label); path != "" && !slices.Contains(paths, path) {

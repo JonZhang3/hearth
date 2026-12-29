@@ -6,6 +6,8 @@ import (
 	"errors"
 	"path/filepath"
 	"strings"
+
+	c "github.com/JonZhang3/hearth/internal/contracts"
 )
 
 // movedPath is where path is after the folder old became next. A path outside
@@ -27,6 +29,15 @@ type projectOccupant struct {
 	// used tells that it has something of the person's: a conversation, a text
 	// not sent yet, a command, or other folders.
 	used bool
+}
+
+// refusal tells that its folder can't be taken for something else.
+func (o *projectOccupant) refusal() error {
+	code := "PROJECT_PATH_IN_USE"
+	if o.removed {
+		code = "PROJECT_PATH_IN_USE_REMOVED"
+	}
+	return &c.RuntimeError{Code: code, Message: "This folder is already the Project " + o.name + ".", Details: map[string]any{"name": o.name}}
 }
 
 // projectOccupantAt is the Project that has the folder root, unless that is the

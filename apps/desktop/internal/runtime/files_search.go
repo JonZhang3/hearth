@@ -3,6 +3,7 @@ package runtime
 import (
 	"context"
 	"io/fs"
+	"os"
 	"path"
 	"strings"
 	"unicode/utf16"
@@ -11,8 +12,7 @@ import (
 	"github.com/JonZhang3/hearth/internal/core"
 )
 
-// Search enumerates paths inside the owning Worktree. It never follows
-// symlink entries and bounds the work even if the query returns no matches.
+// Search enumerates paths inside the owning Worktree.
 func (f *FileService) Search(ctx context.Context, id, query string, limit int) (c.FileSearchResult, error) {
 	result := c.FileSearchResult{Matches: []string{}}
 	root, err := f.root(id)
@@ -20,7 +20,20 @@ func (f *FileService) Search(ctx context.Context, id, query string, limit int) (
 		return result, err
 	}
 	defer func() { _ = root.Close() }()
-	var paths []string
+	paths, incomplete, err := walkFiles(ctx, root)
+	if err != nil {
+		return result, err
+	}
+	result.Incomplete = incomplete
+	result.Matches = core.RankQuickSearch(paths, query, limit, func(p string) (string, string) {
+		return path.Base(p), p
+	})
+	return result, nil
+}
+
+// walkFiles lists the files in a folder. It never follows symlink entries, and stops at
+// a bound, which incomplete tells.
+func walkFiles(ctx context.Context, root *os.Root) (paths []string, incomplete bool, err error) {
 	visited, retained := 0, 0
 	err = fs.WalkDir(root.FS(), ".", func(relative string, entry fs.DirEntry, failure error) error {
 		if err := ctx.Err(); err != nil {
@@ -34,7 +47,7 @@ func (f *FileService) Search(ctx context.Context, id, query string, limit int) (
 		}
 		visited++
 		if visited > 100_000 {
-			result.Incomplete = true
+			incomplete = true
 			return fs.SkipAll
 		}
 		if fileWatchExcluded(entry.Name()) {
@@ -46,18 +59,12 @@ func (f *FileService) Search(ctx context.Context, id, query string, limit int) (
 		if entry.Type().IsRegular() && !strings.ContainsRune(relative, '\\') && safeFileRelative(relative) {
 			retained += len(utf16.Encode([]rune(relative)))*2 + 40
 			if retained > 8*1024*1024 {
-				result.Incomplete = true
+				incomplete = true
 				return fs.SkipAll
 			}
 			paths = append(paths, relative)
 		}
 		return nil
 	})
-	if err != nil {
-		return result, err
-	}
-	result.Matches = core.RankQuickSearch(paths, query, limit, func(p string) (string, string) {
-		return path.Base(p), p
-	})
-	return result, nil
+	return paths, incomplete, err
 }

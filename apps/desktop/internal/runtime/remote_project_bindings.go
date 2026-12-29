@@ -60,7 +60,7 @@ func (s *RemoteProjectBindings) Bind(ctx context.Context, input c.ProjectHostBin
 			}
 		}
 		if folders > 1 {
-			return nil, sshPromptError("PROJECT_FOLDERS_SSH", "A Project on an SSH host can have only one folder.")
+			return nil, errFoldersOverSSH
 		}
 		relay, err := s.hosts.Relay(ctx, input.ConnectionProfileID)
 		if err != nil {

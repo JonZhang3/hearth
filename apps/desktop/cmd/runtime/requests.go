@@ -435,8 +435,10 @@ func (rpc *runtimeRequests) handle(ctx context.Context, request c.Request) (any,
 		return rpc.queue.Run(id, func() (any, error) {
 			return rpc.projects.RefreshLocal(ctx, id)
 		})
-	case "project.create", "project.add", "project.clone":
-		return rpc.projects.HandleLocalProjectMutation(ctx, request, func(event c.RuntimeEvent) {
+	case "project.create", "project.add":
+		return rpc.projects.HandleLocalProjectMutation(ctx, request, nil)
+	case "project.clone":
+		return rpc.folders.HandleClone(ctx, request, func(event c.RuntimeEvent) {
 			if _, err := rpc.events.Publish(event); err != nil {
 				log.Printf("clone progress: %v", err)
 			}

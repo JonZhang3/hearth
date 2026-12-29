@@ -4705,6 +4705,33 @@ func TestProjectCloneAndSyncPreserveCheckoutOwnership(t *testing.T) {
 	if content, err := os.ReadFile(marker); err != nil || string(content) != "user data" {
 		t.Fatal("failed clone removed user data")
 	}
+	// Into a Project there is, the clone becomes one more folder.
+	folders := NewProjectFolders(adder, NewProjectRemoval(storage, sqliteChatViews(t, storage), &removalScenarioOwners{}, &KeyedOperationQueue{}))
+	into := func(parent string) (*c.ProjectWithWorktrees, error) {
+		params, err := json.Marshal(c.ProjectCloneInput{OperationID: input.OperationID, RemoteURL: remote, ParentPath: parent, ProjectID: cloned.Project.ID})
+		if err != nil {
+			t.Fatal(err)
+		}
+		result, err := folders.HandleClone(t.Context(), c.Request{Method: "project.clone", Params: params}, func(c.RuntimeEvent) {})
+		if err != nil {
+			return nil, err
+		}
+		return result.(*c.ProjectWithWorktrees), nil
+	}
+	if _, err := into(cloned.Project.RootPath); !refusedWith(err, "PROJECT_FOLDER_NESTED") {
+		t.Fatal("a repository was cloned into a folder of its Project", err)
+	}
+	if _, err := os.Stat(filepath.Join(cloned.Project.RootPath, "origin")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("a refused clone left files", err)
+	}
+	both, err := into(t.TempDir())
+	if err != nil || both.Project.ID != cloned.Project.ID || len(*both.HostBindings) != 2 {
+		t.Fatal("the clone is no folder of the Project", both, err)
+	}
+	second := (*both.HostBindings)[1]
+	if err := folders.remove(t.Context(), second); err != nil {
+		t.Fatal(err)
+	}
 	original := cloned.Project.RootPath
 	relocated := filepath.Join(parent, "temporarily-unmounted")
 	if err := os.Rename(original, relocated); err != nil {
@@ -5079,6 +5106,58 @@ func TestProjectHasSeveralFolders(t *testing.T) {
 	}
 	if _, err := add(c.ProjectFoldersInput{ProjectID: shop, Paths: []string{api}}); !refusedWith(err, "PROJECT_FOLDER_ADDED") {
 		t.Fatal("a folder was added twice", err)
+	}
+
+	// Any folder's files can be named to an agent, which is told where they are.
+	for path, content := range map[string]string{filepath.Join(api, "orders.go"): "", filepath.Join(web, "orders.ts"): "", filepath.Join(docs, "guides", "orders.md"): ""} {
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	chats := &ChatService{storage: storage, pathSearch: &FileHostRouter{}}
+	search := func(query string) (names []string) {
+		t.Helper()
+		found, err := chats.searchWorktreePaths(t.Context(), "", start.ID, query)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, match := range found.([]c.ChatPathMatch) {
+			names = append(names, match.Name())
+		}
+		return names
+	}
+	if found := search("orders"); !slices.Equal(slices.Sorted(slices.Values(found)), []string{"api/orders.go", "docs/guides/orders.md", "orders.ts"}) {
+		t.Fatalf("not the files of every folder: %v", found)
+	}
+	if found := search("api"); len(found) != 2 || found[0] != "api" {
+		t.Fatalf("a folder does not come before its files: %v", found)
+	}
+	document := core.ChatDocument{Contexts: []c.ChatFileContext{{ID: "1", Kind: "file", Label: "api/orders.go", PathKind: "file", Path: filepath.Join(api, "orders.go")}}}.Encode()
+	if prompt, err := chatProviderPrompt(c.ChatSendInput{Document: document}, nil, c.ProviderInstanceConfig{}); err != nil || prompt != "File: "+filepath.Join(api, "orders.go") {
+		t.Fatalf("the agent can't find the file: %q %v", prompt, err)
+	}
+
+	// Chats of all folders change each other's files, so a branch is switched under none.
+	hold := func() error {
+		release, err := storage.holdChats(t.Context(), start.ID, "")
+		if err == nil {
+			release()
+		}
+		return err
+	}
+	atWork := func(status string) {
+		t.Helper()
+		if err := storage.mutateChat("site-chat", func(thread *c.ChatThread, _ *chatWrite) error { thread.Status = status; return nil }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	atWork("running")
+	if err := hold(); !refusedWith(err, "GIT_SWITCH_CHAT_RUNNING") {
+		t.Fatal("a branch was switched under a Chat of another folder", err)
+	}
+	atWork("idle")
+	if err := hold(); err != nil {
+		t.Fatal(err)
 	}
 
 	// A Worktree belongs to one of the repositories, for its whole life.

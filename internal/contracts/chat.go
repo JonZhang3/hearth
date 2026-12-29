@@ -1,6 +1,9 @@
 package contracts
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"path"
+)
 
 // ChatThread retains the original persisted conversation, including independent
 // draft revisions and Provider-native history boundaries. Opaque structured
@@ -735,10 +738,25 @@ func ParseArchivedChatDeleteInput(raw []byte) (ArchivedChatDeleteInput, error) {
 	return ArchivedChatDeleteInput{ThreadIDs: ids}, o.err
 }
 
-// ChatPathMatch is a file or directory found inside the Chat's Worktree.
+// ChatPathMatch is a file or directory found for a Chat, in its Worktree or in another
+// folder of its Project.
 type ChatPathMatch struct {
+	// Path is relative to the folder, and empty for the folder itself.
 	Path string `json:"path"`
 	Kind string `json:"kind"`
+	// Folder names the folder when the Project has several.
+	Folder string `json:"folder,omitempty"`
+	// Target is the full path of what is not inside the Chat's Worktree.
+	Target string `json:"target,omitempty"`
+}
+
+// Name is how the Chat refers to the match: by its path in the Worktree, or by one that
+// starts with the name of the folder.
+func (match ChatPathMatch) Name() string {
+	if match.Target == "" {
+		return match.Path
+	}
+	return path.Join(match.Folder, match.Path)
 }
 
 // ChatContextChat is the kind of a ChatFileContext that references another Chat.
@@ -823,6 +841,7 @@ type ChatFileContext struct {
 	Label              string                 `json:"label"`
 	Text               string                 `json:"text"`
 	PathKind           string                 `json:"pathKind,omitempty"`
+	Path               string                 `json:"path,omitempty"`     // The full path of a "file" that is not inside the Chat's Worktree.
 	ThreadID           string                 `json:"threadId,omitempty"` // The Chat that a "chat" reference names.
 	PluginID           string                 `json:"pluginId,omitempty"` // The plugin that a "plugin" reference names.
 	PluginAccountID    string                 `json:"pluginAccountId,omitempty"`

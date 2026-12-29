@@ -81,11 +81,7 @@ func (s *ProjectRelink) relink(ctx context.Context, input c.ProjectRelinkInput) 
 			}
 		}
 		if occupant.used {
-			code := "PROJECT_PATH_IN_USE"
-			if occupant.removed {
-				code = "PROJECT_PATH_IN_USE_REMOVED"
-			}
-			return nil, &c.RuntimeError{Code: code, Message: "This folder is already the Project " + occupant.name + ".", Details: map[string]any{"name": occupant.name}}
+			return nil, occupant.refusal()
 		}
 		replaced = occupant.id
 	}

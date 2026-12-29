@@ -420,7 +420,7 @@
   "chat.searchBaseBranches": "Search base branches",
   "chat.searchBranches": "Search branches",
   "chat.suggestionHint": "Suggestion: {text}. Press Tab to use it",
-  "chat.switchChatRunning": "Another Chat is working in this worktree. Wait until it finishes, or turn on New worktree.",
+  "chat.switchChatRunning": "Another Chat that can change this worktree is running. Wait until it finishes, or turn on New worktree.",
   "chat.switchConflict": "Uncommitted changes conflict with the selected branch. Commit or stash them, or turn on New worktree.",
   "chat.switchDetached": "This worktree has commits that are on no branch. Put them on a branch first, or turn on New worktree.",
   "chat.switchFileMissing": "The selected branch does not have {path}, so the branch was not switched. Remove the file from the message, or choose another branch.",

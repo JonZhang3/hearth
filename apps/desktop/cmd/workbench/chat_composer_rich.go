@@ -35,7 +35,7 @@ func composerFileReference(match c.ChatPathMatch) *c.ChatFileContext {
 	if match.Kind == "directory" {
 		label = "Directory: "
 	}
-	return &c.ChatFileContext{ID: uuid.NewString(), Kind: "file", Label: match.Path, Text: label + match.Path, PathKind: match.Kind}
+	return &c.ChatFileContext{ID: uuid.NewString(), Kind: "file", Label: match.Name(), Text: label + match.Name(), PathKind: match.Kind, Path: match.Target}
 }
 
 // composerChatReference makes the reference that a Chat from the menu adds. Its
