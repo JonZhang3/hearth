@@ -23,7 +23,7 @@ import (
 
 // Categories are the groups of the plugin list, in its order. The app brings
 // their names, and shows a plugin of a group it does not know under "Other".
-var Categories = []string{"code", "cloud"}
+var Categories = []string{"code", "cloud", "productivity"}
 
 // DefaultLanguage is that of the texts in a Plugin as they are edited, and what a
 // client gets whose language a plugin has no translation for.

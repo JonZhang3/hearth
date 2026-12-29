@@ -181,7 +181,7 @@ func TestPublishedPluginsReachTheApp(t *testing.T) {
 		t.Fatalf("served before it was published: %s", response.Status)
 	}
 	s.publish()
-	if ids, _, next := s.list(""); !slices.Equal(ids, []string{"github", "cloudflare", "supabase"}) || next != "" {
+	if ids, _, next := s.list(""); !slices.Equal(ids, []string{"github", "cloudflare", "supabase", "notion"}) || next != "" {
 		t.Fatalf("got %v, then %q", ids, next)
 	}
 	// What was imported comes out unchanged, addresses and limits included.
@@ -221,7 +221,7 @@ func TestPublishedPluginsReachTheApp(t *testing.T) {
 	if response, _ := s.get("/v1/plugins", tags["/v1/plugins"]); response.StatusCode != http.StatusOK {
 		t.Fatalf("the list changed, but the app got %s", response.Status)
 	}
-	if ids, _, _ := s.list(""); !slices.Equal(ids, []string{"cloudflare", "supabase"}) {
+	if ids, _, _ := s.list(""); !slices.Equal(ids, []string{"cloudflare", "supabase", "notion"}) {
 		t.Fatalf("got %v", ids)
 	}
 	// Those who added it still get its details.
@@ -386,9 +386,13 @@ func TestUnsafePluginsAreRefused(t *testing.T) {
 	if errs[0] != nil && errs[1] != nil {
 		t.Fatal(errs)
 	}
+	catalog, err := plugincatalog.Decode(strings.NewReader(file))
+	if err != nil {
+		t.Fatal(err)
+	}
 	var published int
-	if err := s.db.QueryRow(t.Context(), "SELECT count(*) FROM hearth.plugins").Scan(&published); err != nil || published != 3*5 {
-		t.Fatalf("three plugins in five languages have %d versions: %v", published, err)
+	if err := s.db.QueryRow(t.Context(), "SELECT count(*) FROM hearth.plugins").Scan(&published); err != nil || published != 5*len(catalog.Plugins) {
+		t.Fatalf("%d plugins in five languages have %d versions: %v", len(catalog.Plugins), published, err)
 	}
 
 	if err := publishCatalog(t.Context(), s.db, io.Discard, testKey(t), false); err == nil {
