@@ -128,47 +128,45 @@ type desktop struct {
 	closingTerminals           map[viewTabTarget]bool
 	// replacingTerminals opens a new Terminal in the named view once the
 	// Terminal it replaces has closed.
-	replacingTerminals              map[viewTabTarget]string
-	terminatingTerminals            map[viewTabTarget]bool
-	movingChatWorktrees             map[string]bool
-	closingChats                    map[viewTabTarget]bool
-	runtimeRecovering               bool
-	sidebarChats                    sidebarChatState
-	quickOpen                       quickOpenState
-	keymap                          shortcutState
-	zoomCommandAt                   time.Time // when a zoom command last ran
-	menu                            applicationMenu
-	sidebarProviders                sidebarProviderUpdatesState
-	providerUsage                   providerUsageView
-	resourceUsage                   resourceUsageView
-	sidebarChatActions              sidebarChatActions
-	scriptEditor                    *scriptEditorState
-	sidebarState                    *c.SidebarState
-	projectIcons                    map[string]*desktopProjectIcon
-	projectRefreshing               bool
-	projectCommandsView             projectCommandsView
-	window                          *mygo.Window
-	owner                           *app.ProjectActivation
-	data                            *app.ActivatedProjects
-	theme                           *u.Theme
-	tr                              i18n.Translator
-	layout                          *app.ShellLayout
-	shell                           u.WorkbenchState
-	logo                            assets.LogoState
-	hearthling                      *assets.HearthlingState // The companion of the Chat presented last.
-	onboarding                      onboardingState
-	opening                         *openingState        // While the first launch's animation plays.
-	hearthlingArrives               bool                 // Turned on in Settings and not shown since.
-	tabs                            map[string]*viewTabs // by ViewIdentity
-	presentedTabs                   *viewTabs
-	collapsed                       map[string]bool
-	palette, confirmation           bool
-	projectAdding                   bool
-	paletteState, confirmationState u.DialogState
-	projectCommands                 u.CommandState
-	projectAdd                      *projectAddState
-	projectMerge                    *projectMergeState
-	query, pendingPath              string
+	replacingTerminals   map[viewTabTarget]string
+	terminatingTerminals map[viewTabTarget]bool
+	movingChatWorktrees  map[string]bool
+	closingChats         map[viewTabTarget]bool
+	runtimeRecovering    bool
+	sidebarChats         sidebarChatState
+	quickOpen            quickOpenState
+	keymap               shortcutState
+	zoomCommandAt        time.Time // when a zoom command last ran
+	menu                 applicationMenu
+	sidebarProviders     sidebarProviderUpdatesState
+	providerUsage        providerUsageView
+	resourceUsage        resourceUsageView
+	sidebarChatActions   sidebarChatActions
+	scriptEditor         *scriptEditorState
+	sidebarState         *c.SidebarState
+	projectIcons         map[string]*desktopProjectIcon
+	projectRefreshing    bool
+	projectCommandsView  projectCommandsView
+	window               *mygo.Window
+	owner                *app.ProjectActivation
+	data                 *app.ActivatedProjects
+	theme                *u.Theme
+	tr                   i18n.Translator
+	layout               *app.ShellLayout
+	shell                u.WorkbenchState
+	logo                 assets.LogoState
+	hearthling           *assets.HearthlingState // The companion of the Chat presented last.
+	onboarding           onboardingState
+	opening              *openingState        // While the first launch's animation plays.
+	hearthlingArrives    bool                 // Turned on in Settings and not shown since.
+	tabs                 map[string]*viewTabs // by ViewIdentity
+	presentedTabs        *viewTabs
+	collapsed            map[string]bool
+	projectAddOpen       bool
+	projectAdding        bool
+	projectAdd           *projectAddState
+	projectMerge         *projectMergeState
+	projectSource        *projectSourceForm
 	// failure is why the last Project could not be added.
 	failure  i18n.UserMessage
 	external externalApplicationState
@@ -737,66 +735,6 @@ func (d *desktop) completeWorktreeSelection(id string) {
 	})
 }
 
-// add adds a folder as a Project. If the folder may be a Project that moved,
-// input can ask for an offer to relink that one instead.
-func (d *desktop) add(input c.ProjectAddInput) {
-	if d.projectAddBlocked() {
-		return
-	}
-	d.projectAdding = true
-	d.failure = i18n.UserMessage{}
-	current := d.beginProjectNavigation()
-	d.runCloseWork(func() {
-		ctx := context.Background()
-		result, data, err := d.owner.AddWhileCurrent(ctx, input, current)
-		data = d.projectNavigationResult(ctx, current, data)
-		mygo.RunOnMain(func() {
-			d.projectAdding = false
-			var project *c.ProjectWithWorktrees
-			if result != nil {
-				project = result.Project
-			}
-			d.finishProjectNavigation(current, data, project)
-			if err != nil {
-				d.failure = d.tr.ExplainError(err, "userErrors.project")
-			} else if result.Status == "confirmation-required" && len(result.Repositories) > 0 {
-				d.offerFolders(result.Repositories, result.Path)
-			} else if result.Status == "confirmation-required" {
-				d.pendingPath = result.Path
-				d.confirmation = true
-			} else if result.Status == "relink-offered" {
-				d.projectRelink = &projectRelinkState{question: relinkOffered, open: true, activate: true, projects: []c.ProjectRelinkCandidate{*result.Relink}}
-			} else {
-				d.palette = false
-				d.confirmation = false
-				d.pendingPath = ""
-				d.dismissRelink()
-			}
-			d.window.Invalidate()
-		})
-	})
-}
-func (d *desktop) choose() {
-	if d.projectAddBlocked() {
-		return
-	}
-	d.projectAdding = true
-	d.runCloseWork(func() {
-		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: d.window, Title: d.tr.ProjectAddSelectDirectory(), Directory: true, Multiple: true})
-		mygo.RunOnMain(func() {
-			d.projectAdding = false
-			if err != nil {
-				d.failure = d.tr.ExplainError(err, "userErrors.project")
-			} else if len(paths) > 1 {
-				d.offerFolders(paths, "")
-			} else if len(paths) > 0 {
-				d.add(c.ProjectAddInput{Path: paths[0], Mode: "detect", OfferRelink: true})
-			}
-			d.window.Invalidate()
-		})
-	})
-}
-
 // worktreeName is a Worktree's name as people see it: its own name, else its
 // branch, else its directory.
 func worktreeName(w c.Worktree) string {
@@ -890,8 +828,6 @@ func (d *desktop) render(ctx *n.Context) {
 		d.worktreeCreateDialog(ctx)
 		d.projectRemovalDialog(ctx)
 		d.projectAddDialogs(ctx.Key("project-add"))
-		d.projectRelinkDialog(ctx)
-		d.projectMergeDialog(ctx)
 		d.browserClearDataDialog(ctx.Key("browser-clear-data"))
 		d.projectCommandsDialog(ctx)
 		d.projectCommandDeleteDialog(ctx)
@@ -1447,27 +1383,10 @@ func (d *desktop) dialogs(ctx *n.Context) {
 
 // projectAddDialogs add Projects, and folders to those there are.
 func (d *desktop) projectAddDialogs(ctx *n.Context) {
-	t, tr := d.theme, d.tr
-	d.projectPalette(ctx)
-	t.DialogContent(ctx, &d.confirmationState, &d.confirmation, u.DialogOptions{Title: tr.ProjectAddConfirmTitle(), Width: 448, HideCloseButton: true, AllowDismiss: func(u.DialogDismissReason) bool { return !d.projectAdding }}, func(n.Element) {
-		t.DialogTitle(ctx, tr.ProjectAddConfirmTitle())
-		t.DialogDescription(ctx, tr.ProjectAddConfirmDescription())
-		if d.failure.Text != "" {
-			d.failureNotice(ctx, tr.ErrorTitlesAddFolder(), d.failure)
-		}
-		t.DialogFooter(ctx).Children(func() {
-			if t.Button(ctx, u.ButtonOptions{Label: tr.CommonCancel(), Variant: u.ButtonOutline, Disabled: d.projectAdding}).Clicked() {
-				d.confirmation = false
-				d.failure = i18n.UserMessage{}
-			}
-			if t.Button(ctx, u.ButtonOptions{Label: tr.ProjectAddInitialize(), Variant: u.ButtonSecondary, Disabled: d.projectAddBlocked()}).Clicked() {
-				d.add(c.ProjectAddInput{Path: d.pendingPath, Mode: "initialize-git"})
-			}
-			if t.Button(ctx, u.ButtonOptions{Label: tr.ProjectAddOpenAsFolder(), Disabled: d.projectAddBlocked()}).Clicked() {
-				d.add(c.ProjectAddInput{Path: d.pendingPath, Mode: "folder"})
-			}
-		})
-	})
+	d.projectAddDialog(ctx)
+	d.projectSourceDialog(ctx)
+	d.projectRelinkDialog(ctx)
+	d.projectMergeDialog(ctx)
 }
 
 // applicationWorkPending protects Runtime ownership during shutdown and recovery.

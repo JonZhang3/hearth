@@ -31,6 +31,49 @@ func NewRemoteProjectBindings(storage *SQLiteStorage, hosts RemoteProjectHosts, 
 	}
 	return &RemoteProjectBindings{storage: storage, hosts: hosts, queue: queue, sessions: sessions, resources: resources}
 }
+
+// errHostBound refuses a second folder on one SSH host.
+var errHostBound = sshPromptError("PROJECT_HOST_ALREADY_BOUND", "This Project already has a different repository on this SSH host.")
+
+// hostProject has the SSH host open, clone or create what is about to be bound, as a
+// Project of its own.
+func hostProject(ctx context.Context, relay *RemoteRPCClient, input c.ProjectHostBindInput) (*c.ProjectWithWorktrees, error) {
+	method, timeout := "project.add", 120*time.Second
+	var details any
+	switch input.Source.Kind {
+	case "clone":
+		method, timeout, details = "project.clone", 180*time.Second, input.Source.Input
+	case "create":
+		method, details = "project.create", input.Source.Create
+	default:
+		add := c.ProjectAddInput{Path: input.Source.Path, Mode: "detect"}
+		if input.Source.Folder {
+			add.Mode = "folder"
+		}
+		details = add
+	}
+	params, err := json.Marshal(details)
+	if err != nil {
+		return nil, err
+	}
+	value, err := relay.Request(ctx, method, params, RemoteRPCOptions{ID: &input.OperationID, Timeout: &timeout})
+	if err != nil {
+		return nil, err
+	}
+	switch result := value.(type) {
+	case *c.ProjectAddResult:
+		if result.Status != "added" || result.Project == nil {
+			return nil, sshPromptError("REMOTE_REPOSITORY_REQUIRED", "Select a Git repository on the SSH host.")
+		}
+		return result.Project, nil
+	case *c.ProjectWithWorktrees:
+		if result != nil {
+			return result, nil
+		}
+	}
+	return nil, sshPromptError("REMOTE_PROTOCOL_ERROR", "The SSH host returned an invalid Project.")
+}
+
 func (s *RemoteProjectBindings) Bind(ctx context.Context, input c.ProjectHostBindInput) (*c.ProjectWithWorktrees, error) {
 	raw, err := json.Marshal(input)
 	if err != nil {
@@ -53,58 +96,24 @@ func (s *RemoteProjectBindings) Bind(ctx context.Context, input c.ProjectHostBin
 		if err != nil {
 			return nil, err
 		}
-		folders := 0
-		for _, binding := range bindings {
-			if binding.Host.Kind == "local" {
-				folders++
-			}
-		}
-		if folders > 1 {
-			return nil, errFoldersOverSSH
-		}
 		relay, err := s.hosts.Relay(ctx, input.ConnectionProfileID)
 		if err != nil {
 			return nil, err
 		}
-		var remote *c.ProjectWithWorktrees
-		if input.Source.Kind == "existing" {
-			params, _ := json.Marshal(c.ProjectAddInput{Path: input.Source.Path, Mode: "detect"})
-			timeout := 120 * time.Second
-			value, err := relay.Request(ctx, "project.add", params, RemoteRPCOptions{ID: &input.OperationID, Timeout: &timeout})
-			if err != nil {
-				return nil, err
-			}
-			added, ok := value.(*c.ProjectAddResult)
-			if !ok || added.Status != "added" || added.Project == nil {
-				return nil, sshPromptError("REMOTE_REPOSITORY_REQUIRED", "Select a Git repository on the SSH host.")
-			}
-			remote = added.Project
-		} else {
-			params, _ := json.Marshal(input.Source.Input)
-			timeout := 180 * time.Second
-			value, err := relay.Request(ctx, "project.clone", params, RemoteRPCOptions{ID: &input.OperationID, Timeout: &timeout})
-			if err != nil {
-				return nil, err
-			}
-			var ok bool
-			remote, ok = value.(*c.ProjectWithWorktrees)
-			if !ok || remote == nil {
-				return nil, sshPromptError("REMOTE_PROTOCOL_ERROR", "The SSH host returned an invalid Project.")
-			}
-		}
-		if remote.Project.VCS != "git" {
-			return nil, sshPromptError("REMOTE_REPOSITORY_REQUIRED", "SSH worktrees require a Git repository.")
+		remote, err := hostProject(ctx, relay, input)
+		if err != nil {
+			return nil, err
 		}
 		now := time.Now().UTC().Format("2006-01-02T15:04:05.000Z")
 		label, err := s.hosts.Label(input.ConnectionProfileID)
 		if err != nil {
 			return nil, err
 		}
-		binding := c.ProjectHostBinding{ID: uuid.NewString(), ProjectID: input.ProjectID, Host: c.ExecutionHost{Kind: "ssh", ConnectionProfileID: &input.ConnectionProfileID}, RootPath: remote.Project.RootPath, VCS: "git", State: "ready", PathFlavor: "posix", Label: &label, RemoteProjectID: &remote.Project.ID, CreatedAt: now, UpdatedAt: now}
+		binding := c.ProjectHostBinding{ID: uuid.NewString(), ProjectID: input.ProjectID, Host: c.ExecutionHost{Kind: "ssh", ConnectionProfileID: &input.ConnectionProfileID}, RootPath: remote.Project.RootPath, VCS: remote.Project.VCS, State: "ready", PathFlavor: "posix", Label: &label, RemoteProjectID: &remote.Project.ID, CreatedAt: now, UpdatedAt: now}
 		for _, existing := range bindings {
 			if existing.Host.Kind == "ssh" && existing.Host.ConnectionProfileID != nil && *existing.Host.ConnectionProfileID == input.ConnectionProfileID {
 				if existing.RootPath != remote.Project.RootPath {
-					return nil, sshPromptError("PROJECT_HOST_ALREADY_BOUND", "This Project already has a different repository on this SSH host.")
+					return nil, errHostBound
 				}
 				binding.ID = existing.ID
 				binding.CreatedAt = existing.CreatedAt

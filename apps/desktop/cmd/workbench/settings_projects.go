@@ -142,8 +142,8 @@ func (d *desktop) projectSettingsPage(ctx *n.Context, id string, width float32) 
 	n.Column(ctx).FillWidth().Gap(4).Children(func() {
 		d.settingsPageTitle(ctx, project.Project.Name, "")
 		place := projectDisplayPath(project)
-		if folders := localFolders(project); len(folders) > 1 {
-			place = tr.ProjectFoldersCount(len(folders))
+		if folders := project.HostBindings; folders != nil && len(*folders) > 1 {
+			place = tr.ProjectFoldersCount(len(*folders))
 		}
 		n.Text(ctx, place).FillWidth().Wrap().Selectable().FontSize(t.CaptionFontSize()).TextColor(t.Tokens.Color("muted-foreground"))
 	})
@@ -175,7 +175,6 @@ func (d *desktop) projectSettingsPage(ctx *n.Context, id string, width float32) 
 	d.projectSettingsFolders(ctx, project, width, busy)
 	d.projectSettingsAccounts(ctx, id, width)
 	d.projectSettingsWorktrees(ctx, project, width, busy)
-	d.projectSettingsSSH(ctx, project, width, busy)
 	d.projectSettingsScripts(ctx, project, width, busy)
 
 	d.settingsGroupCard(ctx, tr.ProjectSettingsDangerZone(), nil, func() {
@@ -244,8 +243,8 @@ func (d *desktop) settingTag(ctx *n.Context, text string) {
 		Border(1, t.Tokens.Color("edge")).TextColor(t.Tokens.Color("muted-foreground"))
 }
 
-// projectSettingsWorktrees lists the Worktrees of a Project, without its folders on this
-// computer, which have a list of their own.
+// projectSettingsWorktrees lists the Worktrees of a Project, without its folders, which
+// have a list of their own.
 func (d *desktop) projectSettingsWorktrees(ctx *n.Context, project c.ProjectWithWorktrees, width float32, busy bool) {
 	s, t, tr := &d.settings.projects, d.theme, d.tr
 	create := func() {
@@ -260,7 +259,7 @@ func (d *desktop) projectSettingsWorktrees(ctx *n.Context, project c.ProjectWith
 		first := true
 		for _, w := range project.Worktrees {
 			hostID, hostLabel := worktreeSSHHost(project, w)
-			if w.Availability == "removed" || w.Beside() || w.IsMainWorktree && hostID == "" {
+			if w.Availability == "removed" || w.Beside() || w.IsMainWorktree {
 				continue
 			}
 			if !first {
@@ -272,12 +271,7 @@ func (d *desktop) projectSettingsWorktrees(ctx *n.Context, project c.ProjectWith
 				description = hostLabel + " · " + description
 			}
 			d.settingRow(ctx, settingRow{id: "worktree:" + w.ID, label: worktreeName(w), description: description, control: func(ctx *n.Context) {
-				n.Row(ctx).Gap(8).AlignItems(n.Center).Children(func() {
-					if w.IsMainWorktree {
-						d.settingTag(ctx, tr.ProjectSettingsMainWorktree())
-					}
-					d.projectSettingsWorktreeMenu(ctx, s, project, w, hostID, busy)
-				})
+				d.projectSettingsWorktreeMenu(ctx, s, project, w, hostID, busy)
 			}}, width)
 		}
 		if first {
@@ -301,7 +295,7 @@ func (d *desktop) projectSettingsWorktreeMenu(ctx *n.Context, s *projectSettings
 		{ID: "rename", Label: tr.NavigationRenameWorktree(), Icon: "PencilEdit01Icon", Disabled: unavailable},
 		{ID: "reveal", Label: revealFileLabel(tr), Icon: "FolderViewIcon", Disabled: hostID != "" || w.Availability != "available"},
 		{},
-		{ID: "remove", Label: removeLabel, Icon: removeIcon, Destructive: true, Disabled: unavailable || w.IsMainWorktree && hostID == ""},
+		{ID: "remove", Label: removeLabel, Icon: removeIcon, Destructive: true, Disabled: unavailable},
 	}
 	switch t.ContextMenu(ctx, menu, trigger, actions) {
 	case "rename":
@@ -313,46 +307,6 @@ func (d *desktop) projectSettingsWorktreeMenu(ctx *n.Context, s *projectSettings
 		d.worktreeRemoval = removal
 		d.inspectSidebarWorktreeRemoval(removal)
 	}
-}
-
-func (d *desktop) projectSettingsSSH(ctx *n.Context, project c.ProjectWithWorktrees, width float32, busy bool) {
-	t, tr := d.theme, d.tr
-	bind := func() {
-		if d.settingButton(ctx, u.ButtonOptions{Label: tr.SshBindProject(), Variant: u.ButtonGhost, Disabled: busy || len(localFolders(project)) > 1, Children: func() {
-			n.Icon(ctx, icons.Get("FolderCloudIcon", false)).Size(14, 14)
-			n.Text(ctx, tr.SshBindProject())
-		}}).Clicked() {
-			d.openSSHProject(project)
-		}
-	}
-	d.settingsGroupCard(ctx, tr.SettingsSectionsSsh(), bind, func() {
-		first := true
-		if project.HostBindings != nil {
-			for _, binding := range *project.HostBindings {
-				if binding.Host.Kind != "ssh" {
-					continue
-				}
-				if !first {
-					t.Separator(ctx, false, true)
-				}
-				first = false
-				label := binding.ID
-				if binding.Label != nil && *binding.Label != "" {
-					label = *binding.Label
-				}
-				description := ""
-				for _, w := range project.Worktrees {
-					if w.BindingID != nil && *w.BindingID == binding.ID && w.IsMainWorktree {
-						description = w.Path
-					}
-				}
-				d.settingRow(ctx, settingRow{id: "ssh:" + binding.ID, label: label, description: description, control: func(*n.Context) {}}, width)
-			}
-		}
-		if first {
-			d.settingsEmptyRow(ctx, tr.ProjectSettingsNoSsh(), width)
-		}
-	})
 }
 
 func (d *desktop) projectSettingsScripts(ctx *n.Context, project c.ProjectWithWorktrees, width float32, busy bool) {

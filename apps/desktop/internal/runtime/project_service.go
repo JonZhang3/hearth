@@ -57,6 +57,18 @@ func (p *ProjectAdder) HandleLocalProjectMutation(ctx context.Context, request c
 			return nil, err
 		}
 		return p.Clone(ctx, *input, cloneProgress(input.OperationID, publishProgress))
+	case "project.folder.clone":
+		input, err := c.ParseProjectFolderCloneInput(request.Params)
+		if err != nil {
+			return nil, err
+		}
+		return p.CloneFolder(ctx, *input, cloneProgress(input.OperationID, publishProgress))
+	case "project.folder.discard":
+		input, err := c.ParseProjectFolderDiscardInput(request.Params)
+		if err != nil {
+			return nil, err
+		}
+		return nil, p.DiscardFolder(input.OperationID)
 	default:
 		return nil, errors.New("unsupported local project mutation")
 	}

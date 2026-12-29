@@ -249,8 +249,8 @@ func run() (err error) {
 			if request.Method == "project.directory.list" {
 				return projects.ListDirectories(ctx, path)
 			}
-			return projects.ResolveDirectory(path)
-		case "project.create", "project.add", "project.clone":
+			return projects.ResolveDirectory(ctx, path)
+		case "project.create", "project.add", "project.clone", "project.folder.clone", "project.folder.discard":
 			return projects.HandleLocalProjectMutation(ctx, request, func(event c.RuntimeEvent) {
 				if _, err := server.Events.Publish(event); err != nil {
 					log.Printf("Project change was not announced: %v", err)

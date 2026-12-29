@@ -392,14 +392,14 @@ func (d *desktop) composerDefaultBase(project c.ProjectWithWorktrees, worktree c
 	}
 	id := composerPlaceOf(project, worktree, places)
 	if i := slices.IndexFunc(places, func(p composerPlace) bool { return p.id == id }); i >= 0 && places[i].reachable() {
-		d.loadComposerBase(key, project.Project.ID, id)
+		d.loadComposerBase(key)
 	}
 	return ""
 }
 
 // loadComposerBase reads the default base and has Runtime fetch the remotes,
 // so a new Worktree starts from what they have now.
-func (d *desktop) loadComposerBase(key composerRepository, project, binding string) {
+func (d *desktop) loadComposerBase(key composerRepository) {
 	if d.chat.composerBases == nil {
 		d.chat.composerBases = map[composerRepository]*composerBase{}
 	}
@@ -414,7 +414,7 @@ func (d *desktop) loadComposerBase(key composerRepository, project, binding stri
 	base.loading = true
 	go func() {
 		var options c.WorktreeCreateOptions
-		err := d.client.Request(context.Background(), "worktree.createOptions", c.WorktreeReferenceInput{ProjectID: project, BindingID: binding}, &options)
+		err := d.client.Request(context.Background(), "worktree.createOptions", c.WorktreeReferenceInput{ProjectID: key.project, BindingID: key.binding}, &options)
 		mygo.RunOnMain(func() {
 			base.loading = false
 			if err == nil && options.DefaultBaseRef != nil {

@@ -402,7 +402,7 @@ func (d *desktop) updateFromMenu() {
 	}
 	d.revealMainWindow()
 	d.runInNextFrame(func(ctx *n.Context) {
-		if d.preferences == nil || d.palette || d.theme.ModalPresent() {
+		if d.preferences == nil || d.projectAddOpen || d.theme.ModalPresent() {
 			return
 		}
 		d.showSettings(ctx)

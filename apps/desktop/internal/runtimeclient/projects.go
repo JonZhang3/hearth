@@ -106,22 +106,28 @@ func (client *Client) RemoveProject(ctx context.Context, id string, stop []strin
 	return c.ParseProjectList(raw)
 }
 
-// CloneProject waits for the mutation and validates the persisted Project response.
-func (client *Client) CloneProject(ctx context.Context, input c.ProjectCloneInput) (*c.ProjectWithWorktrees, error) {
+// CloneProjectFolder clones a repository for a Project that is being put together, and
+// returns its folder. DiscardProjectFolder ends it.
+func (client *Client) CloneProjectFolder(ctx context.Context, input c.ProjectFolderCloneInput) (*c.ProjectFolder, error) {
 	var raw json.RawMessage
-	if err := client.Request(ctx, "project.clone", input, &raw); err != nil {
+	if err := client.Request(ctx, "project.folder.clone", input, &raw); err != nil {
 		return nil, err
 	}
-	return c.ParseProjectWithWorktrees(raw)
+	return c.ParseProjectFolder(raw)
 }
 
-// CreateProject initializes and registers the repository through its owning Runtime.
-func (client *Client) CreateProject(ctx context.Context, input c.ProjectCreateInput) (*c.ProjectWithWorktrees, error) {
+// DiscardProjectFolder stops a clone and deletes what it made, unless a Project has it.
+func (client *Client) DiscardProjectFolder(ctx context.Context, input c.ProjectFolderDiscardInput) error {
+	return client.Request(ctx, "project.folder.discard", input, nil)
+}
+
+// ResolveHostFolder finds a folder on an SSH host.
+func (client *Client) ResolveHostFolder(ctx context.Context, host, path string) (*c.RemoteProjectDirectory, error) {
 	var raw json.RawMessage
-	if err := client.Request(ctx, "project.create", input, &raw); err != nil {
+	if err := client.Request(ctx, "project.folder.resolve", map[string]string{"connectionProfileId": host, "path": path}, &raw); err != nil {
 		return nil, err
 	}
-	return c.ParseProjectWithWorktrees(raw)
+	return c.ParseRemoteProjectDirectory(raw)
 }
 
 // RefreshProject returns the updated local projection, or nil for an SSH-only Project.

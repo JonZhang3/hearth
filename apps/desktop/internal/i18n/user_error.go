@@ -81,7 +81,6 @@ var userErrorRules = []userErrorRule{
 	{pattern: regexp.MustCompile(`\bPROJECT_FOLDER_LAST\b`), key: "userErrors.projectFolderLast"},
 	{pattern: regexp.MustCompile(`\bPROJECT_FOLDER_NOT_FOUND\b`), key: "userErrors.projectFolderMissing"},
 	{pattern: regexp.MustCompile(`\bPROJECT_FOLDER_FIRST_GIT\b`), key: "userErrors.projectFolderFirstGit"},
-	{pattern: regexp.MustCompile(`\bPROJECT_FOLDERS_SSH\b`), key: "userErrors.projectFoldersSSH"},
 	{pattern: regexp.MustCompile(`\b(?:PROJECT_REMOVE_BLOCKED)\b`), key: "userErrors.projectInUse"},
 	{pattern: regexp.MustCompile(`\b(?:PROJECT_GIT_INIT_FAILED)\b`), key: "userErrors.projectGitInit", broad: true},
 	{pattern: regexp.MustCompile(`\b(?:PROJECT_CREATE_GIT_IDENTITY_REQUIRED)\b`), key: "userErrors.gitIdentity"},

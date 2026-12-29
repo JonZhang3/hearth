@@ -1259,7 +1259,7 @@ func (d *desktop) browserContent(ctx *n.Context, tab *c.BrowserTab) {
 	if pane.FocusWithin() {
 		d.keymap.browserFocusSeen = true
 	}
-	if active && !d.palette && !d.quickOpen.open {
+	if active && !d.projectAddOpen && !d.quickOpen.open {
 		for _, command := range shortcuts.Commands() {
 			if command.Scope == shortcuts.Browser && d.elementShortcut(pane, command.ID) {
 				d.browserCommand(page, command.ID)

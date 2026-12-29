@@ -197,10 +197,7 @@ func TestRuntimeRecoversCommittedChatAndRejectsInvalidStorage(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(client.Close)
-	project, err := client.CreateProject(ctx, c.ProjectCreateInput{Name: "storage", ParentPath: t.TempDir()})
-	if err != nil {
-		t.Fatal(err)
-	}
+	project := addTestFolder(t, client, filepath.Join(t.TempDir(), "storage"), true)
 	active, err := app.NewProjectActivation(client).ActivateProject(ctx, project.Project.ID)
 	if err != nil || active == nil || active.Session == nil {
 		t.Fatalf("Worktree activation failed: %v", err)
@@ -547,10 +544,7 @@ func TestRuntimeProjectCreationCloneAndActivation(t *testing.T) {
 	t.Cleanup(client.Close)
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
-	created, err := client.CreateProject(ctx, c.ProjectCreateInput{Name: "original", ParentPath: t.TempDir()})
-	if err != nil {
-		t.Fatal(err)
-	}
+	created := addTestFolder(t, client, filepath.Join(t.TempDir(), "original"), true)
 	progress := make(chan c.ProjectCloneProgressEvent, 64)
 	stop := client.Subscribe(func(e c.RuntimeEventEnvelope) {
 		if p := e.Event.CloneProgress; p != nil {
@@ -560,10 +554,11 @@ func TestRuntimeProjectCreationCloneAndActivation(t *testing.T) {
 	defer stop()
 	id := uuid.NewString()
 	remote := (&url.URL{Scheme: "file", Path: created.Project.RootPath}).String()
-	cloned, err := client.CloneProject(ctx, c.ProjectCloneInput{OperationID: id, RemoteURL: remote, ParentPath: t.TempDir()})
+	folder, err := client.CloneProjectFolder(ctx, c.ProjectFolderCloneInput{OperationID: id, RemoteURL: remote, ParentPath: t.TempDir()})
 	if err != nil {
 		t.Fatal(err)
 	}
+	cloned := addTestFolder(t, client, folder.Path, false)
 	for {
 		select {
 		case p := <-progress:
@@ -584,7 +579,8 @@ activated:
 		t.Fatal("activation unavailable", err)
 	}
 	selected := result.Session.WorktreeID
-	if _, err = client.CreateProject(ctx, c.ProjectCreateInput{Name: "../escape", ParentPath: t.TempDir()}); err == nil {
+	escape := t.TempDir() + string(filepath.Separator) + ".."
+	if _, err = client.AddProjectFolders(ctx, c.ProjectFoldersInput{Paths: []string{escape}, Create: []string{escape}}); err == nil {
 		t.Fatal("unsafe create name crossed production boundary")
 	}
 	var linked c.WorktreeCreateResult
@@ -804,4 +800,18 @@ func verifyNavigationRetainsResources(t *testing.T, ctx context.Context, client 
 		t.Fatal(err)
 	}
 	output("hearth-pty-previous-shell")
+}
+
+// addTestFolder makes a Project of the folder at path, which is created if asked.
+func addTestFolder(t *testing.T, client *Client, path string, create bool) *c.ProjectWithWorktrees {
+	t.Helper()
+	input := c.ProjectFoldersInput{Paths: []string{path}}
+	if create {
+		input.Create = input.Paths
+	}
+	result, err := client.AddProjectFolders(t.Context(), input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return result.Project
 }

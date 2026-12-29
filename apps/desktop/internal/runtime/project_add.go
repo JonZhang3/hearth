@@ -14,6 +14,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -26,6 +27,9 @@ type ProjectAdder struct {
 	iconReads                KeyedOperationQueue
 	// layouts orders what changes the entries of one Worktree's folder.
 	layouts KeyedOperationQueue
+	// clones are those not in a Project yet, by their operation.
+	clonesMu sync.Mutex
+	clones   map[string]*folderClone
 }
 
 func NewProjectAdder(storage *SQLiteStorage, home, workRoot string, captureIcon func(context.Context, c.Project) error) *ProjectAdder {
@@ -97,11 +101,8 @@ func (p *ProjectAdder) Add(ctx context.Context, input c.ProjectAddInput) (*c.Pro
 		if errors.Is(probeErr, exec.ErrNotFound) || errors.Is(probeErr, os.ErrNotExist) {
 			return p.save(ctx, selected, "none", nil)
 		}
-		initialize, cancel := context.WithTimeout(ctx, 30*time.Second)
-		_, err = projectGit(initialize, 1024*1024, true, "-C", selected, "init")
-		cancel()
-		if err != nil {
-			return nil, sshPromptError("PROJECT_GIT_INIT_FAILED", "Git could not initialize this folder.")
+		if err = p.initialize(ctx, selected); err != nil {
+			return nil, err
 		}
 		records = p.inspect(ctx, selected)
 		if len(records) == 0 {
@@ -110,17 +111,22 @@ func (p *ProjectAdder) Add(ctx context.Context, input c.ProjectAddInput) (*c.Pro
 		return p.save(ctx, records[0].path, "git", records)
 	}
 	if len(records) == 0 {
-		return &c.ProjectAddResult{Status: "confirmation-required", Path: selected, Repositories: p.repositoriesIn(ctx, selected)}, nil
-	}
-	if parsed.OfferRelink {
-		if offer, err := p.offerRelink(ctx, records[0].path); err != nil || offer != nil {
-			return offer, err
-		}
+		return &c.ProjectAddResult{Status: "confirmation-required", Path: selected}, nil
 	}
 	if err = p.storage.ReviveLocalWorktree(selected); err != nil {
 		return nil, err
 	}
 	return p.save(ctx, records[0].path, "git", records)
+}
+
+// initialize makes a folder a repository, with the files it has.
+func (p *ProjectAdder) initialize(ctx context.Context, path string) error {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	if _, err := projectGit(ctx, 1024*1024, true, "-C", p.expandHome(path), "init"); err != nil {
+		return sshPromptError("PROJECT_GIT_INIT_FAILED", "Git could not initialize this folder.")
+	}
+	return nil
 }
 
 // mostRepositories is how many repositories a folder that holds a single Project may
@@ -158,25 +164,17 @@ func (p *ProjectAdder) repositoriesIn(ctx context.Context, folder string) []stri
 	return found
 }
 
-// offerRelink answers an Add with the Project whose missing folder the
-// repository at path seems to be, unless the repository is a Project itself.
-func (p *ProjectAdder) offerRelink(ctx context.Context, path string) (*c.ProjectAddResult, error) {
-	root, err := p.directory(path)
-	if err != nil {
-		return nil, err
-	}
+// relinkCandidate is the Project whose missing folder the repository at root seems to be,
+// or nil. A repository that is a Project itself is none.
+func (p *ProjectAdder) relinkCandidate(ctx context.Context, root string) (*c.ProjectRelinkCandidate, error) {
 	if existing, err := p.storage.FindLocalProjectByPath(root); err != nil || existing != nil {
 		return nil, err
 	}
-	moved, err := p.movedHere(ctx, root)
-	if err != nil || moved == nil {
-		return nil, err
-	}
-	return &c.ProjectAddResult{Status: "relink-offered", Path: root, Relink: moved}, nil
+	return p.movedHere(ctx, root)
 }
 
 // ResolveDirectory resolves and validates a directory on this Runtime host.
-func (p *ProjectAdder) ResolveDirectory(path string) (*c.RemoteProjectDirectory, error) {
+func (p *ProjectAdder) ResolveDirectory(ctx context.Context, path string) (*c.RemoteProjectDirectory, error) {
 	resolved, err := p.directory(path)
 	if err != nil {
 		return nil, err
@@ -185,7 +183,10 @@ func (p *ProjectAdder) ResolveDirectory(path string) (*c.RemoteProjectDirectory,
 	if err != nil {
 		return nil, err
 	}
-	result := &c.RemoteProjectDirectory{Path: resolved}
+	result := &c.RemoteProjectDirectory{Path: resolved, VCS: "none"}
+	if len(p.inspect(ctx, resolved)) > 0 {
+		result.VCS = "git"
+	}
 	if worktree != nil {
 		result.ProjectID = &worktree.ProjectID
 	}

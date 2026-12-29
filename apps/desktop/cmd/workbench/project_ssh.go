@@ -29,16 +29,11 @@ type sshProjectState struct {
 	mode                      int
 	folders                   sshFolderBrowser
 	profile                   sshProfileForm
-	// bound, when set, receives the main Worktree on the host once it is
-	// there; the dialog then only adds a host.
+	// bound receives the main Worktree on the host once it is there.
 	bound func(worktree string)
 }
 
 const sshProjectAddHost = "add-host"
-
-func (d *desktop) openSSHProject(project c.ProjectWithWorktrees) {
-	d.openSSHProjectFor(project, nil)
-}
 
 // openSSHProjectFor adds an SSH host to project and hands its main Worktree
 // there to bound. Closing the dialog changes nothing.
@@ -62,7 +57,7 @@ func (d *desktop) loadSSHProjectTargets(s *sshProjectState) {
 				s.targets = targets
 				d.setSSHTargets(targets)
 				if s.target == "" {
-					free := slices.IndexFunc(targets, func(target c.SSHTarget) bool { return s.hostBinding(target.ID) == nil })
+					free := slices.IndexFunc(targets, func(target c.SSHTarget) bool { return projectHostBinding(s.project, target.ID) == nil })
 					if free >= 0 {
 						s.target = targets[free].ID
 					}
@@ -135,23 +130,10 @@ func remoteURLForHost(raw string) string {
 	return parsed.String()
 }
 
-// hostBinding is where the Project already is on an SSH host.
-func (s *sshProjectState) hostBinding(target string) *c.ProjectHostBinding {
-	if s.project.HostBindings == nil {
-		return nil
-	}
-	for i := range *s.project.HostBindings {
-		if binding := &(*s.project.HostBindings)[i]; binding.Host.ConnectionProfileID != nil && *binding.Host.ConnectionProfileID == target {
-			return binding
-		}
-	}
-	return nil
-}
-
 // finishBind hands over the main Worktree on the host just added.
 func (s *sshProjectState) finishBind() {
-	binding := s.hostBinding(s.target)
-	if s.bound == nil || binding == nil {
+	binding := projectHostBinding(s.project, s.target)
+	if binding == nil {
 		return
 	}
 	var found string
@@ -201,39 +183,13 @@ func (d *desktop) sshProjectDialog(ctx *n.Context) {
 			return
 		}
 		n.Column(ctx).FillWidth().Gap(16).Children(func() {
-			if s.project.HostBindings != nil && s.bound == nil {
-				for _, binding := range *s.project.HostBindings {
-					if binding.Host.Kind != "ssh" {
-						continue
-					}
-					binding := binding
-					n.Row(ctx).Key(binding.ID).FillWidth().Padding(12).Radius(u.RadiusSM).Border(1, t.Tokens.Color("border")).Gap(8).AlignItems(n.Center).Children(func() {
-						n.Column(ctx).Grow(1).Width(0).Children(func() {
-							label := ""
-							if binding.Label != nil {
-								label = *binding.Label
-							}
-							n.Text(ctx, label).SingleLine()
-							n.Text(ctx, binding.RootPath).SingleLine().TextColor(t.Tokens.Color("muted-foreground"))
-						})
-						n.Row(ctx).Gap(8).Children(func() {
-							if t.Button(ctx, u.ButtonOptions{Label: tr.SshSync(), Variant: u.ButtonOutline, Size: "sm", Disabled: s.busy}).Clicked() {
-								d.sshBindingOperation(s, binding, false)
-							}
-							if t.Button(ctx, u.ButtonOptions{Label: tr.SshUnbind(), Variant: u.ButtonOutline, Size: "sm", Disabled: s.busy}).Clicked() {
-								d.sshBindingOperation(s, binding, true)
-							}
-						})
-					})
-				}
-			}
 			t.FieldGroup(ctx).Children(func() {
 				t.Field(ctx, u.FieldLayoutOptions{}).Children(func() {
 					label := t.FieldLabel(ctx, tr.ProjectAddHost(), u.LabelOptions{})
 					options := []u.SelectOption{}
 					for _, target := range s.targets {
 						// A Project has one repository on each host.
-						options = append(options, u.SelectOption{Value: target.ID, Label: target.Label, Icon: "ServerStack01Icon", Disabled: s.hostBinding(target.ID) != nil})
+						options = append(options, u.SelectOption{Value: target.ID, Label: target.Label, Icon: "ServerStack01Icon", Disabled: projectHostBinding(s.project, target.ID) != nil})
 					}
 					if len(options) == 0 {
 						options = append(options, u.SelectOption{Value: "", Label: tr.SshEmpty(), Disabled: true})
@@ -368,7 +324,8 @@ func (d *desktop) bindSSHProject(s *sshProjectState) {
 				}
 				s.failure = d.tr.ExplainError(err, "userErrors.ssh")
 			} else {
-				d.replaceSSHProject(s, *project)
+				s.project = *project
+				d.replaceSSHProject(*project)
 				s.open = false
 				s.finishBind()
 			}
@@ -376,36 +333,7 @@ func (d *desktop) bindSSHProject(s *sshProjectState) {
 		})
 	})
 }
-func (d *desktop) sshBindingOperation(s *sshProjectState, binding c.ProjectHostBinding, unbind bool) {
-	if s.busy || binding.Host.ConnectionProfileID == nil {
-		return
-	}
-	s.busy = true
-	s.invalidURL, s.invalidParent = "", ""
-	s.failure = i18n.UserMessage{}
-	release := d.authorizeSSH([]string{*binding.Host.ConnectionProfileID})
-	d.runCloseWork(func() {
-		var project *c.ProjectWithWorktrees
-		var err error
-		if unbind {
-			project, err = d.client.UnbindProjectHost(context.Background(), binding.ID)
-		} else {
-			project, err = d.client.SyncProjectHost(context.Background(), binding.ID)
-		}
-		mygo.RunOnMain(func() {
-			release()
-			s.busy = false
-			if err != nil {
-				s.failure = d.tr.ExplainError(err, "userErrors.ssh")
-			} else {
-				d.replaceSSHProject(s, *project)
-			}
-			d.window.Invalidate()
-		})
-	})
-}
-func (d *desktop) replaceSSHProject(s *sshProjectState, project c.ProjectWithWorktrees) {
-	s.project = project
+func (d *desktop) replaceSSHProject(project c.ProjectWithWorktrees) {
 	live := map[string]bool{}
 	for _, worktree := range project.Worktrees {
 		live[worktree.ID] = true
@@ -440,4 +368,14 @@ func (d *desktop) replaceSSHProject(s *sshProjectState, project c.ProjectWithWor
 	d.sidebarChats.snapshotDirty = true
 	d.loadSidebarChatSnapshot()
 	d.updateSSHAuthenticationScope()
+}
+
+// projectDestination shows the folder that parent and name lead to, once both
+// are known.
+func (d *desktop) projectDestination(ctx *n.Context, parent, separator, name string) {
+	parent, t := strings.TrimSpace(parent), d.theme
+	if parent == "" || name == "" {
+		return
+	}
+	n.Text(ctx, strings.TrimRight(parent, `/\`)+separator+name).FillWidth().MinWidth(0).Ellipsis("…").Padding(8, 12).Radius(u.RadiusLG).BorderWidth(1).BorderColor(t.Tokens.Color("border")).Background(t.Tokens.Color("well")).Font(t.CodeFont).FontSize(t.CaptionFontSize()).FixedLineHeight(t.UIFontSize + 2).TextColor(t.Tokens.Color("muted-foreground"))
 }

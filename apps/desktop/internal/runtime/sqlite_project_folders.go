@@ -130,12 +130,13 @@ func (s *SQLiteStorage) moveFoldersLocked(ctx context.Context, selected, paramet
 }
 
 // settleFirstFolderLocked numbers a Project's folders in their order, with a
-// repository first if there is one, as only that can have Worktrees. The Project
-// shows the path and version control of the first.
+// repository first if there is one, as only that can have Worktrees. Folders on SSH hosts
+// follow those on this computer. The Project shows the path and version control of the
+// first.
 func (s *SQLiteStorage) settleFirstFolderLocked(ctx context.Context, project string) error {
 	if _, err := s.conn.ExecContext(ctx, `UPDATE project_host_bindings SET position=ranked.place FROM (
-		SELECT id, row_number() OVER (ORDER BY (SELECT vcs FROM (SELECT json_extract(first.snapshot_json,'$.vcs') AS vcs FROM project_host_bindings first
-			WHERE first.project_id=?1 ORDER BY first.position, first.rowid LIMIT 1))='none' AND json_extract(snapshot_json,'$.vcs')='none', position, rowid)-1 AS place
+		SELECT id, row_number() OVER (ORDER BY host_key<>'local', (SELECT vcs FROM (SELECT json_extract(first.snapshot_json,'$.vcs') AS vcs FROM project_host_bindings first
+			WHERE first.project_id=?1 ORDER BY first.host_key<>'local', first.position, first.rowid LIMIT 1))='none' AND json_extract(snapshot_json,'$.vcs')='none', position, rowid)-1 AS place
 		FROM project_host_bindings WHERE project_id=?1) ranked WHERE ranked.id=project_host_bindings.id`, project); err != nil {
 		return err
 	}

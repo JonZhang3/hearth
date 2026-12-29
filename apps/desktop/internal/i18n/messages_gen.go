@@ -2824,6 +2824,9 @@ func (t Translator) ErrorTitlesAddContext() string {
 func (t Translator) ErrorTitlesAddFolder() string {
 	return catalog.Format(t.Locale, "errorTitles.addFolder", map[string]any{})
 }
+func (t Translator) ErrorTitlesAddSource(name string) string {
+	return catalog.Format(t.Locale, "errorTitles.addSource", map[string]any{"name": name})
+}
 func (t Translator) ErrorTitlesAgentAction() string {
 	return catalog.Format(t.Locale, "errorTitles.agentAction", map[string]any{})
 }
@@ -2832,9 +2835,6 @@ func (t Translator) ErrorTitlesChatSettings() string {
 }
 func (t Translator) ErrorTitlesCheckSkills() string {
 	return catalog.Format(t.Locale, "errorTitles.checkSkills", map[string]any{})
-}
-func (t Translator) ErrorTitlesCloneProject() string {
-	return catalog.Format(t.Locale, "errorTitles.cloneProject", map[string]any{})
 }
 func (t Translator) ErrorTitlesCloseChat() string {
 	return catalog.Format(t.Locale, "errorTitles.closeChat", map[string]any{})
@@ -2875,6 +2875,9 @@ func (t Translator) ErrorTitlesDeleteChats() string {
 func (t Translator) ErrorTitlesDeleteEntry() string {
 	return catalog.Format(t.Locale, "errorTitles.deleteEntry", map[string]any{})
 }
+func (t Translator) ErrorTitlesDiscardClone(name string) string {
+	return catalog.Format(t.Locale, "errorTitles.discardClone", map[string]any{"name": name})
+}
 func (t Translator) ErrorTitlesDisconnectHost(name string) string {
 	return catalog.Format(t.Locale, "errorTitles.disconnectHost", map[string]any{"name": name})
 }
@@ -2910,6 +2913,9 @@ func (t Translator) ErrorTitlesLoadAgent() string {
 }
 func (t Translator) ErrorTitlesMoveChat() string {
 	return catalog.Format(t.Locale, "errorTitles.moveChat", map[string]any{})
+}
+func (t Translator) ErrorTitlesNameProject() string {
+	return catalog.Format(t.Locale, "errorTitles.nameProject", map[string]any{})
 }
 func (t Translator) ErrorTitlesOpenAttachment() string {
 	return catalog.Format(t.Locale, "errorTitles.openAttachment", map[string]any{})
@@ -4213,65 +4219,11 @@ func (t Translator) PlanUiSkip() string {
 func (t Translator) PluginApprovalTitle(agent string, plugin string) string {
 	return catalog.Format(t.Locale, "pluginApproval.title", map[string]any{"agent": agent, "plugin": plugin})
 }
-func (t Translator) ProjectAddActionAdding() string {
-	return catalog.Format(t.Locale, "projectAdd.actionAdding", map[string]any{})
-}
-func (t Translator) ProjectAddActionChoosing() string {
-	return catalog.Format(t.Locale, "projectAdd.actionChoosing", map[string]any{})
-}
-func (t Translator) ProjectAddActionInitializing() string {
-	return catalog.Format(t.Locale, "projectAdd.actionInitializing", map[string]any{})
-}
-func (t Translator) ProjectAddActionOpening() string {
-	return catalog.Format(t.Locale, "projectAdd.actionOpening", map[string]any{})
-}
-func (t Translator) ProjectAddActionSelect() string {
-	return catalog.Format(t.Locale, "projectAdd.actionSelect", map[string]any{})
-}
-func (t Translator) ProjectAddAddDescription() string {
-	return catalog.Format(t.Locale, "projectAdd.addDescription", map[string]any{})
-}
 func (t Translator) ProjectAddAddTitle() string {
 	return catalog.Format(t.Locale, "projectAdd.addTitle", map[string]any{})
 }
-func (t Translator) ProjectAddChooseParent() string {
-	return catalog.Format(t.Locale, "projectAdd.chooseParent", map[string]any{})
-}
-func (t Translator) ProjectAddClone() string {
-	return catalog.Format(t.Locale, "projectAdd.clone", map[string]any{})
-}
-func (t Translator) ProjectAddCloneDescription() string {
-	return catalog.Format(t.Locale, "projectAdd.cloneDescription", map[string]any{})
-}
 func (t Translator) ProjectAddCloneFromUrl() string {
 	return catalog.Format(t.Locale, "projectAdd.cloneFromUrl", map[string]any{})
-}
-func (t Translator) ProjectAddCloneTitle() string {
-	return catalog.Format(t.Locale, "projectAdd.cloneTitle", map[string]any{})
-}
-func (t Translator) ProjectAddCloning() string {
-	return catalog.Format(t.Locale, "projectAdd.cloning", map[string]any{})
-}
-func (t Translator) ProjectAddCloseHint() string {
-	return catalog.Format(t.Locale, "projectAdd.closeHint", map[string]any{})
-}
-func (t Translator) ProjectAddConfirmDescription() string {
-	return catalog.Format(t.Locale, "projectAdd.confirmDescription", map[string]any{})
-}
-func (t Translator) ProjectAddConfirmTitle() string {
-	return catalog.Format(t.Locale, "projectAdd.confirmTitle", map[string]any{})
-}
-func (t Translator) ProjectAddCreateDescription() string {
-	return catalog.Format(t.Locale, "projectAdd.createDescription", map[string]any{})
-}
-func (t Translator) ProjectAddCreateProject() string {
-	return catalog.Format(t.Locale, "projectAdd.createProject", map[string]any{})
-}
-func (t Translator) ProjectAddCreateTitle() string {
-	return catalog.Format(t.Locale, "projectAdd.createTitle", map[string]any{})
-}
-func (t Translator) ProjectAddCreating() string {
-	return catalog.Format(t.Locale, "projectAdd.creating", map[string]any{})
 }
 func (t Translator) ProjectAddErrorGitUrl() string {
 	return catalog.Format(t.Locale, "projectAdd.errorGitUrl", map[string]any{})
@@ -4281,9 +4233,6 @@ func (t Translator) ProjectAddErrorParentPath() string {
 }
 func (t Translator) ProjectAddErrorProjectName() string {
 	return catalog.Format(t.Locale, "projectAdd.errorProjectName", map[string]any{})
-}
-func (t Translator) ProjectAddFolderDescription() string {
-	return catalog.Format(t.Locale, "projectAdd.folderDescription", map[string]any{})
 }
 func (t Translator) ProjectAddFolderTitle() string {
 	return catalog.Format(t.Locale, "projectAdd.folderTitle", map[string]any{})
@@ -4300,23 +4249,14 @@ func (t Translator) ProjectAddHost() string {
 func (t Translator) ProjectAddInitialize() string {
 	return catalog.Format(t.Locale, "projectAdd.initialize", map[string]any{})
 }
-func (t Translator) ProjectAddInitializing() string {
-	return catalog.Format(t.Locale, "projectAdd.initializing", map[string]any{})
-}
 func (t Translator) ProjectAddLoadingDirectories() string {
 	return catalog.Format(t.Locale, "projectAdd.loadingDirectories", map[string]any{})
 }
 func (t Translator) ProjectAddLocalHost() string {
 	return catalog.Format(t.Locale, "projectAdd.localHost", map[string]any{})
 }
-func (t Translator) ProjectAddLocation() string {
-	return catalog.Format(t.Locale, "projectAdd.location", map[string]any{})
-}
 func (t Translator) ProjectAddName() string {
 	return catalog.Format(t.Locale, "projectAdd.name", map[string]any{})
-}
-func (t Translator) ProjectAddNavigate() string {
-	return catalog.Format(t.Locale, "projectAdd.navigate", map[string]any{})
 }
 func (t Translator) ProjectAddNoMatches() string {
 	return catalog.Format(t.Locale, "projectAdd.noMatches", map[string]any{})
@@ -4324,44 +4264,11 @@ func (t Translator) ProjectAddNoMatches() string {
 func (t Translator) ProjectAddNoSubdirectories() string {
 	return catalog.Format(t.Locale, "projectAdd.noSubdirectories", map[string]any{})
 }
-func (t Translator) ProjectAddOpenAsFolder() string {
-	return catalog.Format(t.Locale, "projectAdd.openAsFolder", map[string]any{})
-}
 func (t Translator) ProjectAddOpenDirectory() string {
 	return catalog.Format(t.Locale, "projectAdd.openDirectory", map[string]any{})
 }
-func (t Translator) ProjectAddOpening() string {
-	return catalog.Format(t.Locale, "projectAdd.opening", map[string]any{})
-}
-func (t Translator) ProjectAddParentDescription() string {
-	return catalog.Format(t.Locale, "projectAdd.parentDescription", map[string]any{})
-}
 func (t Translator) ProjectAddParentDirectory() string {
 	return catalog.Format(t.Locale, "projectAdd.parentDirectory", map[string]any{})
-}
-func (t Translator) ProjectAddProjectCreationFailed() string {
-	return catalog.Format(t.Locale, "projectAdd.projectCreationFailed", map[string]any{})
-}
-func (t Translator) ProjectAddProjectPending(action string) string {
-	return catalog.Format(t.Locale, "projectAdd.projectPending", map[string]any{"action": action})
-}
-func (t Translator) ProjectAddRemoteAlreadyOpen(name string) string {
-	return catalog.Format(t.Locale, "projectAdd.remoteAlreadyOpen", map[string]any{"name": name})
-}
-func (t Translator) ProjectAddRemoteCloneDescription() string {
-	return catalog.Format(t.Locale, "projectAdd.remoteCloneDescription", map[string]any{})
-}
-func (t Translator) ProjectAddRemoteCreateDescription() string {
-	return catalog.Format(t.Locale, "projectAdd.remoteCreateDescription", map[string]any{})
-}
-func (t Translator) ProjectAddRemoteFolderConfirmation() string {
-	return catalog.Format(t.Locale, "projectAdd.remoteFolderConfirmation", map[string]any{})
-}
-func (t Translator) ProjectAddRemoteInvalid() string {
-	return catalog.Format(t.Locale, "projectAdd.remoteInvalid", map[string]any{})
-}
-func (t Translator) ProjectAddRemoteOpen() string {
-	return catalog.Format(t.Locale, "projectAdd.remoteOpen", map[string]any{})
 }
 func (t Translator) ProjectAddRemoteOpenDescription() string {
 	return catalog.Format(t.Locale, "projectAdd.remoteOpenDescription", map[string]any{})
@@ -4377,9 +4284,6 @@ func (t Translator) ProjectAddSourceCreateDescription() string {
 }
 func (t Translator) ProjectAddSourceCreateTitle() string {
 	return catalog.Format(t.Locale, "projectAdd.sourceCreateTitle", map[string]any{})
-}
-func (t Translator) ProjectAddSources() string {
-	return catalog.Format(t.Locale, "projectAdd.sources", map[string]any{})
 }
 func (t Translator) ProjectFoldersActions(name string) string {
 	return catalog.Format(t.Locale, "projectFolders.actions", map[string]any{"name": name})
@@ -4401,12 +4305,6 @@ func (t Translator) ProjectFoldersChooseAgain() string {
 }
 func (t Translator) ProjectFoldersCount(count int) string {
 	return catalog.Format(t.Locale, "projectFolders.count", map[string]any{"count": count})
-}
-func (t Translator) ProjectFoldersDescription() string {
-	return catalog.Format(t.Locale, "projectFolders.description", map[string]any{})
-}
-func (t Translator) ProjectFoldersFound(name string, count int) string {
-	return catalog.Format(t.Locale, "projectFolders.found", map[string]any{"name": name, "count": count})
 }
 func (t Translator) ProjectFoldersLeaveOut(name string) string {
 	return catalog.Format(t.Locale, "projectFolders.leaveOut", map[string]any{"name": name})
@@ -4435,20 +4333,11 @@ func (t Translator) ProjectFoldersMissing(path string) string {
 func (t Translator) ProjectFoldersNotGit() string {
 	return catalog.Format(t.Locale, "projectFolders.notGit", map[string]any{})
 }
-func (t Translator) ProjectFoldersOpenOnly(name string) string {
-	return catalog.Format(t.Locale, "projectFolders.openOnly", map[string]any{"name": name})
-}
 func (t Translator) ProjectFoldersPrimary() string {
 	return catalog.Format(t.Locale, "projectFolders.primary", map[string]any{})
 }
 func (t Translator) ProjectFoldersRemove() string {
 	return catalog.Format(t.Locale, "projectFolders.remove", map[string]any{})
-}
-func (t Translator) ProjectFoldersSelected(count int) string {
-	return catalog.Format(t.Locale, "projectFolders.selected", map[string]any{"count": count})
-}
-func (t Translator) ProjectFoldersTitle() string {
-	return catalog.Format(t.Locale, "projectFolders.title", map[string]any{})
 }
 func (t Translator) ProjectRelinkAction() string {
 	return catalog.Format(t.Locale, "projectRelink.action", map[string]any{})
@@ -4501,9 +4390,6 @@ func (t Translator) ProjectSettingsManageScripts() string {
 func (t Translator) ProjectSettingsNoScripts() string {
 	return catalog.Format(t.Locale, "projectSettings.noScripts", map[string]any{})
 }
-func (t Translator) ProjectSettingsNoSsh() string {
-	return catalog.Format(t.Locale, "projectSettings.noSsh", map[string]any{})
-}
 func (t Translator) ProjectSettingsNoWorktrees() string {
 	return catalog.Format(t.Locale, "projectSettings.noWorktrees", map[string]any{})
 }
@@ -4515,6 +4401,39 @@ func (t Translator) ProjectSettingsWorktreeActions() string {
 }
 func (t Translator) ProjectSettingsWorktrees() string {
 	return catalog.Format(t.Locale, "projectSettings.worktrees", map[string]any{})
+}
+func (t Translator) ProjectSourcesCreate() string {
+	return catalog.Format(t.Locale, "projectSources.create", map[string]any{})
+}
+func (t Translator) ProjectSourcesDirectory() string {
+	return catalog.Format(t.Locale, "projectSources.directory", map[string]any{})
+}
+func (t Translator) ProjectSourcesEmpty() string {
+	return catalog.Format(t.Locale, "projectSources.empty", map[string]any{})
+}
+func (t Translator) ProjectSourcesInitialize() string {
+	return catalog.Format(t.Locale, "projectSources.initialize", map[string]any{})
+}
+func (t Translator) ProjectSourcesLocal() string {
+	return catalog.Format(t.Locale, "projectSources.local", map[string]any{})
+}
+func (t Translator) ProjectSourcesMore() string {
+	return catalog.Format(t.Locale, "projectSources.more", map[string]any{})
+}
+func (t Translator) ProjectSourcesNewAt(path string) string {
+	return catalog.Format(t.Locale, "projectSources.newAt", map[string]any{"path": path})
+}
+func (t Translator) ProjectSourcesOnly(name string) string {
+	return catalog.Format(t.Locale, "projectSources.only", map[string]any{"name": name})
+}
+func (t Translator) ProjectSourcesRemote() string {
+	return catalog.Format(t.Locale, "projectSources.remote", map[string]any{})
+}
+func (t Translator) ProjectSourcesSaveTo() string {
+	return catalog.Format(t.Locale, "projectSources.saveTo", map[string]any{})
+}
+func (t Translator) ProjectSourcesTitle() string {
+	return catalog.Format(t.Locale, "projectSources.title", map[string]any{})
 }
 func (t Translator) ProviderErrorsDisabled() string {
 	return catalog.Format(t.Locale, "providerErrors.disabled", map[string]any{})
@@ -9068,9 +8987,6 @@ func (t Translator) SshTrustNewTitle() string {
 func (t Translator) SshTrustTitle() string {
 	return catalog.Format(t.Locale, "ssh.trustTitle", map[string]any{})
 }
-func (t Translator) SshUnbind() string {
-	return catalog.Format(t.Locale, "ssh.unbind", map[string]any{})
-}
 func (t Translator) SshUploadFiles() string {
 	return catalog.Format(t.Locale, "ssh.uploadFiles", map[string]any{})
 }
@@ -9560,9 +9476,6 @@ func (t Translator) UserErrorsProjectFolderMissing() string {
 }
 func (t Translator) UserErrorsProjectFolderNested(path string) string {
 	return catalog.Format(t.Locale, "userErrors.projectFolderNested", map[string]any{"path": path})
-}
-func (t Translator) UserErrorsProjectFoldersSSH() string {
-	return catalog.Format(t.Locale, "userErrors.projectFoldersSSH", map[string]any{})
 }
 func (t Translator) UserErrorsProjectGitInit() string {
 	return catalog.Format(t.Locale, "userErrors.projectGitInit", map[string]any{})

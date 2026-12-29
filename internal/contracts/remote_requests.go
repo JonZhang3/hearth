@@ -113,6 +113,18 @@ func ParseMigratedRelayRequest(data []byte) (Request, error) {
 		if err == nil {
 			value.Params, _ = json.Marshal(input)
 		}
+	case "project.folder.clone":
+		input, err := ParseProjectFolderCloneInput(o.fields["params"])
+		o.accept("params", err)
+		if err == nil {
+			value.Params, _ = json.Marshal(input)
+		}
+	case "project.folder.discard":
+		input, err := ParseProjectFolderDiscardInput(o.fields["params"])
+		o.accept("params", err)
+		if err == nil {
+			value.Params, _ = json.Marshal(input)
+		}
 	case "project.sync", "project.remove.inspect":
 		id, err := ParseProjectIdentityInput(o.fields["params"])
 		o.accept("params", err)
@@ -328,6 +340,10 @@ func ParseMigratedRelayResult(method string, data []byte) (any, error) {
 		var result ScriptDiscoverResult
 		err := json.Unmarshal(data, &result)
 		return &result, err
+	case "project.folder.clone":
+		return ParseProjectFolder(data)
+	case "project.folder.discard":
+		return nil, nil
 	case "project.clone", "project.create", "project.sync":
 		return ParseProjectWithWorktrees(data)
 	case "project.remove.inspect":

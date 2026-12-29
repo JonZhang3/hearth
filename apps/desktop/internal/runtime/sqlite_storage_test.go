@@ -4637,6 +4637,9 @@ func TestSQLiteRemoteBindingCommitsOwnershipAtomically(t *testing.T) {
 	if len(result.Worktrees) != 2 {
 		t.Fatal("binding replaced the local Worktree")
 	}
+	if first := result.Worktrees[0]; first.ID != added.Project.Worktrees[0].ID || result.Project.RootPath != added.Project.Project.RootPath {
+		t.Fatal("new Chats would start on the host instead of this computer", result)
+	}
 	mirrored, err := storage.GetWorktree("remote-main")
 	if err != nil || mirrored == nil || mirrored.ProjectID != binding.ProjectID || mirrored.BindingID == nil || *mirrored.BindingID != binding.ID {
 		t.Fatal("remote Worktree lost desktop owner", mirrored, err)
@@ -4705,29 +4708,40 @@ func TestProjectCloneAndSyncPreserveCheckoutOwnership(t *testing.T) {
 	if content, err := os.ReadFile(marker); err != nil || string(content) != "user data" {
 		t.Fatal("failed clone removed user data")
 	}
-	// Into a Project there is, the clone becomes one more folder.
+	// Without a Project, a clone can be taken back until one has it. Only what it made goes.
 	folders := NewProjectFolders(adder, NewProjectRemoval(storage, sqliteChatViews(t, storage), &removalScenarioOwners{}, &KeyedOperationQueue{}))
-	into := func(parent string) (*c.ProjectWithWorktrees, error) {
-		params, err := json.Marshal(c.ProjectCloneInput{OperationID: input.OperationID, RemoteURL: remote, ParentPath: parent, ProjectID: cloned.Project.ID})
-		if err != nil {
-			t.Fatal(err)
-		}
-		result, err := folders.HandleClone(t.Context(), c.Request{Method: "project.clone", Params: params}, func(c.RuntimeEvent) {})
-		if err != nil {
-			return nil, err
-		}
-		return result.(*c.ProjectWithWorktrees), nil
+	alone := c.ProjectFolderCloneInput{OperationID: input.OperationID, RemoteURL: remote, ParentPath: filepath.Join(t.TempDir(), "code")}
+	empty := filepath.Join(alone.ParentPath, "origin")
+	if err := os.MkdirAll(empty, 0o700); err != nil {
+		t.Fatal(err)
 	}
-	if _, err := into(cloned.Project.RootPath); !refusedWith(err, "PROJECT_FOLDER_NESTED") {
-		t.Fatal("a repository was cloned into a folder of its Project", err)
+	if _, err := adder.CloneFolder(t.Context(), alone, func(string, int) {}); err != nil {
+		t.Fatal(err)
 	}
-	if _, err := os.Stat(filepath.Join(cloned.Project.RootPath, "origin")); !errors.Is(err, os.ErrNotExist) {
-		t.Fatal("a refused clone left files", err)
+	if _, err := adder.CloneFolder(t.Context(), alone, func(string, int) {}); err == nil {
+		t.Fatal("two clones went to one folder")
 	}
-	both, err := into(t.TempDir())
-	if err != nil || both.Project.ID != cloned.Project.ID || len(*both.HostBindings) != 2 {
-		t.Fatal("the clone is no folder of the Project", both, err)
+	if err := adder.DiscardFolder(alone.OperationID); err != nil {
+		t.Fatal(err)
 	}
+	if entries, err := os.ReadDir(empty); err != nil || len(entries) != 0 {
+		t.Fatal("the folder is not as it was before the clone", entries, err)
+	}
+	folder, err := adder.CloneFolder(t.Context(), alone, func(string, int) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	added, err := folders.add(t.Context(), c.ProjectFoldersInput{ProjectID: cloned.Project.ID, Paths: []string{folder.Path}})
+	if err != nil || len(*added.Project.HostBindings) != 2 {
+		t.Fatal("the clone is no folder of the Project", added, err)
+	}
+	if err := adder.DiscardFolder(alone.OperationID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(folder.Path, ".git")); err != nil {
+		t.Fatal("a folder of a Project was discarded", err)
+	}
+	both := added.Project
 	second := (*both.HostBindings)[1]
 	if err := folders.remove(t.Context(), second); err != nil {
 		t.Fatal(err)
@@ -4932,8 +4946,8 @@ func TestMovedProjectIsRelinked(t *testing.T) {
 	if _, err := adder.RefreshLocal(t.Context(), project); err != nil {
 		t.Fatal(err)
 	}
-	offer, err := adder.Add(t.Context(), c.ProjectAddInput{Path: moved, Mode: "detect", OfferRelink: true})
-	if err != nil || offer.Status != "relink-offered" || offer.Relink.ProjectID != project || offer.Relink.OldPath != root || offer.Relink.Path != moved {
+	offer, err := NewProjectFolders(adder, NewProjectRemoval(storage, sqliteChatViews(t, storage), &removalScenarioOwners{}, &KeyedOperationQueue{})).inspect(t.Context(), c.ProjectFoldersInput{Paths: []string{moved}})
+	if err != nil || offer.Relink == nil || offer.Relink.ProjectID != project || offer.Relink.OldPath != root || offer.Relink.Path != moved {
 		t.Fatalf("the moved Project was not recognized: %+v %v", offer, err)
 	}
 	// Another Project may take the folder. Checkouts elsewhere stay with theirs.
@@ -5007,7 +5021,7 @@ func TestProjectHasSeveralFolders(t *testing.T) {
 		t.Fatal(err)
 	}
 	// The folder that holds them is no repository, but names what a Project can be made of.
-	if found, err := adder.Add(t.Context(), c.ProjectAddInput{Path: base, Mode: "detect"}); err != nil || !slices.Equal(found.Repositories, []string{api, site, web}) {
+	if found, err := folders.inspect(t.Context(), c.ProjectFoldersInput{Paths: []string{base}}); err != nil || !slices.Equal(found.Folders[0].Repositories, []string{api, site, web}) {
 		t.Fatalf("repositories not found: %+v, %v", found, err)
 	}
 	add := func(input c.ProjectFoldersInput) (*c.ProjectFoldersResult, error) {
@@ -5074,6 +5088,9 @@ func TestProjectHasSeveralFolders(t *testing.T) {
 	seedSQLiteThread(t, storage, alone.Project.Worktrees[0].ID, "site-chat", map[string]any{"draft": "not sent"})
 	if _, err := storage.CreateScript(c.ScriptCreateInput{ProjectID: other, Name: "Test", Command: "make test"}); err != nil {
 		t.Fatal(err)
+	}
+	if same, err := add(c.ProjectFoldersInput{Name: "Again", Paths: []string{site}}); err != nil || same.Project == nil || same.Project.Project.ID != other || same.Project.Project.Name != "site" {
+		t.Fatalf("adding a Project again did not lead to it: %+v %v", same, err)
 	}
 	asked, err := add(c.ProjectFoldersInput{ProjectID: shop, Paths: []string{site}})
 	if err != nil || asked.Status != "merge-required" || len(asked.Merge) != 1 || asked.Merge[0].ID != other {
@@ -6151,6 +6168,16 @@ func TestProjectCreationProtectsFilesAndCommitsBeforeRegistration(t *testing.T) 
 	projects, err := storage.ListProjects()
 	if err != nil || len(projects) != 1 || projects[0].Project.ID != created.Project.ID {
 		t.Fatal("failed create registered another Project", err)
+	}
+	// Together with other folders it is made only if the Project is.
+	folders := NewProjectFolders(adder, NewProjectRemoval(storage, sqliteChatViews(t, storage), &removalScenarioOwners{}, &KeyedOperationQueue{}))
+	outer := t.TempDir()
+	fresh := filepath.Join(outer, "fresh")
+	if _, err := folders.add(t.Context(), c.ProjectFoldersInput{Paths: []string{fresh, outer}, Create: []string{fresh}}); !refusedWith(err, "PROJECT_FOLDER_NESTED") {
+		t.Fatal("a new folder became one Project with the one it is in", err)
+	}
+	if _, err := os.Stat(fresh); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("a refused Project left the folder made for it", err)
 	}
 	created, err = adder.Create(context.Background(), c.ProjectCreateInput{Name: "in-home", ParentPath: "~"})
 	if err != nil {

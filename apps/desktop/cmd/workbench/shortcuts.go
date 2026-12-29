@@ -283,12 +283,12 @@ func (d *desktop) runWindowShortcut(ctx *n.Context, id shortcuts.CommandID, inde
 	}
 	switch id {
 	case shortcuts.QuickOpen:
-		if !d.quickOpen.open && !d.palette {
+		if !d.quickOpen.open && !d.projectAddOpen {
 			d.openQuickOpen()
 		}
 		return
 	case shortcuts.SettingsToggle:
-		if d.preferences != nil && !d.palette {
+		if d.preferences != nil && !d.projectAddOpen {
 			if d.settings.open {
 				d.closeSettings(ctx)
 			} else {
@@ -297,7 +297,7 @@ func (d *desktop) runWindowShortcut(ctx *n.Context, id shortcuts.CommandID, inde
 		}
 		return
 	case shortcuts.SettingsShortcuts:
-		if d.preferences != nil && !d.palette {
+		if d.preferences != nil && !d.projectAddOpen {
 			d.showSettings(ctx)
 			d.selectSettingsSection("shortcuts", "")
 			ctx.Invalidate()
@@ -316,7 +316,7 @@ func (d *desktop) runWindowShortcut(ctx *n.Context, id shortcuts.CommandID, inde
 		return
 	}
 	// Workbench commands act on the visible workbench only.
-	if d.settings.open || d.palette || d.quickOpen.open || d.theme.ModalPresent() {
+	if d.settings.open || d.projectAddOpen || d.quickOpen.open || d.theme.ModalPresent() {
 		return
 	}
 	session := d.presentedChatView()

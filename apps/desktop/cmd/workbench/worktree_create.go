@@ -47,8 +47,8 @@ type sidebarWorktreeCreate struct {
 	// repositories are those of a Project with several, of which each chosen one gets
 	// a checkout at once. The source is one of them.
 	repositories []*worktreeCreateSource
-	// folders tells that the Project has several folders, which are all on this computer.
-	folders               bool
+	// here are the repositories while the Worktree is to be on an SSH host, which has one.
+	here                  []*worktreeCreateSource
 	bindings              []c.ProjectHostBinding
 	operation, signature  string
 	projectName           string
@@ -97,24 +97,14 @@ func (d *desktop) openWorktreeCreate(project c.ProjectWithWorktrees) {
 // and starts over from its options. The open dialog keeps its own state.
 func (d *desktop) targetWorktreeCreate(s *sidebarWorktreeCreate, project c.ProjectWithWorktrees, preferredBinding string, ref *c.WorktreeCreateReference) {
 	s.project, s.projectName = project.Project.ID, project.Project.Name
-	s.bindings, s.repositories = nil, nil
+	s.bindings, s.repositories, s.here = nil, nil, nil
 	binding := preferredBinding
-	if project.HostBindings != nil {
-		s.bindings = slices.Clone(*project.HostBindings)
-	}
-	if binding == "" {
-		for _, b := range s.bindings {
-			if binding == "" || b.Host.Kind == "local" {
-				binding = b.ID
-			}
-			if b.Host.Kind == "local" {
-				break
-			}
-		}
+	s.bindings = worktreeCreateBindings(project)
+	if binding == "" && len(s.bindings) > 0 {
+		binding = s.bindings[0].ID
 	}
 	s.setSource(&worktreeCreateSource{binding: binding, chosen: n.CheckOn})
 	folders := localFolders(project)
-	s.folders = len(folders) > 1
 	names := folderNames(folders)
 	for _, folder := range folders {
 		if folder.VCS != "git" {
@@ -126,6 +116,9 @@ func (d *desktop) targetWorktreeCreate(s *sidebarWorktreeCreate, project c.Proje
 		}
 		repository.name = names[folder.ID]
 		s.repositories = append(s.repositories, repository)
+	}
+	if s.onHost() {
+		s.repositories, s.here = nil, s.repositories
 	}
 	s.options, s.err, s.branch = nil, nil, ""
 	if ref != nil {
@@ -404,27 +397,26 @@ func (d *desktop) worktreeCreatePlacement(ctx *n.Context, s *sidebarWorktreeCrea
 				}
 			}
 		})
-		if s.folders {
-			return
-		}
 		n.Column(ctx).Grow(1).Basis(0).MinWidth(0).Gap(8).Children(func() {
 			n.Text(ctx, tr.WorktreeCreateRunOn()).FontSize(t.UIFontSize)
 			choices := make([]u.SelectOption, 0, len(s.bindings))
+			place := s.binding
 			for _, b := range s.bindings {
-				label := b.RootPath
-				if b.Host.Kind == "local" {
-					label = tr.SshLocal()
-				} else if b.Label != nil && *b.Label != "" {
-					label = *b.Label
+				if b.Host.Kind != "local" {
+					choices = append(choices, u.SelectOption{Value: b.ID, Label: d.sshHostLabel(b)})
+				} else if len(choices) == 0 { // One entry for all repositories on this computer.
+					choices = append(choices, u.SelectOption{Value: b.ID, Label: tr.SshLocal()})
+					if !s.onHost() {
+						place = b.ID
+					}
 				}
-				choices = append(choices, u.SelectOption{Value: b.ID, Label: label})
 			}
 			// The last option adds an SSH host to this Project.
 			choices = append(choices, u.SelectOption{Value: worktreeCreateAddSSH, Label: tr.WorktreeCreateAddSsh(), Icon: "Add01Icon", SeparatorBefore: true})
-			t.SelectChoiceWithOptions(ctx, &s.binding, choices, u.SelectChoiceOptions{
+			t.SelectChoiceWithOptions(ctx, &place, choices, u.SelectChoiceOptions{
 				Label: tr.WorktreeCreateRunOn(), Disabled: s.busy, MatchTriggerWidth: true, Controlled: true,
 				OnValueChange: func(next []string) {
-					if len(next) != 1 || next[0] == s.binding {
+					if len(next) != 1 || next[0] == place {
 						return
 					}
 					if next[0] == worktreeCreateAddSSH {
@@ -438,9 +430,25 @@ func (d *desktop) worktreeCreatePlacement(ctx *n.Context, s *sidebarWorktreeCrea
 	})
 }
 
-// placeWorktreeCreate starts the form over for another host, keeping the name.
+// onHost tells whether the Worktree is to be on an SSH host.
+func (s *sidebarWorktreeCreate) onHost() bool {
+	return len(worktreeCreateHosts(s.bindings, s.binding)) > 0
+}
+
+// placeWorktreeCreate starts the form over for another host, keeping the name and what was
+// chosen on this computer.
 func (d *desktop) placeWorktreeCreate(s *sidebarWorktreeCreate, binding string) {
+	if !s.onHost() {
+		s.here = s.repositories
+	}
+	s.repositories = nil
 	s.setSource(&worktreeCreateSource{binding: binding, chosen: n.CheckOn})
+	if !s.onHost() && len(s.here) > 0 {
+		s.repositories, s.here = s.here, nil
+		chosen := slices.IndexFunc(s.repositories, func(source *worktreeCreateSource) bool { return source.chosen == n.CheckOn })
+		s.setSource(s.repositories[max(chosen, 0)])
+		s.chosen = n.CheckOn
+	}
 	s.options = nil
 	d.loadWorktreeCreateOptions(s)
 }
@@ -457,7 +465,7 @@ func (d *desktop) addWorktreeCreateHost(s *sidebarWorktreeCreate) {
 		if d.worktreeCreate != s || !s.open || project == nil || project.Project.ID != s.project || added.BindingID == nil {
 			return
 		}
-		s.bindings = slices.Clone(*project.HostBindings)
+		s.bindings = worktreeCreateBindings(*project)
 		d.placeWorktreeCreate(s, *added.BindingID)
 	})
 }
@@ -663,6 +671,22 @@ func (d *desktop) finishWorktreeCreate(s *sidebarWorktreeCreate, current func() 
 	} else if current() {
 		d.selectWorktree(result.Worktree.ID)
 	}
+}
+
+// worktreeCreateBindings lists the repositories of a Project, those on this computer first.
+// Plain folders have no branches.
+func worktreeCreateBindings(project c.ProjectWithWorktrees) (bindings []c.ProjectHostBinding) {
+	if project.HostBindings == nil {
+		return nil
+	}
+	for _, local := range []bool{true, false} {
+		for _, binding := range *project.HostBindings {
+			if binding.VCS == "git" && (binding.Host.Kind == "local") == local {
+				bindings = append(bindings, binding)
+			}
+		}
+	}
+	return bindings
 }
 
 func worktreeCreateHosts(bindings []c.ProjectHostBinding, id string) []string {

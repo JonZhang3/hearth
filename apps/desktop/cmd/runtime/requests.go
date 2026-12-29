@@ -423,6 +423,8 @@ func (rpc *runtimeRequests) handle(ctx context.Context, request c.Request) (any,
 		return rpc.relink.Handle(ctx, request)
 	case "project.folders.inspect", "project.folders.add", "project.folder.remove", "project.folder.first":
 		return rpc.folders.Handle(ctx, request)
+	case "project.add":
+		return rpc.projects.HandleLocalProjectMutation(ctx, request, nil)
 	case "project.icon.read":
 		var input struct {
 			ProjectID string `json:"projectId"`
@@ -447,10 +449,24 @@ func (rpc *runtimeRequests) handle(ctx context.Context, request c.Request) (any,
 		return rpc.queue.Run(id, func() (any, error) {
 			return rpc.projects.RefreshLocal(ctx, id)
 		})
-	case "project.create", "project.add":
-		return rpc.projects.HandleLocalProjectMutation(ctx, request, nil)
-	case "project.clone":
-		return rpc.folders.HandleClone(ctx, request, func(event c.RuntimeEvent) {
+	case "project.folder.resolve":
+		var host struct {
+			ConnectionProfileID string `json:"connectionProfileId"`
+		}
+		if err := json.Unmarshal(request.Params, &host); err != nil || host.ConnectionProfileID == "" {
+			return nil, &c.RuntimeError{Code: "INVALID_PARAMS", Message: "An SSH host is required."}
+		}
+		request.Method = "project.directory.resolve"
+		return rpc.bindings.HandleFolder(ctx, host.ConnectionProfileID, request)
+	case "project.folder.clone", "project.folder.discard":
+		input, err := c.ParseProjectFolderDiscardInput(request.Params)
+		if err != nil {
+			return nil, err
+		}
+		if input.ConnectionProfileID != "" {
+			return rpc.bindings.HandleFolder(ctx, input.ConnectionProfileID, request)
+		}
+		return rpc.projects.HandleLocalProjectMutation(ctx, request, func(event c.RuntimeEvent) {
 			if _, err := rpc.events.Publish(event); err != nil {
 				log.Printf("clone progress: %v", err)
 			}

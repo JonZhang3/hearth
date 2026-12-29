@@ -60,7 +60,7 @@ type quickOpenItem struct {
 
 func (d *desktop) openQuickOpen() {
 	s := &d.quickOpen
-	if s.open || d.palette || d.runtimeRecovering {
+	if s.open || d.projectAddOpen || d.runtimeRecovering {
 		return
 	}
 	s.open, s.query, s.category, s.focusInput = true, "", quickOpenAll, false

@@ -85,7 +85,8 @@ func (p *composerWorktreePicker) shown() composerPlace {
 	return composerPlace{}
 }
 
-// composerPlaces lists this computer first, then the Project's SSH hosts.
+// composerPlaces lists this computer first, once for all of the Project's folders on it,
+// then the Project's SSH hosts.
 func (d *desktop) composerPlaces(project c.ProjectWithWorktrees) []composerPlace {
 	if project.HostBindings == nil || len(*project.HostBindings) == 0 {
 		return []composerPlace{{label: d.tr.SshLocal()}}
@@ -93,24 +94,32 @@ func (d *desktop) composerPlaces(project c.ProjectWithWorktrees) []composerPlace
 	var local, remote []composerPlace
 	for _, binding := range *project.HostBindings {
 		if binding.Host.Kind != "ssh" || binding.Host.ConnectionProfileID == nil {
-			local = append(local, composerPlace{id: binding.ID, label: d.tr.SshLocal()})
+			if len(local) == 0 {
+				local = append(local, composerPlace{id: binding.ID, label: d.tr.SshLocal()})
+			}
 			continue
 		}
 		host := *binding.Host.ConnectionProfileID
-		place := composerPlace{id: binding.ID, label: host, host: host, status: d.sshAuth.connections[host].Status}
-		if target, ok := d.sshAuth.targets[host]; ok && target.Label != "" {
-			place.label = target.Label
-		} else if binding.Label != nil && *binding.Label != "" {
-			place.label = *binding.Label
-		}
-		remote = append(remote, place)
+		remote = append(remote, composerPlace{id: binding.ID, label: d.sshHostLabel(binding), host: host, status: d.sshAuth.connections[host].Status})
 	}
 	return append(local, remote...)
 }
 
+// sshHostLabel names the SSH host of a binding.
+func (d *desktop) sshHostLabel(binding c.ProjectHostBinding) string {
+	host := *binding.Host.ConnectionProfileID
+	if target, ok := d.sshAuth.targets[host]; ok && target.Label != "" {
+		return target.Label
+	}
+	if binding.Label != nil && *binding.Label != "" {
+		return *binding.Label
+	}
+	return host
+}
+
 // composerPlaceOf names the place a Worktree is on.
 func composerPlaceOf(project c.ProjectWithWorktrees, w c.Worktree, places []composerPlace) string {
-	if binding := worktreeBinding(project, w); binding != nil {
+	if binding := worktreeBinding(project, w); binding != nil && binding.Host.Kind == "ssh" {
 		return binding.ID
 	}
 	if i := slices.IndexFunc(places, func(p composerPlace) bool { return p.host == "" }); i >= 0 {
@@ -297,8 +306,11 @@ func (d *desktop) composerWorktreeMenu(ctx *n.Context, view *chatView, state *co
 				t.FlyoutRow(ctx, &p.flyout, "custom-worktree", row, false, false)
 				if row.Clicked() && state.open {
 					state.open = false
-					choose, base := view.context.choose, p.base
-					d.openWorktreeCreateFor(project, p.place, nil, func(worktree string) { choose(worktree, nil) })
+					choose, base, binding := view.context.choose, p.base, p.repository.binding
+					if binding == "" {
+						binding = p.place
+					}
+					d.openWorktreeCreateFor(project, binding, nil, func(worktree string) { choose(worktree, nil) })
 					if base != "" {
 						d.startWorktreeCreateFrom(d.worktreeCreate, base)
 					}
@@ -326,7 +338,7 @@ func (d *desktop) composerBranchValue(p *composerWorktreePicker) string {
 		if p.target != "" {
 			branch = composerLocalBranch(p.target)
 		}
-		if len(p.worktrees) > 1 && option.name != branch {
+		if len(p.worktrees) > 1 && branch != "" && option.name != branch {
 			return option.name + " / " + branch
 		}
 		return branch
@@ -483,10 +495,16 @@ func (d *desktop) composerBranchItems(ctx *n.Context, p *composerWorktreePicker,
 			group = option.worktree.ID
 			headings[group] = option.name
 		}
-		listed[option.branch] = true
-		add("worktree:"+option.worktree.ID, group, option.branch, "", p.bound && option.worktree.ID != p.worktreeID, option.name, option.path)
+		if composerRepositoryFor(project, option.worktree) == p.repository {
+			listed[option.branch] = true
+		}
+		title := option.branch
+		if title == "" { // A plain folder beside the repositories.
+			title = option.name
+		}
+		add("worktree:"+option.worktree.ID, group, title, "", p.bound && option.worktree.ID != p.worktreeID, option.name, option.path)
 	}
-	// A branch that a Worktree here has checked out is listed above.
+	// A branch that a Worktree of the repository has checked out is listed above.
 	eachSwitchableBranch(rows, func(ref c.SourceControlBranch) {
 		if ref.Kind == "local" && listed[ref.Name] {
 			return
@@ -722,7 +740,7 @@ func (d *desktop) presentComposerWorktrees(p *composerWorktreePicker, view *chat
 		}
 		if p.fresh && p.defaultAsked != key {
 			p.defaultAsked = key
-			d.loadComposerBase(key, project.Project.ID, p.place)
+			d.loadComposerBase(key)
 		}
 	}
 	p.branches, p.defaultBase, p.defaultLoading = d.chat.composerBranches[key], "", false

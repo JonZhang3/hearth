@@ -70,18 +70,13 @@ func (a *ProjectActivation) load(ctx context.Context) (*ActivatedProjects, error
 	return &ActivatedProjects{Projects: projects, Application: application}, nil
 }
 func (a *ProjectActivation) Add(ctx context.Context, input c.ProjectAddInput) (*c.ProjectAddResult, *ActivatedProjects, error) {
-	return a.AddWhileCurrent(ctx, input, func() bool { return true })
-}
-
-// AddWhileCurrent keeps the added project even if its activation is superseded.
-func (a *ProjectActivation) AddWhileCurrent(ctx context.Context, input c.ProjectAddInput, current func() bool) (*c.ProjectAddResult, *ActivatedProjects, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	added, err := a.runtime.AddProject(ctx, input)
 	if err != nil {
 		return nil, nil, err
 	}
-	if added.Status != "added" || !current() {
+	if added.Status != "added" {
 		return added, nil, nil
 	}
 	projects, err := a.runtime.ListProjects(ctx)
@@ -108,7 +103,7 @@ func (a *ProjectActivation) AddWhileCurrent(ctx context.Context, input c.Project
 	if selected == nil {
 		return added, nil, fmt.Errorf("added project has no worktree")
 	}
-	result, err := a.activateWhileCurrent(ctx, projects, *selected, current)
+	result, err := a.activateWhileCurrent(ctx, projects, *selected, func() bool { return true })
 	return added, result, err
 }
 func (a *ProjectActivation) Select(ctx context.Context, id string) (*ActivatedProjects, error) {

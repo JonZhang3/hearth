@@ -31,6 +31,8 @@ type projectRelinkState struct {
 	projects   []c.ProjectRelinkCandidate
 	// activate opens the Project once it is relinked, as adding one does.
 	activate bool
+	// declined goes on with the folder as one of a new Project.
+	declined func()
 	failure  i18n.UserMessage
 	dialog   u.DialogState
 }
@@ -56,12 +58,6 @@ func (d *desktop) missingFolder(project c.ProjectWithWorktrees) *c.ProjectHostBi
 // relinkAsked tells whether the relink dialog waits for an answer.
 func (d *desktop) relinkAsked() bool {
 	return d.projectRelink != nil && d.projectRelink.open
-}
-
-func (d *desktop) dismissRelink() {
-	if d.projectRelink != nil {
-		d.projectRelink.open = false
-	}
 }
 
 // chatMissingFolder is the folder of a Chat's Project that is gone and so keeps the Chat
@@ -223,7 +219,7 @@ func (d *desktop) settleRelink(s *projectRelinkState, done, others []c.ProjectRe
 	tr := d.tr
 	s.projects = s.projects[len(done):]
 	if len(done) > 0 {
-		d.palette = false
+		d.closeProjectAdd()
 		title := tr.ProjectRelinkDone(done[0].Name)
 		if len(done) > 1 {
 			title = tr.ProjectRelinkDoneMany(len(done))
@@ -279,7 +275,8 @@ func (d *desktop) projectRelinkDialog(ctx *n.Context) {
 		t.AlertDialogFooter(ctx, options).Children(func() {
 			t.AlertDialogCancel(ctx, &s.open, options, u.ButtonOptions{Label: tr.CommonCancel(), Disabled: busy})
 			if s.question == relinkOffered && t.Button(ctx, u.ButtonOptions{Label: tr.ProjectRelinkAddNew(), Variant: u.ButtonOutline, Disabled: busy}).Clicked() {
-				d.add(c.ProjectAddInput{Path: first.Path, Mode: "detect"})
+				s.open = false
+				s.declined()
 			}
 			if t.AlertDialogAction(ctx, &s.open, options, u.ButtonOptions{Label: action, Disabled: busy}, true).Clicked() {
 				d.relinkProjects(s, s.question == relinkUnknown)

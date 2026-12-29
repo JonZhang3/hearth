@@ -417,14 +417,14 @@ func (d *desktop) signInFirstProviderAccount(row *providerAccountRow, instance s
 func (d *desktop) onboardingProjectPage(ctx *n.Context) {
 	t, tr := d.theme, d.tr
 	d.onboardingTitle(ctx, tr.OnboardingProjectTitle(), tr.OnboardingProjectDescription())
-	if d.failure.Text != "" && !d.palette && !d.confirmation {
+	if d.failure.Text != "" && !d.projectAddOpen {
 		n.Box(ctx).FillWidth().Margin(12, 0, 0, 0).Children(func() { d.failureNotice(ctx, tr.ErrorTitlesAddFolder(), d.failure) })
 	}
 	n.Box(ctx).Height(10).Shrink(0)
 	for i, source := range []struct{ id, title, description, icon string }{
-		{"open", tr.ProjectAddFolderTitle(), tr.ProjectAddRemoteOpenDescription(), "Folder01Icon"},
-		{"clone", tr.ProjectAddGitTitle(), tr.ProjectAddGitDescription(), "FolderGitTwoIcon"},
-		{"create", tr.ProjectAddSourceCreateTitle(), tr.ProjectAddSourceCreateDescription(), "Add01Icon"},
+		{sourceLocal, tr.ProjectAddFolderTitle(), tr.ProjectAddRemoteOpenDescription(), "Folder01Icon"},
+		{sourceClone, tr.ProjectAddGitTitle(), tr.ProjectAddGitDescription(), "FolderGitTwoIcon"},
+		{sourceCreate, tr.ProjectAddSourceCreateTitle(), tr.ProjectAddSourceCreateDescription(), "Add01Icon"},
 	} {
 		if i > 0 {
 			d.providerSettingsDivider(ctx.Key(source.id + "-edge"))
@@ -445,11 +445,6 @@ func (d *desktop) onboardingProjectPage(ctx *n.Context) {
 		if !row.Clicked() {
 			continue
 		}
-		if source.id == "open" {
-			d.choose()
-		} else {
-			d.openProject()
-			d.projectAdd.step = source.id
-		}
+		d.addSource(source.id, nil)
 	}
 }

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/JonZhang3/hearth/apps/desktop/internal/app"
@@ -120,6 +121,21 @@ func TestBrowsedHostIsNotConnectedAndKeepsItsOwnRepository(t *testing.T) {
 		}
 		if len(picker.worktrees) != 1 || picker.worktrees[0].worktree.ID != "on-"+host || picker.anchor.ID != "on-"+host {
 			t.Fatalf("%s offered another repository: %+v", host, picker.worktrees)
+		}
+	}
+	// This computer is one place, however many of the Project's folders are on it.
+	bindings := *project.HostBindings
+	for _, folder := range []string{"web", "api"} {
+		bindings = append(bindings, c.ProjectHostBinding{ID: folder, Host: c.ExecutionHost{Kind: "local"}, VCS: "git"})
+		project.Worktrees = append(project.Worktrees, c.Worktree{ID: "in-" + folder, BindingID: &folder, Availability: "available", IsMainWorktree: true})
+	}
+	project.HostBindings = &bindings
+	if places = d.composerPlaces(project); len(places) != 3 || places[0].host != "" {
+		t.Fatalf("places: %+v", places)
+	}
+	for _, worktree := range project.Worktrees {
+		if local := composerPlaceOf(project, worktree, places) == places[0].id; local == strings.HasPrefix(worktree.ID, "on-") {
+			t.Fatalf("%s is at the wrong place", worktree.ID)
 		}
 	}
 }

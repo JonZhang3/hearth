@@ -13,8 +13,6 @@ type ProjectCloneInput struct {
 	OperationID string `json:"operationId"`
 	RemoteURL   string `json:"remoteUrl"`
 	ParentPath  string `json:"parentPath"`
-	// ProjectID adds the repository to this Project instead of making a new one.
-	ProjectID string `json:"projectId,omitempty"`
 }
 
 // ProjectCreateInput creates a named repository under an explicit parent.
@@ -57,6 +55,10 @@ type ProjectHostSource struct {
 	Kind  string             `json:"kind"`
 	Path  string             `json:"path,omitempty"`
 	Input *ProjectCloneInput `json:"input,omitempty"`
+	// Create is the repository that kind "create" makes.
+	Create *ProjectCreateInput `json:"create,omitempty"`
+	// Folder takes Path as it is, without version control.
+	Folder bool `json:"folder,omitempty"`
 }
 type ProjectHostBindInput struct {
 	ProjectID           string            `json:"projectId"`
@@ -132,9 +134,6 @@ func ProjectCloneDirectory(remote string) (string, error) {
 func ParseProjectCloneInput(raw []byte) (*ProjectCloneInput, error) {
 	o := readSchemaObject(raw)
 	value := &ProjectCloneInput{OperationID: o.uuid("operationId"), RemoteURL: o.text("remoteUrl", 1, -1), ParentPath: o.text("parentPath", 1, 4096)}
-	if _, ok := o.fields["projectId"]; ok {
-		value.ProjectID = o.text("projectId", 1, -1)
-	}
 	_, err := ProjectCloneDirectory(value.RemoteURL)
 	o.accept("remoteUrl", err)
 	if !ValidProjectParent(value.ParentPath) {
@@ -146,10 +145,17 @@ func ParseProjectHostBindInput(raw []byte) (*ProjectHostBindInput, error) {
 	o := readSchemaObject(raw)
 	result := &ProjectHostBindInput{ProjectID: o.text("projectId", 1, -1), ConnectionProfileID: o.uuid("connectionProfileId"), OperationID: o.uuid("operationId")}
 	source := readSchemaObject(o.fields["source"])
-	result.Source.Kind = source.oneOf("kind", "existing", "clone")
+	result.Source.Kind = source.oneOf("kind", "existing", "clone", "create")
 	switch result.Source.Kind {
 	case "existing":
 		result.Source.Path = source.text("path", 1, 4096)
+		if _, ok := source.fields["folder"]; ok {
+			result.Source.Folder = source.boolean("folder")
+		}
+	case "create":
+		value, err := ParseProjectCreateInput(source.fields["create"])
+		source.accept("create", err)
+		result.Source.Create = value
 	case "clone":
 		value, err := ParseProjectCloneInput(source.fields["input"])
 		source.accept("input", err)
@@ -250,11 +256,12 @@ func ParseProjectDirectoryInput(raw []byte) (string, error) {
 type RemoteProjectDirectory struct {
 	Path      string  `json:"path"`
 	ProjectID *string `json:"projectId,omitempty"`
+	VCS       string  `json:"vcs"`
 }
 
 func ParseRemoteProjectDirectory(raw []byte) (*RemoteProjectDirectory, error) {
 	o := readSchemaObject(raw)
-	result := &RemoteProjectDirectory{Path: o.text("path", 1, 4096), ProjectID: o.optionalText("projectId", 1, 256)}
+	result := &RemoteProjectDirectory{Path: o.text("path", 1, 4096), ProjectID: o.optionalText("projectId", 1, 256), VCS: o.oneOf("vcs", "git", "none")}
 	return result, o.err
 }
 

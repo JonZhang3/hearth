@@ -164,7 +164,7 @@ func TestRemoteProjectAddRetainsIdentityAndScansOnOwningHost(t *testing.T) {
 			if err != nil {
 				return nil, err
 			}
-			return adder.ResolveDirectory(path)
+			return adder.ResolveDirectory(ctx, path)
 		case "project.add":
 			input, err := c.ParseProjectAddInput(request.Params)
 			if err != nil {

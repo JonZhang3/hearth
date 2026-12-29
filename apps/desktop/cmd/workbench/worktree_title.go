@@ -197,12 +197,6 @@ func localFolders(project c.ProjectWithWorktrees) []c.ProjectHostBinding {
 	return folders
 }
 
-// projectOverSSH tells whether a Project is on an SSH host, where it can have only one
-// folder.
-func projectOverSSH(project c.ProjectWithWorktrees) bool {
-	return project.HostBindings != nil && len(*project.HostBindings) > len(localFolders(project))
-}
-
 // worktreeFolderName names the main checkout of a Project with several folders by its
 // folder, as all of them may be on the same branch. It is empty for any other Worktree.
 func worktreeFolderName(project c.ProjectWithWorktrees, w c.Worktree) string {
