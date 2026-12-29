@@ -12,6 +12,6 @@ export const texts = {
     next: "下一页",
     copy: "复制",
     copied: "已复制",
-    groups: { start: "开始使用" },
+    groups: { start: "开始使用", chat: "聊天", agents: "智能体与账户" },
   },
 };

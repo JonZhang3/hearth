@@ -285,6 +285,10 @@
   text-align: left;
   vertical-align: top;
 }
+/* Chinese breaks after any character, so a wide table on a phone would leave its first column one character wide. */
+.docs-text td:first-child {
+  min-width: 7em;
+}
 .docs-text th {
   font-size: 13px;
   font-weight: 600;

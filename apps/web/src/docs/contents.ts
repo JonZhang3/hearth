@@ -18,7 +18,14 @@ export function docsLocaleFor(locale: Locale): DocsLocale {
 }
 
 /** The order of the pages, by group. A page is named by its address after "/docs/"; the first one has none. */
-export const groups = [{ id: "start", pages: ["", "install", "quick-start", "concepts"] }] as const;
+export const groups = [
+  { id: "start", pages: ["", "install", "quick-start", "concepts"] },
+  {
+    id: "chat",
+    pages: ["chat/messages", "chat/permissions", "chat/branches", "chat/switch-agent", "chat/subagents", "chat/history"],
+  },
+  { id: "agents", pages: ["agents", "agents/accounts", "agents/models"] },
+] as const;
 const order: string[] = groups.flatMap(({ pages }) => pages);
 
 const metas = import.meta.glob<DocsMeta>("./*/**/*.md", { query: "?meta", import: "default", eager: true });
