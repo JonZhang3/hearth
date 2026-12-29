@@ -16,6 +16,8 @@ If the agent should finish what it is doing first, press <kbd>⌘</kbd> <kbd>↵
 
 You can move a queued message back to the message box to edit it, delete it, or pause the whole queue.
 
+![Two messages queued above the message box until the agent finishes its current task](./queue.png)
+
 > The queue pauses by itself when you stop the agent, a turn fails, or a plan is waiting for you. Click **Continue sending** when you're ready.
 
 ## Attach files and images {#attachments}
@@ -32,6 +34,8 @@ Type `@` and part of a name to search. You can refer to:
 - **Chats**: other chats, including those in other projects. The agent reads them only when it needs to.
 - **Plugins**: services you have connected.
 - **Agents**: hand part of the work to another agent. See [Subagents](/docs/chat/subagents).
+
+![Typing @ lists agents, files and chats](./mention.png)
 
 > You can only refer to chats on this computer, not those on SSH hosts.
 

@@ -8,6 +8,8 @@ description: Connect to a remote host over SSH and open projects on it.
 2. Enter a name, the host's address, a user name and the port. To sign in with a key, choose the key file under **Advanced**.
 3. Click **Connect**, check the host's fingerprint and select **Trust host**.
 
+![The dialog for adding a host](./host.png)
+
 Hosts that are already in `~/.ssh/config` can be added with **Import SSH config**, without entering them again.
 
 > Hosts can run Linux, macOS or Windows, on x64 or ARM64.

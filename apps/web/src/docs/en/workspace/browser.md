@@ -8,6 +8,8 @@ Press <kbd>⌘</kbd> <kbd>⇧</kbd> <kbd>B</kbd> (<kbd>Ctrl</kbd> <kbd>⇧</kbd>
 
 Local sites that are running in the current worktree are listed under **Local services** in a new tab. Click one to open it.
 
+![The flower shop's site in the browser next to the chat](./browser.png)
+
 ## Let the agent use the browser {#agent}
 
 The agent can open pages, click, type and take screenshots by itself, to check a page it made or to look something up. Just ask in your message:

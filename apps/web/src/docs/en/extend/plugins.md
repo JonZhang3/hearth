@@ -10,6 +10,8 @@ Plugins let agents use what you have in other services, such as issues on GitHub
 2. Click **Connect**, sign in in the browser and give your consent.
 3. If the service supports **Read-only access**, agents can only read at first. Turn it off on the plugin's page when an agent should make changes.
 
+![The list of plugins in Settings](./plugins.png)
+
 See [Available plugins](/docs/extend/plugin-list) for the services you can connect.
 
 ## Use it in a chat {#use}

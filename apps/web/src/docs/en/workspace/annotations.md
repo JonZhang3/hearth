@@ -11,6 +11,8 @@ It can be hard to describe a place on a page in words. Pointing at it is more pr
 3. Write what to change, such as “Too big, make it like the one below”, and press <kbd>↵</kbd> to add it to your draft.
 4. Mark other places the same way. Then go back to the message box, add anything else you want to say, and send it all together.
 
+![Marking a page's title and sending it. The agent changes it and the page is reloaded](./annotate.mp4)
+
 If there is only one thing to change, select **Send this annotation** in the browser's **More** menu to skip the draft.
 
 ## Draw on the page {#draw}

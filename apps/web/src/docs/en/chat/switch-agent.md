@@ -16,6 +16,8 @@ If you only want to hand over part of the work, [subagents](/docs/chat/subagents
 2. Open the agent and model menu below the message box and choose a model of another agent.
 3. Click **Switch** when asked, then send your next message.
 
+![Switching from Claude Code to Codex, which then works on the same summary](./switch.mp4)
+
 Another model of the same agent needs no confirmation. Your next message will use it.
 
 ## What is handed over {#handover}

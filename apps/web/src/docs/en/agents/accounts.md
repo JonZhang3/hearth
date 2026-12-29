@@ -10,6 +10,8 @@ Hearth can keep several accounts for Codex, Claude Code, Pi and Grok Build, such
 2. Click **Add account**.
 3. Follow the steps to sign in in the browser.
 
+![The accounts of Codex, one for work and one personal](./accounts.png)
+
 The **System account** is the one you signed in to in a terminal. Hearth doesn't change it.
 
 ## Choose which account to use {#choose}

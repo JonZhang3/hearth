@@ -6,6 +6,8 @@ description: Go through what the agent changed line by line, and edit or discard
 
 When the agent has changed files, they are listed below its reply with the number of added and removed lines. Click **View changes** to open the full diff in a tab.
 
+![A diff tab with the files changed in the last turn](./changes.png)
+
 > With some agents, changes made by commands can't always be counted. The list then shows **Partial changes**. **Source Control** always has the complete result.
 
 ## Choose what to see {#scope}

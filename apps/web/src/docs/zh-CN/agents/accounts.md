@@ -10,6 +10,8 @@ Codex、Claude Code、Pi 和 Grok Build 可以在 Hearth 中保存多个账户�
 2. 点击**添加账户**。
 3. 按提示在浏览器中完成登录。
 
+![Codex 的账户列表，有工作和个人两个账户](./accounts.png)
+
 **系统账户**是你在终端中登录的那个账户，Hearth 不会改动它。
 
 ## 选择使用哪个账户 {#choose}

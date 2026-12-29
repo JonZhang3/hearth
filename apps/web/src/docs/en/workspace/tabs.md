@@ -24,6 +24,8 @@ Each chat has its own tabs. When you switch to another chat, they stay where the
 
 Press <kbd>⌘</kbd> <kbd>P</kbd> and type a few letters to find files in the current worktree, other chats and projects, or to run common commands.
 
+![Searching for one word lists matching projects and chats](./search.png)
+
 ## Move between chats {#switch}
 
 - Press <kbd>⌃</kbd> <kbd>Tab</kbd> to switch between recent chats.

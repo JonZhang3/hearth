@@ -16,6 +16,8 @@ You don't need one if you are only reading, or doing one thing at a time.
 2. Turn on **New worktree** and choose a base branch if needed.
 3. Send your first message. Hearth creates the worktree and branch, and the agent starts working in it.
 
+![Turning on New worktree in a new chat](./worktree.png)
+
 To choose the name and branch yourself, or to use an existing local branch, select **Create with options…**.
 
 After the first message, the chat stays in this worktree.

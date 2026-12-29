@@ -8,6 +8,8 @@ description: Save your changes, push them to a remote repository and create a PR
 2. Click `+` next to the files you want to commit to stage them, or select **Stage all changes**.
 3. Write a commit message and click **Commit**.
 
+![Staged files and a commit message in Source Control](./commit.png)
+
 The menu next to the button also has **Commit All**, **Commit & Push**, **Commit & Sync** and **Amend**.
 
 ## Generate a commit message {#message}

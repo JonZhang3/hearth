@@ -4,6 +4,8 @@ description: Hearth is a desktop app for working with several agents in one wind
 ---
 You say in plain words what you want done. The agent reads and writes files and runs commands in a folder you choose, then hands you the result to check. That works for writing code, sorting through material, building a web page or drafting a report.
 
+![Hearth's main window: projects and chats on the left, the current chat on the right](./workspace.png)
+
 ## What you can do {#features}
 
 - **Move several things forward at once.** Each task has its own chat, and switching to another one doesn't interrupt the work.

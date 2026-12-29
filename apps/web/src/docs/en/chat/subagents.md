@@ -11,6 +11,8 @@ Choose an agent with `@` in your message and say what it should do. For example:
 
 The current agent hands out the work and continues when the results are in. The agent you named runs as a subagent, and you can follow its progress in the current chat.
 
+![Handing a contract to Codex with @, after which the current agent sums up the result](./delegate.mp4)
+
 In the `@` menu, press <kbd>↵</kbd> to use the agent with the model and reasoning effort from last time. Press <kbd>→</kbd> to choose another model, once more to choose the reasoning effort, and <kbd>←</kbd> to go back.
 
 ## Say what each model is good at {#models}
@@ -21,6 +23,8 @@ If you often give the same kind of work to the same model, write it down once an
 2. Choose a model on the left.
 3. On the right, say what it is good for, such as “Translate documents” or “Generate images”.
 
+![The Subagents page in Settings, with models on the left and what they are good for on the right](./agent-models.png)
+
 When such work comes up, the current agent hands it to that model without asking. What you say in a chat takes priority over this setting.
 
 ## Follow the progress {#progress}
@@ -28,6 +32,8 @@ When such work comes up, the current agent hands it to that model without asking
 Each subagent has a line with its name, model, task and what it is doing. Click it to see everything it did.
 
 When a subagent needs approval or has a question, the request appears on its own line, and you answer it there.
+
+![Three subagents at work, one of them waiting for approval](./subagents.png)
 
 A subagent's menu has these options:
 

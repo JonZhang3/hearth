@@ -6,6 +6,8 @@ description: Connect an agent, add a folder and hand over your first task.
 
 When you open Hearth for the first time, you choose a language and an appearance, and then see the agents you can use. Those marked **Signed in** are ready. One is enough.
 
+![The list of agents on first launch: Claude Code is signed in, others can be installed](./agents.png)
+
 - If an agent isn't installed, click **Install**.
 - If Codex or Claude Code shows **Not signed in**, click **Sign in** and finish in the browser.
 - For other agents that need you to sign in, click **Copy command** and run it in a terminal.
@@ -15,6 +17,8 @@ When you open Hearth for the first time, you choose a language and an appearance
 ## Add a folder {#project}
 
 Agents work in a folder you choose. Hearth calls such a folder a project.
+
+![Add your first project: Local Folder, Git URL, Create New Project](./project.png)
 
 1. Select **Local Folder**.
 2. Choose the folder with your material or code.
@@ -35,6 +39,8 @@ Click **New Chat** at the top left. Check the project, model and permissions bel
 Type `@` to refer to a file, or `/` to use a command.
 
 When the agent needs your approval, for example before it runs a command, it asks in the chat. The permissions below the message box decide how often it asks.
+
+![After the message is sent, the agent reads three interview notes and writes a summary. “View changes” shows the new file line by line](./first-task.mp4)
 
 ## Check the result {#result}
 

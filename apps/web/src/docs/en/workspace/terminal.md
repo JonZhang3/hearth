@@ -16,6 +16,8 @@ When a reply contains a command, click **Run command** on the code block. There 
 - When it ends, the result goes to the agent, which can continue from there.
 - If the output seems to contain a secret, it is masked first and waits until you click **Give to agent**. The same goes for commands you stop yourself.
 
+![A command's output in a terminal in the side panel](./terminal.png)
+
 > Read a command before you run it and make sure it does what you expect.
 
 ## Links and file paths {#links}

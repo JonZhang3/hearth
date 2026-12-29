@@ -35,6 +35,8 @@ They come from the agents themselves, so their names and scope differ.
 
 When an agent needs your approval, a request appears in the chat with the command it wants to run or the file it wants to change.
 
+![An agent asks to run a command and waits for approval](./approval.png)
+
 - **Allow once**: approves only this one.
 - **Allow for this session**: doesn't ask again about the same kind of action in this chat.
 - **Allow always**: doesn't ask again about matching actions from now on.
@@ -53,6 +55,8 @@ Use plan mode for larger tasks, or when you want to agree on the approach first.
 1. Press <kbd>⇧</kbd> <kbd>Tab</kbd>, or select **Plan mode** in the `/` menu.
 2. Say what you want done and send it.
 3. Read the plan, then select **Yes, implement this plan** or **Yes, implement in a new Chat**.
+
+![A plan with four steps and the question whether to implement it](./plan.png)
 
 If the plan needs changes, write what you think and the agent will revise it. Implementing it in a new chat takes only the plan along, which helps after a long discussion.
 
