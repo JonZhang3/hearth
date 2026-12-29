@@ -478,3 +478,18 @@ func claudeToolMetadata(native map[string]any) map[string]any {
 	}
 	return result
 }
+
+// claudeEditStarts answers the hook that runs before an edit of Claude's. A repository
+// behind a link in the Chat's Worktree gets its checkout, so that the edit ends there.
+// Whether the edit is allowed is decided afterwards, as for any other.
+func (p *chatProviderTurn) claudeEditStarts(ctx context.Context, call map[string]any) map[string]any {
+	path := chatProviderString(chatProviderObject(call, "tool_input"), "file_path", "notebook_path")
+	if path == "" || p.thread.InteractionMode == "plan" {
+		return map[string]any{}
+	}
+	if _, err := p.service.isolateEdited(ctx, p.thread.ID, path); err != nil {
+		return map[string]any{"hookSpecificOutput": map[string]any{"hookEventName": "PreToolUse", "permissionDecision": "deny",
+			"permissionDecisionReason": "The repository could not get a worktree of its own: " + err.Error()}}
+	}
+	return map[string]any{}
+}

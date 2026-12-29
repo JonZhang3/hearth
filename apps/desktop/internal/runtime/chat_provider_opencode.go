@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"iter"
+	"log"
 	"maps"
 	"net/http"
 	"net/url"
@@ -511,6 +512,9 @@ func (p *chatProviderTurn) runOpenCode(parent context.Context) (turnErr error) {
 	}
 	if ctx.Err() != nil {
 		return context.Cause(ctx)
+	}
+	if err := p.askOutside(ctx, request, session); err != nil {
+		return err
 	}
 	if readerConnected || browserConnected {
 		var otherOwned []string
@@ -1277,8 +1281,10 @@ func (p *chatProviderTurn) openCodeInteraction(ctx context.Context, request open
 		if id == "" || strings.ContainsAny(id, "/\\?#%") {
 			return nil
 		}
-		if p.thread.AutoAcceptPermissions || p.service.mcp.unprompted(chatProviderString(props, "permission"), openCodeToolName) ||
-			p.mayEnter(chatProviderString(props, "permission"), props["patterns"]) {
+		enter, err := p.mayEnter(ctx, chatProviderString(props, "permission"), props["patterns"], chatProviderString(chatProviderObject(props, "tool"), "callID"))
+		if err != nil {
+			log.Printf("Folders for OpenCode in Chat %s: %v", p.thread.ID, err)
+		} else if enter || p.thread.AutoAcceptPermissions || p.service.mcp.unprompted(chatProviderString(props, "permission"), openCodeToolName) {
 			// Match the per-turn preference without granting future requests.
 			if _, err := request(ctx, "POST", "/permission/"+id+"/reply", map[string]string{"reply": "once"}, nil); err == nil {
 				return nil

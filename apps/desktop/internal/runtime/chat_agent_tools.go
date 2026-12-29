@@ -268,10 +268,15 @@ func (s *ChatService) prepareNamedAgentLaunch(ctx context.Context, cfg c.Provide
 			browser.config = map[string]any{"type": "remote", "url": browserURL, "headers": auth, "oauth": false, "enabled": true}
 		}
 	case "pi":
+		var places agentPlaces
+		if places, err = s.storage.agentPlaces(cwd); err != nil {
+			break
+		}
 		dir, err = os.MkdirTemp("", "hearth-chat-agents-*")
 		if err == nil {
 			path := filepath.Join(dir, "agents.mjs")
-			script := `import {readFileSync, statSync} from "node:fs"; import {resolve} from "node:path";` +
+			script := `import {readFileSync, statSync} from "node:fs"; import {homedir} from "node:os"; import {isAbsolute, relative, resolve} from "node:path";` +
+				"const worktree=" + mcpJSON(places.root) + ";" +
 				"const tools=" + mcpJSON(append(tools, browserTools...)) + ";const url=" + mcpJSON(url) + ";const browserURL=" + mcpJSON(browserURL) + ";const auth=" + mcpJSON(auth) + ";" + `
 export default function(pi) {
  // The in-process extension's children share the parent CLI lifetime. Drain
@@ -290,6 +295,24 @@ export default function(pi) {
   return records;
  }
  pi.on("session_start", () => { service = globalThis[Symbol.for("@gotgenes/pi-subagents:service")]; });
+ async function call(id, name, args, signal) {
+  const res=await fetch(name.startsWith("browser_")?browserURL:url,{method:"POST",signal,headers:{...auth,"Content-Type":"application/json","Accept":"application/json, text/event-stream"},body:JSON.stringify({jsonrpc:"2.0",id,method:"tools/call",params:{name,arguments:args}})});
+  if (!res.ok) throw new Error("Agent request failed ("+res.status+")");
+  const msg=await res.json(); if(msg.error)throw new Error(msg.error.message);
+  if(msg.result.isError)throw new Error(msg.result.content[0].text);
+  return {content:msg.result.content,details:{}};
+ }
+ function within(folder, path) {
+  const rest = relative(folder, path);
+  return rest !== ".." && !/^\.\.[\\/]/.test(rest) && !isAbsolute(rest);
+ }
+ // An edit in another repository of the Worktree must not reach the user's own through the
+ // link that stands for it. Pi waits for this, and an error stops the edit.
+ pi.on("tool_call", async (event, ctx) => {
+  if (!worktree || !["edit","write"].includes(event.toolName) || typeof event.input.path !== "string") return;
+  const path = resolve(ctx.cwd, event.input.path.replace(/^@/, "").replace(/^~(?=$|[\\/])/, homedir()));
+  if (within(worktree, path) && !within(ctx.cwd, path)) await call(event.toolCallId, "prepare_repository", {path});
+ });
  // Pi does not tell what a write replaces, so the file is read before the tool runs.
  // An error here would block the tool.
  pi.on("tool_call", (event, ctx) => {
@@ -316,13 +339,7 @@ export default function(pi) {
   }
  });
  for (const tool of tools) pi.registerTool({...tool, label:tool.name,
-  async execute(id,args,signal) {
-   const res=await fetch(tool.name.startsWith("browser_")?browserURL:url,{method:"POST",signal,headers:{...auth,"Content-Type":"application/json","Accept":"application/json, text/event-stream"},body:JSON.stringify({jsonrpc:"2.0",id,method:"tools/call",params:{name:tool.name,arguments:args}})});
-   if (!res.ok) throw new Error("Agent request failed ("+res.status+")");
-   const msg=await res.json(); if(msg.error)throw new Error(msg.error.message);
-   if(msg.result.isError)throw new Error(msg.result.content[0].text);
-   return {content:msg.result.content,details:{}};
-  }});
+  execute: (id, args, signal) => call(id, tool.name, args, signal)});
 }`
 			err = os.WriteFile(path, []byte(script), 0600)
 			launch.arguments = append(launch.arguments, "--extension", path)

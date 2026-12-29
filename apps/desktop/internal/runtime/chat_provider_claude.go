@@ -666,6 +666,10 @@ func (p *chatProviderTurn) runClaude(parent context.Context) error {
 			if id == "" {
 				continue
 			}
+			if chatProviderString(request, "subtype") == "hook_callback" && request["callback_id"] == claudeEditHook {
+				err = controls(id, p.claudeEditStarts(ctx, chatProviderObject(request, "input")))
+				break
+			}
 			if chatProviderString(request, "subtype") != "can_use_tool" {
 				err = send(map[string]any{"type": "control_response", "response": map[string]string{"subtype": "error", "request_id": id, "error": "Unsupported request"}})
 				break

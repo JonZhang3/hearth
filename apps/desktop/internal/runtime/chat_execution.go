@@ -900,6 +900,12 @@ func (service *ChatService) runTurn(ctx context.Context, execution *chatExecutio
 				go service.answerCodexToolCall(ctx, session, thread.ID, event)
 				return nil
 			}
+			if handled, err := service.allowCodexEdit(ctx, execution, session, thread, event); err != nil {
+				// The user decides then, and learns why if it fails again.
+				log.Printf("Repository for an edit of Chat %s: %v", thread.ID, err)
+			} else if handled {
+				return nil
+			}
 			if failed.Load() {
 				return nil
 			}

@@ -177,6 +177,24 @@ func (service *ChatService) prewarmClaude(thread c.ChatThread, target *chatLaunc
 	})
 }
 
+// claudeEditHook names the callback by which Claude tells of an edit before it checks
+// whether that is allowed, whatever the permission mode; see claudeEditStarts.
+const (
+	claudeEditHook  = "hearth-edit"
+	claudeEditTools = "Edit|MultiEdit|Write|NotebookEdit"
+)
+
+// claudeFolderRule names the files of a folder in a permission rule of Claude's, which
+// writes a path of the whole file system with two slashes, on Windows too.
+func claudeFolderRule(folder string) string {
+	volume := filepath.VolumeName(folder)
+	path := filepath.ToSlash(strings.TrimPrefix(folder, volume))
+	if drive, ok := strings.CutSuffix(volume, ":"); ok {
+		path = "/" + strings.ToLower(drive) + path
+	}
+	return "/" + strings.TrimRight(path, "/") + "/**"
+}
+
 // startClaudeProcess launches Claude for a Chat and completes initialization.
 // resumeArgs selects the session; selection and mode are the starting settings.
 // With suggests it reports what the user may send next.
@@ -194,6 +212,17 @@ func (service *ChatService) startClaudeProcess(ctx context.Context, thread c.Cha
 		}
 		for _, folder := range folders {
 			args = append(args, "--add-dir", folder)
+		}
+		readable, err := service.readableFolders(cwd)
+		if err != nil {
+			launch.cleanup()
+			return nil, err
+		}
+		if len(readable) > 0 {
+			// Claude checks a path behind a link both as written and as it resolves.
+			for _, folder := range append(folders[:1:1], readable...) {
+				args = append(args, "--allowedTools=Read("+claudeFolderRule(folder)+")")
+			}
 		}
 		if len(folders) > 0 && env["CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD"] == "" {
 			// Claude reads the instructions of added folders only if asked to.
@@ -233,6 +262,12 @@ func (service *ChatService) startClaudeProcess(ctx context.Context, thread c.Cha
 	if suggests {
 		initialize["promptSuggestions"] = true
 		p.suggestion = newClaudeSuggestion()
+	}
+	if readable, err := service.readableFolders(cwd); err != nil {
+		p.close()
+		return nil, err
+	} else if !thread.IsSideChat() && len(readable) > 0 {
+		initialize["hooks"] = map[string]any{"PreToolUse": []any{map[string]any{"matcher": claudeEditTools, "hookCallbackIds": []string{claudeEditHook}, "timeout": 180}}}
 	}
 	response, err := p.control(ctx, initialize)
 	if err != nil {

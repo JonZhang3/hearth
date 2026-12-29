@@ -2,11 +2,13 @@ package runtime
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"path/filepath"
 	"slices"
 	"strings"
 
+	"github.com/JonZhang3/hearth/apps/desktop/internal/runtime/providers/codex"
 	c "github.com/JonZhang3/hearth/internal/contracts"
 )
 
@@ -50,7 +52,7 @@ func (s *ChatService) prepareRepository(ctx context.Context, id, path string) (*
 		return nil, errors.New("The project has no folder at this path")
 	}
 	if entries[at].folder.VCS != "git" {
-		return nil, errors.New("This folder is not a Git repository, so it can't have a worktree. Change its files where they are")
+		return &preparedRepository{Path: entries[at].path, Note: "This folder is not a Git repository, so it can't have a worktree. Change its files where they are."}, nil
 	}
 	checkout := entries[at].checkout
 	note := "This repository already has its worktree."
@@ -188,4 +190,68 @@ func (s *ChatService) isolateEdited(ctx context.Context, id string, paths ...str
 		}
 	}
 	return len(folders) > 0, nil
+}
+
+// requestedEdits are the files that a tool call would change which the Provider asks to
+// allow, as far as it names them.
+func (e *chatExecution) requestedEdits(request map[string]any) []string {
+	if path := chatProviderString(request, "path"); path != "" {
+		return strings.Split(path, "\n")
+	}
+	e.projectionMu.Lock()
+	defer e.projectionMu.Unlock()
+	return e.changedPathsLocked(chatProviderString(request, "itemId"))
+}
+
+// changedPathsLocked are the files that a file change of Codex names.
+func (e *chatExecution) changedPathsLocked(item string) (paths []string) {
+	activity := e.activities[item]
+	if activity == nil {
+		return nil
+	}
+	for _, change := range historyRows(activity.Payload["changes"]) {
+		if path := chatProviderString(accountObject(change), "path"); path != "" {
+			paths = append(paths, path)
+		}
+	}
+	return paths
+}
+
+// allowCodexEdit answers a file change that Codex only asks about as its sandbox sees the
+// user's own repository behind a link. With a checkout in the place of the link, the change
+// is one that needs no question. handled is false for any other event.
+func (s *ChatService) allowCodexEdit(ctx context.Context, execution *chatExecution, session *codex.Session, thread c.ChatThread, event codex.Message) (handled bool, err error) {
+	var request struct {
+		TurnID string `json:"turnId"`
+		ItemID string `json:"itemId"`
+		Action struct {
+			Type  string   `json:"type"`
+			Files []string `json:"files"`
+		} `json:"action"`
+	}
+	if event.Method != "item/fileChange/requestApproval" && event.Method != "item/autoApprovalReview/started" || thread.InteractionMode == "plan" {
+		return false, nil
+	}
+	if err := json.Unmarshal(event.Params, &request); err != nil {
+		return false, err
+	}
+	if event.Method == "item/autoApprovalReview/started" {
+		// Codex decides by itself, but the change must not end in the original.
+		if request.Action.Type == "applyPatch" {
+			_, err = s.isolateEdited(ctx, thread.ID, request.Action.Files...)
+		}
+		return false, err
+	}
+	execution.projectionMu.Lock()
+	paths := execution.changedPathsLocked(request.ItemID)
+	execution.projectionMu.Unlock()
+	places, err := s.storage.agentPlaces(execution.turnRoot)
+	if err != nil || places.root == "" || slices.ContainsFunc(paths, func(path string) bool { return !pathContains(places.root, path) }) {
+		return false, err
+	}
+	if isolated, err := s.isolateEdited(ctx, thread.ID, paths...); err != nil || !isolated {
+		return false, err
+	}
+	_, err = session.DecideApproval(ctx, string(event.ID), request.TurnID, "accept")
+	return err == nil, err
 }
