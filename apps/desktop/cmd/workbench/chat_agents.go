@@ -1379,7 +1379,7 @@ func (view *chatView) agentAttention(p *chatTimelineProjection, g chatTimelineGe
 		top, bottom := g.rowTop(i+p.historyRows), g.rowTop(i+1+p.historyRows)
 		// A request can be answered while the end of its row, where its buttons
 		// are, is in view.
-		if bottom-agentRequestButtons >= g.offset && bottom-agentRequestGap <= g.offset+g.height && !(folded && !view.expanded["turn:"+row.foldTurn]) {
+		if bottom-agentRequestButtons >= g.offset && bottom-agentRequestGap <= g.offset+g.height && (!folded || view.expanded["turn:"+row.foldTurn]) {
 			continue
 		}
 		if result.hidden = true; result.row == "" {

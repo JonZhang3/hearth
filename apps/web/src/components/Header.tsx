@@ -1,6 +1,7 @@
 import { useParams } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
 import logo from "../assets/logo.svg";
+import { docsLocaleFor } from "../docs/contents";
 import { useMessages } from "../i18n";
 import { type Locale, localeCookie, locales } from "../i18n/locales";
 import { useDismiss } from "../lib/dismiss";
@@ -17,11 +18,35 @@ function openLocale(locale: Locale) {
   location.assign(location.pathname.replace(/^\/[^/]+/, `/${locale}`));
 }
 
+/** The menus for the language and the theme. The languages are those the page is written in. */
+export function HeaderPickers({ languages }: { languages: Locale[] }) {
+  const { header } = useMessages();
+  const { locale } = useParams({ from: "/$locale" });
+  const [theme, setTheme] = useTheme();
+  return (
+    <>
+      <Picker
+        icon="ws-Globe02"
+        label={header.language}
+        value={locale as Locale}
+        options={languages.map((value) => ({ value, name: locales[value] }))}
+        onChange={openLocale}
+      />
+      <Picker
+        icon={themeIcons[theme]}
+        label={header.theme}
+        value={theme}
+        options={themes.map((value) => ({ value, name: header.themes[value], icon: themeIcons[value] }))}
+        onChange={setTheme}
+      />
+    </>
+  );
+}
+
 export function Header() {
   const { header } = useMessages();
   const { locale } = useParams({ from: "/$locale" });
   const home = `/${locale}`;
-  const [theme, setTheme] = useTheme();
   const [open, setOpen] = useState(false);
   const [scrolled, setScrolled] = useState(false);
   useEffect(() => {
@@ -46,25 +71,13 @@ export function Header() {
           <a href={`${home}#features`}>{header.parallel}</a>
           <a href={`${home}#workflow`}>{header.workflow}</a>
           <a href={`${home}#faq`}>{header.faq}</a>
+          <a href={`/${docsLocaleFor(locale as Locale)}/docs`}>{header.docs}</a>
           <a href={repository} target="_blank" rel="noopener">
             GitHub <Icon name="external" />
           </a>
         </nav>
         <div className="controls">
-          <Picker
-            icon="ws-Globe02"
-            label={header.language}
-            value={locale as Locale}
-            options={(Object.keys(locales) as Locale[]).map((value) => ({ value, name: locales[value] }))}
-            onChange={openLocale}
-          />
-          <Picker
-            icon={themeIcons[theme]}
-            label={header.theme}
-            value={theme}
-            options={themes.map((value) => ({ value, name: header.themes[value], icon: themeIcons[value] }))}
-            onChange={setTheme}
-          />
+          <HeaderPickers languages={Object.keys(locales) as Locale[]} />
           <a href={`${home}#download`} className="small dark">
             {header.download}
           </a>

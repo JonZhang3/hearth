@@ -18,7 +18,8 @@ import (
 // programPath keeps this process's PATH, on which it finds Providers, at what a
 // program started now would get. When an enabled Provider is not on it, npm's
 // folder for global packages follows: npm installs Providers there whether or
-// not PATH has it.
+// not PATH has it. So does ~/.local/bin once it holds a missing Provider, for
+// the official installers that put one there.
 type programPath struct {
 	home       string
 	configured func() ([]c.ProviderInstanceConfig, error)
@@ -101,6 +102,9 @@ func (p *programPath) read(ctx context.Context) string {
 	}
 	if p.npmFolder != "" && p.lacksAny(path) {
 		path = joinNewFolders(path, p.npmFolder)
+	}
+	if joined := joinNewFolders(path, filepath.Join(p.home, ".local", "bin")); len(p.missing(joined)) < len(p.missing(path)) {
+		path = joined
 	}
 	return path
 }

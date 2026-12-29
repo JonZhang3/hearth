@@ -218,7 +218,8 @@ func (t *Theme) Toaster(ctx *n.Context, store *ToastStore, state *ToasterState, 
 									t.toastSwap(ctx, e, 0, 0)
 								})
 								if detailed {
-									glyph.Margin(max(0, (font*1.5-22)/2), 0, 0, 0)
+									// In the middle of the title's first line.
+									glyph.Translate(0, (font*1.5-22)/2)
 								}
 								n.Scroll(ctx).Column().MinWidth(0).MaxHeight(messageLimit).Grow(1).Scrollbars(ctx.Preferences().ScrollbarMode != n.ScrollbarDefault).Children(func() { t.toastMessage(ctx, card) })
 								if record.Action != nil {

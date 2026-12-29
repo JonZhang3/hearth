@@ -112,6 +112,16 @@ func (a composerObjectArt) drawInEditor(p *n.Painter, r n.Rect) {
 	a.Draw(p, r, r.Y+r.H)
 }
 
+// textCenter is how far above the baseline the middle of the text is, where
+// icons and pills drawn beside it are centered: half the height of a capital, as
+// MyGo centers text in its line. Chinese characters share it closely.
+func textCenter(font n.Font) float32 {
+	if capital := font.Metrics().CapHeight; capital > 0 {
+		return capital / 2
+	}
+	return .36 * font.Size
+}
+
 // composerInlineObject draws a file or image reference, or a skill on a pill of
 // the given color, with its label in the icon's color. Files pass no pill.
 func (d *desktop) composerInlineObject(label, icon string, svg *n.SVG, color n.Color, maxWidth float32, pill n.Color) composerObjectArt {
@@ -144,8 +154,7 @@ func (d *desktop) composerInlineObject(label, icon string, svg *n.SVG, color n.C
 	if svg != nil {
 		width += iconSize + iconGap
 	}
-	bodyMetrics := bodyFont.Metrics()
-	centerAboveBaseline := (bodyMetrics.Ascent - bodyMetrics.Descent) / 2
+	centerAboveBaseline := textCenter(bodyFont)
 	labelBaseline := float32(0)
 	if lines := layout.Lines(); len(lines) != 0 {
 		labelBaseline = lines[0].Baseline
@@ -154,23 +163,15 @@ func (d *desktop) composerInlineObject(label, icon string, svg *n.SVG, color n.C
 	return composerObjectArt{Width: width + 2*padX, Height: height, Descent: descent, Draw: func(p *n.Painter, r n.Rect, baseline float32) {
 		center := baseline - centerAboveBaseline
 		x := r.X + padX
-		iconCenter := center
-		labelY := baseline - labelBaseline
 		if skill {
 			r.Y = center - r.H/2
 			p.Fill(r, pill, 6)
-			// Optically center the label while keeping a common baseline across skill names.
-			labelY -= size / 10
-		} else {
-			// Monospace reference labels sit lower than the body font's
-			// metric center. Align the icon with the visible label.
-			iconCenter += size / 8
 		}
 		if svg != nil {
-			p.Icon(svg, n.Rect{X: x, Y: iconCenter - iconSize/2, W: iconSize, H: iconSize}, color)
+			p.Icon(svg, n.Rect{X: x, Y: center - iconSize/2, W: iconSize, H: iconSize}, color)
 			x += iconSize + iconGap
 		}
-		p.TextLayout(layout, x, labelY, labelColor)
+		p.TextLayout(layout, x, baseline-labelBaseline, labelColor)
 	}}
 }
 
@@ -243,14 +244,12 @@ func (d *desktop) composerPill(title, detail string, mark n.ImageSource, surface
 		iconGap = 5
 		margin  = 4 // between the pill and the text around it
 		radius  = 6
-		// inkCenter is how far the middle of the glyphs is above the baseline, as
-		// a share of the font size. Chinese characters and capitals share it, while
-		// the middle of a font's line box depends on the font.
-		inkCenter = .37
 	)
 	size := d.theme.UIFontSize
 	height := size + 6
-	layout, width := inlineLabel(title, n.Font{Family: d.theme.UIFont, Size: size}, maxWidth-2*padX-size-iconGap)
+	font := n.Font{Family: d.theme.UIFont, Size: size}
+	centerAboveBaseline := textCenter(font)
+	layout, width := inlineLabel(title, font, maxWidth-2*padX-size-iconGap)
 	labelBaseline := float32(0)
 	if lines := layout.Lines(); len(lines) != 0 {
 		labelBaseline = lines[0].Baseline
@@ -258,11 +257,11 @@ func (d *desktop) composerPill(title, detail string, mark n.ImageSource, surface
 	quiet, gap, titleWidth := layout, float32(5), width
 	if detail != "" {
 		var detailWidth float32
-		quiet, detailWidth = inlineLabel(detail, n.Font{Family: d.theme.UIFont, Size: size}, maxWidth-2*padX-size-iconGap-width-gap)
+		quiet, detailWidth = inlineLabel(detail, font, maxWidth-2*padX-size-iconGap-width-gap)
 		width += gap + detailWidth
 	}
 	return composerObjectArt{Width: width + size + iconGap + 2*(padX+margin), Height: size, Draw: func(p *n.Painter, r n.Rect, baseline float32) {
-		center := baseline - inkCenter*size
+		center := baseline - centerAboveBaseline
 		pill := n.Rect{X: r.X + margin, Y: center - height/2, W: r.W - 2*margin, H: height}
 		p.Fill(pill, surface, radius)
 		box := n.Rect{X: pill.X + padX, Y: center - size/2, W: size, H: size}

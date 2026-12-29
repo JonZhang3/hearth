@@ -97,11 +97,8 @@ func (t mermaidText) shape(st mermaidStyle) []mermaidLabel {
 		}
 		f := st.font(r.size, r.style)
 		l := ui.ShapeText(r.text, f, 0)
-		w, h := l.Size()
-		m := f.Metrics()
-		// The baseline is where the line's room above the ascent ends,
-		// that room half of what it has besides the ascent and descent.
-		base := (h-m.Ascent-m.Descent)/2 + m.Ascent
+		w, _ := l.Size()
+		base := l.Lines()[0].Baseline
 		shift := float32(0)
 		switch {
 		case r.style&peleSub != 0:

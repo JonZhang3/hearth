@@ -924,6 +924,9 @@ details a {
 }
 
 @media (max-width: 1140px) {
+  .bar > nav {
+    gap: 24px;
+  }
   .wrap {
     width: 90%;
   }
@@ -956,7 +959,7 @@ details a {
   a.btn.dark {
     padding: 0 16px;
   }
-  nav {
+  .bar > nav {
     gap: 17px;
   }
   .split {
@@ -967,9 +970,15 @@ details a {
     font-size: 15px;
   }
 }
-@media (min-width: 761px) and (max-width: 860px) {
+@media (min-width: 761px) and (max-width: 1000px) {
   /* The link to GitHub is also in the hero, and long languages need its place. */
-  nav a[target] {
+  .bar > nav a[target] {
+    display: none;
+  }
+}
+@media (min-width: 761px) and (max-width: 860px) {
+  /* These lead to places on the same page. */
+  .bar > nav a:is([href$="#features"], [href$="#faq"]):lang(ja) {
     display: none;
   }
 }

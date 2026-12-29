@@ -165,7 +165,7 @@ func (d *desktop) notificationPermissionNotice(ctx *n.Context) {
 	}
 	root.Children(func() {
 		n.Row(ctx).FillWidth().Gap(8).AlignItems(n.Start).Children(func() {
-			n.Icon(ctx, icons.Get(icon, false)).Size(16, 16).Shrink(0).Translate(0, 2)
+			n.Icon(ctx, icons.Get(icon, false)).Size(16, 16).Shrink(0).Translate(0, (t.UIFontSize*1.5-16)/2) // In the middle of the title's line.
 			body := n.Column(ctx).Grow(1).MinWidth(0).Gap(2)
 			if width >= 640 {
 				body.PaddingEnd(192)

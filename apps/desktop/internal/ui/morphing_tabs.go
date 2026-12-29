@@ -16,14 +16,14 @@ const morphingTabLabelWeight = 400
 // original worktree layout, rather than in the swapping Content subtree.
 type MorphingTabsItem struct {
 	MorphingTab
-	Icon, Content                   func(*native.Context)
-	ContentIdentity                 string // Matches EmptyContentIdentity when a new tab takes over the same content.
-	UnsavedDescription              string // Localized state shown in the close slot and announced on the tab.
-	UnsavedColor                    string // Token of that state's dot: warning, unless set.
-	Lightweight                     bool
-	KeepPreviousPanel               bool // Keep the outgoing surface under this item while it fades in.
-	NoTooltip                       bool // Never show the label as a tooltip, as for a long Chat title.
-	StyleTab, StyleIcon, StyleLabel func(native.Element)
+	Icon, Content       func(*native.Context)
+	ContentIdentity     string // Matches EmptyContentIdentity when a new tab takes over the same content.
+	UnsavedDescription  string // Localized state shown in the close slot and announced on the tab.
+	UnsavedColor        string // Token of that state's dot: warning, unless set.
+	Lightweight         bool
+	KeepPreviousPanel   bool // Keep the outgoing surface under this item while it fades in.
+	NoTooltip           bool // Never show the label as a tooltip, as for a long Chat title.
+	StyleTab, StyleIcon func(native.Element)
 }
 
 // MorphingTabsOptions provides the original composition boundaries. Style hooks
@@ -508,7 +508,7 @@ func (t *Theme) morphingTabLabel(c *native.Context, o MorphingTabsOptions, item 
 	}
 	label := native.Text(c.Key("label"), item.Label).MinWidth(0).MaxLines(1).
 		Font(t.UIFont).FontSize(t.CaptionFontSize()).FontWeight(morphingTabLabelWeight).LineHeight(1.25)
-	styleTabs(label, o.StyleLabel, item.StyleLabel)
+	styleTabs(label, o.StyleLabel)
 	return label
 }
 

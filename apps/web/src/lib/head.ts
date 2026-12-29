@@ -12,9 +12,17 @@ const regions: Record<Locale, string> = {
 
 /**
  * pageHead describes a page to search engines and link previews. The path is what
- * follows the language in its address, such as "/privacy", or nothing.
+ * follows the language in its address, such as "/privacy", or nothing. The languages
+ * are those the page is written in.
  */
-export function pageHead(locale: string, path: string, title: string, description: string) {
+export function pageHead(
+  locale: string,
+  path: string,
+  title: string,
+  description: string,
+  languages: string[] = Object.keys(locales),
+) {
+  const fallback = languages.includes("en") ? "en" : languages[0];
   return {
     meta: [
       { title },
@@ -32,9 +40,9 @@ export function pageHead(locale: string, path: string, title: string, descriptio
     ],
     links: [
       { rel: "canonical", href: `${siteURL}/${locale}${path}` },
-      // Only the root address picks a language by itself, so other pages fall back to English.
-      { rel: "alternate", hrefLang: "x-default", href: `${siteURL}${path ? `/en${path}` : "/"}` },
-      ...Object.keys(locales).map((other) => ({
+      // Only the root address picks a language by itself, so other pages fall back to English, or the language they have.
+      { rel: "alternate", hrefLang: "x-default", href: `${siteURL}${path ? `/${fallback}${path}` : "/"}` },
+      ...languages.map((other) => ({
         rel: "alternate",
         hrefLang: other,
         href: `${siteURL}/${other}${path}`,

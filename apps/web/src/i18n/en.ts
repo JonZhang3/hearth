@@ -12,6 +12,7 @@ const en = {
     parallel: "Parallel tasks",
     workflow: "Workflow",
     faq: "FAQ",
+    docs: "Docs",
     download: "Download",
     menu: "Navigation menu",
     language: "Language",
