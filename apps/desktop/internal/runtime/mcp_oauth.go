@@ -5,7 +5,9 @@ import (
 	"crypto/rand"
 	"crypto/subtle"
 	"errors"
+	"fmt"
 	"io"
+	"log"
 	"net"
 	"net/http"
 	"net/netip"
@@ -21,6 +23,20 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/auth"
 	"github.com/modelcontextprotocol/go-sdk/oauthex"
 	"golang.org/x/oauth2"
+)
+
+const (
+	// hearthOAuthClient is what Hearth is called at a service that reads who a
+	// client is from the client's own site: the address of a file of apps/web. The
+	// sign-ins belong to this address, so a change ends them. Only the desktop uses
+	// it: another part of Hearth that keeps sign-ins itself needs one of its own.
+	hearthOAuthClient = "https://ifhearth.dev/oauth/desktop/client.json"
+	// hearthOAuthCallback is where a service sends the browser after a sign-in to a
+	// plugin, so that its consent page shows Hearth's domain. The site sends the
+	// browser on to the port of this computer that the state begins with, see
+	// apps/web/src/routes/oauth.desktop.callback.ts. Without such a state it shows a
+	// page that leads back to the app.
+	hearthOAuthCallback = "https://ifhearth.dev/oauth/desktop/callback"
 )
 
 type mcpOAuthSession struct {
@@ -182,6 +198,8 @@ func (s *McpSettings) fetchMcpAuthorization(ctx context.Context, record mcpManag
 	}
 	client := mcpOAuthHTTPClient(mcpIsLoopback(address.Hostname()))
 	defer client.CloseIdleConnections()
+	retry := &mcpRetryTransport{Transport: client.Transport.(*http.Transport)}
+	client.Transport = retry
 	request, err := http.NewRequestWithContext(ctx, http.MethodPost, address.String(), strings.NewReader(mcpInitializeRequest))
 	if err != nil {
 		return nil, "failed"
@@ -210,7 +228,12 @@ func (s *McpSettings) fetchMcpAuthorization(ctx context.Context, record mcpManag
 	}
 	host, port := "127.0.0.1", 0
 	path := "/oauth/" + rand.Text()
-	if record.OAuthClient != nil {
+	// Only the services of plugins are known to accept a callback on a domain. The
+	// administrator of another service may have to allow each domain first.
+	relayed := record.Plugin != "" && record.OAuthClient == nil
+	if relayed {
+		path = "/oauth/desktop/callback"
+	} else if record.OAuthClient != nil {
 		// Preregistered clients need a stable callback path. Only the advertised host is configurable.
 		path = "/callback"
 		port = record.OAuthClient.CallbackPort
@@ -226,16 +249,26 @@ func (s *McpSettings) fetchMcpAuthorization(ctx context.Context, record mcpManag
 		return nil, "failed"
 	}
 	defer func() { _ = listener.Close() }()
-	redirect := "http://" + net.JoinHostPort(host, strconv.Itoa(listener.Addr().(*net.TCPAddr).Port)) + path
+	local := "http://" + net.JoinHostPort(host, strconv.Itoa(listener.Addr().(*net.TCPAddr).Port)) + path
+	redirect := local
+	if relayed {
+		redirect = hearthOAuthCallback
+	}
 	var credentials *mcpOAuthSession
 	options := &auth.AuthorizationCodeHandlerConfig{
 		RedirectURL: redirect, Client: client, RequestRefreshToken: true, AcceptUnadvertisedIss: true,
 		AuthorizationCodeFetcher: func(ctx context.Context, args *auth.AuthorizationArgs) (*auth.AuthorizationResult, error) {
-			return s.mcpAuthorizationCallback(ctx, listener, redirect, args.URL)
+			retry.stopped.Store(true) // The code that comes back can be used only once.
+			return s.mcpAuthorizationCallback(ctx, listener, local, args.URL, relayed)
 		},
 		NewTokenSource: func(_ context.Context, config *oauth2.Config, token *oauth2.Token) (oauth2.TokenSource, error) {
 			if token.AccessToken == "" || !strings.EqualFold(token.Type(), "Bearer") {
 				return nil, errors.New("OAuth token is unsupported")
+			}
+			if config.ClientID == hearthOAuthClient {
+				// It has no secret, so its name goes into the request itself. The SDK
+				// leaves that open, and each renewal would try the wrong way first.
+				config.Endpoint.AuthStyle = oauth2.AuthStyleInParams
 			}
 			credentials = &mcpOAuthSession{Client: *config, Token: token}
 			return oauth2.StaticTokenSource(token), nil
@@ -254,6 +287,10 @@ func (s *McpSettings) fetchMcpAuthorization(ctx context.Context, record mcpManag
 		options.DynamicClientRegistrationConfig = &auth.DynamicClientRegistrationConfig{Metadata: &oauthex.ClientRegistrationMetadata{
 			ClientName: "Hearth", RedirectURIs: []string{redirect}, GrantTypes: []string{"authorization_code", "refresh_token"}, ResponseTypes: []string{"code"},
 		}}
+		if relayed {
+			// Preferred over a registration where the service supports it.
+			options.ClientIDMetadataDocumentConfig = &auth.ClientIDMetadataDocumentConfig{URL: hearthOAuthClient}
+		}
 	}
 	handler, err := auth.NewAuthorizationCodeHandler(options)
 	if err != nil {
@@ -263,6 +300,11 @@ func (s *McpSettings) fetchMcpAuthorization(ctx context.Context, record mcpManag
 		if record.OAuthClient == nil && strings.Contains(err.Error(), "no configured client registration methods") {
 			return nil, "client_required"
 		}
+		if refused := (*oauth2.RetrieveError)(nil); errors.As(err, &refused) {
+			// Its text can hold the whole answer to a request for tokens.
+			err = fmt.Errorf("no token: %s %s", refused.Response.Status, refused.ErrorCode)
+		}
+		log.Printf("Sign in to %s: %v", address.Host, err)
 		return nil, "failed"
 	}
 	if credentials == nil {
@@ -274,6 +316,7 @@ func (s *McpSettings) fetchMcpAuthorization(ctx context.Context, record mcpManag
 func probeMcpAuthorization(ctx context.Context, client *http.Client, request *http.Request) (*http.Response, string) {
 	resp, err := client.Do(request)
 	if err != nil {
+		log.Printf("Sign in to %s: %v", request.URL.Host, err)
 		return nil, "failed"
 	}
 	_ = resp.Body.Close()
@@ -303,13 +346,26 @@ func probeMcpAuthorization(ctx context.Context, client *http.Client, request *ht
 
 const mcpInitializeRequest = `{"jsonrpc":"2.0","id":"hearth-discovery","method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"Hearth","version":"1"}}}`
 
-func (s *McpSettings) mcpAuthorizationCallback(ctx context.Context, listener net.Listener, redirect, authorization string) (*auth.AuthorizationResult, error) {
+// mcpAuthorizationCallback opens the service's sign-in page and waits for the
+// browser to come back to callback, which listener serves. For a relayed sign-in the
+// browser comes by way of Hearth's site, and goes back there for its last page.
+func (s *McpSettings) mcpAuthorizationCallback(ctx context.Context, listener net.Listener, callback, authorization string, relayed bool) (*auth.AuthorizationResult, error) {
 	address, err := url.Parse(authorization)
 	if err != nil || !mcpSecureURL(address) {
 		return nil, errors.New("OAuth authorization URL is invalid")
 	}
-	state := address.Query().Get("state")
-	local, _ := url.Parse(redirect)
+	requested := address.Query().Get("state")
+	local, _ := url.Parse(callback)
+	state := requested
+	if relayed && state != "" {
+		// The site learns the port from the state, the one value that the service
+		// returns unchanged.
+		state = local.Port() + "." + state
+		query := address.Query()
+		query.Set("state", state)
+		address.RawQuery = query.Encode()
+		authorization = address.String()
+	}
 	var used atomic.Bool
 	result := make(chan *auth.AuthorizationResult, 1)
 	server := &http.Server{ReadHeaderTimeout: 5 * time.Second, WriteTimeout: 5 * time.Second, MaxHeaderBytes: 16 << 10, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -332,13 +388,15 @@ func (s *McpSettings) mcpAuthorizationCallback(ctx context.Context, listener net
 			http.Error(w, "Authorization response unavailable", http.StatusConflict)
 			return
 		}
-		if code == "" {
+		if relayed {
+			http.Redirect(w, r, hearthOAuthCallback, http.StatusFound)
+		} else if code == "" {
 			http.Error(w, "Authorization canceled", http.StatusBadRequest)
 		} else {
 			_, _ = io.WriteString(w, "Authorization received. You can return to Hearth.")
 		}
 		_ = http.NewResponseController(w).Flush()
-		result <- &auth.AuthorizationResult{Code: code, State: candidate, Iss: query.Get("iss")}
+		result <- &auth.AuthorizationResult{Code: code, State: requested, Iss: query.Get("iss")}
 	})}
 	go func() { _ = server.Serve(listener) }()
 	defer func() { _ = server.Close() }()
@@ -369,6 +427,34 @@ func mcpSecureURL(address *url.URL) bool {
 		(address.Scheme == "https" || address.Scheme == "http" && mcpIsLoopback(address.Hostname()))
 }
 
+// mcpRetryTransport sends a request again when its connection fails or breaks off,
+// until stopped. Only requests that may arrive twice can go through it before then.
+type mcpRetryTransport struct {
+	*http.Transport
+	stopped atomic.Bool
+}
+
+func (t *mcpRetryTransport) RoundTrip(request *http.Request) (*http.Response, error) {
+	const attempts = 3
+	for attempt := 1; ; attempt++ {
+		resp, err := t.Transport.RoundTrip(request)
+		if err == nil || attempt == attempts || t.stopped.Load() || request.Body != nil && request.GetBody == nil {
+			return resp, err
+		}
+		select {
+		case <-request.Context().Done():
+			return nil, err
+		case <-time.After(time.Duration(attempt) * 500 * time.Millisecond):
+		}
+		request = request.Clone(request.Context())
+		if request.GetBody != nil {
+			if request.Body, err = request.GetBody(); err != nil {
+				return nil, err
+			}
+		}
+	}
+}
+
 func mcpOAuthHTTPClient(allowLoopback bool) *http.Client {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.Proxy = nil
@@ -383,6 +469,7 @@ func mcpOAuthHTTPClient(allowLoopback bool) *http.Client {
 			return nil, err
 		}
 		dialer := net.Dialer{Timeout: 5 * time.Second}
+		unavailable := errors.New("OAuth endpoint is unavailable")
 		for _, ip := range addresses {
 			ip = ip.Unmap()
 			valid := ip.IsGlobalUnicast() && !ip.IsPrivate() && !mcpCarrierNAT.Contains(ip) || allowLoopback && ip.IsLoopback()
@@ -393,8 +480,9 @@ func mcpOAuthHTTPClient(allowLoopback bool) *http.Client {
 			if err == nil {
 				return conn, nil
 			}
+			unavailable = err
 		}
-		return nil, errors.New("OAuth endpoint is unavailable")
+		return nil, unavailable
 	}
 	return &http.Client{Transport: transport, Timeout: 20 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 }

@@ -66,6 +66,9 @@ type ServicePlugins struct {
 	catalogWrites   sync.Mutex
 	added           map[string]servicePluginRecord
 	jobs            map[string]*servicePluginJob
+	// downloads are the versions of plugins whose sign-in has not succeeded yet.
+	// The next attempt uses them again.
+	downloads map[string]servicePluginVersion
 	// failures are the reasons shown until the user tries again.
 	failures map[string]string
 	checks   map[string]servicePluginCheck
@@ -109,7 +112,7 @@ func servicePluginError(code, message string) error {
 // agents through skills and mcp.
 func NewServicePlugins(ctx context.Context, server *plugins.Server, builtin func(language string) []plugins.Service, storage *SQLiteStorage, skills *SkillCatalog, mcp *McpSettings, root string, changed, asked func()) (*ServicePlugins, error) {
 	p := &ServicePlugins{server: server, builtin: builtin, catalogFile: filepath.Join(root, "catalog.json"), storage: storage, skills: skills, mcp: mcp, root: root, changed: changed, asked: asked,
-		added: map[string]servicePluginRecord{}, jobs: map[string]*servicePluginJob{}, failures: map[string]string{}, checks: map[string]servicePluginCheck{}, damaged: map[string]bool{}, resources: map[string]*c.ServiceResources{}, found: map[string]map[string][]c.ServiceDuplicate{}}
+		added: map[string]servicePluginRecord{}, jobs: map[string]*servicePluginJob{}, downloads: map[string]servicePluginVersion{}, failures: map[string]string{}, checks: map[string]servicePluginCheck{}, damaged: map[string]bool{}, resources: map[string]*c.ServiceResources{}, found: map[string]map[string][]c.ServiceDuplicate{}}
 	records, err := storage.ListServicePlugins(ctx)
 	if err != nil {
 		return nil, err
@@ -394,7 +397,7 @@ func (p *ServicePlugins) connect(service plugins.Service, account string) error 
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	job := &servicePluginJob{state: c.ServicePluginDownloading, account: account, cancel: cancel}
-	if added || service.Repository() == "" {
+	if _, downloaded := p.downloads[service.ID]; added || downloaded || service.Repository() == "" {
 		job.state = c.ServicePluginSigningIn
 	}
 	p.jobs[service.ID] = job
@@ -423,13 +426,19 @@ func (p *ServicePlugins) runConnect(ctx context.Context, job *servicePluginJob, 
 	if !added {
 		record = servicePluginRecord{id: service.ID, addedAt: now}
 		if service.Repository() != "" {
-			version, err := p.skills.downloadPlugin(ctx, service, "", p.folder(service.ID))
-			if err != nil {
-				return skillUpdateReason(err)
+			p.mu.Lock()
+			version, downloaded := p.downloads[service.ID]
+			p.mu.Unlock()
+			if !downloaded || verifyPluginFolder(p.versionFolder(service.ID, version), service, version) != nil {
+				var err error
+				if version, err = p.skills.downloadPlugin(ctx, service, "", p.folder(service.ID)); err != nil {
+					return skillUpdateReason(err)
+				}
 			}
 			record.version = version
 		}
 		p.mu.Lock()
+		p.downloads[service.ID] = record.version
 		job.state = c.ServicePluginSigningIn
 		p.mu.Unlock()
 		p.changed()
@@ -526,6 +535,9 @@ func (p *ServicePlugins) runConnect(ctx context.Context, job *servicePluginJob, 
 		log.Printf("Connect %s: %v", service.Name, err)
 		return c.ServicePluginStorageFailed
 	}
+	p.mu.Lock()
+	delete(p.downloads, service.ID)
+	p.mu.Unlock()
 	return failure
 }
 

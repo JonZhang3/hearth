@@ -301,6 +301,15 @@ func (t Translator) AppUpdatesRetryInstall() string {
 func (t Translator) AppUpdatesSeeSettings() string {
 	return catalog.Format(t.Locale, "appUpdates.seeSettings", map[string]any{})
 }
+func (t Translator) AppUpdatesShortRestart() string {
+	return catalog.Format(t.Locale, "appUpdates.shortRestart", map[string]any{})
+}
+func (t Translator) AppUpdatesShortRetry() string {
+	return catalog.Format(t.Locale, "appUpdates.shortRetry", map[string]any{})
+}
+func (t Translator) AppUpdatesShortUpdate() string {
+	return catalog.Format(t.Locale, "appUpdates.shortUpdate", map[string]any{})
+}
 func (t Translator) AppUpdatesTitle(version string) string {
 	return catalog.Format(t.Locale, "appUpdates.title", map[string]any{"version": version})
 }

@@ -3,6 +3,7 @@ package runtime
 import (
 	"encoding/json"
 	"fmt"
+	goruntime "runtime"
 	"slices"
 	"sync"
 	"time"
@@ -42,22 +43,44 @@ func NewProviderMaintenanceOperations(getConfig func(string) (*c.ProviderInstanc
 	return &ProviderMaintenanceOperations{resolutions: map[string]providerMaintenanceResolution{}, getConfig: getConfig, resolveUpdate: resolveUpdate, now: now}
 }
 
-func providerInstallCommand(kind, methodID string) *ProviderMaintenanceCommand {
+// providerInstallScripts are the official installers of the Providers whose
+// documentation installs them with a script and not with a package manager.
+var providerInstallScripts = map[string]struct{ unix, windows string }{
+	"antigravity": {unix: "https://antigravity.google/cli/install.sh", windows: "https://antigravity.google/cli/install.ps1"},
+	"grok":        {unix: "https://x.ai/cli/unified/install.sh", windows: "https://x.ai/cli/unified/install.ps1"},
+}
+
+// providerInstallScriptCommand runs a Provider's official installer on goos. Its
+// preview is the command the documentation gives.
+func providerInstallScriptCommand(kind, goos string) ProviderMaintenanceCommand {
+	command := ProviderMaintenanceCommand{ID: "install-official", Label: "Official installer", PackageManager: "standalone", Actions: []string{"install"}, OwnershipKey: "install:standalone:" + kind, Direct: true}
+	url := providerInstallScripts[kind].unix
+	preview := "curl -fsSL " + url + " | bash"
+	command.Command, command.Args = "bash", []string{"-s"}
+	if goos == "windows" {
+		url = providerInstallScripts[kind].windows
+		preview = "irm " + url + " | iex"
+		command.Command, command.Args = "powershell", []string{"-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File"}
+	}
+	command.ScriptURL, command.CommandPreview = &url, &preview
+	return command
+}
+
+// providerInstallCommands lists the ways Hearth can install a kind of Provider,
+// the preferred one first. The settings offer exactly these, so no button can
+// name a way that Prepare does not know.
+func providerInstallCommands(kind string) []ProviderMaintenanceCommand {
+	if _, ok := providerInstallScripts[kind]; ok {
+		return []ProviderMaintenanceCommand{providerInstallScriptCommand(kind, goruntime.GOOS)}
+	}
 	name, ok := maintenancePackageNames[kind]
 	if !ok {
 		return nil
 	}
-	var manager, label string
-	var args []string
-	switch methodID {
-	case "install-npm-global":
-		manager, label, args = "npm", "npm", []string{"install", "--global", name}
-	case "install-bun-global":
-		manager, label, args = "bun", "Bun", []string{"add", "--global", name}
-	default:
-		return nil
+	install := func(manager, label string, args ...string) ProviderMaintenanceCommand {
+		return ProviderMaintenanceCommand{ID: "install-" + manager + "-global", Label: label, PackageManager: manager, Actions: []string{"install"}, Command: manager, Args: append(args, name), OwnershipKey: "install:" + manager + ":" + kind, Direct: true}
 	}
-	return &ProviderMaintenanceCommand{ID: methodID, Label: label, PackageManager: manager, Actions: []string{"install"}, Command: manager, Args: args, OwnershipKey: "install:" + manager + ":" + kind, Direct: true}
+	return []ProviderMaintenanceCommand{install("npm", "npm", "install", "--global"), install("bun", "Bun", "add", "--global")}
 }
 
 // Prepare resolves an allowlisted method to a short-lived, one-time confirmation.
@@ -84,7 +107,12 @@ func (owner *ProviderMaintenanceOperations) Prepare(input c.ProviderMaintenanceP
 	}
 	var command *ProviderMaintenanceCommand
 	if input.Action == "install" {
-		command = providerInstallCommand(config.Kind, input.MethodID)
+		for _, install := range providerInstallCommands(config.Kind) {
+			if install.ID == input.MethodID {
+				command = &install
+				break
+			}
+		}
 	} else if input.MethodID == "update-official" {
 		command, err = owner.resolveUpdate(*config)
 		if err != nil {

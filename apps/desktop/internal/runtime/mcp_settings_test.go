@@ -612,25 +612,30 @@ func TestNativeMcpInstalledProviderMutations(t *testing.T) {
 }
 
 // The callback state rejects a forged browser callback without consuming the
-// pending authorization. Only its first valid callback can exchange a code.
+// pending authorization. Only its first valid callback can exchange a code, whether
+// the browser comes directly or, for a plugin, by way of Hearth's site.
 func TestManagedMcpCallbackRejectsInvalidStateWithoutConsumingFlow(t *testing.T) {
 	t.Parallel()
-	s := mcpFixture(t, t.TempDir())
-	server := newMcpOAuthFixture(t, mcpOAuthFixtureOptions{})
-	defer server.Close()
-	s.SetVault(func(action, value string) (string, error) {
-		if action != "openAuthorization" {
-			t.Errorf("unexpected vault request: %s", action)
-			return "", nil
-		}
-		return "", server.openBrowser(value)
-	})
-	record := mcpManagedRecord{Config: c.McpConfig{Type: "http", URL: server.URL + "/mcp"}}
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
-	defer cancel()
-	credentials, state := s.fetchMcpAuthorization(ctx, record)
-	if state != "authorized" || credentials == nil || credentials.Token.AccessToken != "fixture-token" || server.tokenRequests.Load() != 1 {
-		t.Fatalf("valid OAuth callback failed or exchanged twice: %s, %d", state, server.tokenRequests.Load())
+	for name, plugin := range map[string]string{"direct": "", "plugin": "demo"} {
+		t.Run(name, func(t *testing.T) {
+			s := mcpFixture(t, t.TempDir())
+			server := newMcpOAuthFixture(t, mcpOAuthFixtureOptions{documents: plugin != ""})
+			defer server.Close()
+			s.SetVault(func(action, value string) (string, error) {
+				if action != "openAuthorization" {
+					t.Errorf("unexpected vault request: %s", action)
+					return "", nil
+				}
+				return "", server.openBrowser(value)
+			})
+			record := mcpManagedRecord{Plugin: plugin, Config: c.McpConfig{Type: "http", URL: server.URL + "/mcp"}}
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			credentials, state := s.fetchMcpAuthorization(ctx, record)
+			if state != "authorized" || credentials == nil || credentials.Token.AccessToken != "fixture-token" || server.tokenRequests.Load() != 1 {
+				t.Fatalf("valid OAuth callback failed or exchanged twice: %s, %d", state, server.tokenRequests.Load())
+			}
+		})
 	}
 }
 

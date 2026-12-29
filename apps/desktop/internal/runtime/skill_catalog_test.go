@@ -8,6 +8,7 @@ import (
 	"io"
 	"maps"
 	"net/http"
+	"net/http/cgi"
 	"net/http/httptest"
 	"os"
 	"os/exec"
@@ -17,6 +18,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -1558,5 +1560,61 @@ func TestPiComposerUsesSelectedWorktreeSkills(t *testing.T) {
 	}
 	if env["PI_CODING_AGENT_DIR"] != filepath.Join(worktree, relative) || env["PI_SKIP_VERSION_CHECK"] != "" {
 		t.Fatal("discovery changed the launch environment")
+	}
+}
+
+// Reading a repository takes several connections. One that breaks off must not
+// end the download, while an address that never answers must end it.
+func TestSkillRepositorySurvivesALostConnection(t *testing.T) {
+	t.Parallel()
+	programs, err := exec.Command("git", "--exec-path").Output()
+	if err != nil {
+		t.Skip(err)
+	}
+	backend := filepath.Join(strings.TrimSpace(string(programs)), "git-http-backend")
+	if _, err := os.Stat(backend); err != nil {
+		t.Skip(err)
+	}
+	service, _, _, env := disabledSkillFixture(t)
+	origin := filepath.Join(env["HOME"], "origin", "a", "b.git")
+	git, write, _ := skillUpdateOrigin(t, service, origin)
+	write(filepath.Join(origin, "skills", "one", "SKILL.md"), "one\n")
+	git("add", "-A")
+	git("commit", "-q", "-m", "x")
+	var requests, reachable atomic.Int32
+	reachable.Store(1)
+	handler := &cgi.Handler{Path: backend, Env: []string{"GIT_PROJECT_ROOT=" + filepath.Join(env["HOME"], "origin"), "GIT_HTTP_EXPORT_ALL=1", "GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=safe.directory", "GIT_CONFIG_VALUE_0=*"}}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// The first fetch, and a later one for the files.
+		if n := requests.Add(1); reachable.Load() == 0 || n == 1 || n == 5 {
+			panic(http.ErrAbortHandler)
+		}
+		handler.ServeHTTP(w, r)
+	}))
+	defer server.Close()
+	service.skills.updates.origin = server.URL + "/"
+	read := func() error {
+		repo, err := service.skills.openSkillRepository(t.Context(), skillLockEntry{Source: "a/b"})
+		if err != nil {
+			return err
+		}
+		defer repo.close()
+		files, _, err := repo.files(t.Context(), repo.commit, "skills")
+		if err != nil {
+			return err
+		}
+		contents, err := repo.contents(t.Context(), files)
+		if err == nil && (len(files) != 1 || string(contents[files[0].id]) != "one\n") {
+			t.Errorf("read %v", files)
+		}
+		return err
+	}
+	if err := read(); err != nil || requests.Load() < 6 {
+		t.Fatalf("a lost connection ended the download after %d requests: %v", requests.Load(), err)
+	}
+	reachable.Store(0)
+	requests.Store(10)
+	if err := read(); err == nil || skillUpdateReason(err) != skillNetworkFailed || requests.Load() != 10+skillGitAttempts {
+		t.Fatalf("%d requests without a connection: %v", requests.Load()-10, err)
 	}
 }

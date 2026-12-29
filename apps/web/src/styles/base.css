@@ -426,16 +426,23 @@ a.btn.dark {
 .line {
   display: block;
 }
-.not-found {
+.notice {
   min-height: 100vh;
   display: grid;
   place-content: center;
   justify-items: center;
   gap: 28px;
 }
-.not-found h1 {
+.notice h1 {
   font-size: clamp(28px, 4vw, 44px);
   letter-spacing: -0.03em;
+}
+.notice img {
+  width: 72px;
+}
+.notice p {
+  margin-top: -14px;
+  color: var(--text);
 }
 
 footer {

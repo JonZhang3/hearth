@@ -200,3 +200,28 @@ func TestProviderMaintenanceRejectsForeignDiscovery(t *testing.T) {
 		}
 	}
 }
+
+// Every install button must lead to a command: each way offered for a missing
+// Provider, of any kind, is one that preparing the installation accepts.
+func TestEveryOfferedInstallationCanBePrepared(t *testing.T) {
+	t.Parallel()
+	for _, kind := range agentHookKinds {
+		config, err := c.ParseProviderInstanceConfig([]byte(`{"instanceId":"p","kind":"` + kind + `","displayName":"P","enabled":true,"binaryPath":"missing"}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		info, err := ProviderMaintenanceInfoProjection(*config, nil, nil, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(info.Methods) == 0 {
+			t.Errorf("%s cannot be installed", kind)
+		}
+		operations := NewProviderMaintenanceOperations(func(string) (*c.ProviderInstanceConfig, error) { return config, nil }, func(c.ProviderInstanceConfig) (*ProviderMaintenanceCommand, error) { return nil, nil }, nil)
+		for _, method := range info.Methods {
+			if _, err := operations.Prepare(c.ProviderMaintenancePrepareInput{InstanceID: "p", Action: "install", MethodID: method.ID}); err != nil {
+				t.Errorf("%s offers %s, which fails: %v", kind, method.ID, err)
+			}
+		}
+	}
+}

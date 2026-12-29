@@ -142,7 +142,9 @@ func ProviderMaintenanceInfoProjection(config c.ProviderInstanceConfig, currentV
 			info.Methods = append(info.Methods, *discovery.Method)
 		}
 	} else {
-		info.Methods = []c.ProviderMaintenanceMethod{{ID: "install-npm-global", Label: "npm", PackageManager: "npm", Actions: []string{"install"}, Direct: true}, {ID: "install-bun-global", Label: "Bun", PackageManager: "bun", Actions: []string{"install"}, Direct: true}}
+		for _, command := range providerInstallCommands(config.Kind) {
+			info.Methods = append(info.Methods, *command.publicMethod())
+		}
 	}
 	info.UpdateAvailable = current != nil && info.LatestVersion != nil && compareMaintenanceVersions(*info.LatestVersion, *current) > 0
 	raw, err := json.Marshal(info)

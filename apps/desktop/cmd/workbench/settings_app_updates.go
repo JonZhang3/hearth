@@ -278,7 +278,7 @@ func (d *desktop) applicationUpdateRow() settingRow {
 		}
 		if p := state.Progress; p != nil && state.Phase == "downloading" {
 			t.Progress(ctx, &p.Percent, tr.AppUpdatesDownloading())
-			n.Text(ctx, fmt.Sprintf("%.0f%% · %s / %s · %s/s", p.Percent, formatTransferBytes(p.Transferred), formatTransferBytes(p.Total), formatTransferBytes(p.BytesPerSecond))).
+			n.Text(ctx, fmt.Sprintf("%.0f%% · %s", p.Percent, formatTransfer(*p))).
 				FillWidth().FontSize(t.CaptionFontSize()).FontFeatures("tnum").TextColor(t.Tokens.Color("muted-foreground"))
 		}
 	}
@@ -293,6 +293,11 @@ func (d *desktop) applicationUpdateRow() settingRow {
 	return row
 }
 
+// formatTransfer gives a download's received and total size, and its speed.
+func formatTransfer(p c.AppUpdateProgress) string {
+	return fmt.Sprintf("%s / %s · %s/s", formatTransferBytes(p.Transferred), formatTransferBytes(p.Total), formatTransferBytes(p.BytesPerSecond))
+}
+
 func formatTransferBytes(value float64) string {
 	if value >= 1024*1024 {
 		return fmt.Sprintf("%.1f MB", value/(1024*1024))
@@ -303,6 +308,22 @@ func formatTransferBytes(value float64) string {
 	return fmt.Sprintf("%.0f B", value)
 }
 
+// applicationUpdateShortLabel is the one word the Sidebar's update button shows
+// for the step a click takes.
+func (d *desktop) applicationUpdateShortLabel(state c.AppUpdateSnapshot) string {
+	switch state.Phase {
+	case "error":
+		return d.tr.AppUpdatesShortRetry()
+	case "ready":
+		return d.tr.AppUpdatesShortRestart()
+	default:
+		return d.tr.AppUpdatesShortUpdate()
+	}
+}
+
+// applicationUpdateButton draws a pill at the end of the Sidebar's Settings row
+// while an update waits or runs. It names the next step, fills up with the
+// download, and takes the primary color only once a restart finishes the update.
 func (d *desktop) applicationUpdateButton(ctx *n.Context) {
 	state, t := d.updates.snapshot, d.theme
 	if state.Version == nil || state.Mode == "disabled" || state.Phase == "idle" || state.Phase == "checking" || state.Phase == "up-to-date" {
@@ -310,32 +331,53 @@ func (d *desktop) applicationUpdateButton(ctx *n.Context) {
 	}
 	action, label := state.Action(), d.applicationUpdateLabel(state)
 	busy := state.Phase == "downloading" || state.Phase == "preparing" || state.Phase == "installing"
-	button := t.Button(ctx, u.ButtonOptions{Label: label, Size: "icon", Children: func() {
-		if state.Phase == "downloading" && state.Progress != nil {
-			p := state.Progress
-			n.Box(ctx).Size(32, 32).Center().Draw(func(painter *n.Painter, rect n.Rect) {
-				color := t.Tokens.Color("primary-foreground")
-				cx, cy := rect.X+rect.W/2, rect.Y+rect.H/2
-				circle := new(n.Path).Circle(cx, cy, 13)
-				painter.StrokePath(circle, 2, color.Alpha(.25))
-				if p.Percent > 0 {
-					circle.Trim(0, float32(p.Percent)/100).Cap(n.RoundCap)
-					painter.Transform(n.Rotation(-90), cx, cy, func() { painter.StrokePath(circle, 2, color) })
-				}
-			}).Children(func() { n.Text(ctx, fmt.Sprintf("%.0f%%", p.Percent)).FontSize(t.UIFontSize * .65).AccessHidden(true) })
-		} else if busy {
-			t.Spinner(ctx, label).AccessHidden(true)
-		} else {
-			icon := "Download01Icon"
-			if action == "install" || state.Phase == "error" && action != "" {
-				icon = "Refresh01Icon"
-			} else if state.Phase == "error" {
-				icon = "AlertCircleIcon"
+	// The percentage waits for a known size, so a download never sits at 0%.
+	var progress *c.AppUpdateProgress
+	if state.Phase == "downloading" && state.Progress != nil && state.Progress.Total > 0 {
+		progress = state.Progress
+	}
+	fontSize := t.UIFontSize - 1.5
+	height := max(22, t.UIFontSize*1.5)
+	surface, foreground := t.Tokens.Color("update-accent"), t.Tokens.Color("primary-text")
+	variant := u.ButtonGhost
+	if state.Phase == "ready" {
+		variant = u.ButtonDefault
+	}
+	button := t.Button(ctx, u.ButtonOptions{Label: label, Variant: variant, Size: "xs", Children: func() {
+		switch {
+		case progress != nil:
+			// Absolute elements paint over the ones in flow, so the text above the
+			// fill is absolute too.
+			fill := n.Box(ctx.Key("fill")).Absolute().Left(0).Top(0).Height(height).
+				Background(surface.MixOklab(t.Tokens.Color("primary"), .16))
+			percent := float32(progress.Percent)
+			if !ctx.Preferences().ReduceMotion {
+				percent = fill.AnimateTo("progress", percent, t.Tokens.Animation("motion-emphasis", "easing-standard"))
 			}
-			n.Icon(ctx, icons.Get(icon, false)).Size(16, 16).AccessHidden(true)
+			fill.WidthPercent(percent)
+			n.Box(ctx.Key("percent")).Absolute().Left(0).Top(0).WidthPercent(100).Height(height).Center().Children(func() {
+				n.Text(ctx, fmt.Sprintf("%.0f%%", progress.Percent)).FontFeatures("tnum").SingleLine().AccessHidden(true)
+			})
+		case busy:
+			t.Spinner(ctx, label).Size(14, 14).AccessHidden(true)
+		case action == "":
+			n.Icon(ctx, icons.Get("AlertCircleIcon", false)).Size(14, 14).AccessHidden(true)
+		default:
+			n.Text(ctx, d.applicationUpdateShortLabel(state)).SingleLine().AccessHidden(true)
 		}
 	}})
-	button.Busy(busy)
+	// The width holds "100%", so the pill keeps its size during a download.
+	button.Height(height).MinWidth(fontSize*4).PaddingX(8).Radius(height/2).Border(0, n.Transparent).Clip().FontSize(fontSize).Busy(busy)
+	if variant == u.ButtonGhost {
+		// The pill shares the tint of the Provider update notice above it.
+		if button.Hovered() && action != "" {
+			surface = surface.MixOklab(foreground, .1)
+		}
+		if !ctx.Preferences().ReduceMotion {
+			surface = button.AnimateColor("update-hover", surface, t.Tokens.Animation("motion-base", "easing-standard"))
+		}
+		button.Background(surface).TextColor(foreground)
+	}
 	if button.Clicked() && action != "" {
 		d.runApplicationUpdate()
 	}
@@ -343,8 +385,8 @@ func (d *desktop) applicationUpdateButton(ctx *n.Context) {
 	if state.Phase == "available" {
 		tooltip = d.tr.AppUpdatesAvailable()
 	}
-	if state.Progress != nil && state.Phase == "downloading" {
-		tooltip += fmt.Sprintf("\n%.0f%%", state.Progress.Percent)
+	if progress != nil {
+		tooltip += "\n" + formatTransfer(*progress)
 	}
 	if state.Phase == "error" {
 		tooltip += "\n" + d.tr.AppUpdatesSeeSettings()
