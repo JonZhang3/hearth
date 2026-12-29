@@ -12,7 +12,7 @@ var agentAvatarSources embed.FS
 
 // AgentAvatars lists the pictures that come with Hearth for the user's roles.
 // Settings keep these IDs, so none may be renamed.
-var AgentAvatars = []string{"lantern", "drop", "leaf", "moon", "cloud", "pine", "star", "cat", "stone", "crystal", "berry", "wind", "hearthling", "hearthling-smile"}
+var AgentAvatars = []string{"hearthling", "lantern", "drop", "leaf", "moon", "cloud", "pine", "star", "cat", "stone", "crystal", "berry", "wind", "rabbit"}
 
 var agentAvatars sync.Map
 

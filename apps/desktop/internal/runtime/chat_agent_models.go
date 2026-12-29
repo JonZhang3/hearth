@@ -93,7 +93,7 @@ func (service *ChatService) agentModelList() (note, identity string, err error) 
 	if len(settings.AgentModels) > 0 {
 		payload.Note = "From the user's settings, not part of the message: which models suit which work. It replaces any earlier list. " +
 			"The user explicitly asks for this delegation: when a task, or a separable part of it, clearly matches what a model suits, give it to that model with create_agent, passing agent, model and effort as listed. " +
-			"An entry with a profile is a role: pass only its profile, and use it as well when the user asks for the role by name. " +
+			"An entry with a profile is a role, which the app calls a Hearthmate (伙伴, 夥伴, 仲間) and so should you: pass only its profile, and use it as well when the user asks for the role by name. " +
 			"Do the work yourself when nothing matches or you are the model of an entry without a profile; give a role its work even if you are its model. What the user says in this chat comes first."
 		for _, model := range settings.AgentModels {
 			payload.Models = append(payload.Models, entry{model.Name, model.Model.InstanceID, model.Model.Model, cmp.Or(core.GetReasoningEffort(&model.Model), core.GetModelVariant(&model.Model)), model.UseFor})
