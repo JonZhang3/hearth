@@ -5,7 +5,9 @@ import (
 	"crypto/rand"
 	"crypto/subtle"
 	"errors"
+	"fmt"
 	"io"
+	"log"
 	"net"
 	"net/http"
 	"net/netip"
@@ -196,6 +198,8 @@ func (s *McpSettings) fetchMcpAuthorization(ctx context.Context, record mcpManag
 	}
 	client := mcpOAuthHTTPClient(mcpIsLoopback(address.Hostname()))
 	defer client.CloseIdleConnections()
+	retry := &mcpRetryTransport{Transport: client.Transport.(*http.Transport)}
+	client.Transport = retry
 	request, err := http.NewRequestWithContext(ctx, http.MethodPost, address.String(), strings.NewReader(mcpInitializeRequest))
 	if err != nil {
 		return nil, "failed"
@@ -254,6 +258,7 @@ func (s *McpSettings) fetchMcpAuthorization(ctx context.Context, record mcpManag
 	options := &auth.AuthorizationCodeHandlerConfig{
 		RedirectURL: redirect, Client: client, RequestRefreshToken: true, AcceptUnadvertisedIss: true,
 		AuthorizationCodeFetcher: func(ctx context.Context, args *auth.AuthorizationArgs) (*auth.AuthorizationResult, error) {
+			retry.stopped.Store(true) // The code that comes back can be used only once.
 			return s.mcpAuthorizationCallback(ctx, listener, local, args.URL, relayed)
 		},
 		NewTokenSource: func(_ context.Context, config *oauth2.Config, token *oauth2.Token) (oauth2.TokenSource, error) {
@@ -295,6 +300,11 @@ func (s *McpSettings) fetchMcpAuthorization(ctx context.Context, record mcpManag
 		if record.OAuthClient == nil && strings.Contains(err.Error(), "no configured client registration methods") {
 			return nil, "client_required"
 		}
+		if refused := (*oauth2.RetrieveError)(nil); errors.As(err, &refused) {
+			// Its text can hold the whole answer to a request for tokens.
+			err = fmt.Errorf("no token: %s %s", refused.Response.Status, refused.ErrorCode)
+		}
+		log.Printf("Sign in to %s: %v", address.Host, err)
 		return nil, "failed"
 	}
 	if credentials == nil {
@@ -306,6 +316,7 @@ func (s *McpSettings) fetchMcpAuthorization(ctx context.Context, record mcpManag
 func probeMcpAuthorization(ctx context.Context, client *http.Client, request *http.Request) (*http.Response, string) {
 	resp, err := client.Do(request)
 	if err != nil {
+		log.Printf("Sign in to %s: %v", request.URL.Host, err)
 		return nil, "failed"
 	}
 	_ = resp.Body.Close()
@@ -416,6 +427,34 @@ func mcpSecureURL(address *url.URL) bool {
 		(address.Scheme == "https" || address.Scheme == "http" && mcpIsLoopback(address.Hostname()))
 }
 
+// mcpRetryTransport sends a request again when its connection fails or breaks off,
+// until stopped. Only requests that may arrive twice can go through it before then.
+type mcpRetryTransport struct {
+	*http.Transport
+	stopped atomic.Bool
+}
+
+func (t *mcpRetryTransport) RoundTrip(request *http.Request) (*http.Response, error) {
+	const attempts = 3
+	for attempt := 1; ; attempt++ {
+		resp, err := t.Transport.RoundTrip(request)
+		if err == nil || attempt == attempts || t.stopped.Load() || request.Body != nil && request.GetBody == nil {
+			return resp, err
+		}
+		select {
+		case <-request.Context().Done():
+			return nil, err
+		case <-time.After(time.Duration(attempt) * 500 * time.Millisecond):
+		}
+		request = request.Clone(request.Context())
+		if request.GetBody != nil {
+			if request.Body, err = request.GetBody(); err != nil {
+				return nil, err
+			}
+		}
+	}
+}
+
 func mcpOAuthHTTPClient(allowLoopback bool) *http.Client {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.Proxy = nil
@@ -430,6 +469,7 @@ func mcpOAuthHTTPClient(allowLoopback bool) *http.Client {
 			return nil, err
 		}
 		dialer := net.Dialer{Timeout: 5 * time.Second}
+		unavailable := errors.New("OAuth endpoint is unavailable")
 		for _, ip := range addresses {
 			ip = ip.Unmap()
 			valid := ip.IsGlobalUnicast() && !ip.IsPrivate() && !mcpCarrierNAT.Contains(ip) || allowLoopback && ip.IsLoopback()
@@ -440,8 +480,9 @@ func mcpOAuthHTTPClient(allowLoopback bool) *http.Client {
 			if err == nil {
 				return conn, nil
 			}
+			unavailable = err
 		}
-		return nil, errors.New("OAuth endpoint is unavailable")
+		return nil, unavailable
 	}
 	return &http.Client{Transport: transport, Timeout: 20 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 }

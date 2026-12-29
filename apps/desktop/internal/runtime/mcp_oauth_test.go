@@ -12,6 +12,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -32,6 +33,8 @@ type mcpOAuthFixtureOptions struct {
 	toolChallenge bool
 	// documents tells that the service reads who a client is from the client's site.
 	documents bool
+	// lost breaks off this many first requests to each path.
+	lost map[string]int
 }
 
 func newMcpOAuthFixture(t *testing.T, options mcpOAuthFixtureOptions) *mcpOAuthFixture {
@@ -129,7 +132,19 @@ func newMcpOAuthFixture(t *testing.T, options mcpOAuthFixtureOptions) *mcpOAuthF
 		fixture.tokenRequests.Add(1)
 		reply(w, map[string]any{"access_token": "fixture-token", "token_type": "Bearer", "expires_in": 3600})
 	})
-	fixture.Server = httptest.NewServer(mux)
+	var mu sync.Mutex
+	fixture.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		lost := options.lost[r.URL.Path] > 0
+		if lost {
+			options.lost[r.URL.Path]--
+		}
+		mu.Unlock()
+		if lost {
+			panic(http.ErrAbortHandler)
+		}
+		mux.ServeHTTP(w, r)
+	}))
 	return fixture
 }
 
@@ -475,6 +490,33 @@ func TestManagedMcpUsesToolChallengeOnLogin(t *testing.T) {
 			}
 			if code, body := call(tool); code != http.StatusOK || !strings.Contains(body, "OAUTH_TOOL_OK") {
 				t.Fatalf("explicit tool retry returned %d, %s", code, body)
+			}
+		})
+	}
+}
+
+// A connection that breaks off before the browser opens is tried again. The
+// exchange of the code is not, as the code can be used only once.
+func TestMcpSignInSurvivesALostConnection(t *testing.T) {
+	t.Parallel()
+	for name, test := range map[string]struct {
+		lost  map[string]int
+		state string
+	}{
+		"before the browser": {map[string]int{"/mcp": 2, "/.well-known/oauth-protected-resource/mcp": 2, "/.well-known/oauth-authorization-server": 2, "/register": 2}, "authorized"},
+		"for good":           {map[string]int{"/mcp": 3}, "failed"},
+		// The OAuth library itself sends it twice, to learn how the client is named.
+		"with the code": {map[string]int{"/token": 2}, "failed"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			s := mcpFixture(t, t.TempDir())
+			server := newMcpOAuthFixture(t, mcpOAuthFixtureOptions{lost: test.lost})
+			defer server.Close()
+			s.SetVault(func(_, value string) (string, error) { return "", server.openBrowser(value) })
+			record := mcpManagedRecord{Plugin: "demo", Config: c.McpConfig{Type: "http", URL: server.URL + "/mcp"}}
+			if _, state := s.fetchMcpAuthorization(t.Context(), record); state != test.state {
+				t.Fatalf("the sign-in ended as %q, not %q", state, test.state)
 			}
 		})
 	}

@@ -39,6 +39,7 @@ const (
 	skillUpdateRetry         = 10 * time.Minute
 	skillUpdateTimeout       = 2 * time.Minute
 	skillUpdateRepositories  = 4
+	skillGitAttempts         = 3
 	maxSkillUpdateFiles      = 2000
 	maxSkillRepositoryFiles  = 100_000 // Links can repeat directories.
 	maxSkillUpdateBytes      = 50 << 20
@@ -633,7 +634,30 @@ func (s *SkillCatalog) openSkillRepository(ctx context.Context, entry skillLockE
 
 func (repo *skillRepositoryClone) close() { _ = os.RemoveAll(repo.dir) }
 
+// skillConnectionLost is what Git writes when a connection fails or breaks off.
+var skillConnectionLost = []string{"unable to access", "RPC failed", "early EOF", "hung up unexpectedly"}
+
+// git runs Git in the repository. Most commands fetch what they miss, each over
+// a connection of its own, so one that was lost is tried again. No command here
+// changes anything that a second run would spoil.
 func (repo *skillRepositoryClone) git(ctx context.Context, input []byte, args ...string) ([]byte, error) {
+	for attempt := 1; ; attempt++ {
+		out, err := repo.gitOnce(ctx, input, args...)
+		var failure *projectGitFailure
+		if attempt == skillGitAttempts || !errors.As(err, &failure) || !slices.ContainsFunc(skillConnectionLost, func(text string) bool {
+			return strings.Contains(failure.stderr, text)
+		}) {
+			return out, err
+		}
+		select {
+		case <-ctx.Done():
+			return nil, err
+		case <-time.After(time.Duration(attempt) * 500 * time.Millisecond):
+		}
+	}
+}
+
+func (repo *skillRepositoryClone) gitOnce(ctx context.Context, input []byte, args ...string) ([]byte, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "git", args...)
