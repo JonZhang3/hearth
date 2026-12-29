@@ -262,6 +262,13 @@
   height: auto;
   filter: drop-shadow(0 12px 22px light-dark(#61462630, #0008));
 }
+/* A clip has no transparent corners as the pictures have: 12 of the window's 1000 x 680 points. */
+.docs-text video {
+  border-radius: 1.2% / 1.76%;
+}
+.docs-text figure + :is(ul, ol) {
+  margin-top: 24px;
+}
 .docs-text .table {
   margin-top: 18px;
   overflow-x: auto;
