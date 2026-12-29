@@ -2442,7 +2442,7 @@ func TestClaudeHistoryFileExportPreservesCompleteContent(t *testing.T) {
 	if err := os.WriteFile(transcript, rows.Bytes(), 0600); err != nil {
 		t.Fatal(err)
 	}
-	h, err := scanHistoryFile(t.Context(), transcript, root, c.ProviderInstanceConfig{Kind: "claude"}, false)
+	h, err := scanHistoryFile(t.Context(), transcript, root, c.ProviderInstanceConfig{Kind: "claude"}, historySession{}, false)
 	if err != nil || len(h.files) != 2 {
 		t.Fatalf("missing original file entries: %d, %v", len(h.files), err)
 	}
@@ -2615,7 +2615,7 @@ func TestClaudeHistoryLateToolSummaryKeepsFinalReply(t *testing.T) {
 	if err := os.WriteFile(path, lines.Bytes(), 0600); err != nil {
 		t.Fatal(err)
 	}
-	history, err := scanHistoryFile(t.Context(), path, root, c.ProviderInstanceConfig{Kind: "claude"}, false)
+	history, err := scanHistoryFile(t.Context(), path, root, c.ProviderInstanceConfig{Kind: "claude"}, historySession{}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2663,7 +2663,7 @@ func TestClaudeHistoryKeepsConversationAcrossCompaction(t *testing.T) {
 		if err := os.WriteFile(path, lines.Bytes(), 0600); err != nil {
 			t.Fatal(err)
 		}
-		history, err := scanHistoryFile(t.Context(), path, root, c.ProviderInstanceConfig{Kind: "claude"}, false)
+		history, err := scanHistoryFile(t.Context(), path, root, c.ProviderInstanceConfig{Kind: "claude"}, historySession{}, false)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -2806,7 +2806,7 @@ func TestClaudeHistoryKeepsParallelToolResults(t *testing.T) {
 	if err := os.WriteFile(path, lines.Bytes(), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	history, err := scanHistoryFile(t.Context(), path, root, c.ProviderInstanceConfig{Kind: "claude"}, false)
+	history, err := scanHistoryFile(t.Context(), path, root, c.ProviderInstanceConfig{Kind: "claude"}, historySession{}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2926,7 +2926,7 @@ func TestClaudeBackgroundAndMediaKeepOwnersOnReopenAndImport(t *testing.T) {
 	if err := os.WriteFile(path, lines.Bytes(), 0600); err != nil {
 		t.Fatal(err)
 	}
-	h, err := scanHistoryFile(t.Context(), path, root, c.ProviderInstanceConfig{Kind: "claude"}, false)
+	h, err := scanHistoryFile(t.Context(), path, root, c.ProviderInstanceConfig{Kind: "claude"}, historySession{}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -3391,7 +3391,7 @@ func TestPiLiveDialogsPreserveAnswersAndExpireIndependently(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			history, err := scanHistoryFile(ctx, files[0], root, p.config, false)
+			history, err := scanHistoryFile(ctx, files[0], root, p.config, historySession{}, false)
 			if err != nil {
 				t.Fatal(err)
 			}

@@ -1244,6 +1244,12 @@ func (t Translator) ChatPlayLogoAnimation() string {
 func (t Translator) ChatProcessing() string {
 	return catalog.Format(t.Locale, "chat.processing", map[string]any{})
 }
+func (t Translator) ChatProjectFolderMissingDescription() string {
+	return catalog.Format(t.Locale, "chat.projectFolderMissingDescription", map[string]any{})
+}
+func (t Translator) ChatProjectFolderMissingTitle() string {
+	return catalog.Format(t.Locale, "chat.projectFolderMissingTitle", map[string]any{})
+}
 func (t Translator) ChatProviderChanged(previous string, current string) string {
 	return catalog.Format(t.Locale, "chat.providerChanged", map[string]any{"previous": previous, "current": current})
 }
@@ -2938,6 +2944,9 @@ func (t Translator) ErrorTitlesReadFolder() string {
 func (t Translator) ErrorTitlesRefreshProjects() string {
 	return catalog.Format(t.Locale, "errorTitles.refreshProjects", map[string]any{})
 }
+func (t Translator) ErrorTitlesRelinkProject() string {
+	return catalog.Format(t.Locale, "errorTitles.relinkProject", map[string]any{})
+}
 func (t Translator) ErrorTitlesRemoveSkill() string {
 	return catalog.Format(t.Locale, "errorTitles.removeSkill", map[string]any{})
 }
@@ -4341,6 +4350,48 @@ func (t Translator) ProjectAddSourceCreateTitle() string {
 }
 func (t Translator) ProjectAddSources() string {
 	return catalog.Format(t.Locale, "projectAdd.sources", map[string]any{})
+}
+func (t Translator) ProjectRelinkAction() string {
+	return catalog.Format(t.Locale, "projectRelink.action", map[string]any{})
+}
+func (t Translator) ProjectRelinkAddNew() string {
+	return catalog.Format(t.Locale, "projectRelink.addNew", map[string]any{})
+}
+func (t Translator) ProjectRelinkChoose() string {
+	return catalog.Format(t.Locale, "projectRelink.choose", map[string]any{})
+}
+func (t Translator) ProjectRelinkDone(name string) string {
+	return catalog.Format(t.Locale, "projectRelink.done", map[string]any{"name": name})
+}
+func (t Translator) ProjectRelinkDoneHint() string {
+	return catalog.Format(t.Locale, "projectRelink.doneHint", map[string]any{})
+}
+func (t Translator) ProjectRelinkDoneMany(count int) string {
+	return catalog.Format(t.Locale, "projectRelink.doneMany", map[string]any{"count": count})
+}
+func (t Translator) ProjectRelinkFolderMissing() string {
+	return catalog.Format(t.Locale, "projectRelink.folderMissing", map[string]any{})
+}
+func (t Translator) ProjectRelinkOfferDescription(path string) string {
+	return catalog.Format(t.Locale, "projectRelink.offerDescription", map[string]any{"path": path})
+}
+func (t Translator) ProjectRelinkOfferTitle(name string) string {
+	return catalog.Format(t.Locale, "projectRelink.offerTitle", map[string]any{"name": name})
+}
+func (t Translator) ProjectRelinkOthersDescription() string {
+	return catalog.Format(t.Locale, "projectRelink.othersDescription", map[string]any{})
+}
+func (t Translator) ProjectRelinkOthersTitle(count int) string {
+	return catalog.Format(t.Locale, "projectRelink.othersTitle", map[string]any{"count": count})
+}
+func (t Translator) ProjectRelinkUnknownAction() string {
+	return catalog.Format(t.Locale, "projectRelink.unknownAction", map[string]any{})
+}
+func (t Translator) ProjectRelinkUnknownDescription(name string) string {
+	return catalog.Format(t.Locale, "projectRelink.unknownDescription", map[string]any{"name": name})
+}
+func (t Translator) ProjectRelinkUnknownTitle() string {
+	return catalog.Format(t.Locale, "projectRelink.unknownTitle", map[string]any{})
 }
 func (t Translator) ProjectSettingsDangerZone() string {
 	return catalog.Format(t.Locale, "projectSettings.dangerZone", map[string]any{})
@@ -9393,6 +9444,9 @@ func (t Translator) UserErrorsPreview() string {
 func (t Translator) UserErrorsProject() string {
 	return catalog.Format(t.Locale, "userErrors.project", map[string]any{})
 }
+func (t Translator) UserErrorsProjectFolderExists() string {
+	return catalog.Format(t.Locale, "userErrors.projectFolderExists", map[string]any{})
+}
 func (t Translator) UserErrorsProjectGitInit() string {
 	return catalog.Format(t.Locale, "userErrors.projectGitInit", map[string]any{})
 }
@@ -9416,6 +9470,15 @@ func (t Translator) UserErrorsProjectOverlap(path string) string {
 }
 func (t Translator) UserErrorsProjectOverlapUnnamed() string {
 	return catalog.Format(t.Locale, "userErrors.projectOverlapUnnamed", map[string]any{})
+}
+func (t Translator) UserErrorsProjectPathInUse(name string) string {
+	return catalog.Format(t.Locale, "userErrors.projectPathInUse", map[string]any{"name": name})
+}
+func (t Translator) UserErrorsProjectPathInUseRemoved(name string) string {
+	return catalog.Format(t.Locale, "userErrors.projectPathInUseRemoved", map[string]any{"name": name})
+}
+func (t Translator) UserErrorsProjectRelinkBusy() string {
+	return catalog.Format(t.Locale, "userErrors.projectRelinkBusy", map[string]any{})
 }
 func (t Translator) UserErrorsProjectRunningChanged() string {
 	return catalog.Format(t.Locale, "userErrors.projectRunningChanged", map[string]any{})

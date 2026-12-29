@@ -56,7 +56,7 @@ func (s *ChatService) readCodexHistoryPart(ctx context.Context, in c.CodexHistor
 	visited := false
 	data, err := s.visitOwnedRollout(ctx, origin, worktree.Path, func(r io.Reader) ([]byte, error) {
 		visited = true
-		return readRolloutPart(ctx, r, origin.Session, worktree.Path, message.TurnID, strings.TrimSuffix(message.ItemID, "/images"), message.Content, selectPart)
+		return readRolloutPart(ctx, r, origin.Session, message.TurnID, strings.TrimSuffix(message.ItemID, "/images"), message.Content, selectPart)
 	})
 	if !visited && errors.Is(err, errCodexImageMissing) {
 		return nil, &missingCodexRollout{prompt: message.Content}
@@ -238,7 +238,7 @@ func rolloutPromptMatches(parts []codexRolloutPart, content string) bool {
 	return len(plain) < len(parts) && strings.TrimSpace(historyText(plain)) == content
 }
 
-func readRolloutPart(ctx context.Context, r io.Reader, session, cwd, turn, item, content string, selectPart rolloutSelect) ([]byte, error) {
+func readRolloutPart(ctx context.Context, r io.Reader, session, turn, item, content string, selectPart rolloutSelect) ([]byte, error) {
 	scan := bufio.NewScanner(r)
 	scan.Buffer(make([]byte, 64*1024), c.MaxRPCFrameBytes)
 	owner, inTurn := false, false
@@ -256,11 +256,11 @@ func readRolloutPart(ctx context.Context, r io.Reader, session, cwd, turn, item,
 		var ev struct {
 			Type    string
 			Payload struct {
-				Type, ID, Role, Cwd string
-				Turn                string `json:"turn_id"`
-				Thread              string `json:"thread_id"`
-				Content             []codexRolloutPart
-				Item                struct {
+				Type, ID, Role string
+				Turn           string `json:"turn_id"`
+				Thread         string `json:"thread_id"`
+				Content        []codexRolloutPart
+				Item           struct {
 					Type, ID string
 					Content  []codexRolloutPart
 				}
@@ -272,7 +272,7 @@ func readRolloutPart(ctx context.Context, r io.Reader, session, cwd, turn, item,
 		}
 		p := ev.Payload
 		if ev.Type == "session_meta" {
-			owner = p.ID == session && sameHistoryPath(p.Cwd, cwd)
+			owner = p.ID == session
 			inTurn = false
 			pending = nil
 			continue
@@ -356,13 +356,13 @@ func (s *ChatService) readCodexToolImage(ctx context.Context, in c.ChatToolImage
 		return nil, err
 	}
 	return s.visitOwnedRollout(ctx, origin, worktree.Path, func(r io.Reader) ([]byte, error) {
-		return readRolloutToolImage(ctx, r, origin.Session, worktree.Path, turn, item)
+		return readRolloutToolImage(ctx, r, origin.Session, turn, item)
 	})
 }
 
 // Nested tool events identify the image view while the enclosing call owns its
 // output. Only accept a single image from an unambiguous call in the same turn.
-func readRolloutToolImage(ctx context.Context, r io.Reader, session, cwd, turn, item string) ([]byte, error) {
+func readRolloutToolImage(ctx context.Context, r io.Reader, session, turn, item string) ([]byte, error) {
 	scan := bufio.NewScanner(r)
 	scan.Buffer(make([]byte, 64*1024), c.MaxRPCFrameBytes)
 	owner, active := false, false
@@ -377,12 +377,12 @@ func readRolloutToolImage(ctx context.Context, r io.Reader, session, cwd, turn, 
 		var ev struct {
 			Type    string
 			Payload struct {
-				Type, ID, Cwd string
-				Turn          string `json:"turn_id"`
-				Thread        string `json:"thread_id"`
-				Call          string `json:"call_id"`
-				Item          struct{ Type, ID string }
-				Output        json.RawMessage
+				Type, ID string
+				Turn     string `json:"turn_id"`
+				Thread   string `json:"thread_id"`
+				Call     string `json:"call_id"`
+				Item     struct{ Type, ID string }
+				Output   json.RawMessage
 			}
 		}
 		if json.Unmarshal(scan.Bytes(), &ev) != nil {
@@ -393,7 +393,7 @@ func readRolloutToolImage(ctx context.Context, r io.Reader, session, cwd, turn, 
 		case "session_meta":
 			clear(pending)
 			call = ""
-			owner = p.ID == session && sameHistoryPath(p.Cwd, cwd)
+			owner = p.ID == session
 			active = false
 		case "turn_context", "event_msg":
 			if !owner {

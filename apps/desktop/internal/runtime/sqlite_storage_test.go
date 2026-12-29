@@ -4850,6 +4850,157 @@ func TestHiddenWorktreeKeepsItsChatsUntilReadded(t *testing.T) {
 	}
 }
 
+// projectRelink relinks Projects as the Runtime does. owners tell what runs.
+func projectRelink(t *testing.T, storage *SQLiteStorage, adder *ProjectAdder, owners *removalScenarioOwners) func(project, path string, confirmed bool) (*c.ProjectRelinkResult, error) {
+	relink := NewProjectRelink(adder, NewProjectRemoval(storage, sqliteChatViews(t, storage), owners, &KeyedOperationQueue{}))
+	return func(project, path string, confirmed bool) (*c.ProjectRelinkResult, error) {
+		t.Helper()
+		params, err := json.Marshal(c.ProjectRelinkInput{ProjectID: project, Path: path, Confirmed: confirmed})
+		if err != nil {
+			t.Fatal(err)
+		}
+		result, err := relink.Handle(t.Context(), c.Request{Method: "project.relink", Params: params})
+		if err != nil {
+			return nil, err
+		}
+		return result.(*c.ProjectRelinkResult), nil
+	}
+}
+
+// refusedWith tells whether err is the Runtime's refusal with this code.
+func refusedWith(err error, code string) bool {
+	var refused *c.RuntimeError
+	return errors.As(err, &refused) && refused.Code == code
+}
+
+// A Project whose folder moved goes on at the new place as itself: its
+// Worktrees, inside and outside the folder, keep their identities and work in
+// Git again. Adding the folder instead never damages either Project.
+func TestMovedProjectIsRelinked(t *testing.T) {
+	t.Parallel()
+	storage, first, adder, _ := sqliteGitProject(t)
+	owners := &removalScenarioOwners{blockers: []string{"running-agent"}}
+	relink := projectRelink(t, storage, adder, owners)
+	base := canonicalProjectPath(t.TempDir())
+	root, moved := filepath.Join(base, "code", "shop"), filepath.Join(base, "work", "shop")
+	mustProjectGit(t, "clone", first, root)
+	outside, inside := filepath.Join(canonicalProjectPath(t.TempDir()), "outside"), filepath.Join(root, "trees", "inside")
+	beside := filepath.Join(base, "code", "shop-fix")
+	for _, path := range []string{outside, inside, beside} {
+		mustProjectGit(t, "-C", root, "worktree", "add", "-b", filepath.Base(path), path)
+	}
+	mustProjectGit(t, "-C", root, "worktree", "lock", outside)
+	added, err := adder.Add(t.Context(), c.ProjectAddInput{Path: root, Mode: "detect"})
+	if err != nil || len(added.Project.Worktrees) != 4 {
+		t.Fatalf("%+v %v", added, err)
+	}
+	project := added.Project.Project.ID
+	if _, err := relink(project, first, true); !refusedWith(err, "PROJECT_FOLDER_EXISTS") {
+		t.Fatal("a Project left a folder that is still there", err)
+	}
+
+	if err := os.Rename(filepath.Join(base, "code"), filepath.Join(base, "work")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := adder.RefreshLocal(t.Context(), project); err != nil {
+		t.Fatal(err)
+	}
+	offer, err := adder.Add(t.Context(), c.ProjectAddInput{Path: moved, Mode: "detect", OfferRelink: true})
+	if err != nil || offer.Status != "relink-offered" || offer.Relink.ProjectID != project || offer.Relink.OldPath != root || offer.Relink.Path != moved {
+		t.Fatalf("the moved Project was not recognized: %+v %v", offer, err)
+	}
+	// Another Project may take the folder. Checkouts elsewhere stay with theirs.
+	second, err := adder.Add(t.Context(), c.ProjectAddInput{Path: moved, Mode: "detect"})
+	if err != nil || second.Project.Project.ID == project {
+		t.Fatalf("the folder could not be added on its own: %+v %v", second, err)
+	}
+	for _, worktree := range second.Project.Worktrees {
+		if worktree.Path == outside {
+			t.Fatal("a checkout belongs to two Projects")
+		}
+	}
+
+	other := filepath.Join(base, "other")
+	mustProjectGit(t, "init", "-b", "main", other)
+	mustProjectGit(t, "-C", other, "-c", "user.name=Test", "-c", "user.email=test@example.test", "commit", "--allow-empty", "-m", "other")
+	if result, err := relink(project, other, false); err != nil || result.Status != "confirmation-required" {
+		t.Fatalf("another repository was taken for the Project's: %+v %v", result, err)
+	}
+	seedSQLiteThread(t, storage, second.Project.Worktrees[0].ID, "kept", map[string]any{"draft": "not sent"})
+	if _, err := relink(project, moved, false); !refusedWith(err, "PROJECT_PATH_IN_USE") {
+		t.Fatal("relinking replaced a Project that is in use", err)
+	}
+	sqliteExec(t, storage, `DELETE FROM chat_threads WHERE thread_id='kept'`)
+	if _, err := relink(project, moved, false); !refusedWith(err, "PROJECT_RELINK_BUSY") {
+		t.Fatal("relinking moved the folder away from a running agent", err)
+	}
+	owners.blockers = nil
+
+	result, err := relink(project, moved, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if replaced, err := storage.GetProject(second.Project.Project.ID); err != nil || replaced != nil {
+		t.Fatalf("the unused Project is still there: %+v %v", replaced, err)
+	}
+	places := map[string]string{root: moved, inside: filepath.Join(moved, "trees", "inside"), beside: filepath.Join(base, "work", "shop-fix"), outside: outside}
+	if result.Project.Project.ID != project || result.Project.Project.RootPath != moved || len(result.Project.Worktrees) != len(places) {
+		t.Fatalf("%+v", result.Project)
+	}
+	for _, before := range added.Project.Worktrees {
+		at := slices.IndexFunc(result.Project.Worktrees, func(w c.Worktree) bool { return w.ID == before.ID })
+		if at < 0 || result.Project.Worktrees[at].Path != places[before.Path] || result.Project.Worktrees[at].Availability != "available" {
+			t.Fatalf("the Worktree at %s is lost: %+v", before.Path, result.Project.Worktrees)
+		}
+		mustProjectGit(t, "-C", places[before.Path], "status")
+	}
+	if again, err := adder.RefreshLocal(t.Context(), project); err != nil || len(again.Worktrees) != len(places) {
+		t.Fatalf("a refresh changed the Worktrees: %+v %v", again, err)
+	}
+}
+
+// When a folder with several Projects moved, relinking one finds the others.
+func TestRelinkFindsProjectsThatMovedAlong(t *testing.T) {
+	t.Parallel()
+	storage, _, adder, _ := sqliteGitProject(t)
+	relink := projectRelink(t, storage, adder, &removalScenarioOwners{})
+	base := canonicalProjectPath(t.TempDir())
+	projects := map[string]string{}
+	for _, name := range []string{"shop", "site", "notes", "stays"} {
+		path, mode := filepath.Join(base, "code", name), "folder"
+		if name == "stays" {
+			path = filepath.Join(base, name)
+		}
+		if err := os.MkdirAll(path, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if name != "notes" {
+			mode = "detect"
+			mustProjectGit(t, "init", "-b", "main", path)
+			mustProjectGit(t, "-C", path, "-c", "user.name=Test", "-c", "user.email=test@example.test", "commit", "--allow-empty", "-m", name)
+		}
+		added, err := adder.Add(t.Context(), c.ProjectAddInput{Path: path, Mode: mode})
+		if err != nil {
+			t.Fatal(err)
+		}
+		projects[name] = added.Project.Project.ID
+	}
+	if err := os.Rename(filepath.Join(base, "code"), filepath.Join(base, "work")); err != nil {
+		t.Fatal(err)
+	}
+	result, err := relink(projects["shop"], filepath.Join(base, "work", "shop"), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := map[string]string{}
+	for _, candidate := range result.Others {
+		found[candidate.ProjectID] = candidate.Path
+	}
+	if want := map[string]string{projects["site"]: filepath.Join(base, "work", "site"), projects["notes"]: filepath.Join(base, "work", "notes")}; !maps.Equal(found, want) {
+		t.Fatalf("found %v, want %v", found, want)
+	}
+}
+
 func TestWorktreeRemovalInspectionPreservesHostSafety(t *testing.T) {
 	t.Parallel()
 	storage, root, adder, added := sqliteGitProject(t)

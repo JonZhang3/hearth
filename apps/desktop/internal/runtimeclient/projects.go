@@ -36,6 +36,15 @@ func (client *Client) AddProject(ctx context.Context, input c.ProjectAddInput) (
 	return c.ParseProjectAddResult(raw)
 }
 
+// RelinkProject points a Project whose folder is gone to where it moved.
+func (client *Client) RelinkProject(ctx context.Context, input c.ProjectRelinkInput) (*c.ProjectRelinkResult, error) {
+	var raw json.RawMessage
+	if err := client.Request(ctx, "project.relink", input, &raw); err != nil {
+		return nil, err
+	}
+	return c.ParseProjectRelinkResult(raw)
+}
+
 // UpdateProject preserves the complete original project response.
 func (client *Client) UpdateProject(ctx context.Context, input c.ProjectUpdateInput) (*c.ProjectWithWorktrees, error) {
 	var raw json.RawMessage

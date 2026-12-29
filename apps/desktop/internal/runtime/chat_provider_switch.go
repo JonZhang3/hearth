@@ -230,13 +230,16 @@ func (s *SQLiteStorage) sessionLeftBefore(ctx context.Context, thread, cursor st
 func (s *SQLiteStorage) dropChatSession(thread string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.transaction(func() error {
-		if err := s.divergeSessionsLocked(thread, math.MaxInt64, true); err != nil {
-			return err
-		}
-		_, err := s.conn.ExecContext(context.Background(), `DELETE FROM provider_sessions WHERE thread_id=?`, thread)
+	return s.transaction(func() error { return s.dropChatSessionLocked(thread) })
+}
+
+// dropChatSessionLocked runs inside the caller's transaction.
+func (s *SQLiteStorage) dropChatSessionLocked(thread string) error {
+	if err := s.divergeSessionsLocked(thread, math.MaxInt64, true); err != nil {
 		return err
-	})
+	}
+	_, err := s.conn.ExecContext(context.Background(), `DELETE FROM provider_sessions WHERE thread_id=?`, thread)
+	return err
 }
 
 // pendingSessionGone tells whether the Provider does not have a session that waits

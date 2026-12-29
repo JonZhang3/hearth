@@ -239,9 +239,16 @@ func (d *desktop) projectSettingsWorktrees(ctx *n.Context, project c.ProjectWith
 			if hostLabel != "" {
 				description = hostLabel + " · " + description
 			}
-			name := worktreeName(w)
-			d.settingRow(ctx, settingRow{id: "worktree:" + w.ID, label: name, description: description, control: func(ctx *n.Context) {
+			name, failure := worktreeName(w), ""
+			missing := w.IsMainWorktree && hostID == "" && d.projectFolderMissing(&project)
+			if missing {
+				failure = tr.ProjectRelinkFolderMissing()
+			}
+			d.settingRow(ctx, settingRow{id: "worktree:" + w.ID, label: name, description: description, error: failure, control: func(ctx *n.Context) {
 				n.Row(ctx).Gap(8).AlignItems(n.Center).Children(func() {
+					if missing && d.settingButton(ctx, u.ButtonOptions{Label: tr.ProjectRelinkChoose(), Variant: u.ButtonOutline, Disabled: busy}).Clicked() {
+						d.chooseMovedFolder(project)
+					}
 					if w.IsMainWorktree {
 						n.Text(ctx, tr.ProjectSettingsMainWorktree()).FontSize(t.CaptionFontSize()).Padding(2, 8).Radius(u.RadiusSM).
 							Border(1, t.Tokens.Color("edge")).TextColor(t.Tokens.Color("muted-foreground"))

@@ -110,10 +110,32 @@ func (p *ProjectAdder) Add(ctx context.Context, input c.ProjectAddInput) (*c.Pro
 	if len(records) == 0 {
 		return &c.ProjectAddResult{Status: "confirmation-required", Path: selected}, nil
 	}
+	if parsed.OfferRelink {
+		if offer, err := p.offerRelink(ctx, records[0].path); err != nil || offer != nil {
+			return offer, err
+		}
+	}
 	if err = p.storage.ReviveLocalWorktree(selected); err != nil {
 		return nil, err
 	}
 	return p.save(ctx, records[0].path, "git", records)
+}
+
+// offerRelink answers an Add with the Project whose missing folder the
+// repository at path seems to be, unless the repository is a Project itself.
+func (p *ProjectAdder) offerRelink(ctx context.Context, path string) (*c.ProjectAddResult, error) {
+	root, err := p.directory(path)
+	if err != nil {
+		return nil, err
+	}
+	if existing, err := p.storage.FindLocalProjectByPath(root); err != nil || existing != nil {
+		return nil, err
+	}
+	moved, err := p.movedHere(ctx, root)
+	if err != nil || moved == nil {
+		return nil, err
+	}
+	return &c.ProjectAddResult{Status: "relink-offered", Path: root, Relink: moved}, nil
 }
 
 // ResolveDirectory resolves and validates a directory on this Runtime host.
@@ -262,12 +284,6 @@ func (p *ProjectAdder) save(ctx context.Context, path, vcs string, records []pro
 	if existing != nil {
 		project.ID, project.Name, project.CreatedAt = existing.ID, existing.Name, existing.CreatedAt
 	}
-	if err = p.storage.SaveLocalProjectMetadata(project, existing != nil); err != nil {
-		return nil, err
-	}
-	if existing == nil && p.captureIcon != nil {
-		_ = p.captureIcon(ctx, project)
-	}
 	if vcs == "none" {
 		records = []projectWorktree{{path: root}}
 	}
@@ -288,13 +304,18 @@ func (p *ProjectAdder) save(ctx context.Context, path, vcs string, records []pro
 				continue
 			}
 		}
-		old, err := p.storage.FindLocalWorktreeByPath(path)
+		// A checkout keeps its identity within its Project only. One that
+		// another Project already shows, such as a Worktree of a repository
+		// that moved, stays there with its Chats.
+		id := uuid.NewString()
+		known, err := p.storage.localWorktreeOwner(project.ID, path)
 		if err != nil {
 			return nil, err
 		}
-		id := uuid.NewString()
-		if old != nil {
-			id = old.ID
+		if known != nil && known.ProjectID == project.ID {
+			id = known.ID
+		} else if known != nil && index != 0 {
+			continue
 		}
 		worktree := c.Worktree{ID: id, ProjectID: project.ID, Path: path, Branch: record.branch, IsMainWorktree: index == 0, Availability: availability}
 		if record.head != "" {
@@ -303,8 +324,11 @@ func (p *ProjectAdder) save(ctx context.Context, path, vcs string, records []pro
 		}
 		worktrees = append(worktrees, worktree)
 	}
-	if err = p.storage.SyncLocalWorktrees(project.ID, worktrees); err != nil {
+	if err = p.storage.SaveLocalProject(project, existing != nil, worktrees); err != nil {
 		return nil, err
+	}
+	if existing == nil && p.captureIcon != nil {
+		_ = p.captureIcon(ctx, project)
 	}
 	projects, err := p.storage.ListProjects()
 	if err != nil {

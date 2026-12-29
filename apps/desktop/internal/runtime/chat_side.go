@@ -77,6 +77,9 @@ func (service *ChatService) CreateSideChat(ctx context.Context, input c.ChatSide
 	default:
 		return nil, sshPromptError("CHAT_SIDE_UNSUPPORTED", "Side chat isn't available for this Provider yet.")
 	}
+	if err := service.bringMovedSession(ctx, thread.ID); err != nil {
+		return nil, err
+	}
 	native, err := service.storage.readChatNativeSession(thread.ID)
 	if err != nil {
 		return nil, err

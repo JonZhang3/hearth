@@ -205,7 +205,7 @@ func (d *desktop) projectPalette(ctx *n.Context) {
 			Width:           576,
 			HideCloseButton: true,
 			AllowDismiss: func(u.DialogDismissReason) bool {
-				return !d.projectAdding && !d.confirmation && !s.remote.profile.open
+				return !d.projectAdding && !d.confirmation && !d.relinkAsked() && !s.remote.profile.open
 			},
 		},
 	}, func(panel n.Element) {
@@ -240,7 +240,7 @@ func (d *desktop) projectPalette(ctx *n.Context) {
 		}
 		host()
 		// A list of its own for each host takes focus from the host picker.
-		chosen := t.Command(ctx.Key("sources-"+s.remote.host), &d.projectCommands, &d.query, items, u.CommandOptions{Label: tr.ProjectAddSources(), NoInput: true, Disabled: d.projectAddBlocked() || d.confirmation, Loop: true, MinHeight: 208, FadeEdges: true, AfterList: func() {
+		chosen := t.Command(ctx.Key("sources-"+s.remote.host), &d.projectCommands, &d.query, items, u.CommandOptions{Label: tr.ProjectAddSources(), NoInput: true, Disabled: d.projectAddBlocked() || d.confirmation || d.relinkAsked(), Loop: true, MinHeight: 208, FadeEdges: true, AfterList: func() {
 			// Between the sources and the footer, so it neither moves the choice
 			// that failed nor hangs below the dialog's last row.
 			if d.failure.Text != "" {

@@ -104,6 +104,7 @@ type desktop struct {
 	sshAuth                     sshAuthenticationView
 	sshProject                  *sshProjectState
 	removal                     *projectRemovalState
+	projectRelink               *projectRelinkState
 	client                      *runtimeclient.Client
 	projectMenu                 projectMenuState
 	commandRuns                 commandRunsState
@@ -732,7 +733,9 @@ func (d *desktop) completeWorktreeSelection(id string) {
 	})
 }
 
-func (d *desktop) add(path, mode string) {
+// add adds a folder as a Project. If the folder may be a Project that moved,
+// input can ask for an offer to relink that one instead.
+func (d *desktop) add(input c.ProjectAddInput) {
 	if d.projectAddBlocked() {
 		return
 	}
@@ -741,7 +744,7 @@ func (d *desktop) add(path, mode string) {
 	current := d.beginProjectNavigation()
 	d.runCloseWork(func() {
 		ctx := context.Background()
-		result, data, err := d.owner.AddWhileCurrent(ctx, c.ProjectAddInput{Path: path, Mode: mode}, current)
+		result, data, err := d.owner.AddWhileCurrent(ctx, input, current)
 		data = d.projectNavigationResult(ctx, current, data)
 		mygo.RunOnMain(func() {
 			d.projectAdding = false
@@ -755,10 +758,13 @@ func (d *desktop) add(path, mode string) {
 			} else if result.Status == "confirmation-required" {
 				d.pendingPath = result.Path
 				d.confirmation = true
+			} else if result.Status == "relink-offered" {
+				d.projectRelink = &projectRelinkState{question: relinkOffered, open: true, activate: true, projects: []c.ProjectRelinkCandidate{*result.Relink}}
 			} else {
 				d.palette = false
 				d.confirmation = false
 				d.pendingPath = ""
+				d.dismissRelink()
 			}
 			d.window.Invalidate()
 		})
@@ -776,7 +782,7 @@ func (d *desktop) choose() {
 			if err != nil {
 				d.failure = d.tr.ExplainError(err, "userErrors.project")
 			} else if len(paths) > 0 {
-				d.add(paths[0], "detect")
+				d.add(c.ProjectAddInput{Path: paths[0], Mode: "detect", OfferRelink: true})
 			}
 			d.window.Invalidate()
 		})
@@ -873,6 +879,7 @@ func (d *desktop) render(ctx *n.Context) {
 		d.worktreeRemovalDialog(ctx)
 		d.worktreeCreateDialog(ctx)
 		d.projectRemovalDialog(ctx)
+		d.projectRelinkDialog(ctx)
 		d.browserClearDataDialog(ctx.Key("browser-clear-data"))
 		d.projectCommandsDialog(ctx)
 		d.projectCommandDeleteDialog(ctx)
@@ -1439,10 +1446,10 @@ func (d *desktop) dialogs(ctx *n.Context) {
 				d.failure = i18n.UserMessage{}
 			}
 			if t.Button(ctx, u.ButtonOptions{Label: tr.ProjectAddInitialize(), Variant: u.ButtonSecondary, Disabled: d.projectAddBlocked()}).Clicked() {
-				d.add(d.pendingPath, "initialize-git")
+				d.add(c.ProjectAddInput{Path: d.pendingPath, Mode: "initialize-git"})
 			}
 			if t.Button(ctx, u.ButtonOptions{Label: tr.ProjectAddOpenAsFolder(), Disabled: d.projectAddBlocked()}).Clicked() {
-				d.add(d.pendingPath, "folder")
+				d.add(c.ProjectAddInput{Path: d.pendingPath, Mode: "folder"})
 			}
 		})
 	})
@@ -1460,5 +1467,6 @@ func (d *desktop) nonWorktreeWorkPending() bool {
 		d.worktreeCreate != nil && d.worktreeCreate.busy ||
 		d.worktreeRemoval != nil && d.worktreeRemoval.busy ||
 		d.removal != nil && d.removal.busy ||
+		d.projectRelink != nil && d.projectRelink.busy ||
 		len(d.archived.pending) != 0 || len(d.settings.mcp.toggling) != 0
 }

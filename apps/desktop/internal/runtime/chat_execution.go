@@ -152,7 +152,10 @@ type chatNativeSession struct {
 	HandoffAdded   bool `json:"handoffAdded,omitempty"`
 	// Diverged marks a past session that holds messages the Chat has taken back,
 	// so the Chat can't go on with it.
-	Diverged     bool   `json:"diverged,omitempty"`
+	Diverged bool `json:"diverged,omitempty"`
+	// Moved is set when the Worktree's folder moved and the Provider still has
+	// the session at the old place, until bringMovedSession brings it along.
+	Moved        bool   `json:"moved,omitempty"`
 	ActiveTurnID string `json:"activeTurnId,omitempty"`
 	CreatedAt    string `json:"createdAt"`
 	UpdatedAt    string `json:"updatedAt"`
@@ -620,6 +623,9 @@ func (service *ChatService) resolveChatLaunch(thread c.ChatThread) (*chatLaunchT
 			return nil, err
 		}
 		target.accountID = rotationKey(target.usageAccount)
+	}
+	if err := service.bringMovedSession(context.Background(), thread.ID); err != nil {
+		return nil, err
 	}
 	if target.native, err = service.storage.readChatNativeSession(thread.ID); err != nil {
 		return nil, err

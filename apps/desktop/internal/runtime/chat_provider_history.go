@@ -18,6 +18,15 @@ type historySession struct {
 	c.ProviderHistorySession
 	id     string
 	cursor string
+	// own marks the session of a Chat, whose Worktree Hearth knows already. It
+	// may have begun in a folder that moved since.
+	own bool
+}
+
+// readableIn tells whether a session that a Provider kept for folder may be read
+// for the Worktree at cwd.
+func (s historySession) readableIn(folder, cwd string) bool {
+	return s.own || sameHistoryPath(folder, cwd)
 }
 
 type historyTranscript struct {
@@ -343,7 +352,7 @@ func (s *ChatService) readProviderHistorySelection(ctx context.Context, input c.
 		return transcript, config, key, err
 	}
 	if native != nil {
-		row := historySession{id: key.ID, cursor: native.ResumeCursor.ThreadID}
+		row := historySession{id: key.ID, cursor: native.ResumeCursor.ThreadID, own: true}
 		row.CreatedAt, row.UpdatedAt = native.CreatedAt, native.UpdatedAt
 		return read(row)
 	}

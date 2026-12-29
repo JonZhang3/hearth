@@ -61,6 +61,7 @@ type runtimeRequests struct {
 	sidebar               *r.SidebarService
 	scripts               *r.ScriptService
 	removal               *r.ProjectRemoval
+	relink                *r.ProjectRelink
 	events                *r.RuntimeEventBus
 	sessions              *r.SessionService
 }
@@ -405,6 +406,8 @@ func (rpc *runtimeRequests) handle(ctx context.Context, request c.Request) (any,
 		return rpc.scripts.Handle(ctx, request)
 	case "project.remove.inspect", "project.remove":
 		return rpc.removal.Handle(ctx, request)
+	case "project.relink":
+		return rpc.relink.Handle(ctx, request)
 	case "project.icon.read":
 		var input struct {
 			ProjectID string `json:"projectId"`

@@ -311,6 +311,9 @@ func (d *desktop) renderProjectMenu(ctx *n.Context, trigger n.Element, p c.Proje
 		{},
 		{ID: "remove", Label: tr.NavigationRemoveProject(), Icon: "Delete02Icon", Destructive: true, Disabled: d.projectMutationPending(p.Project.ID)},
 	}
+	if d.projectFolderMissing(&p) {
+		actions = slices.Insert(actions, 2, u.ContextMenuAction{ID: "relink", Label: tr.ProjectRelinkChoose(), Icon: "FolderOpenIcon", Disabled: d.projectMutationPending(p.Project.ID)})
+	}
 	action := t.ContextMenu(ctx, menu, trigger, actions)
 	if menu.Open || action != "" || s.id == p.Project.ID && s.region == region {
 		s.id = p.Project.ID
@@ -321,6 +324,8 @@ func (d *desktop) renderProjectMenu(ctx *n.Context, trigger n.Element, p c.Proje
 		return
 	}
 	switch action {
+	case "relink":
+		d.chooseMovedFolder(p)
 	case "ssh":
 		d.openSSHProject(p)
 	case "remove":
@@ -365,6 +370,7 @@ func (d *desktop) projectDialogs(ctx *n.Context) {
 func (d *desktop) projectMutationPending(id string) bool {
 	return d.runtimeRecovering ||
 		d.settings.projects.busy && d.settings.projects.projectID == id ||
+		d.projectRelink != nil && d.projectRelink.busy ||
 		d.removal != nil && d.removal.busy && d.removal.project.Project.ID == id
 }
 

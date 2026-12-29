@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -17,16 +18,21 @@ import (
 
 var claudeProjectEscape = regexp.MustCompile(`[^a-zA-Z0-9]`)
 
+// piSessionRoot is where Pi keeps the sessions of a folder.
+func piSessionRoot(config c.ProviderInstanceConfig, env map[string]string, home, cwd string) string {
+	agent := providerPiAgentDir(config, home, cwd)
+	root, _ := providerPiTerminalFiles(agent, env, home, cwd, config.LaunchArgs)
+	if root == filepath.Join(agent, "sessions") {
+		return filepath.Join(root, piSessionFolder(cwd))
+	}
+	return root
+}
+
 func fileProviderHistory(config c.ProviderInstanceConfig, env map[string]string, home, cwd string) historyAdapter {
 	directory := hookTarget(config.Kind, env, providerHome(config.Kind, env, home), cwd).Directory
 	root := filepath.Join(directory, "projects", claudeProjectEscape.ReplaceAllString(cwd, "-"))
 	if config.Kind == "pi" {
-		agent := providerPiAgentDir(config, home, cwd)
-		root, _ = providerPiTerminalFiles(agent, env, home, cwd, config.LaunchArgs)
-		defaultDir := filepath.Join(agent, "sessions")
-		if root == defaultDir {
-			root = filepath.Join(root, piSessionFolder(cwd))
-		}
+		root = piSessionRoot(config, env, home, cwd)
 	}
 	return historyAdapter{
 		close: func() {},
@@ -67,7 +73,7 @@ func fileProviderHistory(config c.ProviderInstanceConfig, env map[string]string,
 				if len(result) >= 200 {
 					break
 				}
-				meta, err := scanHistoryFile(ctx, entry.path, cwd, config, true)
+				meta, err := scanHistoryFile(ctx, entry.path, cwd, config, historySession{}, true)
 				if errors.Is(err, os.ErrNotExist) {
 					// The Provider removed this transcript after the directory read.
 					continue
@@ -88,10 +94,13 @@ func fileProviderHistory(config c.ProviderInstanceConfig, env map[string]string,
 					return historyTranscript{}, errors.New("Invalid Claude session identity.")
 				}
 				path = filepath.Join(root, session.id+".jsonl")
-			} else if !filepath.IsAbs(path) || filepath.Ext(path) != ".jsonl" || !sameHistoryPath(filepath.Dir(path), root) {
+				if _, err := os.Stat(path); err != nil && session.own {
+					path = cmp.Or(claudeSessionFile(env, home, cwd, session.id), path)
+				}
+			} else if !filepath.IsAbs(path) || filepath.Ext(path) != ".jsonl" || !session.readableIn(filepath.Dir(path), root) {
 				return historyTranscript{}, errors.New("Pi transcript is outside the owning session directory.")
 			}
-			history, err := scanHistoryFile(ctx, path, cwd, config, false)
+			history, err := scanHistoryFile(ctx, path, cwd, config, session, false)
 			if errors.Is(err, os.ErrNotExist) || err == nil && history.session.id == "" {
 				return history, errors.New("Provider session is no longer available in this Worktree.")
 			}
@@ -119,7 +128,7 @@ func historyReplyModel(kind string, message map[string]any) string {
 	return model
 }
 
-func scanHistoryFile(ctx context.Context, path, cwd string, config c.ProviderInstanceConfig, metadataOnly bool) (historyTranscript, error) {
+func scanHistoryFile(ctx context.Context, path, cwd string, config c.ProviderInstanceConfig, session historySession, metadataOnly bool) (historyTranscript, error) {
 	result := historyTranscript{worktreePath: cwd}
 	info, err := os.Lstat(path)
 	if err != nil || !info.Mode().IsRegular() {
@@ -162,7 +171,7 @@ func scanHistoryFile(ctx context.Context, path, cwd string, config c.ProviderIns
 		kind := chatProviderString(row, "type")
 		stamp := historyTime(row["timestamp"], timestamp)
 		if config.Kind == "pi" && kind == "session" {
-			if metadataOnly && (row["parentSession"] != nil || row["parentSessionPath"] != nil) || !sameHistoryPath(chatProviderString(row, "cwd"), cwd) {
+			if metadataOnly && (row["parentSession"] != nil || row["parentSessionPath"] != nil) || !session.readableIn(chatProviderString(row, "cwd"), cwd) {
 				return result, nil
 			}
 			id = chatProviderString(row, "id")
@@ -229,7 +238,7 @@ func scanHistoryFile(ctx context.Context, path, cwd string, config c.ProviderIns
 				// cd. The session belongs where it started, and keeps the rows it
 				// wrote after changing directory.
 				if !owned && rowCWD != "" {
-					if !sameHistoryPath(rowCWD, cwd) {
+					if !session.readableIn(rowCWD, cwd) {
 						return result, nil
 					}
 					owned = true

@@ -137,6 +137,9 @@ func (service *ChatService) forkReply(ctx context.Context, input chatForkInput) 
 	if thread.ArchivedAt != nil || chatVersionBusy(&thread) || len(source.PendingInteractions) > 0 {
 		return nil, sshPromptError("CHAT_THREAD_BUSY", "Stop the current Turn before forking the Chat.")
 	}
+	if err := service.bringMovedSession(ctx, thread.ID); err != nil {
+		return nil, err
+	}
 	service.storage.mu.Lock()
 	message, err := service.storage.forkReplyLocked(thread, input.MessageID)
 	service.storage.mu.Unlock()

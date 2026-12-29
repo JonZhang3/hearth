@@ -364,6 +364,9 @@ func (service *ChatService) runComposerCompaction(ctx context.Context, thread c.
 		if err != nil {
 			return err
 		}
+		if err := service.bringMovedSession(ctx, thread.ID); err != nil {
+			return err
+		}
 		session, err := service.storage.readChatNativeSession(thread.ID)
 		if err != nil {
 			return err

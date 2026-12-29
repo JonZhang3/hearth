@@ -135,11 +135,20 @@ for line in sys.stdin:
     say(type='result', subtype='success')
 `},
 	{kind: "pi", name: "pi", model: "fixture/model", home: func(config *c.ProviderInstanceConfig, dir string) { config.AgentDir = &dir }, script: `
-journal, asked = sys.argv[sys.argv.index('--session') + 1] if '--session' in sys.argv else '', 0
+def argument(name): return sys.argv[sys.argv.index(name) + 1] if name in sys.argv else ''
+def header(path): return json.loads(open(path).readline())
+journal, source, asked = argument('--session'), argument('--fork'), 0
 if journal and not os.path.exists(journal):
     print('no such session', file=sys.stderr); sys.exit(1)
-journal = journal or os.path.join(root, str(uuid.uuid4()) + '.jsonl')
-session = os.path.basename(journal)[:-len('.jsonl')]
+# It works in the folder a session began in, and nowhere else.
+if journal and header(journal)['cwd'] != os.getcwd():
+    print('stored session working directory does not exist', file=sys.stderr); sys.exit(1)
+if not journal:
+    session = str(uuid.uuid4())
+    journal = os.path.join(argument('--session-dir') or root, session + '.jsonl')
+    kept = open(source).readlines()[1:] if source else []
+    open(journal, 'w').writelines([json.dumps({'type':'session', 'id':session, 'cwd':os.getcwd()}) + '\n'] + kept)
+session = header(journal)['id']
 open(journal, 'a').write('{}\n')
 for line in sys.stdin:
     event = json.loads(line)
@@ -322,11 +331,12 @@ type switchServer struct {
 
 	mu       sync.Mutex
 	sessions map[string][]string // The messages of each, as its protocol lists them.
+	folders  map[string]string   // Where each works.
 	streams  map[chan string]bool
 }
 
 func newSwitchServer(t *testing.T, dir, instance string) *switchServer {
-	return &switchServer{t: t, dir: dir, instance: instance, sessions: map[string][]string{}, streams: map[chan string]bool{}}
+	return &switchServer{t: t, dir: dir, instance: instance, sessions: map[string][]string{}, folders: map[string]string{}, streams: map[chan string]bool{}}
 }
 
 // send writes one event to every open stream.
@@ -362,17 +372,39 @@ func (s *switchServer) stream(w http.ResponseWriter, r *http.Request, hello stri
 	}
 }
 
-func (s *switchServer) create() string {
+func (s *switchServer) create(folder string) string {
 	id := "ses_" + strings.ReplaceAll(uuid.NewString(), "-", "")
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.sessions[id] = []string{}
+	s.sessions[id], s.folders[id] = []string{}, folder
 	return id
+}
+
+// move brings a session to another folder. While the file "no-move" exists the
+// server does not know the request.
+func (s *switchServer) move(w http.ResponseWriter, r *http.Request, session, folder string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, err := os.Stat(filepath.Join(s.dir, "no-move")); err == nil || s.sessions[session] == nil {
+		http.NotFound(w, r)
+		return
+	}
+	s.folders[session] = folder
+	_, _ = io.WriteString(w, `{}`)
+}
+
+func (s *switchServer) folder(session string) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.folders[session]
 }
 
 // take records a message and returns the answer to it, or false to refuse it.
 func (s *switchServer) take(session, text string) (string, bool) {
 	if _, err := os.Stat(filepath.Join(s.dir, "refuse")); err == nil {
+		return "", false
+	}
+	if _, err := os.Stat(s.folder(session)); err != nil {
 		return "", false
 	}
 	raw, _ := json.Marshal(switchPrompt{Session: session, Text: text})
@@ -424,7 +456,15 @@ func (s *switchServer) serveOpenCode1(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	switch r.Method + " " + r.URL.Path {
 	case "POST /session":
-		_, _ = fmt.Fprintf(w, `{"id":%q}`, s.create())
+		_, _ = fmt.Fprintf(w, `{"id":%q}`, s.create(r.URL.Query().Get("directory")))
+		return
+	case "POST /experimental/control-plane/move-session":
+		var input struct {
+			SessionID   string
+			Destination struct{ Directory string }
+		}
+		_ = json.NewDecoder(r.Body).Decode(&input)
+		s.move(w, r, input.SessionID, input.Destination.Directory)
 		return
 	case "GET /session/status", "GET /mcp":
 		_, _ = io.WriteString(w, `{}`)
@@ -473,7 +513,7 @@ func (s *switchServer) serveOpenCode1(w http.ResponseWriter, r *http.Request) {
 			s.send(map[string]any{"type": "session.idle", "properties": map[string]any{"sessionID": session}})
 		}()
 	case rest == "" && r.Method == http.MethodGet:
-		_, _ = fmt.Fprintf(w, `{"id":%q}`, session)
+		_, _ = fmt.Fprintf(w, `{"id":%q,"directory":%q}`, session, s.folder(session))
 	default:
 		http.NotFound(w, r)
 	}
@@ -499,7 +539,9 @@ func (s *switchServer) serveOpenCode2(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	case "POST /api/session":
-		_, _ = fmt.Fprintf(w, `{"data":{"id":%q}}`, s.create())
+		var input struct{ Location struct{ Directory string } }
+		_ = json.NewDecoder(r.Body).Decode(&input)
+		_, _ = fmt.Fprintf(w, `{"data":{"id":%q}}`, s.create(input.Location.Directory))
 		return
 	case "GET /api/event":
 		s.stream(w, r, "data: {\"type\":\"server.connected\"}\n\n")
@@ -510,7 +552,11 @@ func (s *switchServer) serveOpenCode2(w http.ResponseWriter, r *http.Request) {
 	case !ok && strings.HasPrefix(r.URL.Path, "/api/session/"):
 		http.NotFound(w, r)
 	case ok && rest == "" && r.Method == http.MethodGet:
-		_, _ = fmt.Fprintf(w, `{"data":{"id":%q}}`, session)
+		_, _ = fmt.Fprintf(w, `{"data":{"id":%q,"location":{"directory":%q}}}`, session, s.folder(session))
+	case ok && rest == "move":
+		var input struct{ Directory string }
+		_ = json.NewDecoder(r.Body).Decode(&input)
+		s.move(w, r, session, input.Directory)
 	case ok && rest == "message":
 		slices.Reverse(messages) // Newest first.
 		_, _ = io.WriteString(w, `{"data":[`+strings.Join(messages, ",")+`]}`)
@@ -906,6 +952,89 @@ func TestReturnToALostSessionBeginsANewOne(t *testing.T) {
 			if _, delta := f.ask(from, "delta"); delta.Session != charlie.Session || delta.Text != "delta" {
 				t.Fatalf("the new session was not simply resumed: %+v", delta)
 			}
+		})
+	}
+}
+
+// move takes the folder of the Chat's Project elsewhere and relinks the Project.
+func (f *switchFixture) move() {
+	f.t.Helper()
+	worktree, err := f.storage.GetWorktree("ws")
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	next := worktree.Path + "-moved"
+	if err := os.Rename(worktree.Path, next); err != nil {
+		f.t.Fatal(err)
+	}
+	f.service.resources.ReleaseChats([]string{"ws"})
+	if err := f.storage.RelinkLocalProject(worktree.ProjectID, next, map[string]string{"ws": next}, ""); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+// A Chat goes on after its Project's folder moved: with the session it had where
+// the Provider can take that along, else with a new one that gets everything.
+// The session of a Provider the Chat left moves just the same.
+func TestChatContinuesAfterItsFolderMoved(t *testing.T) {
+	t.Parallel()
+	for _, standIn := range switchStandIns {
+		// Grok does not find a session from another folder.
+		goesOn := standIn.kind != "grok"
+		t.Run(standIn.name, func(t *testing.T) {
+			t.Parallel()
+			other := otherStandIn(standIn)
+			f := newSwitchFixture(t, standIn, other)
+			f.ask(standIn, "alpha")
+			_, bravo := f.ask(standIn, "bravo")
+			f.move()
+			_, charlie := f.ask(standIn, "charlie")
+			if goesOn {
+				if charlie.Text != "charlie" || charlie.Session != bravo.Session && standIn.kind != "pi" {
+					t.Fatalf("the session did not go on: %+v after %+v", charlie, bravo)
+				}
+			} else {
+				f.carries(charlie, "charlie", "User: alpha", standIn.name+":alpha", "User: bravo", standIn.name+":bravo")
+			}
+			native, err := f.storage.readChatNativeSession("chat")
+			if err != nil || native.Moved || goesOn && native.NativeSessionID != "" && native.NativeSessionID != charlie.Session {
+				t.Fatalf("the Chat does not have its session: %+v %v", native, err)
+			}
+			for _, message := range settledReplies(t, f.service, f.storage, f.replies...).Messages {
+				var at chatEditBoundary
+				if goesOn && json.Unmarshal(message.EditBoundary, &at) == nil && at.Kind != "empty" && at.SessionID != charlie.Session {
+					t.Fatalf("the message %q can't be edited any more: %+v", message.Content, at)
+				}
+			}
+
+			f.choose(other)
+			f.ask(other, "delta")
+			f.move()
+			f.choose(standIn)
+			_, echo := f.ask(standIn, "echo")
+			f.carries(echo, "echo", "User: delta", other.name+":delta")
+			if goesOn {
+				f.lacks(echo, "alpha", "charlie")
+			}
+		})
+	}
+}
+
+// OpenCode may not know how to move a session. The Chat then begins another.
+func TestChatContinuesWithoutASessionThatCanNotMove(t *testing.T) {
+	t.Parallel()
+	for _, standIn := range switchStandIns {
+		if standIn.kind != "opencode" {
+			continue
+		}
+		t.Run(standIn.name, func(t *testing.T) {
+			t.Parallel()
+			f := newSwitchFixture(t, standIn)
+			f.ask(standIn, "alpha")
+			f.mark(standIn, "no-move")
+			f.move()
+			_, bravo := f.ask(standIn, "bravo")
+			f.carries(bravo, "bravo", "User: alpha", standIn.name+":alpha")
 		})
 	}
 }

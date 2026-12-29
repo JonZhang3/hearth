@@ -53,6 +53,18 @@ func (s *SQLiteStorage) RestoreRemovedLocalProject(path string) (*c.Project, err
 // SaveLocalProjectMetadata preserves user-owned presentation on repository
 // refresh, and commits the matching local binding in the same transaction.
 func (s *SQLiteStorage) SaveLocalProjectMetadata(value c.Project, existing bool) error {
+	return s.saveLocalProject(value, existing, nil)
+}
+
+// SaveLocalProject is SaveLocalProjectMetadata together with the Project's
+// Worktrees as Git lists them: either both are saved or neither, so a Project
+// never stays behind without its Worktrees.
+func (s *SQLiteStorage) SaveLocalProject(value c.Project, existing bool, worktrees []c.Worktree) error {
+	return s.saveLocalProject(value, existing, func() error { return s.syncLocalWorktreesLocked(value.ID, worktrees) })
+}
+
+// saveLocalProject runs then, if there is one, in the same transaction.
+func (s *SQLiteStorage) saveLocalProject(value c.Project, existing bool, then func() error) error {
 	raw, err := json.Marshal(value)
 	if err != nil {
 		return err
@@ -96,8 +108,10 @@ func (s *SQLiteStorage) SaveLocalProjectMetadata(value c.Project, existing bool)
 		if previous != nil {
 			binding.WorkRootPath = previous.WorkRootPath
 		}
-		_, err = s.saveProjectHostBindingLocked(binding)
-		return err
+		if _, err = s.saveProjectHostBindingLocked(binding); err != nil || then == nil {
+			return err
+		}
+		return then()
 	})
 }
 
@@ -108,6 +122,24 @@ func (s *SQLiteStorage) FindLocalWorktreeByPath(path string) (*c.Worktree, error
 	defer s.mu.Unlock()
 	var id string
 	err := s.conn.QueryRowContext(context.Background(), `SELECT w.id FROM worktrees w JOIN project_host_bindings b ON b.id=w.binding_id WHERE b.host_key='local' AND w.path=? AND w.availability!='removed' AND w.project_id!=?`, path, c.StandaloneProjectID).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return s.getWorktreeLocked(id)
+}
+
+// localWorktreeOwner is the Worktree at path in the named Project, or else in
+// another one the Sidebar still shows. Removed Projects claim nothing.
+func (s *SQLiteStorage) localWorktreeOwner(project, path string) (*c.Worktree, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var id string
+	err := s.conn.QueryRowContext(context.Background(), `SELECT w.id FROM worktrees w JOIN project_host_bindings b ON b.id=w.binding_id JOIN projects p ON p.id=w.project_id
+		WHERE b.host_key='local' AND w.path=?1 AND w.availability!='removed' AND w.project_id!=?3 AND (w.project_id=?2 OR p.removed_at IS NULL AND w.availability!='detached')
+		ORDER BY w.project_id=?2 DESC LIMIT 1`, path, project, c.StandaloneProjectID).Scan(&id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -156,6 +188,11 @@ func (s *SQLiteStorage) settleDetachedLocalWorktree(path, availability string) e
 func (s *SQLiteStorage) SyncLocalWorktrees(project string, values []c.Worktree) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.transaction(func() error { return s.syncLocalWorktreesLocked(project, values) })
+}
+
+// syncLocalWorktreesLocked runs inside the caller's transaction.
+func (s *SQLiteStorage) syncLocalWorktreesLocked(project string, values []c.Worktree) error {
 	binding, err := s.getLocalProjectBindingLocked(project)
 	if err != nil {
 		return err
@@ -175,22 +212,20 @@ func (s *SQLiteStorage) SyncLocalWorktrees(project string, values []c.Worktree) 
 			return sshPromptError("WORKTREE_HOST_MISMATCH", "Worktree does not belong to this Project host.")
 		}
 	}
-	return s.transaction(func() error {
-		if _, err := s.conn.ExecContext(context.Background(), `UPDATE worktrees SET availability='unavailable' WHERE binding_id=? AND availability NOT IN ('removed','detached')`, binding.ID); err != nil {
+	if _, err := s.conn.ExecContext(context.Background(), `UPDATE worktrees SET availability='unavailable' WHERE binding_id=? AND availability NOT IN ('removed','detached')`, binding.ID); err != nil {
+		return err
+	}
+	for _, v := range values {
+		var display any
+		if v.DisplayName != nil {
+			display = *v.DisplayName
+		}
+		_, err := s.conn.ExecContext(context.Background(), `INSERT INTO worktrees(id,project_id,binding_id,path,branch,head,is_main_worktree,availability,display_name) VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(binding_id,path) WHERE availability!='removed' DO UPDATE SET branch=excluded.branch,head=excluded.head,is_main_worktree=excluded.is_main_worktree,availability=CASE worktrees.availability WHEN 'detached' THEN 'detached' ELSE excluded.availability END`, v.ID, project, binding.ID, v.Path, v.Branch, v.Head, v.IsMainWorktree, v.Availability, display)
+		if err != nil {
 			return err
 		}
-		for _, v := range values {
-			var display any
-			if v.DisplayName != nil {
-				display = *v.DisplayName
-			}
-			_, err := s.conn.ExecContext(context.Background(), `INSERT INTO worktrees(id,project_id,binding_id,path,branch,head,is_main_worktree,availability,display_name) VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(binding_id,path) WHERE availability!='removed' DO UPDATE SET branch=excluded.branch,head=excluded.head,is_main_worktree=excluded.is_main_worktree,availability=CASE worktrees.availability WHEN 'detached' THEN 'detached' ELSE excluded.availability END`, v.ID, project, binding.ID, v.Path, v.Branch, v.Head, v.IsMainWorktree, v.Availability, display)
-			if err != nil {
-				return err
-			}
-		}
-		return nil
-	})
+	}
+	return nil
 }
 
 // UpdateProjectPresentation changes labels and icon preference, never paths,
