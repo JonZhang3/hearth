@@ -4588,6 +4588,12 @@ func (t Translator) ProviderUsageWindowHours(count int) string {
 func (t Translator) ProviderUsageWindowHoursShort(count int) string {
 	return catalog.Format(t.Locale, "providerUsage.windowHoursShort", map[string]any{"count": count})
 }
+func (t Translator) QuickSearchCategoriesAll() string {
+	return catalog.Format(t.Locale, "quickSearch.categories.all", map[string]any{})
+}
+func (t Translator) QuickSearchCategoriesLabel() string {
+	return catalog.Format(t.Locale, "quickSearch.categories.label", map[string]any{})
+}
 func (t Translator) QuickSearchCommandsNewBrowser() string {
 	return catalog.Format(t.Locale, "quickSearch.commands.newBrowser", map[string]any{})
 }

@@ -22,8 +22,12 @@ type CommandItem struct {
 type CommandState struct {
 	Selected  string
 	query     string
+	listKey   string
 	navigated bool
 }
+
+// commandListKey keys the results by CommandOptions.ListKey.
+type commandListKey struct{ value string }
 
 type commandPointer struct {
 	x, y float32
@@ -49,6 +53,9 @@ type CommandOptions struct {
 	ListAtEdge bool
 	// FadeEdges indicates clipped results in a command dialog.
 	FadeEdges bool
+	// ListKey names what the results are drawn from, such as a chosen category.
+	// Another key starts over at the first result, scrolled to the top.
+	ListKey string
 	// Transparent lets an enclosing panel supply the background.
 	Transparent bool
 	// Virtualize mounts only visible rows in large lists. GroupDescription identifies
@@ -63,7 +70,10 @@ type CommandOptions struct {
 	Focus                              bool
 	Back                               func()
 	BeforeInput, BeforeList, AfterList func()
-	Filter                             func(value, query string, keywords []string) float64
+	// InputFooter draws below the default search field, above the line that
+	// divides the field from the results.
+	InputFooter func()
+	Filter      func(value, query string, keywords []string) float64
 }
 
 // Command lets the arrow keys move the active option
@@ -103,7 +113,7 @@ func (t *Theme) Command(ctx *n.Context, state *CommandState, query *string, item
 			} else if o.Input != nil {
 				input = o.Input(ctx, query)
 			} else {
-				input = t.commandInput(ctx, query, o.Label, o.Placeholder, o.StartContent, o.EndContent)
+				input = t.commandInput(ctx, query, o.Label, o.Placeholder, o.StartContent, o.EndContent, o.InputFooter)
 			}
 		})
 		input.Disabled(o.Disabled).Role(n.RoleComboBox).HasPopup(n.PopupListBox).Expanded(true).AutoComplete(n.AutoCompleteList)
@@ -166,9 +176,9 @@ func (t *Theme) Command(ctx *n.Context, state *CommandState, query *string, item
 				}
 			}
 		}
-		queryChanged := state.query != *query
+		queryChanged := state.query != *query || state.listKey != o.ListKey
 		if queryChanged {
-			state.query, state.Selected, state.navigated = *query, "", false
+			state.query, state.listKey, state.Selected, state.navigated = *query, o.ListKey, "", false
 		}
 		if !slices.Contains(active, state.Selected) || !state.navigated && o.PreferFirstResult {
 			state.Selected = ""
@@ -221,15 +231,16 @@ func (t *Theme) Command(ctx *n.Context, state *CommandState, query *string, item
 		virtual := o.Virtualize && len(visible) > 32
 		var scroll *n.ListState
 		var list n.Element
+		listCtx := ctx.Key(commandListKey{o.ListKey})
 		if virtual {
-			viewport := n.Column(ctx.Key("virtual-results")).FillWidth()
+			viewport := n.Column(listCtx.Key("virtual-results")).FillWidth()
 			scroll = n.Local(viewport, "scroll", func() n.ListState { return n.ListState{} })
 			viewport.Children(func() {
 				list = n.List(ctx, scroll, len(visible)+len(groups)).
 					FillWidth().Height(o.MaxHeight).Role(n.RoleListBox).Label(o.Label)
 			})
 		} else {
-			list = t.CommandList(ctx, o.Label, o.MinHeight, o.MaxHeight)
+			list = t.CommandList(listCtx, o.Label, o.MinHeight, o.MaxHeight)
 		}
 		if o.FadeEdges {
 			DialogScrollEdges(list, t.Tokens.Color("popover"))
@@ -303,6 +314,11 @@ func (t *Theme) Command(ctx *n.Context, state *CommandState, query *string, item
 			}
 			list.Rows(func(row n.ListRow) {
 				r := rows[row.Index]
+				if r.item == nil && r.group == "" {
+					// Without a heading, only the inset above the first option remains.
+					n.Box(row.Context).FillWidth().Height(inset)
+					return
+				}
 				if r.item == nil {
 					groupView(row.Context.Key(r.group), r.group)
 					return
@@ -357,27 +373,37 @@ func (t *Theme) CommandDialog(ctx *n.Context, state *DialogState, open *bool, op
 }
 
 func (t *Theme) CommandInput(ctx *n.Context, value *string, label, placeholder string, start func()) n.Element {
-	return t.commandInput(ctx, value, label, placeholder, start, nil)
+	return t.commandInput(ctx, value, label, placeholder, start, nil, nil)
 }
 
-func (t *Theme) commandInput(ctx *n.Context, value *string, label, placeholder string, start, end func()) n.Element {
+// commandInput draws the search field with its line below. The optional start
+// replaces the search icon, end follows the text, and footer sits between the
+// field and the line.
+func (t *Theme) commandInput(ctx *n.Context, value *string, label, placeholder string, start, end, footer func()) n.Element {
 	var input n.Element
-	row := n.Row(ctx).FillWidth().Height(44).BorderWidth(0, 0, 1, 0).BorderColor(t.Tokens.Color("border")).AlignItems(n.Center)
-	row.Children(func() {
-		n.Box(ctx).Absolute().Left(12).TopPercent(50).TranslatePercent(0, -50).Size(16, 16).TextColor(t.Tokens.Color("muted-foreground")).Children(func() {
-			if start != nil {
-				start()
-			} else {
-				n.Icon(ctx, icons.Get("Search01Icon", false)).Size(16, 16)
+	frame := n.Column(ctx).FillWidth().BorderWidth(0, 0, 1, 0).BorderColor(t.Tokens.Color("border"))
+	frame.Children(func() {
+		// The line below completes the field's height of 44.
+		row := n.Row(ctx).FillWidth().Height(43).AlignItems(n.Center)
+		row.Children(func() {
+			n.Box(ctx).Absolute().Left(12).TopPercent(50).TranslatePercent(0, -50).Size(16, 16).TextColor(t.Tokens.Color("muted-foreground")).Children(func() {
+				if start != nil {
+					start()
+				} else {
+					n.Icon(ctx, icons.Get("Search01Icon", false)).Size(16, 16)
+				}
+			})
+			input = t.Input(ctx, value, FieldOptions{Label: label, Placeholder: placeholder, Bare: true}).FillWidth().Height(44).Padding(0, 12, 0, 40)
+			// Search can sit flush against a clipped panel edge.
+			t.fieldFocusRing(input, input, false, -2)
+			if end != nil {
+				row.PaddingEnd(8)
+				input.Width(0).Grow(1)
+				end()
 			}
 		})
-		input = t.Input(ctx, value, FieldOptions{Label: label, Placeholder: placeholder, Bare: true}).FillWidth().Height(44).Padding(0, 12, 0, 40)
-		// Search can sit flush against a clipped panel edge.
-		t.fieldFocusRing(input, input, false, -2)
-		if end != nil {
-			row.PaddingEnd(8)
-			input.Width(0).Grow(1)
-			end()
+		if footer != nil {
+			footer()
 		}
 	})
 	return input

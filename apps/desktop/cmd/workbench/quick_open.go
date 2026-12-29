@@ -15,8 +15,19 @@ import (
 	n "github.com/egoist/mygo/ui"
 )
 
+// The categories of Quick Open's results.
+const (
+	quickOpenAll      = "all"
+	quickOpenChats    = "chats"
+	quickOpenProjects = "projects"
+)
+
 type quickOpenState struct {
-	open, toggleSidebar        bool
+	open, toggleSidebar bool
+	// category is one of the constants above. focusInput returns the focus to
+	// the search field in the next frame, after a category was chosen.
+	category                   string
+	focusInput                 bool
 	dialog                     u.DialogState
 	command                    u.CommandState
 	query, worktree, requested string
@@ -51,7 +62,7 @@ func (d *desktop) openQuickOpen() {
 	if s.open || d.palette || d.runtimeRecovering {
 		return
 	}
-	s.open, s.query = true, ""
+	s.open, s.query, s.category, s.focusInput = true, "", quickOpenAll, false
 	s.command = u.CommandState{}
 	owners := map[string]string{}
 	if d.data == nil {
@@ -77,18 +88,17 @@ func (d *desktop) quickOpenDialog(ctx *n.Context) {
 	var choice func()
 	t.DialogContent(ctx, &s.dialog, &s.open, u.DialogOptions{
 		Title: tr.QuickSearchTitle(), Description: tr.QuickSearchDescription(),
-		Width: 672, HideCloseButton: true,
+		Width: 672, HideCloseButton: true, Unpadded: true, AnimateHeight: true, HeightMotion: "motion-emphasis",
 	}, func(panel n.Element) {
-		panel.Absolute().LeftPercent(50).TopPercent(20).TranslatePercent(-50, 0).Padding(0).Gap(0).Clip()
-		worktreeID := ""
-		if worktree != nil && d.worktreeBrowsable(worktree.ID) {
-			worktreeID = worktree.ID
-		}
+		// The top edge stays in place while the height follows the results.
+		panel.Absolute().LeftPercent(50).TopPercent(20).TranslatePercent(-50, 0).Clip()
 		priorQuery := s.query
 		items, actions := d.quickOpenItems(ctx, worktree, project)
 		_, height := ctx.Size()
 		status := ""
+		searching := s.loading && s.category == quickOpenAll
 		switch {
+		case s.category != quickOpenAll:
 		case s.loading:
 			status = tr.QuickSearchSearchingFiles()
 		case s.failed:
@@ -96,15 +106,19 @@ func (d *desktop) quickOpenDialog(ctx *n.Context) {
 		case s.files.Incomplete:
 			status = tr.QuickSearchResultsLimited()
 		}
+		focusInput := s.focusInput
+		s.focusInput = false
 		chosen := t.Command(ctx, &s.command, &s.query, items, u.CommandOptions{
 			Label: tr.QuickSearchPlaceholder(), Placeholder: tr.QuickSearchPlaceholder(), Empty: tr.QuickSearchNoResults(),
-			Inline: true, NoFilter: true, HideEmpty: s.loading, Disabled: !s.open, PreferFirstResult: true, FadeEdges: true,
-			MaxHeight: min(height*.6, 512),
+			Inline: true, NoFilter: true, HideEmpty: searching, Disabled: !s.open, PreferFirstResult: true, FadeEdges: true, Virtualize: true,
+			Focus: focusInput, ListKey: s.category, InputFooter: func() { d.quickOpenCategories(ctx) },
+			// Below the panel's top and its search field, a short window keeps a margin.
+			MaxHeight: min(height*.6, 512, height*.8-106),
 			AfterList: func() {
 				if status != "" {
 					n.Row(ctx).Role(n.RoleStatus).Label(status).FillWidth().Gap(8).Padding(8, 12).AlignItems(n.Center).
 						FontSize(t.CaptionFontSize()).TextColor(t.Tokens.Color("muted-foreground")).Children(func() {
-						if s.loading {
+						if searching {
 							t.Spinner(ctx, status).Size(14, 14).AccessHidden(true)
 						}
 						n.Text(ctx, status)
@@ -113,7 +127,15 @@ func (d *desktop) quickOpenDialog(ctx *n.Context) {
 			},
 		})
 		if s.open {
-			d.requestQuickOpenFiles(worktreeID, strings.TrimSpace(s.query))
+			// Only the category that shows files searches for them. The others
+			// keep what was found, so going back with the same query shows it at once.
+			if s.category == quickOpenAll {
+				worktreeID := ""
+				if worktree != nil && d.worktreeBrowsable(worktree.ID) {
+					worktreeID = worktree.ID
+				}
+				d.requestQuickOpenFiles(worktreeID, strings.TrimSpace(s.query))
+			}
 			if s.query == priorQuery {
 				choice = actions[chosen]
 			} else {
@@ -127,6 +149,35 @@ func (d *desktop) quickOpenDialog(ctx *n.Context) {
 		choice()
 		ctx.Invalidate()
 	}
+}
+
+// quickOpenCategories draws the choice of what Quick Open lists. Choosing a
+// category keeps the query and gives the search field the focus back.
+func (d *desktop) quickOpenCategories(ctx *n.Context) {
+	s, t, tr := &d.quickOpen, d.theme, d.tr
+	item := func(value, label string) u.ToggleGroupItem {
+		return u.ToggleGroupItem{Value: value, Label: label, Render: func(c *n.Context) {
+			n.Text(c, label).FontWeight(400).SingleLine()
+		}}
+	}
+	spacing, segmented := float32(1), false
+	n.Row(ctx).FillWidth().Padding(2, 12, 8, 12).Children(func() {
+		t.ToggleGroupSingle(ctx, &s.category, []u.ToggleGroupItem{
+			item(quickOpenAll, tr.QuickSearchCategoriesAll()),
+			item(quickOpenChats, tr.QuickSearchGroupsChats()),
+			item(quickOpenProjects, tr.QuickSearchGroupsProjects()),
+		}, u.ToggleGroupOptions{
+			Label: tr.QuickSearchCategoriesLabel(), Size: "sm", Controlled: true, Disabled: !s.open, Spacing: &spacing, Segmented: &segmented, SelectedFill: "state-active",
+			OnValueChange: func(next []string) {
+				// Pressing the chosen category again leaves it chosen.
+				if len(next) > 0 {
+					s.category = next[0]
+				}
+				s.focusInput = true
+				ctx.Invalidate()
+			},
+		})
+	})
 }
 
 func (d *desktop) quickOpenWorktree() (*c.Worktree, *c.ProjectWithWorktrees) {
@@ -144,6 +195,7 @@ func (d *desktop) quickOpenWorktree() (*c.Worktree, *c.ProjectWithWorktrees) {
 	return nil, nil
 }
 
+// quickOpenItems lists the chosen category's results and what each one does.
 func (d *desktop) quickOpenItems(ctx *n.Context, worktree *c.Worktree, project *c.ProjectWithWorktrees) ([]u.CommandItem, map[string]func()) {
 	s, t, tr := &d.quickOpen, d.theme, d.tr
 	query := strings.TrimSpace(s.query)
@@ -179,7 +231,7 @@ func (d *desktop) quickOpenItems(ctx *n.Context, worktree *c.Worktree, project *
 		}
 	}
 	session := d.data.Session
-	if worktree != nil && session != nil && session.WorktreeID == worktree.ID {
+	if s.category == quickOpenAll && worktree != nil && session != nil && session.WorktreeID == worktree.ID {
 		var files []quickOpenItem
 		if query != "" && query == s.requested && worktree.ID == s.worktree {
 			for _, relative := range s.files.Matches {
@@ -221,7 +273,9 @@ func (d *desktop) quickOpenItems(ctx *n.Context, worktree *c.Worktree, project *
 		quickOpenItem{id: "command:settings", label: tr.QuickSearchCommandsSettings(), icon: "Settings02Icon", keywords: "preferences settings", run: func() { d.showSettings(ctx) }},
 		quickOpenItem{id: "command:sidebar", label: tr.QuickSearchCommandsToggleSidebar(), icon: "PanelLeftCloseIcon", keywords: "navigation left sidebar show hide", run: func() { d.closeQuickOpenSettings(ctx); s.toggleSidebar = true }},
 	)
-	appendGroup(tr.QuickSearchGroupsCommands(), commands, len(commands), true)
+	if s.category == quickOpenAll {
+		appendGroup(tr.QuickSearchGroupsCommands(), commands, len(commands), true)
+	}
 	var chats, projects []quickOpenItem
 	for _, chat := range d.quickOpen.chats {
 		row := chat.row
@@ -259,8 +313,16 @@ func (d *desktop) quickOpenItems(ctx *n.Context, worktree *c.Worktree, project *
 			projects = append(projects, item)
 		}
 	}
-	appendGroup(tr.QuickSearchGroupsChats(), chats, 12, true)
-	appendGroup(tr.QuickSearchGroupsProjects(), projects, 8, true)
+	// A category of its own lists every match and needs no heading.
+	switch s.category {
+	case quickOpenChats:
+		appendGroup("", chats, len(chats), true)
+	case quickOpenProjects:
+		appendGroup("", projects, len(projects), true)
+	default:
+		appendGroup(tr.QuickSearchGroupsChats(), chats, 12, true)
+		appendGroup(tr.QuickSearchGroupsProjects(), projects, 8, true)
+	}
 	return items, actions
 }
 

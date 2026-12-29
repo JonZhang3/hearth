@@ -21,6 +21,9 @@ type ToggleGroupOptions struct {
 	Wrap                        bool
 	Spacing                     *float32
 	Segmented                   *bool
+	// SelectedFill is a color token for the selected items' fill, for a surface
+	// where the toggle's own is too close to the background.
+	SelectedFill string
 	// Controlled lets the owner accept or reject a requested selection.
 	Controlled    bool
 	OnValueChange func([]string)
@@ -109,6 +112,9 @@ func (t *Theme) toggleGroup(c *n.Context, values []string, items []ToggleGroupIt
 				if o.Outline {
 					e.Border(1, n.Transparent)
 				}
+			}
+			if o.SelectedFill != "" && before {
+				e.Background(t.color(e, "selected-fill", t.Tokens.Color(o.SelectedFill), false)).TextColor(t.Tokens.Color("foreground"))
 			}
 			if spacing == 0 {
 				e.Radius(0).PaddingX(8)

@@ -1442,6 +1442,8 @@
   "providerUsage.windowDaysShort": "{count}日",
   "providerUsage.windowHours": "{count}時間の期間",
   "providerUsage.windowHoursShort": "{count}時間",
+  "quickSearch.categories.all": "すべて",
+  "quickSearch.categories.label": "結果を種類で絞り込む",
   "quickSearch.commands.newBrowser": "新しい Browser",
   "quickSearch.commands.newChat": "新しいチャット",
   "quickSearch.commands.newTerminal": "新しい Terminal",
