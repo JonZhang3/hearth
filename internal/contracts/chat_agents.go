@@ -19,8 +19,8 @@ type ChatAgent struct {
 	ProviderInstanceID *string `json:"providerInstanceId"`
 	ProviderKind       *string `json:"providerKind"`
 	ModelID            *string `json:"modelId"`
-	// Profile is the role the child works as, if any. Its instructions are only
-	// in a ChatAgentDetail: the parent, which reads the rest, never gets them.
+	// Profile is the role the child works as, if any, without its instructions,
+	// which the parent never reads.
 	Profile     *AgentProfile `json:"profile,omitempty"`
 	Title       string        `json:"title"`
 	Description string        `json:"description,omitempty"`

@@ -997,9 +997,6 @@ func (d *desktop) agentDetail(ctx *n.Context, tab *c.SubagentTab) {
 			})
 			return
 		}
-		if profile := p.detail.Agent.Profile; profile != nil && profile.Instructions != "" {
-			d.agentInstructions(ctx.Key("instructions"), profile.Instructions)
-		}
 		if children := p.detail.Children; len(children) > 0 {
 			n.Column(ctx).FillWidth().Padding(4, 8).Children(func() {
 				for _, child := range children {
@@ -1072,33 +1069,6 @@ func (d *desktop) startAgentWatch(p *agentPane) {
 			}
 		}
 	}()
-}
-
-// agentInstructions folds the way of working that an Agent's role was given when
-// the Agent began.
-func (d *desktop) agentInstructions(ctx *n.Context, text string) {
-	t := d.theme
-	root := n.Column(ctx).FillWidth()
-	open := n.Local(root, "open", func() bool { return false })
-	disclosure := n.Local(root, "disclosure", func() u.AgentDisclosureState { return u.AgentDisclosureState{} })
-	root.Children(func() {
-		label := d.tr.SettingsProvidersAgentModelsInstructions()
-		header := n.Row(ctx.Key("header")).FillWidth().Height(32).PaddingX(12).Gap(6).AlignItems(n.Center).Expanded(*open).TextColor(t.Tokens.Color("muted-foreground"))
-		if d.chatPressableRow(header, label) {
-			*open = !*open
-			ctx.Invalidate()
-		}
-		header.Children(func() {
-			n.Text(ctx, label).SingleLine()
-			d.sourceRowChevron(ctx, *open, 14)
-		})
-		t.AgentDisclosure(ctx, disclosure, *open, func() {
-			n.Scroll(ctx).FillWidth().MaxHeight(200).Padding(0, 12, 10, 12).Children(func() {
-				n.Text(ctx, text).Wrap().Selectable()
-			})
-		})
-	})
-	t.Separator(ctx, false, true)
 }
 
 func (d *desktop) agentStatusLabel(status string) string {

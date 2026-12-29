@@ -42,7 +42,7 @@ func managedAgent(parent string, t c.ChatThread) c.ChatAgent {
 }
 
 // visibleProfile is a child's role without its instructions, which only the child
-// and the user read.
+// reads.
 func visibleProfile(profile *c.AgentProfile) *c.AgentProfile {
 	if profile == nil {
 		return nil
@@ -572,12 +572,6 @@ func (s *ChatService) agentDetail(ctx context.Context, a c.ChatAgent, agents []c
 	if a.Kind == "managed" {
 		s.storage.mu.Lock()
 		children, err := s.storage.chatAgentsLocked(a.ID)
-		if err == nil && a.Profile != nil {
-			var thread *c.ChatThread
-			if thread, err = s.storage.chatThreadLocked(a.ID); err == nil {
-				d.Agent.Profile = thread.Profile
-			}
-		}
 		s.storage.mu.Unlock()
 		if err != nil {
 			return nil, err
