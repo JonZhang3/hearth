@@ -11,11 +11,14 @@ export default defineConfig({
     cloudflare({ viteEnvironment: { name: "ssr" } }),
     // Every page is the same for all visitors, so the build writes it as HTML and
     // Cloudflare serves it as a file. The Worker only answers what is not a file:
-    // the root address, which leads to a language, and wrong addresses.
+    // the root address, which leads to a language, the end of a sign-in, and wrong
+    // addresses.
     tanstackStart({
       pages: Object.keys(locales).flatMap((locale) => [
         { path: `/${locale}` },
         { path: `/${locale}/privacy` },
+        // Only a sign-in leads here, so search engines need not find it.
+        { path: `/${locale}/signed-in`, sitemap: { exclude: true } },
       ]),
       sitemap: { enabled: true, host: siteURL },
       prerender: {

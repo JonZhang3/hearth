@@ -3,7 +3,7 @@ import type { PrivacyTexts } from "./en";
 export default {
   title: "隐私说明",
   description: "Hearth 在你的电脑上保存什么，应用和官网会连接哪些服务。",
-  updated: "最后更新：2026 年 12 月 27 日",
+  updated: "最后更新：2026 年 12 月 29 日",
   intro:
     "使用 Hearth 不需要注册 Hearth 账号。你的对话和代码不会发送给我们，应用里也没有统计、广告或跟踪代码。",
   sections: [
@@ -17,7 +17,7 @@ export default {
     },
     {
       title: "这个网站",
-      text: "本网站由 Cloudflare 提供访问，并用 Cloudflare Web Analytics 统计访问情况，统计不使用 Cookie。安装包和版本信息来自 GitHub。这两家服务会看到你的 IP 地址，详见 {cloudflare} 和 {github} 的隐私说明。我们只用一个 Cookie 记住你选择的语言。",
+      text: "本网站由 Cloudflare 提供访问，并用 Cloudflare Web Analytics 统计访问情况，统计不使用 Cookie。安装包和版本信息来自 GitHub。这两家服务会看到你的 IP 地址，详见 {cloudflare} 和 {github} 的隐私说明。我们只用一个 Cookie 记住你选择的语言。你在应用里登录插件时，该服务返回的登录结果会经过本网站转到你电脑上的应用，我们不保存。",
     },
     {
       title: "联系我们",
