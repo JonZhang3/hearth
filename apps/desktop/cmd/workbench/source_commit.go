@@ -185,7 +185,7 @@ func (d *desktop) flushSourceSettings() {
 	patch := s.pending
 	s.pending = nil
 	s.busy, s.failure = true, i18n.UserMessage{}
-	go func() {
+	d.runCloseWork(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
 		var result c.ProviderApplicationSettings
@@ -201,7 +201,7 @@ func (d *desktop) flushSourceSettings() {
 			d.flushSourceSettings()
 			d.window.Invalidate()
 		})
-	}()
+	})
 }
 
 func (d *desktop) commitSourcePrompt() {

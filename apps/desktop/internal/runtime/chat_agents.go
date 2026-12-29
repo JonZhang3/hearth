@@ -1,12 +1,14 @@
 package runtime
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -21,11 +23,71 @@ func managedAgent(parent string, t c.ChatThread) c.ChatAgent {
 	if status == "idle" && t.LatestTurn != nil && t.LatestTurn.State == "done" {
 		status = "completed"
 	}
+	if queue := t.MessageQueue; t.Status != "running" && queue != nil && !queue.Paused && len(queue.Items) > 0 {
+		status = "pending"
+	}
 	a := c.ChatAgent{ID: t.ID, Kind: "managed", WorktreeID: t.WorktreeID, ParentThreadID: parent, ThreadID: &t.ID, Title: t.Title, Status: status, ProviderInstanceID: t.ProviderInstanceID, ModelID: t.ModelID, DetailMode: "chat-thread", CreatedAt: t.CreatedAt, UpdatedAt: t.UpdatedAt}
 	if t.ParentThreadID != nil && *t.ParentThreadID != parent {
 		a.ParentAgentID = t.ParentThreadID
 	}
+	if latest := t.LatestTurn; latest != nil {
+		run := c.ChatAgentRun{TurnID: latest.TurnID}
+		if t.AgentRun != nil && t.AgentRun.TurnID == latest.TurnID {
+			run = *t.AgentRun
+		}
+		run.StartedAt, run.CompletedAt = latest.StartedAt, latest.CompletedAt
+		a.Run = &run
+	}
 	return a
+}
+
+// agentDoingLocked returns the latest tool call of a child at work, or nil. It
+// keeps only what names the call.
+func (s *SQLiteStorage) agentDoingLocked(id, turn string) (*c.ChatActivity, error) {
+	var raw string
+	// The + keeps SQLite from collecting and sorting every tool call by kind: the
+	// newest rows come first in the index by ordinal.
+	err := s.conn.QueryRowContext(context.Background(), `SELECT snapshot_json FROM chat_activities WHERE thread_id=? AND +json_extract(snapshot_json,'$.kind')='tool'
+		AND json_extract(snapshot_json,'$.logicalTurnId')=? ORDER BY CAST(json_extract(snapshot_json,'$.ordinal') AS INTEGER) DESC LIMIT 1`, id, turn).Scan(&raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	var call c.ChatActivity
+	if err == nil {
+		err = json.Unmarshal([]byte(raw), &call)
+	}
+	if err != nil {
+		return nil, err
+	}
+	doing := &c.ChatActivity{ID: call.ID, ThreadID: call.ThreadID, TurnID: call.TurnID, Kind: call.Kind, EventType: call.EventType, BrowserTool: call.BrowserTool,
+		Status: "running", Title: shortChatToolCommand(call.Title), Payload: shortToolValues(call.Payload), CreatedAt: call.CreatedAt, UpdatedAt: call.UpdatedAt}
+	if tool := call.Tool; tool != nil {
+		doing.Tool = &c.ChatToolPresentation{Action: tool.Action, Actions: tool.Actions}
+		for i := range doing.Tool.Actions {
+			doing.Tool.Actions[i].Command = shortChatToolCommand(doing.Tool.Actions[i].Command)
+		}
+		for _, change := range tool.Changes {
+			doing.Tool.Changes = append(doing.Tool.Changes, c.ChatToolChange{Path: change.Path})
+		}
+	}
+	return doing, nil
+}
+
+// shortToolValues keeps the short texts of a tool call, such as its path or
+// query, and leaves out its larger input and output.
+func shortToolValues(values map[string]any) map[string]any {
+	short := map[string]any{}
+	for key, value := range values {
+		switch value := value.(type) {
+		case string:
+			if len(value) <= 500 {
+				short[key] = value
+			}
+		case map[string]any:
+			short[key] = shortToolValues(value)
+		}
+	}
+	return short
 }
 
 // Resolve descendants through persisted parent edges. UNION also stops on
@@ -64,7 +126,76 @@ func (s *SQLiteStorage) chatAgentsLocked(parent string) ([]c.ChatAgent, error) {
 		}
 		out = append(out, a)
 	}
-	return out, rows.Err()
+	if err := cmp.Or(rows.Err(), rows.Close()); err != nil {
+		return nil, err
+	}
+	for i := range out {
+		if out[i].Kind != "managed" {
+			continue
+		}
+		// The task the child is at, or was at last, tells the parent's record that
+		// the child's current state belongs to.
+		err := s.conn.QueryRowContext(context.Background(), `SELECT command_id FROM chat_agent_commands WHERE thread_id=? AND kind='task'
+			ORDER BY status='pending',updated_at DESC,rowid DESC LIMIT 1`, out[i].ID).Scan(&out[i].AgentRunID)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return nil, err
+		}
+		if out[i].Status != "running" {
+			continue
+		}
+		requests, err := s.pendingInteractionsLocked(out[i].ID)
+		if err != nil {
+			return nil, err
+		}
+		if len(requests) > 0 {
+			out[i].Status, out[i].Request, out[i].Requests = "waiting", &requests[0], len(requests)
+			continue
+		}
+		if out[i].Run == nil {
+			continue
+		}
+		if out[i].Run.Doing, err = s.agentDoingLocked(out[i].ID, out[i].Run.TurnID); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
+// agentLimit is how many children of one Chat may work at a time, those of its
+// children included, so that agents cannot multiply without end.
+const agentLimit = 8
+
+// checkAgentLimitLocked refuses more work once a Chat's children are as many as
+// may work at a time. id is the child to get the work, empty for a new one.
+func (s *SQLiteStorage) checkAgentLimitLocked(parent, id string) error {
+	// Count from the Chat the user started, whose children may have their own.
+	for range 32 { // Damaged data could form a circle.
+		thread, err := s.chatThreadLocked(parent)
+		if err != nil {
+			return err
+		}
+		if thread.CreatedBy != "agent" || thread.ParentThreadID == nil {
+			break
+		}
+		parent = *thread.ParentThreadID
+	}
+	agents, err := s.chatAgentsLocked(parent)
+	if err != nil {
+		return err
+	}
+	working := 0
+	for _, a := range agents {
+		if a.Kind == "managed" && slices.Contains([]string{"pending", "running", "waiting"}, a.Status) {
+			if a.ID == id {
+				return nil
+			}
+			working++
+		}
+	}
+	if working >= agentLimit {
+		return fmt.Errorf("%d agents already work for this chat, which is the most at a time. Wait for one to report, or do the task yourself", working)
+	}
+	return nil
 }
 
 type chatAgentRequest struct {
@@ -74,6 +205,12 @@ type chatAgentRequest struct {
 	ParentThreadID, ThreadID, AgentID, Title, Prompt, Action string
 	ProviderInstanceID, ModelID                              *string
 	ModelOptions                                             map[string]any
+	// WorktreeID is the child's own Worktree, made for it just before. Empty
+	// lets it share its parent's.
+	WorktreeID string
+	// Confirmed tells that the user agreed to an agent whose permissions don't
+	// match the parent's.
+	Confirmed bool
 }
 
 func (s *ChatService) handleAgent(ctx context.Context, req c.Request) (any, error) {
@@ -159,6 +296,12 @@ func (s *ChatService) handleAgent(ctx context.Context, req c.Request) (any, erro
 			if err == nil {
 				_, err = s.Manage(ctx, c.ChatManageInput{ThreadID: id, Action: "archive"})
 			}
+			if err == nil {
+				// The Worktree can stay: the user can still remove it.
+				if failure := s.releaseAgentWorktree(ctx, id, a.WorktreeID); failure != nil {
+					log.Printf("Agent worktree: %v", failure)
+				}
+			}
 		case "cancel":
 			err = s.cancelAgent(ctx, id)
 		default:
@@ -195,6 +338,9 @@ func (s *ChatService) promptAgent(parent *c.ChatThread, id, prompt, command stri
 	replay := err == nil
 	if errors.Is(err, sql.ErrNoRows) {
 		err = s.storage.transaction(func() error {
+			if err := s.storage.checkAgentLimitLocked(parent.ID, id); err != nil {
+				return err
+			}
 			return s.storage.recordAgentTaskLocked(parent.ID, id, command, strings.TrimSpace(prompt), owner)
 		})
 	}
@@ -211,7 +357,10 @@ func (s *ChatService) promptAgent(parent *c.ChatThread, id, prompt, command stri
 		}
 		return s.StartTurn(input)
 	}
-	result, err := s.StartTurn(input)
+	var result *c.ChatTurnStartResult
+	if err = s.followParentPlan(*parent, id); err == nil {
+		result, err = s.StartTurn(input)
+	}
 	if err != nil {
 		s.storage.mu.Lock()
 		_, _ = s.storage.conn.ExecContext(context.Background(), `UPDATE chat_agent_commands SET status='canceled',updated_at=? WHERE command_id=? AND status='pending'`, chatNow(), command)
@@ -226,8 +375,12 @@ func (s *ChatService) promptAgent(parent *c.ChatThread, id, prompt, command stri
 		return result, err
 	}
 	err = s.storage.mutateChat(parent.ID, func(t *c.ChatThread, write *chatWrite) error {
+		var tasks int
+		if err := s.storage.conn.QueryRowContext(context.Background(), `SELECT COUNT(*) FROM chat_agent_commands WHERE thread_id=? AND kind='task'`, id).Scan(&tasks); err != nil {
+			return err
+		}
 		a := managedAgent(parent.ID, child.Thread)
-		recordAgentActivity(t, write, a, command, owner, true)
+		recordAgentActivity(t, write, a, command, owner, max(2, tasks))
 		return nil
 	})
 	if err == nil {
@@ -236,14 +389,37 @@ func (s *ChatService) promptAgent(parent *c.ChatThread, id, prompt, command stri
 	return result, err
 }
 
+// followParentPlan puts a child in the plan mode of the parent's Turn or takes
+// it out, so that it neither changes files while its parent plans nor only plans
+// when it should carry the plan out.
+func (s *ChatService) followParentPlan(parent c.ChatThread, id string) error {
+	parent, err := runningChatConfiguration(parent)
+	if err != nil {
+		return err
+	}
+	child, err := s.storage.ReadChatSnapshot(id, 1, nil)
+	mode := cmp.Or(parent.InteractionMode, "default")
+	if err != nil || child.Thread.InteractionMode == mode {
+		return err
+	}
+	if instance := child.Thread.ProviderInstanceID; mode == "plan" && s.registry != nil && instance != nil {
+		if snapshot := s.registry.Snapshot(*instance); snapshot == nil || snapshot.SupportsPlan == nil || !*snapshot.SupportsPlan {
+			return errors.New("This chat is planning, and the agent has no plan mode. Give it the task once the plan is done")
+		}
+	}
+	return s.storage.mutateChat(id, func(t *c.ChatThread, _ *chatWrite) error {
+		t.InteractionMode = mode
+		return nil
+	})
+}
+
 func (s *ChatService) createAgent(ctx context.Context, parent c.ChatThread, q chatAgentRequest, command string) (c.ChatAgent, error) {
 	var empty c.ChatAgent
 	title, prompt := strings.TrimSpace(q.Title), strings.TrimSpace(q.Prompt)
 	if title == "" || utf8.RuneCountInString(title) > 160 || prompt == "" || core.ChatMessageTooLong(prompt) {
 		return empty, errors.New("An agent requires a title and a task")
 	}
-	// An Agent Thread belongs to its parent's Chat, so it runs in its Worktree.
-	worktree := parent.WorktreeID
+	worktree := cmp.Or(q.WorktreeID, parent.WorktreeID)
 	b, err := s.storage.ResolveWorktreeBinding(worktree)
 	if err != nil {
 		return empty, err
@@ -251,10 +427,13 @@ func (s *ChatService) createAgent(ctx context.Context, parent c.ChatThread, q ch
 	if b == nil || b.Host.Kind != "local" {
 		return empty, errors.New("Agent requires a local Worktree")
 	}
-	if parent.Status == "running" && len(parent.TurnConfiguration) > 0 {
-		if err := json.Unmarshal(parent.TurnConfiguration, &parent); err != nil {
-			return empty, err
+	if worktree != parent.WorktreeID {
+		if shared, err := s.storage.ResolveWorktreeBinding(parent.WorktreeID); err != nil || shared == nil || shared.ProjectID != b.ProjectID {
+			return empty, cmp.Or(err, errors.New("The agent's Worktree belongs to another Project"))
 		}
+	}
+	if parent, err = runningChatConfiguration(parent); err != nil {
+		return empty, err
 	}
 	provider, model, options, account := parent.ProviderInstanceID, parent.ModelID, parent.ModelOptions, parent.ProviderAccountID
 	if (q.ProviderInstanceID == nil) != (q.ModelID == nil) {
@@ -276,6 +455,7 @@ func (s *ChatService) createAgent(ctx context.Context, parent c.ChatThread, q ch
 	if session != nil && session.ProviderInstanceID == *provider {
 		account = session.ProviderAccountID
 	}
+	permission := agentPermission{mode: parent.RuntimeMode, auto: parent.AutoAcceptPermissions}
 	if s.registry != nil {
 		view, err := s.registry.Capture()
 		if err != nil {
@@ -283,6 +463,20 @@ func (s *ChatService) createAgent(ctx context.Context, parent c.ChatThread, q ch
 		}
 		if !view.KnownSelection(c.ModelSelection{InstanceID: *provider, Model: *model, Options: options}, true) {
 			return empty, sshPromptError("PROVIDER_MODEL_UNAVAILABLE", "The selected model is unavailable.")
+		}
+		target := view.find(*provider)
+		if parent.InteractionMode == "plan" && (target.Snapshot.SupportsPlan == nil || !*target.Snapshot.SupportsPlan) {
+			return empty, fmt.Errorf("This chat is planning, and %s has no plan mode. Choose another agent or do the task yourself", target.agentName())
+		}
+		var from *c.ProviderSnapshot
+		if parent.ProviderInstanceID != nil {
+			if entry := view.find(*parent.ProviderInstanceID); entry != nil {
+				from = entry.Snapshot
+			}
+		}
+		permission = childPermission(parent, from, target.Snapshot)
+		if !permission.fits && !q.Confirmed {
+			return empty, fmt.Errorf("The user has to agree before %s works for this chat", target.agentName())
 		}
 	}
 	if options == nil {
@@ -293,7 +487,7 @@ func (s *ChatService) createAgent(ctx context.Context, parent c.ChatThread, q ch
 		command = uuid.NewString()
 	}
 	childID := uuid.NewSHA1(uuid.NameSpaceOID, []byte("hearth/agent/"+parent.ID+"/"+command)).String()
-	thread := c.ChatThread{ID: childID, WorktreeID: worktree, ParentThreadID: &parent.ID, CreatedBy: "agent", ManualTitle: true, Title: title, ProviderInstanceID: provider, ModelID: model, ModelOptions: options, ProviderAccountID: account, RuntimeMode: parent.RuntimeMode, InteractionMode: "default", AutoAcceptPermissions: parent.AutoAcceptPermissions, Status: "idle", CreatedAt: stamp, UpdatedAt: stamp, NextOrdinal: 1, MessageQueue: &c.ChatMessageQueue{Items: []c.ChatQueuedMessage{{CommandID: command, MessageID: uuid.NewString(), Content: prompt, CreatedAt: stamp}}}}
+	thread := c.ChatThread{ID: childID, WorktreeID: worktree, ParentThreadID: &parent.ID, CreatedBy: "agent", ManualTitle: true, Title: title, ProviderInstanceID: provider, ModelID: model, ModelOptions: options, ProviderAccountID: account, RuntimeMode: permission.mode, InteractionMode: cmp.Or(parent.InteractionMode, "default"), AutoAcceptPermissions: permission.auto, Status: "idle", CreatedAt: stamp, UpdatedAt: stamp, NextOrdinal: 1, MessageQueue: &c.ChatMessageQueue{Items: []c.ChatQueuedMessage{{CommandID: command, MessageID: uuid.NewString(), Content: prompt, CreatedAt: stamp}}}}
 	raw, err := json.Marshal(thread)
 	if err != nil {
 		return empty, err
@@ -317,6 +511,9 @@ func (s *ChatService) createAgent(ctx context.Context, parent c.ChatThread, q ch
 		if !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}
+		if err := s.storage.checkAgentLimitLocked(parent.ID, ""); err != nil {
+			return err
+		}
 		err = s.storage.insertChatThreadLocked(ctx, &thread, string(raw), stamp)
 		if err != nil {
 			return err
@@ -329,7 +526,7 @@ func (s *ChatService) createAgent(ctx context.Context, parent c.ChatThread, q ch
 		if owner != "" {
 			a.OriginTurnID = &owner
 		}
-		recordAgentActivity(current, write, a, command, owner, false)
+		recordAgentActivity(current, write, a, command, owner, 1)
 		return nil
 	})
 	if err != nil {
@@ -490,8 +687,9 @@ func (s *ChatService) agentDetail(ctx context.Context, a c.ChatAgent, agents []c
 
 // Keep a durable link at the turn that started or continued the child, even
 // when the child is renamed or detached.
-func recordAgentActivity(t *c.ChatThread, write *chatWrite, a c.ChatAgent, run, turn string, continued bool) {
-	write.Activities = append(write.Activities, c.ChatActivity{ID: uuid.NewString(), ThreadID: t.ID, TurnID: turn, LogicalTurnID: turn, Ordinal: t.NextOrdinal, Kind: "status", EventType: "chat.agent.execution", Status: "done", Title: a.Title, Payload: map[string]any{"runId": run, "agent": a, "continued": continued}, CreatedAt: a.UpdatedAt, UpdatedAt: a.UpdatedAt})
+// round counts the child's tasks from 1.
+func recordAgentActivity(t *c.ChatThread, write *chatWrite, a c.ChatAgent, run, turn string, round int) {
+	write.Activities = append(write.Activities, c.ChatActivity{ID: uuid.NewString(), ThreadID: t.ID, TurnID: turn, LogicalTurnID: turn, Ordinal: t.NextOrdinal, Kind: "status", EventType: "chat.agent.execution", Status: "done", Title: a.Title, Payload: map[string]any{"runId": run, "agent": a, "continued": round > 1, "round": round}, CreatedAt: a.UpdatedAt, UpdatedAt: a.UpdatedAt})
 	t.NextOrdinal++
 }
 

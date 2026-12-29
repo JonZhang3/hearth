@@ -24,9 +24,40 @@ type ChatAgent struct {
 	Progress           string  `json:"progress,omitempty"`
 	Subtitle           string  `json:"subtitle,omitempty"`
 	Status             string  `json:"status"`
-	DetailMode         string  `json:"detailMode"`
-	CreatedAt          string  `json:"createdAt"`
-	UpdatedAt          string  `json:"updatedAt"`
+	// Request is the oldest thing a waiting child needs the user for, and
+	// Requests how many there are. The child's own Chat takes the answer.
+	Request    *ChatActivity `json:"request,omitempty"`
+	Requests   int           `json:"requests,omitempty"`
+	Run        *ChatAgentRun `json:"run,omitempty"`
+	DetailMode string        `json:"detailMode"`
+	CreatedAt  string        `json:"createdAt"`
+	UpdatedAt  string        `json:"updatedAt"`
+}
+
+// ChatAgentRun is how a managed child's latest Turn goes or went, for the row
+// its parent shows. The child's own Chat has all of it.
+type ChatAgentRun struct {
+	TurnID      string  `json:"turnId"`
+	StartedAt   *string `json:"startedAt,omitempty"`
+	CompletedAt *string `json:"completedAt,omitempty"`
+	// Doing is the latest tool call of a child at work.
+	Doing *ChatActivity `json:"doing,omitempty"`
+	// Report is the start of what a finished child said last.
+	Report  string         `json:"report,omitempty"`
+	Failure *ChatActivity  `json:"failure,omitempty"`
+	Images  []ChatActivity `json:"images,omitempty"`
+	// Workspace is what a child with a Worktree of its own left there.
+	Workspace *ChatAgentWorkspace `json:"workspace,omitempty"`
+}
+
+// ChatAgentWorkspace is the state of a child's own Worktree when its Turn ended.
+type ChatAgentWorkspace struct {
+	// Branch is empty when the child left the Worktree on no branch.
+	Branch string `json:"branch,omitempty"`
+	Path   string `json:"path"`
+	// Commits counts those its parent's Worktree does not have.
+	Commits     int `json:"commits"`
+	Uncommitted int `json:"uncommittedFiles"`
 }
 
 type ChatAgentPage struct {
@@ -96,6 +127,13 @@ func FormatChatSystemMessage(payload any) (string, error) {
 	return chatSystemMessageOpen + string(raw) + chatSystemMessageClose, nil
 }
 
+// ReadChatSystemMessage decodes the payload of a message FormatChatSystemMessage
+// wrote.
+func ReadChatSystemMessage(content string, payload any) error {
+	body := strings.TrimSuffix(strings.TrimPrefix(content, chatSystemMessageOpen), chatSystemMessageClose)
+	return json.Unmarshal([]byte(body), payload)
+}
+
 // IsChatSystemMessage recognizes Runtime-authored input, including input
 // replayed from a Provider transcript.
 func IsChatSystemMessage(content string) bool {
@@ -128,6 +166,5 @@ func ReadCommandResult(content string) (CommandResult, bool) {
 	if !IsChatSystemMessage(content) {
 		return result, false
 	}
-	body := strings.TrimSuffix(strings.TrimPrefix(content, chatSystemMessageOpen), chatSystemMessageClose)
-	return result, json.Unmarshal([]byte(body), &result) == nil && result.Kind == CommandResultKind
+	return result, ReadChatSystemMessage(content, &result) == nil && result.Kind == CommandResultKind
 }

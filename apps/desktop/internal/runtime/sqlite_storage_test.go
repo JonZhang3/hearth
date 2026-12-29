@@ -26,6 +26,7 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/JonZhang3/hearth/apps/desktop/internal/runtime/providers/codex"
 	c "github.com/JonZhang3/hearth/internal/contracts"
@@ -2125,7 +2126,7 @@ func TestChatAgentResultsContinueTheirTurn(t *testing.T) {
 	}
 	if err := db.mutateChat("parent", func(thread *c.ChatThread, w *chatWrite) error {
 		child := "child"
-		recordAgentActivity(thread, w, c.ChatAgent{ID: child, Kind: "managed", ParentThreadID: "parent", ThreadID: &child, Status: "pending", UpdatedAt: chatNow()}, "task-child", "owner", false)
+		recordAgentActivity(thread, w, c.ChatAgent{ID: child, Kind: "managed", ParentThreadID: "parent", ThreadID: &child, Status: "pending", UpdatedAt: chatNow()}, "task-child", "owner", 1)
 		return nil
 	}); err != nil {
 		t.Fatal(err)
@@ -2240,8 +2241,120 @@ func TestChatAgentResultsContinueTheirTurn(t *testing.T) {
 	}
 }
 
-// A Turn kept open for its Agents, with no Provider Turn running, still takes
-// the user's message, which waits in the queue, and Stop ends the Turn and
+// A parent must know when a report is not all its child said, or it would take
+// a part for the whole. A long report must not crowd out the others.
+func TestAgentReportsTellWhatWasLeftOut(t *testing.T) {
+	t.Parallel()
+	var texts []string
+	for name, report := range map[string]string{"long": strings.Repeat("长", agentReportLimit), "short": strings.Repeat("s", agentReportLimit/3)} {
+		text, err := c.FormatChatSystemMessage(agentResult{Kind: "agent-notification", AgentID: name, Report: report})
+		if err != nil {
+			t.Fatal(err)
+		}
+		texts = append(texts, text)
+	}
+	joined, err := joinAgentResults(texts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	size := 0
+	for text := range strings.SplitSeq(joined, "\n\n") {
+		var result agentResult
+		if err := c.ReadChatSystemMessage(text, &result); err != nil {
+			t.Fatal(err)
+		}
+		size += len(result.Report)
+		if cut := result.AgentID == "long"; cut != (result.Rest != "") || !utf8.ValidString(result.Report) || !cut && len(result.Report) != agentReportLimit/3 {
+			t.Fatalf("%s: %d bytes, %q", result.AgentID, len(result.Report), result.Rest)
+		}
+	}
+	if size > agentReportLimit || size < agentReportLimit*9/10 {
+		t.Fatalf("the reports have %d bytes of %d", size, agentReportLimit)
+	}
+}
+
+// A child that waits for the user is answered in the Chat the user started,
+// however deep it is, so that Chat must show the request and tell that it waits.
+// The children of one Chat are counted together, so none can go on creating
+// more.
+func TestWaitingChildReachesTheUsersChat(t *testing.T) {
+	t.Parallel()
+	db, _, service := sqliteChatFixture(t, "ws")
+	turn := "turn"
+	working := func(parent string) map[string]any {
+		return map[string]any{"createdBy": "agent", "parentThreadId": parent, "status": "running", "activeTurnId": turn, "latestTurn": c.ChatLatestTurn{TurnID: turn, State: "running"}}
+	}
+	seedSQLiteThread(t, db, "ws", "chat", map[string]any{"status": "running", "messageCount": 1})
+	seedSQLiteThread(t, db, "ws", "child", working("chat"))
+	seedSQLiteThread(t, db, "ws", "grandchild", working("child"))
+	request := c.ChatActivity{ID: "request", ThreadID: "grandchild", TurnID: turn, LogicalTurnID: turn, Kind: "approval", Status: "pending", RequestID: "r", CreatedAt: chatNow(), UpdatedAt: chatNow()}
+	set := func(status string) (updates int) {
+		t.Helper()
+		request.Status = status
+		if err := db.mutateChat("grandchild", func(_ *c.ChatThread, w *chatWrite) error {
+			w.Activities = append(w.Activities, request)
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		stop := service.events.On(func(e c.RuntimeEventEnvelope) {
+			if e.Event.ChatUpdated != nil && e.Event.ChatUpdated.ThreadID == "chat" {
+				updates++
+			}
+		})
+		defer stop()
+		for range 2 {
+			if _, err := service.publish("grandchild"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return updates
+	}
+	state := func() (string, *c.ChatActivity) {
+		t.Helper()
+		summary, _, err := service.projectAgentSummary("chat")
+		if err != nil {
+			t.Fatal(err)
+		}
+		snapshot, err := db.ReadChatSnapshot("chat", 5, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, agent := range snapshot.Agents {
+			if agent.ID == "grandchild" {
+				return summary.Activity, agent.Request
+			}
+		}
+		t.Fatal("the Chat lost its grandchild")
+		return "", nil
+	}
+	if updates := set("pending"); updates != 1 {
+		t.Fatalf("the Chat was updated %d times for one request", updates)
+	}
+	if activity, shown := state(); activity != "waiting-permission" || shown == nil || shown.RequestID != "r" || shown.ThreadID != "grandchild" {
+		t.Fatalf("the request did not reach the user's Chat: %s %+v", activity, shown)
+	}
+	if updates := set("resolved"); updates != 1 {
+		t.Fatalf("the Chat was updated %d times for one answer", updates)
+	}
+	if activity, shown := state(); activity != "working" || shown != nil {
+		t.Fatalf("an answered request still waits: %s %+v", activity, shown)
+	}
+
+	for i := range agentLimit - 2 {
+		seedSQLiteThread(t, db, "ws", fmt.Sprintf("more-%d", i), working("chat"))
+	}
+	db.mu.Lock()
+	defer db.mu.Unlock()
+	if err := db.checkAgentLimitLocked("grandchild", ""); err == nil {
+		t.Fatal("a grandchild could create one agent too many")
+	}
+	if err := db.checkAgentLimitLocked("chat", "child"); err != nil {
+		t.Fatalf("an agent already at work can take another task: %v", err)
+	}
+}
+
+// Stop ends a Turn kept open for its Agents, with no Provider Turn running, and
 // the Agents it started.
 func TestChatStopEndsWaitingAgentTurn(t *testing.T) {
 	t.Parallel()
@@ -2269,11 +2382,6 @@ func TestChatStopEndsWaitingAgentTurn(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if phase == c.ChatAgentTurnWaiting {
-				if _, err := service.StartTurn(c.ChatSendInput{ThreadID: "parent", CommandID: "follow-up", MessageID: "follow-up", CreatedAt: chatNow(), Content: "And the tests?", Mode: c.ChatSendDirect}); err != nil {
-					t.Fatal("the user could not send while the Turn waited for its Agents:", err)
-				}
-			}
 			if err := service.Interrupt(t.Context(), "parent"); err != nil {
 				t.Fatal(err)
 			}
@@ -2283,9 +2391,6 @@ func TestChatStopEndsWaitingAgentTurn(t *testing.T) {
 			}
 			if _, open := parent.Thread.AgentTurnState(); open || parent.Thread.Status != "interrupted" || parent.Thread.LatestTurn.State != "interrupted" || parent.Thread.LatestTurn.CompletedAt == nil {
 				t.Fatalf("Stop left the parent running: %+v", parent.Thread)
-			}
-			if q := parent.Thread.MessageQueue; phase == c.ChatAgentTurnWaiting && (q == nil || len(q.Items) != 1 || q.Items[0].MessageID != "follow-up") {
-				t.Fatal("the user's message was lost", q)
 			}
 			child, err := db.ReadChatSnapshot("child", 25, nil)
 			if err != nil {
@@ -2314,7 +2419,7 @@ func TestChatHistoricalAgentStopsWatch(t *testing.T) {
 	child := "detached"
 	agent := c.ChatAgent{ID: child, ParentThreadID: "parent", ThreadID: &child, Kind: "managed", UpdatedAt: chatNow()}
 	if err := db.mutateChat("parent", func(thread *c.ChatThread, w *chatWrite) error {
-		recordAgentActivity(thread, w, agent, "run", "", false)
+		recordAgentActivity(thread, w, agent, "run", "", 1)
 		return nil
 	}); err != nil {
 		t.Fatal(err)
@@ -3606,6 +3711,10 @@ func TestSQLiteProviderSettingsPreserveChoices(t *testing.T) {
 	}
 	value.DefaultChatModel = &c.ModelSelection{InstanceID: "chosen-provider", Model: "chosen-model", Options: map[string]any{}}
 	value.CommitMessagePrompt = "Keep my custom instructions"
+	value.AgentModels = []c.AgentModel{
+		{Model: c.ModelSelection{InstanceID: "painter", Model: "big/model", Options: map[string]any{"reasoningEffort": "high"}}, UseFor: "Pictures, \"logos\"\nand icons = 图标"},
+		{Model: c.ModelSelection{InstanceID: "reviewer", Model: "small"}},
+	}
 	ids := []string{"disabled-plugin"}
 	value.DisabledPluginIDs = &ids
 	if _, err = s.SaveProviderApplicationSettings(*value); err != nil {
@@ -3713,6 +3822,19 @@ func TestProviderSettingsServicePreservesOriginalMutationBoundary(t *testing.T) 
 	if got, err = service.Update(context.Background(), patch); err != nil || got.CommitMessageModel == nil || got.CommitMessageModel.InstanceID != "opencode" || got.DefaultChatModel != nil {
 		t.Fatal("saving a non-Codex commit model must not change the default Chat model", err)
 	}
+	// A listed model that is unavailable for now must not block changes to the
+	// rest of the list, but a new choice must exist.
+	got.AgentModels = []c.AgentModel{{Model: c.ModelSelection{InstanceID: "gone", Model: "away"}, UseFor: "pictures"}}
+	if _, err = storage.SaveProviderApplicationSettings(*got); err != nil {
+		t.Fatal(err)
+	}
+	patch, _ = c.ParseProviderApplicationSettingsPatch([]byte(`{"agentModels":[{"model":{"instanceId":"gone","model":"away"},"useFor":"all pictures"},{"model":{"instanceId":"chosen","model":"available"},"useFor":"reviews"}]}`))
+	if got, err = service.Update(context.Background(), patch); err != nil || len(got.AgentModels) != 2 || got.AgentModels[0].UseFor != "all pictures" {
+		t.Fatal("the list lost a change", got, err)
+	}
+	patch, _ = c.ParseProviderApplicationSettingsPatch([]byte(`{"agentModels":[{"model":{"instanceId":"chosen","model":"missing"},"useFor":"reviews"}]}`))
+	_, err = service.Update(context.Background(), patch)
+	requireSSHCode(t, err, "MODEL_NOT_FOUND")
 }
 
 // A restart shows each Provider's last probe result while it is checked again.

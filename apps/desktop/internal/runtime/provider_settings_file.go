@@ -21,7 +21,7 @@ import (
 // feature that reads them:
 //
 //	[chat]                     default_model, title_model, prompt_suggestions,
-//	                           prompt_suggestion_model
+//	                           prompt_suggestion_model, agent_models
 //	[git.commit_message]       model, prompt
 //	[skills]                   disabled (SKILL.md paths), legacy_disabled_ids
 //	[plugins]                  disabled
@@ -58,6 +58,12 @@ type providerFileModel struct {
 	Options  *map[string]any `toml:"options,omitempty"`
 }
 
+// providerFileAgentModel is a model and the work the user finds it suits.
+type providerFileAgentModel struct {
+	providerFileModel
+	UseFor string `toml:"use_for,omitempty"`
+}
+
 type providerFileInstance struct {
 	Kind         string            `toml:"kind,omitempty"`
 	Name         string            `toml:"name,omitempty"`
@@ -84,10 +90,11 @@ func (f providerFileInstance) empty() bool {
 
 type providerFileDocument struct {
 	Chat *struct {
-		DefaultModel          *providerFileModel `toml:"default_model"`
-		TitleModel            *providerFileModel `toml:"title_model"`
-		PromptSuggestions     *bool              `toml:"prompt_suggestions"`
-		PromptSuggestionModel *providerFileModel `toml:"prompt_suggestion_model"`
+		DefaultModel          *providerFileModel       `toml:"default_model"`
+		TitleModel            *providerFileModel       `toml:"title_model"`
+		PromptSuggestions     *bool                    `toml:"prompt_suggestions"`
+		PromptSuggestionModel *providerFileModel       `toml:"prompt_suggestion_model"`
+		AgentModels           []providerFileAgentModel `toml:"agent_models"`
 	} `toml:"chat"`
 	Git *struct {
 		CommitMessage *struct {
@@ -219,6 +226,11 @@ func parseProviderSettings(raw []byte, home string) (providerSettingsState, erro
 			settings["promptSuggestions"] = *doc.Chat.PromptSuggestions
 		}
 		settings["promptSuggestionModel"] = doc.Chat.PromptSuggestionModel.selection()
+		models := []map[string]any{}
+		for _, entry := range doc.Chat.AgentModels {
+			models = append(models, map[string]any{"model": entry.selection(), "useFor": entry.UseFor})
+		}
+		settings["agentModels"] = models
 	}
 	if doc.Git != nil && doc.Git.CommitMessage != nil {
 		settings["commitMessageModel"] = doc.Git.CommitMessage.Model.selection()
@@ -568,6 +580,19 @@ func providerSettingsEdits(previous, next c.ProviderApplicationSettings) ([]prov
 	model([]string{"chat"}, "title_model", previous.ChatTitleModel, next.ChatTitleModel)
 	flag([]string{"chat"}, "prompt_suggestions", previous.PromptSuggestions, next.PromptSuggestions)
 	model([]string{"chat"}, "prompt_suggestion_model", previous.PromptSuggestionModel, next.PromptSuggestionModel)
+	left, _ := json.Marshal(previous.AgentModels)
+	right, _ := json.Marshal(next.AgentModels)
+	if !bytes.Equal(left, right) {
+		var value any
+		if len(next.AgentModels) > 0 {
+			entries := make([]providerFileAgentModel, len(next.AgentModels))
+			for i, entry := range next.AgentModels {
+				entries[i] = providerFileAgentModel{*fileModel(&entry.Model), entry.UseFor}
+			}
+			value = entries
+		}
+		edits = append(edits, providerSettingsEdit{[]string{"chat"}, "agent_models", value})
+	}
 	model([]string{"git", "commit_message"}, "model", previous.CommitMessageModel, next.CommitMessageModel)
 	if previous.CommitMessagePrompt != next.CommitMessagePrompt {
 		var value any

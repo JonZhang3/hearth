@@ -271,7 +271,7 @@ func (d *desktop) sourceChatDetails(ctx *n.Context, worktree string, p chatDetai
 		n.Row(ctx).FillWidth().Height(chatDetailsRowHeight).PaddingX(14).AlignItems(n.Center).Children(func() {
 			n.Text(ctx, tr.ChatAgentsTitle()).SingleLine().Grow(1).MinWidth(0).TextColor(t.Tokens.Color("muted-foreground")).Role(n.RoleHeading)
 		})
-		d.chatAgentGroups(ctx.Key("agents"), tab.WorktreeID, main.snapshot.Thread.ID, main.snapshot.Agents)
+		d.chatAgentGroups(ctx.Key("agents"), tab.WorktreeID, main)
 	}
 	if !remote {
 		d.followChatServices()

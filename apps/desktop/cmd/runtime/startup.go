@@ -319,6 +319,7 @@ func runRuntime(ctx context.Context, options runtimeOptions) (err error) {
 		return err
 	}
 	defer navigation.Close()
+	chats.AttachAgentWorktrees(projects, queue, navigation.ForgetWorktree)
 	providerConfiguration := r.ProviderConfiguration{Storage: storage, Registry: registry, Maintenance: maintenance, Factory: hostProviders.NewProbe, FindProgram: path.find, Chats: chats, Terminals: terminals, MCP: mcp, Queue: queue, Accounts: accounts, Usage: usage}
 	agentHooks, err := r.NewAgentHooks(filepath.Join(options.root, "agent-hooks"))
 	if err != nil {

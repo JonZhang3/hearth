@@ -472,6 +472,11 @@ func (v *chatView) updateTimelineFollow(ctx *n.Context, list n.Element, g chatTi
 		} else {
 			end := g.end()
 			target := min(end, g.rowTop(row))
+			// A row inside a reply has no space of its own above it, so it stops
+			// below the fade at the timeline's top.
+			if p.rows[row-p.historyRows].id == s.jumpID {
+				target = max(0, target-chatTimelineFadeTop)
+			}
 			progress := min(1, max(0, float64(ctx.Now().Sub(s.jumpStart))/float64(250*time.Millisecond)))
 			if ctx.Preferences().ReduceMotion {
 				progress = 1
@@ -618,8 +623,10 @@ func (v *chatView) revealOversizedTurnOutcome(ctx *n.Context, g chatTimelineGeom
 	return false
 }
 
+// chatTimelineMessageRow finds the row of a message by the message's ID, or any
+// row by its own.
 func chatTimelineMessageRow(p *chatTimelineProjection, id string) int {
-	index := slices.IndexFunc(p.rows, func(row chatTurnRow) bool { return row.id == "message:"+id })
+	index := slices.IndexFunc(p.rows, func(row chatTurnRow) bool { return row.id == "message:"+id || row.id == id })
 	if index < 0 {
 		return -1
 	}

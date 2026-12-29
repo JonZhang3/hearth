@@ -109,3 +109,49 @@ func (s *ChatService) publishChatWatches(snapshot *c.ChatThreadSnapshot, managed
 		drain()
 	}
 }
+
+// publishAgentRow republishes the Chats above a child once what their row for
+// it shows changes: what the child asks, which the user answers there, or the
+// tool call it is at.
+func (s *ChatService) publishAgentRow(thread c.ChatThread) {
+	if thread.CreatedBy != "agent" || thread.ParentThreadID == nil {
+		return
+	}
+	shown := ""
+	if thread.Status == "running" && thread.LatestTurn != nil {
+		s.storage.mu.Lock()
+		requests, err := s.storage.pendingInteractionsLocked(thread.ID)
+		var doing *c.ChatActivity
+		if err == nil {
+			doing, err = s.storage.agentDoingLocked(thread.ID, thread.LatestTurn.TurnID)
+		}
+		s.storage.mu.Unlock()
+		if err != nil {
+			return
+		}
+		for _, request := range requests {
+			shown += request.ID + "\n"
+		}
+		if doing != nil {
+			shown += doing.ID
+		}
+	}
+	var previous any
+	if shown == "" {
+		previous, _ = s.agentRows.LoadAndDelete(thread.ID)
+	} else {
+		previous, _ = s.agentRows.Swap(thread.ID, shown)
+	}
+	if previous == nil && shown == "" || previous == any(shown) {
+		return
+	}
+	seen := map[string]bool{thread.ID: true}
+	for parent := thread.ParentThreadID; parent != nil && !seen[*parent]; {
+		seen[*parent] = true
+		above, err := s.publish(*parent)
+		if err != nil || above.Thread.CreatedBy != "agent" {
+			return
+		}
+		parent = above.Thread.ParentThreadID
+	}
+}

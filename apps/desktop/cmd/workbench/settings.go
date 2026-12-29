@@ -191,6 +191,9 @@ func (d *desktop) closeSettings(ctx *n.Context) {
 	if d.settings.section == "git" {
 		d.commitSourcePrompt()
 	}
+	if d.settings.section == agentModelsPage {
+		d.commitAgentModels()
+	}
 	d.settings.source.picker.open = false
 	d.settings.skills.detailOpen = false
 	d.settings.skills.detailVersion++
@@ -222,6 +225,7 @@ func (d *desktop) settingsPage(ctx *n.Context) {
 	rows = append(rows,
 		settingRow{id: "mcp-overview", section: "mcp", label: "MCP", description: d.tr.SettingsMcpDescription(), keywords: []string{"mcp", "model context protocol", "stdio", "http", "Codex", "Claude", "OpenCode", "Pi"}, searchOnly: true},
 		settingRow{id: "plugins-overview", section: "plugins", label: tr.SettingsSectionsPlugins(), description: tr.SettingsPluginsDescription(), keywords: []string{"plugin", "supabase", "cloudflare", "github"}, searchOnly: true},
+		settingRow{id: agentModelsRow, section: agentModelsPage, label: tr.SettingsProvidersAgentModels(), description: tr.SettingsProvidersAgentModelsDescription(), keywords: []string{tr.SettingsProvidersAgentModelsUseFor()}, searchOnly: true},
 		settingRow{id: "ssh-targets", section: "ssh", label: tr.SshTargets(), description: tr.SshDescription(), keywords: []string{"ssh", "remote", "host", "worktree", "远程", "主机"}, searchOnly: true},
 	)
 	rows = append(rows, settingRow{id: "archived-chats", section: "archived-chats", label: tr.SettingsArchiveTitle(), keywords: []string{"archive", tr.SettingsArchiveRestore()}, searchOnly: true})
@@ -387,12 +391,16 @@ func (d *desktop) settingsPage(ctx *n.Context) {
 								d.settingsShortcutsPage(ctx, width-navigation-2*padding)
 								return
 							}
-							if state.section == "providers" {
+							if state.section == "providers" || state.section == agentModelsPage {
 								contentWidth := width - navigation - 2*padding
 								if width >= 768 {
 									contentWidth -= 8
 								}
-								d.providerSettingsPage(ctx, min(contentWidth, 768))
+								if state.section == "providers" {
+									d.providerSettingsPage(ctx, min(contentWidth, 768))
+								} else {
+									d.agentModelsSettingsPage(ctx, min(contentWidth, 768))
+								}
 								return
 							}
 							if id, ok := settingsProjectID(state.section); ok {
@@ -573,6 +581,7 @@ var settingsNavigation = []struct {
 		{"git", "GitCompareArrowsIcon", i18n.Translator.SettingsSectionsGitSourceControl},
 		{"ssh", "ServerStack01Icon", i18n.Translator.SettingsSectionsSsh},
 		{"plugins", "PuzzleIcon", i18n.Translator.SettingsSectionsPlugins},
+		{agentModelsPage, "SplitIcon", i18n.Translator.SettingsProvidersAgentModels},
 	}},
 	{i18n.Translator.SettingsGroupsAiCapabilities, []settingsDestination{
 		{"providers", "BotIcon", i18n.Translator.SettingsSectionsProviders},
@@ -618,6 +627,9 @@ func (d *desktop) selectSettingsSection(section, reveal string) {
 	if state.section == "git" && section != "git" {
 		d.commitSourcePrompt()
 		state.source.picker.open = false
+	}
+	if state.section == agentModelsPage {
+		d.commitAgentModels()
 	}
 	if section == "ssh" && state.section != section {
 		state.ssh.loaded = false

@@ -947,6 +947,26 @@ func (d *desktop) chatToolCodeSection(ctx *n.Context, title, code, metadata, cop
 	})
 }
 
+// chatToolAction names what kind of work a tool call does, also for records that
+// carry only the Provider's own item.
+func chatToolAction(a c.ChatActivity, item map[string]any) string {
+	if a.Tool != nil && a.Tool.Action != "" {
+		return string(a.Tool.Action)
+	}
+	if action := toolText(a.Payload["action"]); action != "" {
+		return action
+	}
+	switch item["type"] {
+	case "commandExecution":
+		return "run"
+	case "fileChange":
+		return "edit"
+	case "webSearch":
+		return "search"
+	}
+	return ""
+}
+
 // The collapsed group describes the invocation, never its streaming output.
 func (d *desktop) runningToolHeader(a c.ChatActivity) (string, string) {
 	if tool := chatToolIdentityFor(a); tool.computerUse {
@@ -960,20 +980,7 @@ func (d *desktop) runningToolHeader(a c.ChatActivity) (string, string) {
 		}
 		return label, chatToolIcon("view-image")
 	}
-	action := toolText(a.Payload["action"])
-	if a.Tool != nil {
-		action = string(a.Tool.Action)
-	}
-	if action == "" {
-		switch item["type"] {
-		case "commandExecution":
-			action = "run"
-		case "fileChange":
-			action = "edit"
-		case "webSearch":
-			action = "search"
-		}
-	}
+	action := chatToolAction(a, item)
 	target := toolText(a.Payload["target"], item["command"], item["query"], item["path"], item["tool"], a.Title)
 	if actions := chatCommandActions(a, item); len(actions) == 1 {
 		op := actions[0]

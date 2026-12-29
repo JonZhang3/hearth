@@ -10,6 +10,7 @@ import (
 	"image"
 	"image/png"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -920,8 +921,8 @@ for line in sys.stdin:
         out(type='stream_event', event={'type':'content_block_start','index':0,'content_block':{'type':'text'}})
         stream(50)
         servers = json.load(open(sys.argv[len(sys.argv) - 1 - sys.argv[::-1].index('--mcp-config') + 1]))['mcpServers']
-        reader = next(name for name in servers if name.startswith('hearth_agents_'))
-        out(type='control_request', request_id='read', request={'subtype':'can_use_tool','tool_name':'mcp__' + reader + '__read_thread','tool_use_id':'read','input':{'threadId':'other'}})
+        own = next(name for name in servers if name.startswith('hearth_agents_'))
+        out(type='control_request', request_id='read', request={'subtype':'can_use_tool','tool_name':'mcp__' + own + '__create_agent','tool_use_id':'read','input':{'title':'x','prompt':'x'}})
     elif event['type'] == 'control_response' and event['response']['request_id'] == 'read':
         assert event['response']['response']['behavior'] == 'allow'
         out(type='control_request', request_id='ask', request={'subtype':'can_use_tool','tool_name':'Bash','tool_use_id':'call','input':{'command':'touch a'},'permission_suggestions':[
@@ -4042,6 +4043,38 @@ func TestEditingAnEarlierMessageContinuesFromThere(t *testing.T) {
 	f.expect(f.memory()[3:], "one+reply-to-one+changed", "one+reply-to-one+changed+reply-to-changed+next")
 	if count := sqliteCount(t, f.storage, `SELECT COUNT(*) FROM chat_replaced_items WHERE thread_id='chat' AND kind='message'`); count != 4 {
 		t.Fatalf("%d replaced messages are stored", count)
+	}
+}
+
+// A message taken back takes along what Hearth told the Provider with it, so the
+// message in its place must tell it again.
+func TestEditedMessageBringsTheModelListAgain(t *testing.T) {
+	t.Parallel()
+	f := newRewindFixture(t)
+	settings, err := f.storage.GetProviderApplicationSettings()
+	if err != nil {
+		t.Fatal(err)
+	}
+	settings.AgentModels = []c.AgentModel{{Model: c.ModelSelection{InstanceID: "codex", Model: "fixture"}, UseFor: "drawing pictures"}}
+	f.send("one")
+	if _, err := f.storage.SaveProviderApplicationSettings(*settings); err != nil {
+		t.Fatal(err)
+	}
+	f.send("two", "three")
+	f.edit("user-two", "changed")
+	f.contents()
+	brought := map[string]bool{}
+	snapshot, err := f.storage.ReadChatSnapshot("chat", 25, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, message := range snapshot.Messages {
+		if message.Role == "user" {
+			brought[message.Content] = message.AgentModels != ""
+		}
+	}
+	if !maps.Equal(brought, map[string]bool{"one": false, "changed": true}) {
+		t.Fatalf("the messages that brought the list: %v", brought)
 	}
 }
 

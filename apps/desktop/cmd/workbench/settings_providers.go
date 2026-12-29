@@ -38,7 +38,8 @@ type providerSettingsView struct {
 	selected, tab string
 	// usageRead is the instance whose every account's usage was read when its
 	// page opened, with the account in use where only that one can be read.
-	usageRead string
+	usageRead   string
+	agentModels agentModelsSettings
 }
 
 type providerSettingsCard struct {
@@ -175,23 +176,28 @@ func (d *desktop) providerSettingsDescribedSection(ctx *n.Context, title, descri
 	root := n.Column(ctx).FillWidth().Gap(10).Label(title)
 	root.Children(func() {
 		if title != "" {
-			n.Column(ctx).FillWidth().MinWidth(0).Gap(2).Children(func() {
-				n.Row(ctx).FillWidth().AlignItems(n.Center).Gap(8).PaddingStart(4).Children(func() {
-					n.Box(ctx).Size(12, 1).Background(d.theme.Tokens.Color("edge")).AccessHidden(true)
-					n.Text(ctx, title).Grow(1).MinWidth(0).TextColor(d.theme.Tokens.Color("muted-foreground")).Role(n.RoleHeading).Level(2)
-					if action != nil {
-						action()
-					}
-				})
-				if description != "" {
-					n.Text(ctx, description).Wrap().PaddingStart(24).TextColor(d.theme.Tokens.Color("faint-foreground")).FontFeatures("tnum")
-				}
-			})
+			d.providerSettingsHeading(ctx, title, description, action)
 		}
 		panel := n.Column(ctx).FillWidth().Radius(u.RadiusXL).Border(1, d.theme.Tokens.Color("edge")).Clip()
 		panel.Children(content)
 	})
 	return root
+}
+
+// providerSettingsHeading is a section's title row and its description.
+func (d *desktop) providerSettingsHeading(ctx *n.Context, title, description string, action func()) {
+	n.Column(ctx).FillWidth().MinWidth(0).Gap(2).Children(func() {
+		n.Row(ctx).FillWidth().AlignItems(n.Center).Gap(8).PaddingStart(4).Children(func() {
+			n.Box(ctx).Size(12, 1).Background(d.theme.Tokens.Color("edge")).AccessHidden(true)
+			n.Text(ctx, title).Grow(1).MinWidth(0).TextColor(d.theme.Tokens.Color("muted-foreground")).Role(n.RoleHeading).Level(2)
+			if action != nil {
+				action()
+			}
+		})
+		if description != "" {
+			n.Text(ctx, description).Wrap().PaddingStart(24).TextColor(d.theme.Tokens.Color("faint-foreground")).FontFeatures("tnum")
+		}
+	})
 }
 
 func (d *desktop) providerSettingsDivider(ctx *n.Context) {
@@ -253,6 +259,17 @@ type providerModelSetting struct {
 	saved                 func(*c.ProviderApplicationSettings) *c.ModelSelection
 }
 
+// settingModelEntries lists the enabled Providers a setting can take a model of.
+func (d *desktop) settingModelEntries() []c.ChatConfigurationProvider {
+	entries := []c.ChatConfigurationProvider{}
+	for _, entry := range d.sidebarProviders.entries {
+		if entry.Config.Enabled && entry.Snapshot != nil {
+			entries = append(entries, chatConfigurationProvider(entry))
+		}
+	}
+	return entries
+}
+
 func (d *desktop) providerModelPicker(ctx *n.Context, setting providerModelSetting) {
 	s, tr := &d.settings.providers, d.tr
 	if s.settings == nil {
@@ -262,12 +279,6 @@ func (d *desktop) providerModelPicker(ctx *n.Context, setting providerModelSetti
 	fallback := &modelPickerDefault{
 		Label: setting.automatic, OtherLabel: tr.SettingsProvidersChooseOtherTitleModel(),
 		Unavailable: tr.SettingsProvidersTitleModelUnavailable, Select: func() { d.saveProviderSetting(key, nil) },
-	}
-	entries := []c.ChatConfigurationProvider{}
-	for _, entry := range d.sidebarProviders.entries {
-		if entry.Config.Enabled && entry.Snapshot != nil {
-			entries = append(entries, chatConfigurationProvider(entry))
-		}
 	}
 	if payload, ok := s.unsavedProviderSetting(key); ok {
 		current = nil
@@ -281,7 +292,7 @@ func (d *desktop) providerModelPicker(ctx *n.Context, setting providerModelSetti
 	state := n.Local(owner, "model-picker", func() modelPickerState { return modelPickerState{} })
 	owner.Children(func() {
 		d.modelPicker(ctx, state, modelPickerOptions{
-			Entries:   entries,
+			Entries:   d.settingModelEntries(),
 			Selection: selection,
 			Loading:   d.sidebarProviders.loading,
 			Outline:   true,

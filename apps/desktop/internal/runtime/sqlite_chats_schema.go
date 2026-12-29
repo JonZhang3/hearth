@@ -197,7 +197,8 @@ END;
 
 // insertChatThreadLocked stores a new Thread in the Chat it belongs to: its
 // parent's, its edit-version root's, or a new Chat of its own in the Thread's
-// Worktree. A Thread of an existing Chat runs in that Chat's Worktree.
+// Worktree. A Thread of an existing Chat runs in that Chat's Worktree, unless it
+// is an Agent Thread with a Worktree of its own.
 func (s *SQLiteStorage) insertChatThreadLocked(ctx context.Context, thread *c.ChatThread, raw string, updatedAt string) error {
 	var parent string
 	if thread.ParentThreadID != nil {
@@ -208,6 +209,7 @@ func (s *SQLiteStorage) insertChatThreadLocked(ctx context.Context, thread *c.Ch
 	}
 	_ = json.Unmarshal(thread.Branch, &branch)
 	var chat string
+	var own *string // The Worktree of an Agent Thread that does not share its Chat's.
 	err := s.conn.QueryRowContext(ctx, `SELECT COALESCE(
 		(SELECT chat_id FROM chat_threads WHERE thread_id=?1 AND thread_id!=?3),
 		(SELECT chat_id FROM chat_threads WHERE thread_id=?2 AND thread_id!=?3), ?3)`, parent, branch.Root, thread.ID).Scan(&chat)
@@ -233,10 +235,13 @@ func (s *SQLiteStorage) insertChatThreadLocked(ctx context.Context, thread *c.Ch
 			return err
 		}
 		if worktree != thread.WorktreeID {
-			return fmt.Errorf("Thread %q must run in its Chat's Worktree", thread.ID)
+			if thread.CreatedBy != "agent" {
+				return fmt.Errorf("Thread %q must run in its Chat's Worktree", thread.ID)
+			}
+			own = &thread.WorktreeID
 		}
 	}
-	_, err = s.conn.ExecContext(ctx, `INSERT INTO chat_threads(thread_id,chat_id,snapshot_json,updated_at) VALUES(?,?,`+storedChatThread+`,?)`, thread.ID, chat, raw, updatedAt)
+	_, err = s.conn.ExecContext(ctx, `INSERT INTO chat_threads(thread_id,chat_id,snapshot_json,updated_at,worktree_id) VALUES(?,?,`+storedChatThread+`,?,?)`, thread.ID, chat, raw, updatedAt, own)
 	return err
 }
 
@@ -293,7 +298,7 @@ func (s *SQLiteStorage) rehomeChatThreadsLocked(ctx context.Context, thread stri
 		// A Thread waiting on the user stays flagged in its new Chat. The
 		// alias differs from the ones the flag queries use inside.
 		`INSERT INTO chats(id, project_id, worktree_id, kind, state, active_thread_id, created_at, sort_at, response_at, archived_at, working, attention, starting)
-		  SELECT moved.thread_id, chat.project_id, chat.worktree_id, 'provider', ` + chatSQL(chatStateOf, "moved.snapshot_json") + `, moved.thread_id,
+		  SELECT moved.thread_id, chat.project_id, COALESCE(moved.worktree_id, chat.worktree_id), 'provider', ` + chatSQL(chatStateOf, "moved.snapshot_json") + `, moved.thread_id,
 		    COALESCE(json_extract(moved.snapshot_json, '$.createdAt'), moved.updated_at), ` + chatStamp(chatSQL(chatSortOf, "moved.thread_id")) + `,
 		    ` + chatSQL(chatResponseOf, "moved.thread_id") + `,
 		    json_extract(moved.snapshot_json, '$.archivedAt'), json_extract(moved.snapshot_json, '$.status') = 'running',
@@ -302,6 +307,9 @@ func (s *SQLiteStorage) rehomeChatThreadsLocked(ctx context.Context, thread stri
 		  WHERE o.chat_id = o.thread_id AND moved.chat_id != moved.thread_id`,
 		`UPDATE chat_threads SET chat_id = (SELECT o.chat_id FROM temp.chat_thread_owner o WHERE o.thread_id = chat_threads.thread_id)
 		  WHERE chat_id = ?1 AND thread_id IN (SELECT thread_id FROM temp.chat_thread_owner WHERE chat_id != ?1)`,
+		// A Worktree of its own is now its Chat's.
+		`UPDATE chat_threads SET worktree_id = NULL WHERE worktree_id = (SELECT worktree_id FROM chats WHERE id = chat_threads.chat_id)
+		  AND thread_id IN (SELECT thread_id FROM temp.chat_thread_owner WHERE chat_id != ?1)`,
 		// An Agent Thread's own view goes with it.
 		`UPDATE chat_views SET chat_id = (SELECT t.chat_id FROM chat_threads t WHERE t.thread_id = chat_views.view_id)
 		  WHERE chat_id = ?1 AND EXISTS (SELECT 1 FROM chat_threads t WHERE t.thread_id = chat_views.view_id AND t.chat_id != ?1)`,

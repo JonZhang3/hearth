@@ -272,6 +272,20 @@ func (service *ChatService) projectAgentSummary(id string) (c.ChatSummary, bool,
 		permission = permission || a.Kind == "approval"
 		input = input || a.Kind == "user-input"
 	}
+	// A child's request is shown and answered in the Chat the user started. That
+	// Chat waits for the user, and tells so once, while the child is at work.
+	if t.CreatedBy == "agent" && t.ParentThreadID != nil {
+		permission, input = false, false
+	}
+	for _, a := range snapshot.Agents {
+		if t.CreatedBy == "agent" {
+			break
+		}
+		if a.Request != nil {
+			permission = permission || a.Request.Kind == "approval"
+			input = input || a.Request.Kind == "user-input"
+		}
+	}
 	if input {
 		activity = "waiting-input"
 	}
@@ -284,6 +298,9 @@ func (service *ChatService) projectAgentSummary(id string) (c.ChatSummary, bool,
 	}
 	canArchive := (t.MessageCount > 0 || t.Rewinds > 0) && t.ActiveTurnID == nil && t.Status != "running" && activity != "connecting" && !permission && !input
 	summary := c.ChatSummary{Kind: "chat", ChatID: metadata.chat, ProjectID: metadata.project, ExecutionLive: &live, WorktreeID: t.WorktreeID, Title: t.Title, ProviderKind: metadata.kind, ModelID: t.ModelID, ProviderInstanceID: t.ProviderInstanceID, Activity: activity, CreatedAt: t.CreatedAt, UpdatedAt: t.UpdatedAt, LastResponseAt: metadata.response, CompletionID: completion, CanArchive: &canArchive, SortAt: metadata.sortAt, TabID: tabID, ThreadID: id, Sequence: &snapshot.SnapshotSequence}
+	if t.CreatedBy == "agent" {
+		summary.ParentThreadID = t.ParentThreadID
+	}
 	// An unsent Chat joins navigation with its first message, like Codex, and
 	// stays there when that message is taken back.
 	// A side chat is presented beside its parent, never as a top-level Chat.

@@ -43,7 +43,7 @@ func (s *SQLiteStorage) chatThreadWorktree(ctx context.Context, id string) (stri
 // chatThreadWorktreeLocked returns "" when no Thread has the identity.
 func (s *SQLiteStorage) chatThreadWorktreeLocked(ctx context.Context, id string) (string, error) {
 	var worktree string
-	err := s.conn.QueryRowContext(ctx, `SELECT chat.worktree_id FROM chat_threads t JOIN chats chat ON chat.id=t.chat_id WHERE t.thread_id=?`, id).Scan(&worktree)
+	err := s.conn.QueryRowContext(ctx, `SELECT `+chatSQL(chatThreadWorktreeID, "t")+` FROM chat_threads t WHERE t.thread_id=?`, id).Scan(&worktree)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", nil
 	}
@@ -415,33 +415,36 @@ func (s *SQLiteStorage) readChatHistory(input c.ChatHistoryRead, before *int64, 
 	}
 	// Pending requests are actionable independently of the transcript page.
 	// Paging backward must not hide an approval or an unanswered question.
-	pending, err := s.conn.QueryContext(context.Background(), `SELECT snapshot_json FROM chat_activities WHERE thread_id=? AND json_extract(snapshot_json,'$.status')='pending' AND json_extract(snapshot_json,'$.kind') IN ('approval','user-input') ORDER BY created_at,activity_id`, id)
+	if result.PendingInteractions, err = s.pendingInteractionsLocked(id); err != nil {
+		return nil, err
+	}
+	return result, nil
+}
+
+// pendingInteractionsLocked returns what a Chat waits for the user to approve or
+// answer, oldest first.
+func (s *SQLiteStorage) pendingInteractionsLocked(id string) ([]c.ChatActivity, error) {
+	rows, err := s.conn.QueryContext(context.Background(), `SELECT snapshot_json FROM chat_activities WHERE thread_id=? AND json_extract(snapshot_json,'$.status')='pending' AND json_extract(snapshot_json,'$.kind') IN ('approval','user-input') ORDER BY created_at,activity_id`, id)
 	if err != nil {
 		return nil, err
 	}
-	result.PendingInteractions = []c.ChatActivity{}
-	for pending.Next() {
+	defer func() { _ = rows.Close() }()
+	pending := []c.ChatActivity{}
+	for rows.Next() {
 		var raw string
 		var item c.ChatActivity
-		if err = pending.Scan(&raw); err == nil {
-			err = json.Unmarshal([]byte(raw), &item)
+		if err := rows.Scan(&raw); err != nil {
+			return nil, err
 		}
-		if err != nil {
-			break
+		if err := json.Unmarshal([]byte(raw), &item); err != nil {
+			return nil, err
 		}
 		if len(item.Interaction) == 0 {
 			item.Interaction = projectChatInteraction(item, "")
 		}
-		result.PendingInteractions = append(result.PendingInteractions, item)
+		pending = append(pending, item)
 	}
-	if err == nil {
-		err = pending.Err()
-	}
-	_ = pending.Close()
-	if err != nil {
-		return nil, err
-	}
-	return result, nil
+	return pending, rows.Err()
 }
 
 func (s *SQLiteStorage) readChatQuestionsLocked(thread *c.ChatThread, after *c.ChatQuestionCursor) (*c.ChatQuestionIndex, error) {
@@ -729,7 +732,7 @@ func queryChatPageRows(conn *sql.Conn, query string, args []any, accept func(raw
 func (s *SQLiteStorage) ListChatThreads(worktreeID string) ([]c.ChatThread, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	rows, err := s.conn.QueryContext(context.Background(), `SELECT `+chatSQL(chatThreadJSON, "t")+` FROM chat_threads t WHERE `+chatSQL(chatThreadInWorktree, "t")+` ORDER BY t.updated_at DESC,t.thread_id`, worktreeID)
+	rows, err := s.conn.QueryContext(context.Background(), `SELECT `+chatSQL(chatThreadJSON, "t")+` FROM chat_threads t WHERE t.thread_id IN (`+chatThreadsOfWorktree+`) ORDER BY t.updated_at DESC,t.thread_id`, worktreeID)
 	if err != nil {
 		return nil, err
 	}

@@ -37,6 +37,16 @@ func GetReasoningAuto(selection *c.ModelSelection) bool {
 	value, _ := selection.Options[ReasoningAutoOptionID].(bool)
 	return value
 }
+
+// EffortLevels lists the reasoning efforts a model offers and names the option
+// that holds the chosen one. OpenCode calls them variants.
+func EffortLevels(model *c.ProviderModel) (option string, levels []string) {
+	if len(model.ReasoningEfforts) == 0 && len(model.VariantOptions) > 0 {
+		return ModelVariantOptionID, model.VariantOptions
+	}
+	return ReasoningEffortOptionID, model.ReasoningEfforts
+}
+
 func ModelHasReasoningEffort(model *c.ProviderModel) bool {
 	return model != nil && len(model.ReasoningEfforts) > 0
 }

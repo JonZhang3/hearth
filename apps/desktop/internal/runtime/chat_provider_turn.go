@@ -162,6 +162,7 @@ func (p *chatProviderTurn) started() error {
 		}
 		if message != nil && message.ThreadID == thread.ID {
 			p.service.storage.recordAcceptedChatConfigurationLocked(thread, write, message, p.thread.ModelID, p.thread.ProviderAccountID)
+			message.AgentModels = p.execution.agentModels
 			message.Status, message.TurnID, message.LogicalTurnID, message.UpdatedAt = "done", p.execution.logicalTurn, p.execution.logicalTurn, chatNow()
 			write.Messages = append(write.Messages, *message)
 		}
@@ -317,6 +318,9 @@ func (service *ChatService) runOtherChatProvider(ctx context.Context, execution 
 		p.priorAssistant = native.LastAssistantUUID
 		p.claudeFork, p.claudeRewind = native.ClaudeFork, native.ClaudeRewind
 	}
+	if err := p.tellAgentModels(ctx, native); err != nil {
+		return err
+	}
 	execution.mu.Lock()
 	execution.providerReply = p.reply
 	execution.mu.Unlock()
@@ -338,6 +342,25 @@ func (service *ChatService) runOtherChatProvider(ctx context.Context, execution 
 		return errors.New("Unsupported Chat Provider")
 	}
 	return cmp.Or(err, p.closeStream())
+}
+
+// tellAgentModels adds the user's list of models to the message if the session,
+// nil for a new one, has yet to learn it. A command takes everything after its
+// name as its own, so the message after it brings the list.
+func (p *chatProviderTurn) tellAgentModels(ctx context.Context, native *chatNativeSession) error {
+	if p.command != "" || p.execution.agentModels != "" {
+		return nil
+	}
+	note, identity, err := p.service.agentModelNote(ctx, p.thread, native)
+	if err != nil || note == "" {
+		return err
+	}
+	if p.config.Kind == "antigravity" && len(p.text())-len(p.handoff)+len(note)+len("\n\n") > antigravityPromptLimit {
+		return nil // A shorter message brings it.
+	}
+	p.input = append(p.input, codex.TurnInput{Type: "text", Text: note})
+	p.execution.agentModels = identity
+	return nil
 }
 
 func (p *chatProviderTurn) text() string {

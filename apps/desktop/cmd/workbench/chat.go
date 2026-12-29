@@ -88,6 +88,10 @@ type chatView struct {
 	turnChanges map[string]*chatTurnChangesState
 	// agentListOpen holds the Agent summaries the user expanded or collapsed.
 	agentListOpen map[string]bool
+	// agentRequests holds what this Chat's children ask, by Agent, each in a
+	// view of its own whose agentRequest names the request.
+	agentRequests map[string]*chatView
+	agentRequest  string
 	// agentsListState scrolls this Chat's Agents list.
 	agentsListState n.ListState
 	// agentTranscript marks a child Agent's read-only transcript, which has
@@ -142,6 +146,7 @@ type chatView struct {
 	composerText                 n.Rect                    // the Composer's text as last laid out
 	messageColumn                n.Rect                    // the transcript's message column as last laid out
 	composerGutter               float32                   // the Composer lane's side margin
+	top                          float32                   // where the Chat begins, below the Tabs, in window DIPs
 	sendRowExtra                 float32                   // what a sent message's row shows besides its copy, as last measured
 	draftImages                  map[string]chatDraftImage // the Composer's picture cards by ID
 	timelineTop                  float32                   // the transcript list's top edge as last laid out
@@ -1008,10 +1013,6 @@ func (d *desktop) submitChat(view *chatView, mode c.ChatSendMode) {
 	messageID := uuid.NewString()
 	view.pendingSendID = messageID
 	thread := view.snapshot.Thread
-	if agent, ok := thread.AgentTurnState(); ok && agent.Phase == c.ChatAgentTurnWaiting && mode == c.ChatSendDirect {
-		// While the Turn only waits for its Agents, a message waits in the queue.
-		mode = c.ChatSendQueue
-	}
 	commandID := uuid.NewString()
 	createdAt := time.Now().UTC().Format(time.RFC3339Nano)
 	idle := thread.Status != "running" && thread.ActiveTurnID == nil && (thread.MessageQueue == nil || len(thread.MessageQueue.Items) == 0)
@@ -1081,6 +1082,7 @@ func (d *desktop) submitChat(view *chatView, mode c.ChatSendMode) {
 					runs = fresh.Thread.WorktreeID
 				}
 				d.promoteChatLanding(threadID, runs)
+				d.rememberAgentModels(body, document)
 			}
 			if !accepted {
 				view.dropPendingSend()
@@ -1196,6 +1198,7 @@ func (d *desktop) chatContent(ctx *n.Context, tab *c.ChatTab) {
 	// A Chat's frame mounts anew when it is presented, with no width on its
 	// first frame. That is not a narrow window: until it is measured, use the
 	// width the Chat area last had, so the details card keeps its place.
+	view.top = frame.LayoutBounds().Y
 	width := frame.LayoutBounds().W
 	if width > 0 {
 		d.chat.frameWidth = width

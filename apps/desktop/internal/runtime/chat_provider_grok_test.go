@@ -363,6 +363,7 @@ func TestGrokMcpTools(t *testing.T) {
 		settledReplies(t, f.service, f.storage, f.replies...)
 	}
 	call("hearth_agents__read_thread", "{}", "")
+	call("hearth_agents__create_agent", "{}", "")
 	call("hearth_browser_2__browser_tabs", "{}", "")
 	call("hearth_browser_2__browser_act", `{"action":"click"}`, "decline")
 	// The user's own server is no part of Hearth, whatever its tools are called.

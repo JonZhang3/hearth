@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"strings"
 
+	"github.com/JonZhang3/hearth/apps/desktop/internal/assets"
 	"github.com/JonZhang3/hearth/apps/desktop/internal/icons"
 	c "github.com/JonZhang3/hearth/internal/contracts"
 	core "github.com/JonZhang3/hearth/internal/core"
@@ -203,11 +204,40 @@ func inlineLabel(label string, font n.Font, available float32) (*n.TextLayout, f
 // chatReferenceIcon marks a Chat wherever one can be referenced.
 const chatReferenceIcon = "Chat01Icon"
 
-// composerPill draws a reference to another Chat or to a plugin: a pill of the
-// given surface with an icon and the title in the text's own font and baseline.
+// referenceMark is the picture of what a reference names and the color to draw it
+// in, which is transparent for a mark with colors of its own.
+func (d *desktop) referenceMark(reference *c.ChatFileContext, text n.Color) (n.ImageSource, n.Color) {
+	switch reference.Kind {
+	case c.ChatContextPlugin:
+		return d.pluginGlyph(reference.PluginID, text)
+	case c.ChatContextAgent:
+		if kind := d.providerInstanceKind(reference.ProviderInstanceID); kind != "" {
+			return assets.ProviderMark(kind, d.theme.Tokens.Dark), n.Transparent
+		}
+		return icons.Get("BotIcon", false), text
+	}
+	return icons.Get(chatReferenceIcon, false), d.theme.Tokens.Color("muted-foreground")
+}
+
+// agentLabel splits the label of a picked agent into its name and what was chosen
+// for it.
+func (d *desktop) agentLabel(reference *c.ChatFileContext) (name, detail string) {
+	for _, entry := range d.chat.catalog {
+		if entry.InstanceID == reference.ProviderInstanceID && reference.ModelID != "" {
+			if chosen, ok := strings.CutPrefix(reference.Label, entry.DisplayName+" "); ok {
+				return entry.DisplayName, chosen
+			}
+		}
+	}
+	return reference.Label, ""
+}
+
+// composerPill draws a reference to another Chat, a plugin or an agent: a pill of
+// the given surface with its mark, colored as referenceMark says, and the title in
+// the text's own font and baseline. detail follows the title in a quieter color.
 // The pill is taller than the text it takes up, so a line with one keeps its
 // height.
-func (d *desktop) composerPill(title string, svg *n.SVG, surface, foreground, icon n.Color, maxWidth float32) composerObjectArt {
+func (d *desktop) composerPill(title, detail string, mark n.ImageSource, surface, foreground, icon n.Color, maxWidth float32) composerObjectArt {
 	const (
 		padX    = 8 // between the pill's edge and its content
 		iconGap = 5
@@ -225,12 +255,26 @@ func (d *desktop) composerPill(title string, svg *n.SVG, surface, foreground, ic
 	if lines := layout.Lines(); len(lines) != 0 {
 		labelBaseline = lines[0].Baseline
 	}
+	quiet, gap, titleWidth := layout, float32(5), width
+	if detail != "" {
+		var detailWidth float32
+		quiet, detailWidth = inlineLabel(detail, n.Font{Family: d.theme.UIFont, Size: size}, maxWidth-2*padX-size-iconGap-width-gap)
+		width += gap + detailWidth
+	}
 	return composerObjectArt{Width: width + size + iconGap + 2*(padX+margin), Height: size, Draw: func(p *n.Painter, r n.Rect, baseline float32) {
 		center := baseline - inkCenter*size
 		pill := n.Rect{X: r.X + margin, Y: center - height/2, W: r.W - 2*margin, H: height}
 		p.Fill(pill, surface, radius)
-		p.Icon(svg, n.Rect{X: pill.X + padX, Y: center - size/2, W: size, H: size}, icon)
+		box := n.Rect{X: pill.X + padX, Y: center - size/2, W: size, H: size}
+		if svg, ok := mark.(*n.SVG); ok && icon != n.Transparent {
+			p.Icon(svg, box, icon)
+		} else {
+			p.Image(mark, box, n.Contain)
+		}
 		p.TextLayout(layout, pill.X+padX+size+iconGap, baseline-labelBaseline, foreground)
+		if detail != "" {
+			p.TextLayout(quiet, pill.X+padX+size+iconGap+titleWidth+gap, baseline-labelBaseline, foreground.Alpha(.65))
+		}
 	}}
 }
 

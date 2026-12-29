@@ -388,10 +388,21 @@ func (d *desktop) chatTimeline(ctx *n.Context, view *chatView, detailsWidth, com
 				d.chatEarlierRow(ctx, view, window, history)
 			})
 		}
-		if !geometry.ready || window == nil && (len(rows) == 0 || !scroll.departed || geometry.contentGap() < chatScrollButtonDistance) {
+		if !geometry.ready {
+			return
+		}
+		attention := view.agentAttention(projection, geometry)
+		returnable := window != nil || len(rows) > 0 && scroll.departed && geometry.contentGap() >= chatScrollButtonDistance
+		if !returnable && !attention.hidden {
 			return
 		}
 		n.Column(ctx.Key("timeline-actions")).Absolute().Bottom(composerHeight + 12).Left(0).Right(detailsWidth).AlignItems(n.Center).Gap(6).PassThrough().Children(func() {
+			if attention.hidden && d.chatAttentionButton(ctx.Key("agent-attention"), attention).Clicked() {
+				d.showAgentRequest(ctx, view, attention)
+			}
+			if !returnable {
+				return
+			}
 			if window != nil && window.nextMessage != "" && window.newerFailed && view.timeline.AtEnd() {
 				if t.Button(ctx, u.ButtonOptions{Label: tr.ChatTimelineLoadNewer(), Variant: u.ButtonGhost, Size: "sm"}).Clicked() {
 					d.loadNewerChatPage(view, window)
@@ -427,17 +438,7 @@ func (d *desktop) chatScrollButton(ctx *n.Context, responding, loading bool) n.E
 	button := t.ButtonBase(ctx, false).Size(32, 32).Center().Radius(32 / 2.0).
 		Label(d.tr.ChatScrollToBottom()).
 		TextColor(t.Tokens.Color("foreground"))
-	t.Tokens.Elevate(button, "floating")
-	button.Draw(func(p *n.Painter, r n.Rect) {
-		round := r.H / 2
-		u.PaintGlass(p, r, round, [4]float32{round, round, round, round}, 12, t.Tokens.Color("popover"), .72)
-		if button.Hovered() {
-			p.Fill(r, t.Tokens.Color("state-hover"), round)
-		}
-		// The hairline lies just outside, so the glass keeps its full size.
-		const line = .5
-		p.Stroke(n.Rect{X: r.X - line, Y: r.Y - line, W: r.W + 2*line, H: r.H + 2*line}, t.Tokens.Color("edge-strong"), round+line, line)
-	})
+	d.chatFloatingGlass(button)
 	button.Children(func() {
 		value, content := "arrow", u.SwapContent{Icon: "ArrowDown01Icon"}
 		if loading {
@@ -617,6 +618,22 @@ func (d *desktop) chatDividerNotice(ctx *n.Context, glyph, label string, action 
 			action()
 		}
 		divider()
+	})
+}
+
+// chatFloatingGlass draws a button that floats over the timeline.
+func (d *desktop) chatFloatingGlass(button n.Element) {
+	t := d.theme
+	t.Tokens.Elevate(button, "floating")
+	button.Draw(func(p *n.Painter, r n.Rect) {
+		round := r.H / 2
+		u.PaintGlass(p, r, round, [4]float32{round, round, round, round}, 12, t.Tokens.Color("popover"), .72)
+		if button.Hovered() {
+			p.Fill(r, t.Tokens.Color("state-hover"), round)
+		}
+		// The hairline lies just outside, so the glass keeps its full size.
+		const line = .5
+		p.Stroke(n.Rect{X: r.X - line, Y: r.Y - line, W: r.W + 2*line, H: r.H + 2*line}, t.Tokens.Color("edge-strong"), round+line, line)
 	})
 }
 

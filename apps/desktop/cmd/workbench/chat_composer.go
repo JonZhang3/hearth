@@ -130,6 +130,12 @@ func (d *desktop) chatComposer(ctx *n.Context, view *chatView, interactive, focu
 					if key == n.KeyTab || loading || failed {
 						return true
 					}
+				case mods == 0 && key == n.KeyRight && !readOnly && !pathPending && menu.cursor < len(items) && items[menu.cursor].open != nil:
+					items[menu.cursor].open()
+					return true
+				case mods == 0 && (key == n.KeyLeft || key == n.KeyBackspace) && !readOnly && len(menu.steps) > 0 && menu.query == "":
+					d.closeComposerStep(view)
+					return true
 				default:
 					if menu.trigger == 0 {
 						menu.close()
@@ -219,6 +225,7 @@ func (d *desktop) chatComposer(ctx *n.Context, view *chatView, interactive, focu
 					if suggestion != "" {
 						d.composerSuggestionKey(ctx, view, line)
 					}
+					d.composerStepPlaceholder(ctx, view, line)
 				})
 				if input.FocusLeft() && draft.Dirty {
 					d.flushChat(view)

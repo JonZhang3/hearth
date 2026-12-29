@@ -227,6 +227,9 @@ func (p *chatProviderTurn) directMedia(ctx context.Context, send chatDirectInput
 	return p.service.directMedia(ctx, send.input, p.config, p.worktree, p.env)
 }
 
+// startDirectLocked runs the next direct message that no Provider Turn took. It
+// continues a Turn that waits for its Agents, whose results still reach that
+// Turn, and otherwise begins one.
 func (s *ChatService) startDirectLocked(id string) bool {
 	if len(s.direct[id]) == 0 {
 		return false
@@ -241,6 +244,11 @@ func (s *ChatService) startDirectLocked(id string) bool {
 			}
 			if message == nil || thread.ArchivedAt != nil || thread.ProviderInstanceID == nil {
 				return errors.New("Direct Chat message is unavailable")
+			}
+			agent, _ := thread.AgentTurnState()
+			continues := agent.Phase == c.ChatAgentTurnWaiting
+			if continues {
+				logical = agent.LogicalTurnID
 			}
 			message.LogicalTurnID, message.UpdatedAt = logical, chatNow()
 			if send.process == nil {
@@ -260,7 +268,11 @@ func (s *ChatService) startDirectLocked(id string) bool {
 				}
 			}
 			thread.Status, thread.ActiveTurnID = "running", &logical
-			thread.LatestTurn = &c.ChatLatestTurn{TurnID: logical, State: "running", RequestedAt: send.input.CreatedAt}
+			if continues {
+				setChatAgentTurn(thread, logical, c.ChatAgentTurnContinuing)
+			} else {
+				thread.LatestTurn = &c.ChatLatestTurn{TurnID: logical, State: "running", RequestedAt: send.input.CreatedAt}
+			}
 			return nil
 		})
 	})

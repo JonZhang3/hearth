@@ -41,7 +41,7 @@ func (s *ChatService) readCodexHistoryPart(ctx context.Context, in c.CodexHistor
 	var message c.ChatMessage
 	var raw string
 	s.storage.mu.Lock()
-	err = s.storage.conn.QueryRowContext(ctx, `SELECT m.snapshot_json FROM chat_messages m JOIN chat_threads t ON t.thread_id=m.thread_id WHERE m.message_id=? AND m.thread_id=? AND t.chat_id IN (SELECT id FROM chats WHERE worktree_id=?)`, in.MessageID, in.ThreadID, in.WorktreeID).Scan(&raw)
+	err = s.storage.conn.QueryRowContext(ctx, `SELECT m.snapshot_json FROM chat_messages m JOIN chat_threads t ON t.thread_id=m.thread_id WHERE m.message_id=? AND m.thread_id=? AND `+chatSQL(chatThreadInWorktree, "t"), in.MessageID, in.ThreadID, in.WorktreeID).Scan(&raw)
 	var origin codexRolloutOrigin
 	if err == nil {
 		err = json.Unmarshal([]byte(raw), &message)
@@ -120,7 +120,7 @@ func (s *SQLiteStorage) codexRolloutOriginLocked(ctx context.Context, m c.ChatMe
 	err := s.conn.QueryRowContext(ctx, `SELECT h.provider_instance_id,h.provider_account_id
  FROM provider_history_items i JOIN provider_history_imports h USING(provider_instance_id,provider_account_id,native_session_id)
  JOIN chat_threads t ON t.thread_id=h.thread_id
- WHERE t.chat_id IN (SELECT id FROM chats WHERE worktree_id=?) AND h.native_session_id=? AND i.projection_kind='message' AND i.projection_id=? AND i.native_item_key=?`, worktree, refs.SessionID, projection, "message\x00"+m.TurnID+"\x00"+m.ItemID).Scan(&origin.Instance, &origin.Account)
+ WHERE `+chatSQL(chatThreadInWorktree, "t")+` AND h.native_session_id=? AND i.projection_kind='message' AND i.projection_id=? AND i.native_item_key=?`, worktree, refs.SessionID, projection, "message\x00"+m.TurnID+"\x00"+m.ItemID).Scan(&origin.Instance, &origin.Account)
 	return origin, err
 }
 

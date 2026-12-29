@@ -399,7 +399,8 @@ func (d *desktop) sidebarProjectRows(project c.ProjectWithWorktrees, h *sidebarC
 		}
 	}
 	for key, item := range s.active {
-		if owned[item.WorktreeID] {
+		// A child agent at work is shown in the Chat that gave it the work.
+		if owned[item.WorktreeID] && (item.ParentThreadID == nil || item.TabID != nil) {
 			previous := items[key]
 			if previous.Sequence == nil || item.Sequence == nil || *item.Sequence >= *previous.Sequence {
 				items[key] = item

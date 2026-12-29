@@ -204,6 +204,7 @@ func TestAntigravityMcpTools(t *testing.T) {
 		settledReplies(t, f.service, f.storage, f.replies...)
 	}
 	call("mcp_hearth_agents_read_thread", "{}", "")
+	call("mcp_hearth_agents_create_agent", "{}", "")
 	call("mcp_hearth_browser_2_browser_tabs", "{}", "")
 	call("mcp_hearth_browser_2_browser_act", `{"action":"click"}`, "decline")
 	// The user's own server is no part of Hearth, whatever its tools are called.

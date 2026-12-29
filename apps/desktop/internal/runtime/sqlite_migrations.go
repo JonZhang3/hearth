@@ -34,6 +34,17 @@ var sqliteMigrations = []sqliteMigration{
 	{version: 7, apply: migrateTerminalRecoveryKinds},
 	{version: 8, apply: migrateProjectProviderAccounts},
 	{version: 9, apply: migrateServicePlugins},
+	{version: 10, apply: migrateAgentWorktrees},
+}
+
+// migrateAgentWorktrees lets an Agent Thread run in a Worktree of its own. A
+// Thread without one runs in its Chat's.
+func migrateAgentWorktrees(ctx context.Context, s *SQLiteStorage) error {
+	_, err := s.conn.ExecContext(ctx, `ALTER TABLE chat_threads ADD COLUMN worktree_id TEXT REFERENCES worktrees(id) ON DELETE SET NULL;
+DROP INDEX chat_threads_chat;
+CREATE INDEX chat_threads_chat ON chat_threads(chat_id, worktree_id);
+CREATE INDEX chat_threads_worktree ON chat_threads(worktree_id) WHERE worktree_id IS NOT NULL;`)
+	return err
 }
 
 // migrateServicePlugins adds the plugins, the accounts of online services that

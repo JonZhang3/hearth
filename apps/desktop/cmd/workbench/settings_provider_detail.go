@@ -61,7 +61,7 @@ func (d *desktop) routeProviderSettingsReveal(entries []c.ProviderSettingsEntry)
 	if !strings.HasPrefix(reveal, "provider-") {
 		return
 	}
-	// General rows share the prefix; they are on the list page.
+	// These share the prefix; they are on the list page.
 	for _, row := range d.providerGeneralRows() {
 		if row.id == reveal {
 			s.selected = ""

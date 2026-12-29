@@ -38,6 +38,7 @@ type chatExecution struct {
 	browserRoute       c.BrowserAgentHost
 	browserSource      browserToolSource
 	managedChild       bool
+	agentModels        string // The list of models this message brings; see agentModelNote.
 	providerAgents     map[string]bool
 	piTerminalAt       map[string]time.Time
 	actionQuestions    bool // A standalone Composer action routes its dialogs through the owning Chat.
@@ -219,7 +220,7 @@ func (service *ChatService) startTurn(input c.ChatSendInput, browserRoute c.Brow
 	if service.closed {
 		return nil, errors.New("Chat service closed")
 	}
-	queued, replayed, deferred := false, false, false
+	queued, replayed, deferred, continues := false, false, false, false
 	worktreeID := ""
 	folder, err := created.open(input.ThreadID)
 	if err != nil {
@@ -299,11 +300,11 @@ func (service *ChatService) startTurn(input c.ChatSendInput, browserRoute c.Brow
 		if err := service.checkChatSend(thread, input); err != nil {
 			return err
 		}
-		if agent, waiting := thread.AgentTurnState(); input.Mode == c.ChatSendDirect && active == nil && waiting && agent.Phase == c.ChatAgentTurnWaiting {
-			// No Provider Turn can take the message now; it runs once the Agents finish.
-			input.Mode = c.ChatSendQueue
-		}
-		if input.Mode == c.ChatSendDirect && active == nil && thread.Status == "running" {
+		// No Provider Turn runs while a Turn only waits for its Agents: the message
+		// starts one that continues the Turn, and the Agents work on.
+		agent, _ := thread.AgentTurnState()
+		continues = input.Mode == c.ChatSendDirect && active == nil && agent.Phase == c.ChatAgentTurnWaiting
+		if input.Mode == c.ChatSendDirect && active == nil && thread.Status == "running" && !continues {
 			return sshPromptError("CHAT_TURN_RUNNING", "The active Chat turn is unavailable.")
 		}
 		waiting := resend == nil && service.storage.resending[thread.ID] != ""
@@ -359,6 +360,8 @@ func (service *ChatService) startTurn(input c.ChatSendInput, browserRoute c.Brow
 			target := ""
 			if thread.ActiveTurnID != nil {
 				target = *thread.ActiveTurnID
+			} else if continues {
+				target = agent.LogicalTurnID
 			}
 			write.Messages = append(write.Messages, c.ChatMessage{ID: input.MessageID, ThreadID: thread.ID, Ordinal: thread.NextOrdinal, LogicalTurnID: target, Role: "user", Direct: true, SentDuringTurn: thread.Status == "running", Source: input.Source, Stream: "assistant", Content: input.Content, Document: input.Document, InteractionMode: thread.InteractionMode, Status: "pending", CreatedAt: input.CreatedAt, UpdatedAt: chatNow()})
 			thread.NextOrdinal++
@@ -447,6 +450,9 @@ func (service *ChatService) startTurn(input c.ChatSendInput, browserRoute c.Brow
 	}
 	if deferred && !replayed {
 		service.enqueueDirectLocked(chatDirectInput{input: input, browserRoute: browserRoute})
+		if continues {
+			service.startDirectLocked(input.ThreadID)
+		}
 	}
 	snapshot, err := service.publish(input.ThreadID)
 	if err != nil {
@@ -793,6 +799,11 @@ func (service *ChatService) runTurn(ctx context.Context, execution *chatExecutio
 		finish(err)
 		return
 	}
+	agentModels, identity, err := service.agentModelNote(ctx, thread, native)
+	if err != nil {
+		finish(err)
+		return
+	}
 	if native == nil {
 		native = &chatNativeSession{ThreadID: thread.ID, ProviderInstanceID: config.InstanceID, Provider: "codex", ProviderAccountID: thread.ProviderAccountID, CWD: worktree.Path, RuntimeMode: thread.RuntimeMode, CreatedAt: chatNow()}
 	}
@@ -974,6 +985,11 @@ func (service *ChatService) runTurn(ctx context.Context, execution *chatExecutio
 			turnInput = slices.Insert(turnInput, 0, codex.TurnInput{Type: "text", Text: handoff.text()})
 		}
 	}
+	if agentModels != "" {
+		// After the message, which Codex shows as the name of the session.
+		turnInput = append(turnInput, codex.TurnInput{Type: "text", Text: agentModels})
+		execution.agentModels = identity
+	}
 	result, err := session.Start(ctx, codex.TurnOptions{ThreadID: opened.Thread.ID, RuntimeMode: thread.RuntimeMode, Selection: selection, InteractionMode: thread.InteractionMode, StandardTier: host.standardTier(opened.Thread.ID), Input: turnInput})
 	if err != nil {
 		execution.reportStopFailure(err)
@@ -996,6 +1012,7 @@ func (service *ChatService) runTurn(ctx context.Context, execution *chatExecutio
 		}
 		if message != nil && message.ThreadID == thread.ID {
 			service.storage.recordAcceptedChatConfigurationLocked(current, write, message, thread.ModelID, thread.ProviderAccountID)
+			message.AgentModels = execution.agentModels
 			message.Status = "done"
 			if result.Turn.ID != "" && message.Source != "agent-notification" {
 				boundary := chatEditBoundary{Provider: "codex", SourceThreadID: thread.ID, SessionID: opened.Thread.ID, Kind: "before-turn", NativeID: result.Turn.ID}
@@ -1346,6 +1363,10 @@ const chatPluginInstruction = "Use these plugins for this request:"
 // something does not end the work.
 const chatPluginFallback = "If a plugin does not have relevant callable capabilities for the task, say so briefly and continue with the best fallback."
 
+// chatAgentInstruction introduces the agents a message asks for. Codex delegates
+// only what it was explicitly asked to, so it says that this is such a request.
+const chatAgentInstruction = "This request explicitly asks for the agents below. Give each its part of the work with the create_agent tool, passing agent, model and effort as listed, or with send_agent_input when it already works for this conversation. Then go on with what it reports."
+
 // chatProviderPrompt applies the same separation of visible text and attached
 // context as the original Chat dispatcher. plugins describes those the message picks
 // to the agent; it is nil where only the message itself is checked.
@@ -1370,13 +1391,26 @@ func chatProviderPrompt(input c.ChatSendInput, plugins *ServicePlugins, agent c.
 		parts = append(parts, input.Content)
 	}
 	var annotations []c.ChatFileContext
-	var chats, picked []string
+	var chats, picked, agents []string
 	for _, reference := range document.Contexts {
 		if reference.ValidPluginReference() {
 			// An account's name is not Hearth's text, so it is kept to its line.
 			plugin := "- " + strings.Join(strings.Fields(reference.Label), " ") + plugins.describe(reference.PluginID, reference.PluginAccountID, agent)
 			if !slices.Contains(picked, plugin) {
 				picked = append(picked, plugin)
+			}
+			continue
+		}
+		if reference.ValidAgentReference() {
+			asked := fmt.Sprintf("- %q, agent: %q", reference.Label, reference.ProviderInstanceID)
+			if reference.ModelID != "" {
+				asked += fmt.Sprintf(", model: %q", reference.ModelID)
+			}
+			if reference.ReasoningEffort != "" {
+				asked += fmt.Sprintf(", effort: %q", reference.ReasoningEffort)
+			}
+			if !slices.Contains(agents, asked) {
+				agents = append(agents, asked)
 			}
 			continue
 		}
@@ -1423,6 +1457,9 @@ func chatProviderPrompt(input c.ChatSendInput, plugins *ServicePlugins, agent c.
 	}
 	if len(picked) > 0 {
 		parts = append(parts, chatPluginInstruction+"\n"+strings.Join(picked, "\n")+"\n"+chatPluginFallback)
+	}
+	if len(agents) > 0 {
+		parts = append(parts, chatAgentInstruction+"\n"+strings.Join(agents, "\n"))
 	}
 	if len(annotations) > 0 {
 		var imagePanels map[string]int

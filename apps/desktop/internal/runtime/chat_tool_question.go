@@ -18,6 +18,13 @@ func (service *ChatService) askTool(ctx context.Context, question mcpToolCall) (
 	if execution == nil {
 		return false, false
 	}
+	return service.askInChat(ctx, threadID, execution, map[string]any{"message": question.title(), "command": question.details()})
+}
+
+// askInChat shows a yes-or-no question of Hearth's own in a running Chat and
+// waits for the answer or the end of the call. shown is false if the Chat could
+// not take the question.
+func (service *ChatService) askInChat(ctx context.Context, threadID string, execution *chatExecution, question map[string]any) (allowed, shown bool) {
 	emit := func(method, request string, params map[string]any) error {
 		params["threadId"] = threadID
 		raw, err := json.Marshal(params)
@@ -35,7 +42,8 @@ func (service *ChatService) askTool(ctx context.Context, question mcpToolCall) (
 		return err
 	}))
 	defer service.toolQuestions.Delete(id)
-	if err := emit("provider.approval", id, map[string]any{"provider": "hearth", "message": question.title(), "command": question.details(), "availableDecisions": []string{"accept", "decline"}}); err != nil {
+	question["provider"], question["availableDecisions"] = "hearth", []string{"accept", "decline"}
+	if err := emit("provider.approval", id, question); err != nil {
 		return false, false
 	}
 	select {

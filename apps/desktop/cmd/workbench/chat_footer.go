@@ -164,10 +164,15 @@ func chatUnrenderedEntry(e chatTimelineEntry) bool {
 	return a != nil && (a.Kind == "tool-phase" || a.Kind == "retry" || a.Kind == "provider-status")
 }
 
+func (e chatTimelineEntry) agentSummary() bool {
+	return e.activity != nil && e.activity.EventType == "chat.agent.summary"
+}
+
 // settleChatTurnResults keeps each settled Turn's result after its work. A
 // Provider can report work after the result it ends the Turn with, such as a
 // long-running command that stops with the Turn; that work still belongs
-// before the result and in the same group as the work before it.
+// before the result and in the same group as the work before it. So does what
+// the Turn's Agents did, which the Runtime sums up after the result.
 func settleChatTurnResults(thread c.ChatThread, entries []chatTimelineEntry) {
 	live := map[string]bool{}
 	if thread.Status == "running" && thread.ActiveTurnID != nil {
@@ -198,7 +203,7 @@ func settleChatTurnResults(thread c.ChatThread, entries []chatTimelineEntry) {
 			continue
 		}
 		end := i + 1
-		for end < len(entries) && entries[end].turnID() == turn && (entries[end].tool() || entries[end].reasoning() || chatUnrenderedEntry(entries[end])) {
+		for end < len(entries) && entries[end].turnID() == turn && (entries[end].tool() || entries[end].reasoning() || chatUnrenderedEntry(entries[end]) || entries[end].agentSummary()) {
 			end++
 		}
 		if end > i+1 {

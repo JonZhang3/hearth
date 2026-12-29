@@ -408,9 +408,9 @@ func (s *ChatService) Archived(ctx context.Context) (c.ArchivedChatListResult, e
 	store := s.storage
 	store.mu.Lock()
 	defer store.mu.Unlock()
-	rows, err := store.conn.QueryContext(ctx, `SELECT `+chatSQL(chatThreadJSON, "thread")+`, COALESCE(p.id,chat.worktree_id), COALESCE(p.name,''),
+	rows, err := store.conn.QueryContext(ctx, `SELECT `+chatSQL(chatThreadJSON, "thread")+`, COALESCE(p.id,`+chatSQL(chatThreadWorktreeID, "thread")+`), COALESCE(p.name,''),
 		COALESCE(w.branch,w.path,'')
-		FROM chat_threads thread JOIN chats chat ON chat.id=thread.chat_id LEFT JOIN worktrees w ON w.id=chat.worktree_id
+		FROM chat_threads thread LEFT JOIN worktrees w ON w.id=`+chatSQL(chatThreadWorktreeID, "thread")+`
 		LEFT JOIN projects p ON p.id=w.project_id
 		LEFT JOIN project_host_bindings b ON b.id=w.binding_id
 		WHERE json_extract(thread.snapshot_json,'$.archivedAt') IS NOT NULL

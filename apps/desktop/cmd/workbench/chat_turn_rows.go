@@ -200,7 +200,7 @@ func projectChatTurnRows(snapshot *c.ChatThreadSnapshot, entries []chatTimelineE
 	if latest != nil {
 		active = latest.TurnID
 	}
-	running := thread.Status == "running" && !snapshot.Execution.TranscriptOnly()
+	running := thread.Status == "running" && (!snapshot.Execution.TranscriptOnly() || snapshot.Execution == c.ChatExecutionAgent)
 	currentTurn := active
 	if thread.ActiveTurnID != nil && *thread.ActiveTurnID != "" {
 		currentTurn = *thread.ActiveTurnID
@@ -254,7 +254,7 @@ func projectChatTurnRows(snapshot *c.ChatThreadSnapshot, entries []chatTimelineE
 		if a := entry.activity; a != nil && a.Tool != nil && a.Tool.Action == "agent" && (agentRuns[[2]string{entry.turnID(), a.ToolCallID}] || agentRuns[[2]string{entry.turnID(), toolText(a.Payload["agentId"])}]) && a.Status != "failed" && a.Status != "declined" {
 			continue
 		}
-		progress := entry.activity != nil && entry.activity.EventType == "chat.agent.summary"
+		progress := false
 		if a := entry.activity; a != nil && a.Kind == "plan" {
 			steps := chatTaskItems(*a)
 			progress = len(steps) > 0
@@ -271,6 +271,12 @@ func projectChatTurnRows(snapshot *c.ChatThreadSnapshot, entries []chatTimelineE
 			call := toolText(entry.activity.ToolCallID, entry.activity.ItemID)
 			if row.toolLive {
 				row.waiting = requests[call]
+			}
+			if row.waiting == "approval" && entry.activity.Status == "running" {
+				// Providers report the call before they ask, but it has not started.
+				a := *entry.activity
+				a.Status = "pending"
+				entry.activity = &a
 			}
 			if declined[[2]string{entry.turnID(), call}] && (entry.activity.Status == "failed" || entry.activity.Status == "unknown") {
 				a := *entry.activity
@@ -679,7 +685,7 @@ func chatTurnStageLabel(tr i18n.Translator, stage string) string {
 	return tr.ChatProcessing()
 }
 
-// Keep each settled turn's tasks and agents together after its last visible row.
+// Keep each settled turn's tasks together after its last visible row.
 // A stop marker stays below the summary, including turns with no final message.
 func placeChatTurnProgress(rows []chatTurnRow, active string, revisions map[string]string) []chatTurnRow {
 	progress := map[string][]chatTurnRow{}
@@ -832,7 +838,7 @@ func (d *desktop) renderChatTurnRow(ctx *n.Context, view *chatView, row chatTurn
 		case "stopping":
 			label = tr.ChatStopping()
 		case "waiting":
-			label = tr.ChatWaitingForAgents()
+			label = tr.ChatWaitingForAgents(activeAgents(view.snapshot.Agents))
 		}
 		n.Row(ctx).Children(func() {
 			t.ThinkingShimmer(ctx, label).Role(n.RoleStatus)

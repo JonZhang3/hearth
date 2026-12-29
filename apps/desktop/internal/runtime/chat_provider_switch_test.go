@@ -28,7 +28,7 @@ import (
 // It gives each session it starts an ID of its own, refuses to resume one it
 // does not know, and writes every message it takes to the file "prompts" of its
 // directory, as a switchPrompt per line. It answers "<instance>:<last line of the
-// message>". While the file "refuse" exists it takes no message, and while
+// message>", passing over what Hearth added to it. While the file "refuse" exists it takes no message, and while
 // "hold" exists it does not finish an answer. What a Provider takes into its
 // history besides messages comes at the start of the next one it logs.
 type switchStandIn struct {
@@ -58,7 +58,7 @@ def exists(name): return os.path.exists(os.path.join(root, name))
 def out(**event): print(json.dumps(event), flush=True)
 def take(session, text):
     with open(os.path.join(root, 'prompts'), 'a') as log: log.write(json.dumps({'session': session, 'text': text}) + '\n')
-    return instance + ':' + text.strip().split('\n')[-1]
+    return instance + ':' + text.split('\n\n<hearth-system>')[0].strip().split('\n')[-1]
 def hold():
     while exists('hold'): time.sleep(.005)
 `
@@ -385,6 +385,7 @@ func (s *switchServer) take(session, text string) (string, bool) {
 	}
 	defer func() { _ = file.Close() }()
 	_, _ = file.Write(append(raw, '\n'))
+	text, _, _ = strings.Cut(text, "\n\n<hearth-system>")
 	lines := strings.Split(strings.TrimSpace(text), "\n")
 	return s.instance + ":" + lines[len(lines)-1], true
 }
@@ -1056,6 +1057,384 @@ func TestProviderChangeWaitsForTheTurn(t *testing.T) {
 			_, bravo := f.ask(to, "bravo")
 			f.carries(bravo, "bravo", "User: alpha", from.name+":alpha")
 		})
+	}
+}
+
+// Every Provider learns which model the user wants for which work, as soon as a
+// session has a message and again when the list changes. One that already knows
+// the list is not told again, unless a compaction may have taken it away: an
+// agent without it would keep work the user wants another model to do.
+func TestEveryProviderLearnsWhichModelSuitsWhat(t *testing.T) {
+	t.Parallel()
+	eachSwitch(t, func(t *testing.T, from, to switchStandIn) {
+		f := newSwitchFixture(t, from, to)
+		list := func(models ...c.AgentModel) {
+			t.Helper()
+			settings, err := f.storage.GetProviderApplicationSettings()
+			if err != nil {
+				t.Fatal(err)
+			}
+			settings.AgentModels = models
+			if _, err := f.storage.SaveProviderApplicationSettings(*settings); err != nil {
+				t.Fatal(err)
+			}
+		}
+		// told checks that a message came whole, with or without the list.
+		told := func(of switchStandIn, content, work string) {
+			t.Helper()
+			_, prompt := f.ask(of, content)
+			if !strings.Contains(prompt.Text, content) || strings.Contains(prompt.Text, "agent-models") != (work != "") || !strings.Contains(prompt.Text, work) {
+				t.Fatalf("%s should have read %q beside its message:\n%s", of.name, work, prompt.Text)
+			}
+		}
+		model := c.ModelSelection{InstanceID: to.id(), Model: to.model}
+		told(from, "alpha", "")
+		list(c.AgentModel{Model: model, UseFor: "drawing pictures"})
+		told(from, "bravo", "drawing pictures")
+		told(from, "charlie", "")
+		list(c.AgentModel{Model: model, UseFor: "reviewing code"})
+		told(from, "delta", "reviewing code")
+		told(from, "echo", "")
+		seedCompaction(t, f.storage, "done")
+		told(from, "foxtrot", "reviewing code")
+		told(from, "golf", "")
+		f.choose(to)
+		told(to, "hotel", "reviewing code")
+		told(to, "india", "")
+		f.choose(from)
+		told(from, "juliett", "")
+		list()
+		told(from, "kilo", "no longer applies")
+		told(from, "lima", "")
+	})
+}
+
+// An agent can give work to any other agent. The child runs with a permission
+// its own Provider has and that lets it do no more than the parent may, or the
+// user agrees first, once. Its answer continues the parent's Turn, and only the
+// parent can read the rest of what it did.
+func TestAgentGivesWorkToAnotherAgent(t *testing.T) {
+	t.Parallel()
+	eachSwitch(t, func(t *testing.T, from, to switchStandIn) {
+		f := newSwitchFixture(t, from, to)
+		release, releaseChild := f.mark(from, "hold"), f.mark(to, "hold")
+		f.send("alpha")
+		waitUntil(t, from.name+" has the message", func() bool { return len(f.prompts(from)) == 1 })
+		tools := map[string]agentTool{"read_thread": threadReaderTool()}
+		for _, tool := range agentTools() {
+			tools[tool.Name] = tool
+		}
+		type answer struct {
+			text string
+			err  error
+		}
+		create := func(prompt string) chan answer {
+			done := make(chan answer, 1)
+			go func() {
+				text, err := f.service.callAgentTool(t.Context(), "chat", tools["create_agent"], json.RawMessage(mcpJSON(map[string]string{"title": prompt, "prompt": prompt, "agent": to.id()})))
+				done <- answer{text, err}
+			}()
+			return done
+		}
+		view, err := f.service.registry.Capture()
+		if err != nil {
+			t.Fatal(err)
+		}
+		parent, err := f.storage.ReadChatSnapshot("chat", 1, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		permission := childPermission(parent.Thread, view.find(from.id()).Snapshot, view.find(to.id()).Snapshot)
+		first := create("bravo")
+		if !permission.fits {
+			asked := awaitChat(t, f.storage, "the question about "+to.name, func(s *c.ChatThreadSnapshot) bool { return len(s.PendingInteractions) == 1 })
+			if len(asked.Agents) != 0 {
+				t.Fatal("the child worked before the user agreed")
+			}
+			params := json.RawMessage(mcpJSON(map[string]string{"threadId": "chat", "requestId": asked.PendingInteractions[0].RequestID, "decision": "accept"}))
+			if _, err := f.service.respondInteraction(t.Context(), c.Request{Method: "chat.approval.respond", Params: params}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if got := <-first; got.err != nil {
+			t.Fatal(got.text, got.err)
+		}
+		// The same agent again needs no second question.
+		second := <-create("charlie")
+		if second.err != nil {
+			t.Fatal(second.text, second.err)
+		}
+		var child c.ChatAgent
+		if err := json.Unmarshal([]byte(second.text), &child); err != nil {
+			t.Fatal(err)
+		}
+		snapshot, err := f.storage.ReadChatSnapshot(child.ID, 5, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if thread := snapshot.Thread; *thread.ProviderInstanceID != to.id() || !slices.Contains(*view.find(to.id()).Snapshot.RuntimeModes, thread.RuntimeMode) {
+			t.Fatalf("the child runs %s with the permission %q", *thread.ProviderInstanceID, thread.RuntimeMode)
+		}
+		release()
+		waiting := awaitChat(t, f.storage, "the wait for the children", func(s *c.ChatThreadSnapshot) bool {
+			agent, open := s.Thread.AgentTurnState()
+			return open && agent.Phase == c.ChatAgentTurnWaiting
+		})
+		// The stand-in would also take a message for the Provider Turn that just
+		// ended, which a real Provider refuses.
+		waitUntil(t, "the end of the Provider Turn", func() bool {
+			f.service.mu.Lock()
+			defer f.service.mu.Unlock()
+			return f.service.live["chat"] == nil
+		})
+		// The parent answers the user meanwhile, in the same Turn.
+		if _, err := f.service.StartTurn(c.ChatSendInput{ThreadID: "chat", CommandID: "delta", MessageID: "delta", Content: "delta", CreatedAt: chatNow(), Mode: c.ChatSendDirect}); err != nil {
+			t.Fatal(err)
+		}
+		answered := awaitChat(t, f.storage, "the answer during the wait", func(s *c.ChatThreadSnapshot) bool {
+			agent, open := s.Thread.AgentTurnState()
+			return open && agent.Phase == c.ChatAgentTurnWaiting && len(f.prompts(from)) == 2
+		})
+		if answered.Thread.LatestTurn.TurnID != waiting.Thread.LatestTurn.TurnID || !slices.ContainsFunc(answered.Messages, func(m c.ChatMessage) bool {
+			return m.Content == "delta" && m.Status == "done" && m.LogicalTurnID == waiting.Thread.LatestTurn.TurnID
+		}) {
+			t.Fatal("the message left the Turn that waits for the children")
+		}
+		releaseChild()
+		waitUntil(t, to.name+" has both tasks", func() bool { return len(f.prompts(to)) == 2 })
+		for _, prompt := range f.prompts(to) {
+			if prompt.Text != "bravo" && prompt.Text != "charlie" {
+				t.Fatalf("the child received more than its task: %q", prompt.Text)
+			}
+		}
+		waitUntil(t, from.name+" has the results", func() bool {
+			var read string
+			for _, prompt := range f.prompts(from)[1:] {
+				read += prompt.Text
+			}
+			return strings.Contains(read, to.name+":bravo") && strings.Contains(read, to.name+":charlie") && strings.Contains(read, child.ID)
+		})
+		if page, err := f.service.callAgentTool(t.Context(), "chat", tools["read_thread"], json.RawMessage(mcpJSON(map[string]string{"threadId": child.ID}))); err != nil || !strings.Contains(page, to.name+":charlie") {
+			t.Fatalf("the parent can't read its child: %s %v", page, err)
+		}
+		seedSQLiteThread(t, f.storage, "ws", "other", map[string]any{"messageCount": 1})
+		if page, err := f.service.callAgentTool(t.Context(), "other", tools["read_thread"], json.RawMessage(mcpJSON(map[string]string{"threadId": child.ID}))); err == nil {
+			t.Fatalf("another Chat read the child: %s", page)
+		}
+		ended := awaitChat(t, f.storage, "the end of the Turn", func(s *c.ChatThreadSnapshot) bool { return s.Thread.Status != "running" })
+		for _, a := range ended.Agents {
+			if a.Run == nil || a.Run.StartedAt == nil || a.Run.CompletedAt == nil || !strings.HasPrefix(a.Run.Report, to.name+":") {
+				t.Fatalf("the parent doesn't show what the child came to: %+v", a.Run)
+			}
+		}
+		// Each record keeps its own task's result for when the child goes on.
+		for _, record := range ended.Activities {
+			if record.EventType != "chat.agent.execution" {
+				continue
+			}
+			agent, _ := record.Payload["agent"].(map[string]any)
+			run, _ := agent["run"].(map[string]any)
+			if report, _ := run["report"].(string); agent["status"] != "completed" || !strings.HasPrefix(report, to.name+":") {
+				t.Fatalf("the record doesn't keep what its task came to: %+v", record.Payload)
+			}
+		}
+	})
+}
+
+// Picking an agent with @ tells the Chat's agent about it, and is the user's yes
+// to an agent whose permission differs. Both are gone with the message.
+func TestPickedAgentNeedsNoQuestion(t *testing.T) {
+	t.Parallel()
+	standIn := func(kind string) switchStandIn {
+		return switchStandIns[slices.IndexFunc(switchStandIns, func(s switchStandIn) bool { return s.kind == kind })]
+	}
+	// What Claude Code does without a mode chosen is stricter than all of Codex's.
+	from, to := standIn("claude"), standIn("codex")
+	f := newSwitchFixture(t, from, to)
+	release := f.mark(from, "hold")
+	document, _ := json.Marshal(map[string]any{"contexts": []c.ChatFileContext{c.NewAgentReference("ref", to.id(), to.model, "high", "Reviewer")}})
+	alpha := uuid.NewString()
+	if _, err := f.service.StartTurn(c.ChatSendInput{ThreadID: "chat", CommandID: uuid.NewString(), MessageID: alpha, Content: "alpha @Reviewer", Document: document, CreatedAt: chatNow()}); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, from.name+" has the message", func() bool { return len(f.prompts(from)) == 1 })
+	if text := f.prompts(from)[0].Text; !strings.Contains(text, fmt.Sprintf("agent: %q, model: %q, effort: %q", to.id(), to.model, "high")) || !strings.Contains(text, "create_agent") {
+		t.Fatalf("the agent is not told whom the user picked:\n%s", text)
+	}
+	tools := agentTools()
+	create := tools[slices.IndexFunc(tools, func(tool agentTool) bool { return tool.Name == "create_agent" })]
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	if text, err := f.service.callAgentTool(ctx, "chat", create, json.RawMessage(mcpJSON(map[string]string{"title": "review", "prompt": "review", "agent": to.id()}))); err != nil {
+		t.Fatal(text, err)
+	}
+	release()
+	awaitChat(t, f.storage, "the end of the Turn", func(s *c.ChatThreadSnapshot) bool {
+		return s.Thread.Status != "running" && !f.service.working("chat")
+	})
+	f.rewind(alpha, 0)
+	if asks, err := f.storage.chatAsksForAgent(t.Context(), "chat", to.id()); err != nil || asks {
+		t.Fatalf("the permission outlived its message: %v %v", asks, err)
+	}
+}
+
+// A child with a Worktree of its own leaves its parent's alone. The parent learns
+// what is there, and Hearth removes the Worktree only once the parent has it all.
+func TestAgentWorksInItsOwnWorktree(t *testing.T) {
+	t.Parallel()
+	from, to := switchStandIns[0], otherStandIn(switchStandIns[0])
+	f := newSwitchFixture(t, from, to)
+	checkout := filepath.Join(f.root, "worktree")
+	git := func(path string, args ...string) {
+		t.Helper()
+		mustProjectGit(t, append([]string{"-C", path, "-c", "user.name=t", "-c", "user.email=t@localhost", "-c", "commit.gpgsign=false"}, args...)...)
+	}
+	write := func(path, name string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(path, name), []byte(name), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	git(checkout, "init")
+	git(checkout, "commit", "--allow-empty", "-m", "start")
+	sqliteExec(t, f.storage, "UPDATE projects SET root_path=?", checkout)
+	sqliteExec(t, f.storage, "PRAGMA foreign_keys=OFF")
+	sqliteExec(t, f.storage, "UPDATE project_host_bindings SET id='local:project',root_path=?1,snapshot_json=json_set(snapshot_json,'$.id','local:project','$.rootPath',?1)", checkout)
+	sqliteExec(t, f.storage, "UPDATE worktrees SET is_main_worktree=1,binding_id='local:project'")
+	sqliteExec(t, f.storage, "PRAGMA foreign_keys=ON")
+	f.service.AttachAgentWorktrees(NewProjectAdder(f.storage, f.root, filepath.Join(f.root, "work"), nil), &KeyedOperationQueue{}, nil)
+	// The user agrees to the other agent by having it on the list of models.
+	settings, err := f.storage.GetProviderApplicationSettings()
+	if err != nil {
+		t.Fatal(err)
+	}
+	settings.AgentModels = []c.AgentModel{{Model: c.ModelSelection{InstanceID: to.id(), Model: to.model}, UseFor: "tests"}}
+	if _, err := f.storage.SaveProviderApplicationSettings(*settings); err != nil {
+		t.Fatal(err)
+	}
+	tools := map[string]agentTool{}
+	for _, tool := range agentTools() {
+		tools[tool.Name] = tool
+	}
+	call := func(tool string, arguments map[string]string) string {
+		t.Helper()
+		text, err := f.service.callAgentTool(t.Context(), "chat", tools[tool], json.RawMessage(mcpJSON(arguments)))
+		if err != nil {
+			t.Fatal(text, err)
+		}
+		return text
+	}
+	create := func(title string) createdAgent {
+		t.Helper()
+		var agent createdAgent
+		if err := json.Unmarshal([]byte(call("create_agent", map[string]string{"title": title, "prompt": title, "agent": to.id(), "workspace": "worktree"})), &agent); err != nil {
+			t.Fatal(err)
+		}
+		if agent.Workspace == nil || agent.WorktreeID == "ws" {
+			t.Fatalf("the child shares its parent's Worktree: %+v", agent)
+		}
+		return agent
+	}
+	exists := func(agent createdAgent) bool {
+		_, err := os.Stat(agent.Workspace.Path)
+		return err == nil && worktreeRefExists(t.Context(), checkout, "refs/heads/"+agent.Workspace.Branch)
+	}
+	settled := func(agent createdAgent) {
+		t.Helper()
+		awaitChat(t, f.storage, "the end of "+agent.Title, func(*c.ChatThreadSnapshot) bool {
+			child, err := f.storage.ReadChatSnapshot(agent.ID, 1, nil)
+			return err == nil && child.Thread.Status == "idle" && !f.service.working(agent.ID)
+		})
+	}
+
+	release, releaseChild := f.mark(from, "hold"), f.mark(to, "hold")
+	f.send("alpha")
+	waitUntil(t, from.name+" has the message", func() bool { return len(f.prompts(from)) == 1 })
+	write(checkout, "draft")
+	worker := create("bravo")
+	if _, err := os.Stat(filepath.Join(worker.Workspace.Path, "draft")); worker.Workspace.LeftOut != 1 || !os.IsNotExist(err) {
+		t.Fatalf("the parent isn't told what the child lacks: %+v %v", worker.Workspace, err)
+	}
+	waitUntil(t, to.name+" has the task", func() bool { return len(f.prompts(to)) == 1 })
+	write(worker.Workspace.Path, "committed")
+	git(worker.Workspace.Path, "add", "committed")
+	git(worker.Workspace.Path, "commit", "-m", "work")
+	write(worker.Workspace.Path, "uncommitted")
+	release()
+	releaseChild()
+	ended := awaitChat(t, f.storage, "the end of the Turn", func(s *c.ChatThreadSnapshot) bool {
+		return s.Thread.Status != "running" && !f.service.working("chat")
+	})
+	if prompts := f.prompts(from); len(prompts) != 2 || !strings.Contains(prompts[1].Text, fmt.Sprintf(`"branch":%q`, worker.Workspace.Branch)) ||
+		!strings.Contains(prompts[1].Text, `"commits":1`) || !strings.Contains(prompts[1].Text, `"uncommittedFiles":1`) {
+		t.Fatalf("the parent doesn't learn what the child left: %+v", prompts)
+	}
+	if run := ended.Agents[0].Run; run == nil || run.Workspace == nil || run.Workspace.Commits != 1 {
+		t.Fatalf("the row doesn't show what the child left: %+v", run)
+	}
+	for worktree, id := range map[string]string{"ws": "chat", worker.WorktreeID: worker.ID} {
+		if threads, err := f.storage.ListChatThreads(worktree); err != nil || len(threads) != 1 || threads[0].ID != id || threads[0].WorktreeID != worktree {
+			t.Fatalf("%s runs in the wrong Worktree: %+v %v", id, threads, err)
+		}
+	}
+
+	// Archived with work the parent lacks, and with none.
+	idle := create("charlie")
+	settled(idle)
+	for _, agent := range []createdAgent{worker, idle} {
+		call("manage_agent", map[string]string{"agent_id": agent.ID, "action": "archive"})
+	}
+	if !exists(worker) {
+		t.Fatal("unmerged work was removed")
+	}
+	if exists(idle) {
+		t.Fatal("a Worktree without work stays")
+	}
+
+	// A child that outlives its parent keeps its Worktree, as a Chat of its own.
+	heir := create("delta")
+	settled(heir)
+	if _, err := f.service.Manage(t.Context(), c.ChatManageInput{ThreadID: "chat", Action: "remove"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := sqliteCount(t, f.storage, `SELECT COUNT(*) FROM chats JOIN chat_threads t ON t.chat_id=chats.id
+		WHERE chats.id='`+heir.ID+`' AND chats.worktree_id='`+heir.WorktreeID+`' AND t.worktree_id IS NULL`); got != 1 || !exists(heir) {
+		t.Fatal("the child lost its Worktree with its parent")
+	}
+}
+
+// A child must never get more permission than its parent without the user's
+// yes, whatever either Provider calls its modes.
+func TestChildPermissionIsNeverWiderThanItsParents(t *testing.T) {
+	t.Parallel()
+	modes := map[string][]string{
+		"claude": {"claude-default", "claude-accept-edits", "claude-auto", "claude-bypass"}, "codex": {"codex-default", "codex-auto-review", "codex-full-access"},
+		"antigravity": {"antigravity-default", "antigravity-accept-edits"}, "grok": {"grok-default", "grok-auto", "grok-always-approve"},
+		"pi": {"provider-default"}, "opencode": {"provider-default"},
+	}
+	snapshot := func(kind string) *c.ProviderSnapshot {
+		own, auto := modes[kind], kind == "opencode"
+		return &c.ProviderSnapshot{Kind: kind, RuntimeModes: &own, SupportsAutoAcceptPermissions: &auto}
+	}
+	for _, kind := range c.ProviderKinds {
+		if modes[kind] == nil {
+			t.Fatalf("add the modes of %q, and their levels to runtimeModeLevels", kind)
+		}
+		for _, mode := range modes[kind] {
+			for _, target := range c.ProviderKinds {
+				got := childPermission(c.ChatThread{RuntimeMode: mode}, snapshot(kind), snapshot(target))
+				if !slices.Contains(modes[target], got.mode) {
+					t.Errorf("%s in %s starts %s in %q, which it doesn't have", kind, mode, target, got.mode)
+				}
+				if kind == target || !got.fits {
+					continue
+				}
+				// A Provider without modes of its own compares to no level.
+				if level, own := runtimeModeLevels[got.mode], runtimeModeLevels[mode]; level == 0 && own != 4 || own > 0 && level > own || own == 0 && level > 1 {
+					t.Errorf("%s in %s starts %s in %s without asking", kind, mode, target, got.mode)
+				}
+			}
+		}
 	}
 }
 

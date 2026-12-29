@@ -801,11 +801,9 @@ func chatDocumentHasAttachments(raw json.RawMessage) bool {
 }
 
 // chatDocumentReferencesLocal reports whether a draft references what only this
-// computer has: other Chats and plugins.
+// computer has: other Chats, plugins and agents.
 func chatDocumentReferencesLocal(raw json.RawMessage) bool {
-	return slices.ContainsFunc(core.ReadChatDocument("", raw).Contexts, func(reference c.ChatFileContext) bool {
-		return reference.Kind == c.ChatContextChat || reference.Kind == c.ChatContextPlugin
-	})
+	return slices.ContainsFunc(core.ReadChatDocument("", raw).Contexts, c.ChatFileContext.Named)
 }
 
 // remoteAttachmentUploads holds files a desktop is sending to this host until

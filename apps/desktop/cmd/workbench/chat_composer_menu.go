@@ -42,6 +42,7 @@ type chatComposerMenuState struct {
 	artwork             pluginArtwork
 
 	closingItems                      []chatComposerAction
+	closingSteps                      []composerAgentStep
 	resourcesLoading, resourcesFailed bool
 	pendingInit                       func()
 	caret, selectionEnd               int
@@ -55,7 +56,10 @@ type chatComposerMenuState struct {
 	files                             []c.ChatPathMatch
 	chats                             []c.ChatReferenceMatch
 	plugins                           []c.ChatPlugin
-	allFiles                          bool // "More files" was chosen for this query
+	agents                            []composerAgent
+	steps                             []composerAgentStep // What the right arrow opened, last first to close.
+	agentSources                      []c.ModelSelection  // Where an agent's effort comes from, the first match first.
+	allFiles                          bool                // "More files" was chosen for this query
 	skills                            []c.ChatResource
 	resourceKey                       composerResourceKey
 	resourcesRequested                bool
@@ -101,7 +105,10 @@ type chatComposerAction struct {
 	selectItem                  func()
 	id, group, hint, badge, art string
 	plugin                      string // The plugin whose mark is the icon.
+	provider                    string // The kind of Provider whose mark is the icon.
 	trailing                    bool   // detail sits at the row's end and the label takes the rest
+	open                        func() // Shows what else can be chosen for the item, on the right arrow.
+	openHint                    string // What applies without opening it.
 	searchRank                  int
 }
 
@@ -139,7 +146,7 @@ func (s *chatComposerMenuState) close() {
 	}
 	s.pendingInit = nil
 	s.opened, s.trigger = false, 0
-	s.files, s.chats, s.plugins, s.allFiles = nil, nil, nil, false
+	s.files, s.chats, s.plugins, s.agents, s.steps, s.allFiles = nil, nil, nil, nil, nil, false
 	s.query, s.worktree, s.thread = "", "", ""
 	s.pointerSeen, s.focusRetry = false, false
 	s.keyboardScrollUntil = time.Time{}
@@ -159,6 +166,9 @@ func (d *desktop) updateComposerTrigger(view *chatView, anchor, caret int) {
 	}
 	editor := view.composerRich.editor.doc.Text()
 	text := []rune(editor.String())
+	if state.opened && len(state.steps) > 0 && state.followStep(text, anchor, caret) {
+		return
+	}
 	if anchor != caret || caret > len(text) {
 		if state.trigger != 0 {
 			state.close()
@@ -206,9 +216,9 @@ func (d *desktop) updateComposerTrigger(view *chatView, anchor, caret int) {
 	}
 }
 
-// canReferenceChats reports whether the agent of view can read other Chats and
-// has the user's plugins: the one of a main Chat on this computer, where Hearth
-// keeps both.
+// canReferenceChats reports whether the agent of view can read other Chats, has
+// the user's plugins and can give work to other agents: the one of a main Chat on this computer, where Hearth
+// keeps all of them.
 func (d *desktop) canReferenceChats(view *chatView) bool {
 	if view == nil || view.snapshot == nil || view.snapshot.Thread.IsSideChat() || view.snapshot.Thread.CreatedBy == "agent" {
 		return false
@@ -217,8 +227,8 @@ func (d *desktop) canReferenceChats(view *chatView) bool {
 	return ok && host.Kind == "local"
 }
 
-// loadComposerReferences searches the plugins, files and Chats that match what
-// follows @. All arrive together, so that the menu does not shift under the
+// loadComposerReferences searches the agents, plugins, files and Chats that match
+// what follows @. All arrive together, so that the menu does not shift under the
 // pointer.
 func (d *desktop) loadComposerReferences(view *chatView) {
 	state := &view.composerMenu
@@ -235,7 +245,7 @@ func (d *desktop) loadComposerReferences(view *chatView) {
 		defer timer.Stop()
 		status := time.AfterFunc(300*time.Millisecond, func() {
 			mygo.RunOnMain(func() {
-				if ctx.Err() == nil && len(state.files)+len(state.chats)+len(state.plugins) == 0 {
+				if ctx.Err() == nil && len(state.files)+len(state.chats)+len(state.plugins)+len(state.agents) == 0 {
 					state.showPathLoading = true
 					d.window.Invalidate()
 				}
@@ -250,12 +260,18 @@ func (d *desktop) loadComposerReferences(view *chatView) {
 		var paths []c.ChatPathMatch
 		var chats []c.ChatReferenceMatch
 		var plugins []c.ChatPlugin
+		var settings *c.ProviderApplicationSettings
 		var chatsErr error
 		var searches sync.WaitGroup
 		if withChats {
 			searches.Go(func() { chatsErr = d.client.Request(ctx, c.ChatReferenceSearchMethod, search, &chats) })
 			// The rest of the menu works without the plugins.
 			searches.Go(func() { _ = d.client.Request(ctx, "plugins.usable", usable, &plugins) })
+			searches.Go(func() {
+				if found, err := d.client.GetProviderApplicationSettings(ctx); err == nil {
+					settings = found
+				}
+			})
 		}
 		err := d.client.Request(ctx, "chat.files.search", map[string]string{"threadId": thread, "query": query}, &paths)
 		searches.Wait()
@@ -267,6 +283,11 @@ func (d *desktop) loadComposerReferences(view *chatView) {
 			state.cancel = nil
 			state.files, state.chats, state.plugins, state.allFiles = paths, chats, matchingPlugins(plugins, query), false
 			state.loading, state.showPathLoading, state.failed = false, false, err != nil || chatsErr != nil
+			state.agents = nil
+			if withChats {
+				own := chatConfigurationInput(view)
+				state.setAgents(d.chatHostCatalog(view), d.preferences.Current.AgentModels, c.ModelSelection{InstanceID: own.ProviderInstanceID, Model: own.ModelID, Options: own.ModelOptions}, settings)
+			}
 			if err != nil {
 				state.files = nil
 			}
@@ -354,25 +375,31 @@ const (
 	composerChatsBeforeTyping = 3
 )
 
-// composerReferenceActions lists what @ can reference: plugins, files, then
-// Chats. Plugins are few and match only by the start of their name, so they come
-// first and hardly ever keep Return from picking a file.
+// composerReferenceActions lists what @ can reference: agents, plugins, files, then
+// Chats. Agents and plugins are few and match only by the start of a name, so they
+// come first and hardly ever keep Return from picking a file.
 func (d *desktop) composerReferenceActions(view *chatView) []chatComposerAction {
 	state := &view.composerMenu
+	if len(state.steps) > 0 {
+		return d.composerStepActions(view)
+	}
 	files, chats := state.files, state.chats
 	shown := composerFilesSearched
 	if state.query == "" {
 		shown, chats = composerFilesBeforeTyping, chats[:min(len(chats), composerChatsBeforeTyping)]
 	}
 	filesGroup, more := "", false
-	if len(chats)+len(state.plugins) > 0 {
+	if len(chats)+len(state.plugins)+len(state.agents) > 0 {
 		filesGroup = "files" // Files alone need no heading.
 		// A single hidden file takes no more room than the row that shows it.
 		if more = !state.allFiles && len(files) > shown+1; more {
 			files = files[:shown]
 		}
 	}
-	items := make([]chatComposerAction, 0, len(state.plugins)+len(files)+len(chats)+1)
+	items := make([]chatComposerAction, 0, len(state.agents)+len(state.plugins)+len(files)+len(chats)+1)
+	for _, agent := range state.agents {
+		items = append(items, d.composerAgentAction(view, agent))
+	}
 	for _, plugin := range state.plugins {
 		// An account is a choice of its own only next to another one.
 		label, account := d.chatPluginLabel(plugin)
@@ -663,14 +690,15 @@ func (d *desktop) chatComposerActionDrawer(ctx *n.Context, view *chatView, compo
 	open := state.opened
 	pathPending := state.trigger == '@' && state.loading
 	showGroups := state.trigger != '/' || strings.TrimSpace(state.query) == ""
-	items := state.closingItems
+	items, steps := state.closingItems, state.closingSteps
 	if open {
 		items = d.composerActions(view)
 		if pathPending && len(items) == 0 && !state.showPathLoading {
 			return
 		}
 		state.syncSelection(items)
-		state.closingItems = items
+		steps = state.steps
+		state.closingItems, state.closingSteps = items, steps
 	}
 	target := float32(0)
 	if open {
@@ -685,7 +713,7 @@ func (d *desktop) chatComposerActionDrawer(ctx *n.Context, view *chatView, compo
 		pose = target
 	}
 	if !open && pose <= 0 {
-		state.closingItems = nil
+		state.closingItems, state.closingSteps = nil, nil
 		return
 	}
 	const overlap = float32(17)
@@ -711,8 +739,9 @@ func (d *desktop) chatComposerActionDrawer(ctx *n.Context, view *chatView, compo
 	if state.trigger == '@' {
 		limit = 400 // Room for a few plugins, files and Chats.
 	}
-	available := max(0, min(limit+bottomInset-overlap, composer.Bounds().Y-8+overlap))
-	if available <= overlap {
+	// The drawer ends below the Tabs, which would cover its first rows.
+	available := max(0, min(limit+bottomInset-overlap, composer.Bounds().Y-view.top-8+overlap))
+	if composer.Bounds().H == 0 {
 		ctx.AnimationFrame()
 	}
 	loading, failed := state.searchStatus()
@@ -743,12 +772,17 @@ func (d *desktop) chatComposerActionDrawer(ctx *n.Context, view *chatView, compo
 			}})
 		}
 		list.Children(func() {
+			if len(steps) > 0 {
+				d.composerStepHeader(ctx, view, steps[len(steps)-1], open)
+			}
 			group, hoveredIndex := "", -1
 			for i, item := range items {
 				if showGroups && item.group != group {
 					group = item.group
 					title := tr.ChatComposerGroupSkills()
 					switch group {
+					case "agents":
+						title = tr.ChatComposerGroupAgents()
 					case "plugins":
 						title = tr.ChatComposerGroupPlugins()
 					case "commands":
@@ -757,8 +791,17 @@ func (d *desktop) chatComposerActionDrawer(ctx *n.Context, view *chatView, compo
 						title = tr.ChatComposerGroupFiles()
 					case "chats":
 						title = tr.ChatComposerGroupChats()
+					default:
+						if len(steps) > 0 {
+							title = item.group // The Provider of a model.
+						}
 					}
-					n.Text(ctx, title).Padding(12, 8, 4, 8).FontSize(t.CaptionFontSize()).FontWeight(500).TextColor(t.Tokens.Color("muted-foreground"))
+					n.Row(ctx.Key("group:"+group)).FillWidth().Padding(12, 8, 4, 8).AlignItems(n.Center).FontSize(t.CaptionFontSize()).TextColor(t.Tokens.Color("muted-foreground")).Children(func() {
+						n.Text(ctx, title).SingleLine().Grow(1).MinWidth(0).FontWeight(500)
+						if group == "agents" {
+							d.composerAgentKeys(ctx)
+						}
+					})
 				}
 				row := d.theme.ButtonBase(ctx.Key(item.id), false).KeepFocus().Role(n.RoleOption).
 					IgnoreInput(pathPending).AccessHidden(pathPending).
@@ -799,27 +842,34 @@ func (d *desktop) chatComposerActionDrawer(ctx *n.Context, view *chatView, compo
 						}
 					}
 				}
+				opened := false
 				row.Children(func() {
-					n.Box(ctx).Size(16, 16).Shrink(0).TextColor(t.Tokens.Color("muted-foreground")).Children(func() {
-						if item.reference.Path != "" {
-							if item.reference.Kind == "directory" {
-								n.Icon(ctx, icons.Get("Folder01Icon", false)).Size(16, 16)
-							} else {
-								fileicons.Draw(ctx, item.reference.Path, t.Tokens.Dark)
+					if len(steps) == 0 {
+						n.Box(ctx).Size(16, 16).Shrink(0).TextColor(t.Tokens.Color("muted-foreground")).Children(func() {
+							if item.reference.Path != "" {
+								if item.reference.Kind == "directory" {
+									n.Icon(ctx, icons.Get("Folder01Icon", false)).Size(16, 16)
+								} else {
+									fileicons.Draw(ctx, item.reference.Path, t.Tokens.Dark)
+								}
+								return
 							}
-							return
-						}
-						if item.plugin != "" {
-							mark, brand := d.pluginGlyph(item.plugin, t.Tokens.Color("foreground"))
-							n.Icon(ctx, mark).Size(16, 16).TextColor(brand)
-							return
-						}
-						if image := state.artwork.image(item.art); image != nil {
-							n.Image(ctx, image).Fill()
-							return
-						}
-						n.Icon(ctx, icons.Get(item.icon, false)).Size(16, 16)
-					})
+							if item.provider != "" {
+								d.agentMark(ctx, item.provider, 16)
+								return
+							}
+							if item.plugin != "" {
+								mark, brand := d.pluginGlyph(item.plugin, t.Tokens.Color("foreground"))
+								n.Icon(ctx, mark).Size(16, 16).TextColor(brand)
+								return
+							}
+							if image := state.artwork.image(item.art); image != nil {
+								n.Image(ctx, image).Fill()
+								return
+							}
+							n.Icon(ctx, icons.Get(item.icon, false)).Size(16, 16)
+						})
+					}
 					label := n.Text(ctx, item.label).SingleLine()
 					if item.trailing {
 						label.Grow(1).MinWidth(0)
@@ -834,8 +884,14 @@ func (d *desktop) chatComposerActionDrawer(ctx *n.Context, view *chatView, compo
 					if item.badge != "" {
 						n.Text(ctx, item.badge).SingleLine().Shrink(0).Padding(2, 8).Radius(u.RadiusSM).Border(1, t.Tokens.Color("edge")).FontSize(t.UIFontSize * .78).TextColor(t.Tokens.Color("muted-foreground"))
 					}
+					if selected && item.open != nil {
+						opened = d.composerOpenButton(ctx, item)
+					}
 				})
-				if open && !pathPending && row.Clicked() {
+				if opened && open && !pathPending {
+					item.open()
+					ctx.AnimationFrame()
+				} else if open && !pathPending && row.Clicked() {
 					item.selectItem()
 					ctx.AnimationFrame()
 				}
@@ -865,6 +921,8 @@ func (d *desktop) chatComposerActionDrawer(ctx *n.Context, view *chatView, compo
 			} else if open && len(items) == 0 {
 				if loading {
 					n.Text(ctx, tr.ChatComposerSearching()).Padding(8, 10).TextColor(t.Tokens.Color("muted-foreground")).Role(n.RoleStatus)
+				} else if len(steps) > 0 && steps[len(steps)-1].model == nil {
+					t.CommandEmpty(ctx, tr.ChatComposerNoMatchingModels()).Role(n.RoleStatus)
 				} else {
 					t.CommandEmpty(ctx, tr.ChatComposerNoResults()).Role(n.RoleStatus)
 				}

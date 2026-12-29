@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/JonZhang3/hearth/apps/desktop/internal/icons"
 	u "github.com/JonZhang3/hearth/apps/desktop/internal/ui"
@@ -112,14 +113,23 @@ func (d *desktop) respondInteraction(view *chatView, activity c.ChatActivity, de
 			d.showChatError(d.tr.ErrorTitlesSendAnswer(), err)
 			if err == nil {
 				delete(view.questions, activity.ID)
-				d.acceptChat(view, snapshot)
+				if view.agentRequest != "" {
+					view.snapshot.PendingInteractions = []c.ChatActivity{}
+				} else {
+					d.acceptChat(view, snapshot)
+				}
 			}
 			d.window.Invalidate()
 		})
 	}()
 }
 
+// saveQuestions keeps answers in the Chat's draft. What a child asks has none:
+// its answers stay in memory until they are sent.
 func (d *desktop) saveQuestions(view *chatView, activity c.ChatActivity, state *chatQuestionState, questions []chatQuestion) {
+	if view.draft == nil {
+		return
+	}
 	document := map[string]json.RawMessage{}
 	_ = json.Unmarshal(view.draft.Snapshot().Document, &document)
 	if document["version"] == nil {
@@ -146,6 +156,9 @@ func (d *desktop) saveQuestions(view *chatView, activity c.ChatActivity, state *
 	view.draft.Set(view.input, raw)
 	d.flushChat(view)
 }
+
+// chatInteraction shows what an agent asks: as a card in the Composer's place,
+// or without a frame under the row of the child that asks.
 func (d *desktop) chatInteraction(ctx *n.Context, view *chatView, activity *c.ChatActivity, count int, interactive, focus bool) {
 	busy := view.interactionBusy || !interactive
 	focusButton := func(button n.Element, disabled bool) {
@@ -155,10 +168,14 @@ func (d *desktop) chatInteraction(ctx *n.Context, view *chatView, activity *c.Ch
 		}
 	}
 	t, tr := d.theme, d.tr
-	panel := n.Column(ctx).Key(activity.ID).FillWidth().Gap(8).Padding(12).Radius(u.Radius3XL).Border(1, t.Tokens.Color("edge-strong")).Background(t.Tokens.Color("card"))
+	inline := view.agentRequest != ""
+	panel := n.Column(ctx).Key(activity.ID).FillWidth().Gap(8)
+	if !inline {
+		panel.Padding(12).Radius(u.Radius3XL).Border(1, t.Tokens.Color("edge-strong")).Background(t.Tokens.Color("card"))
+	}
 	panel.Children(func() {
 		if activity.Kind == "approval" {
-			d.chatApprovalCard(ctx, panel, *activity, count, view.interactionBusy, busy || activity.RequestID == "", focus, func(id string) {
+			d.chatApprovalCard(ctx, panel, *activity, count, view.interactionBusy, busy || activity.RequestID == "", focus, inline, func(id string) {
 				d.respondInteraction(view, *activity, id, nil)
 			})
 			return
@@ -176,7 +193,9 @@ func (d *desktop) chatInteraction(ctx *n.Context, view *chatView, activity *c.Ch
 			var doc struct {
 				Interactions map[string]json.RawMessage `json:"interactions"`
 			}
-			_ = json.Unmarshal(view.draft.Snapshot().Document, &doc)
+			if view.draft != nil {
+				_ = json.Unmarshal(view.draft.Snapshot().Document, &doc)
+			}
 			_ = json.Unmarshal(doc.Interactions[activity.ID], state)
 			if state.Answers == nil {
 				state.Answers = map[string]chatAnswer{}
@@ -244,16 +263,19 @@ func (d *desktop) chatInteraction(ctx *n.Context, view *chatView, activity *c.Ch
 			n.Column(ctx).Grow(1).MinWidth(0).Clip().Children(func() {
 				n.Text(ctx, q.Question).FillWidth().Wrap().FontSize(t.UIFontSize).FontWeight(500).Translate(x, 0).Opacity(opacity)
 			})
-			if t.Button(ctx, u.ButtonOptions{Label: tr.ChatResponsePrevious(), Variant: u.ButtonGhost, Size: "icon-xs", Children: func() { n.Icon(ctx, icons.Get("ArrowLeft01Icon", false)).Size(14, 14) }, Disabled: busy || step == 0}).Clicked() {
-				state.Step--
-				d.saveQuestions(view, *activity, state, questions)
+			if !inline || len(questions) > 1 {
+				if t.Button(ctx, u.ButtonOptions{Label: tr.ChatResponsePrevious(), Variant: u.ButtonGhost, Size: "icon-xs", Children: func() { n.Icon(ctx, icons.Get("ArrowLeft01Icon", false)).Size(14, 14) }, Disabled: busy || step == 0}).Clicked() {
+					state.Step--
+					d.saveQuestions(view, *activity, state, questions)
+				}
+				n.Text(ctx, fmt.Sprintf("%d / %d", step+1, len(questions))).FontSize(t.CaptionFontSize()).FontWeight(400).FontFeatures("tnum")
+				if t.Button(ctx, u.ButtonOptions{Label: tr.ChatResponseNext(), Variant: u.ButtonGhost, Size: "icon-xs", Children: func() { n.Icon(ctx, icons.Get("ArrowRight01Icon", false)).Size(14, 14) }, Disabled: busy || step == len(questions)-1}).Clicked() {
+					state.Step++
+					d.saveQuestions(view, *activity, state, questions)
+				}
 			}
-			n.Text(ctx, fmt.Sprintf("%d / %d", step+1, len(questions))).FontSize(t.CaptionFontSize()).FontWeight(400).FontFeatures("tnum")
-			if t.Button(ctx, u.ButtonOptions{Label: tr.ChatResponseNext(), Variant: u.ButtonGhost, Size: "icon-xs", Children: func() { n.Icon(ctx, icons.Get("ArrowRight01Icon", false)).Size(14, 14) }, Disabled: busy || step == len(questions)-1}).Clicked() {
-				state.Step++
-				d.saveQuestions(view, *activity, state, questions)
-			}
-			if t.Button(ctx, u.ButtonOptions{Label: tr.ChatStop(), Variant: u.ButtonGhost, Size: "icon-xs", Disabled: busy, Children: func() { n.Icon(ctx, icons.Get("Cancel01Icon", false)).Size(14, 14) }}).Clicked() {
+			// A child is stopped from its own menu.
+			if !inline && t.Button(ctx, u.ButtonOptions{Label: tr.ChatStop(), Variant: u.ButtonGhost, Size: "icon-xs", Disabled: busy, Children: func() { n.Icon(ctx, icons.Get("Cancel01Icon", false)).Size(14, 14) }}).Clicked() {
 				d.stopChatFromComposer(view)
 			}
 		})
@@ -284,132 +306,163 @@ func (d *desktop) chatInteraction(ctx *n.Context, view *chatView, activity *c.Ch
 		}
 		page := n.Column(ctx.Key("question-page")).FillWidth().Gap(6).Translate(x, 0).Opacity(opacity)
 		page.Children(func() {
-			if q.Header != "" {
+			// The Agent's task above a child's question already says what it is about.
+			if q.Header != "" && !inline {
 				n.Text(ctx, q.Header).FillWidth().Wrap().FontSize(t.UIFontSize).FontWeight(400).TextColor(t.Tokens.Color("muted-foreground"))
 			}
 			allowCustom := (q.IsOther == nil || *q.IsOther) && (q.AllowCustom == nil || *q.AllowCustom)
-			n.Scroll(ctx.Key(q.ID + "-options")).Column().FillWidth().MaxHeight(192).Gap(2).Children(func() {
-				for index, option := range q.Options {
-					answer := state.Answers[q.ID]
-					value := option.Value
-					if value == "" {
-						value = option.Label
-					}
-					selected := slices.Contains(answer.Selected, value)
-					label := chatQuestionOptionLabel(d, option.Label)
-					button := d.theme.ButtonBase(ctx.Key(value), busy).Label(label).Description(option.Description).Role(n.RoleRadio).Checked(selected).Row().FillWidth().Shrink(0).AlignItems(n.Start).Gap(8).Padding(6, 10).Radius(u.RadiusMD)
-					multiple := q.Multiple || q.MultiSelect
-					if multiple {
-						button.Role(n.RoleCheckBox)
-					}
-					highlight := t.Tokens.Color("state-hover")
-					// Always read hover during paint, including for checked or focused rows.
-					button.Draw(func(p *n.Painter, bounds n.Rect) {
-						if button.Hovered() || selected || button.FocusVisible() {
-							p.Fill(bounds, highlight, 8)
+			// Under a child's row, a few short answers stand side by side.
+			compact := inline && !q.Multiple && !q.MultiSelect && len(q.Options) <= 4 && !slices.ContainsFunc(q.Options, func(option c.UserInputOption) bool {
+				return option.Description != "" || utf8.RuneCountInString(option.Label) > 24
+			})
+			options := func(content func()) {
+				if compact {
+					content()
+					return
+				}
+				n.Scroll(ctx.Key(q.ID + "-options")).Column().FillWidth().MaxHeight(192).Gap(2).Children(content)
+			}
+			answers := n.Column(ctx.Key("answers")).FillWidth().Gap(6)
+			if compact {
+				answers.Row().Wrap().AlignItems(n.Center)
+			}
+			answers.Children(func() {
+				options(func() {
+					for index, option := range q.Options {
+						answer := state.Answers[q.ID]
+						value := option.Value
+						if value == "" {
+							value = option.Label
 						}
-					})
-					button.Children(func() {
-						badge := n.Box(ctx).Size(24, 24).Shrink(0).Radius(24/2.0).Center().AccessHidden(true).Border(1, t.Tokens.Color("border")).Background(t.Tokens.Color("background"))
-						if multiple {
-							badge.Size(18, 18).Radius(u.RadiusXS)
-						}
-						if selected {
-							badge.Background(t.Tokens.Color("primary"))
-						}
-						badge.Children(func() {
-							if selected {
-								n.Icon(ctx, icons.Get("Tick02Icon", false)).Size(14, 14).TextColor(t.Tokens.Color("primary-foreground"))
-							} else if !multiple {
-								n.Text(ctx, fmt.Sprint(index+1)).FontSize(t.CaptionFontSize()).FontFeatures("tnum").TextColor(t.Tokens.Color("muted-foreground"))
-							}
-						})
-						n.Column(ctx).Grow(1).MinWidth(0).Gap(4).Children(func() {
-							n.Text(ctx, label).FillWidth().FontWeight(500)
-							if option.Description != "" {
-								n.Text(ctx, option.Description).FillWidth().TextColor(t.Tokens.Color("muted-foreground"))
-							}
-						})
-					})
-					if !allowCustom {
-						focusButton(button, busy)
-					}
-					if button.Clicked() {
-						if q.Multiple || q.MultiSelect {
-							if selected {
-								answer.Selected = slices.DeleteFunc(answer.Selected, func(v string) bool { return v == value })
-							} else {
-								answer.Selected = append(answer.Selected, value)
-							}
+						selected := slices.Contains(answer.Selected, value)
+						label := chatQuestionOptionLabel(d, option.Label)
+						var button n.Element
+						if compact {
+							button = t.Button(ctx.Key(value), u.ButtonOptions{Label: label, Variant: u.ButtonOutline, Size: "sm", Disabled: busy})
 						} else {
-							answer.Selected = []string{value}
+							button = d.theme.ButtonBase(ctx.Key(value), busy).Label(label).Description(option.Description).Role(n.RoleRadio).Checked(selected).Row().FillWidth().Shrink(0).AlignItems(n.Start).Gap(8).Padding(6, 10).Radius(u.RadiusMD)
+							multiple := q.Multiple || q.MultiSelect
+							if multiple {
+								button.Role(n.RoleCheckBox)
+							}
+							highlight := t.Tokens.Color("state-hover")
+							// Always read hover during paint, including for checked or focused rows.
+							button.Draw(func(p *n.Painter, bounds n.Rect) {
+								if button.Hovered() || selected || button.FocusVisible() {
+									p.Fill(bounds, highlight, 8)
+								}
+							})
+							button.Children(func() {
+								badge := n.Box(ctx).Size(24, 24).Shrink(0).Radius(24/2.0).Center().AccessHidden(true).Border(1, t.Tokens.Color("border")).Background(t.Tokens.Color("background"))
+								if multiple {
+									badge.Size(18, 18).Radius(u.RadiusXS)
+								}
+								if selected {
+									badge.Background(t.Tokens.Color("primary"))
+								}
+								badge.Children(func() {
+									if selected {
+										n.Icon(ctx, icons.Get("Tick02Icon", false)).Size(14, 14).TextColor(t.Tokens.Color("primary-foreground"))
+									} else if !multiple {
+										n.Text(ctx, fmt.Sprint(index+1)).FontSize(t.CaptionFontSize()).FontFeatures("tnum").TextColor(t.Tokens.Color("muted-foreground"))
+									}
+								})
+								n.Column(ctx).Grow(1).MinWidth(0).Gap(4).Children(func() {
+									n.Text(ctx, label).FillWidth().FontWeight(500)
+									if option.Description != "" {
+										n.Text(ctx, option.Description).FillWidth().TextColor(t.Tokens.Color("muted-foreground"))
+									}
+								})
+							})
 						}
-						answer.Custom = ""
-						*state.custom[q.ID] = ""
-						state.Answers[q.ID] = answer
-						d.saveQuestions(view, *activity, state, questions)
-						if !q.Multiple && !q.MultiSelect {
-							advance()
+						if !allowCustom {
+							focusButton(button, busy)
+						}
+						if button.Clicked() {
+							if q.Multiple || q.MultiSelect {
+								if selected {
+									answer.Selected = slices.DeleteFunc(answer.Selected, func(v string) bool { return v == value })
+								} else {
+									answer.Selected = append(answer.Selected, value)
+								}
+							} else {
+								answer.Selected = []string{value}
+							}
+							answer.Custom = ""
+							*state.custom[q.ID] = ""
+							state.Answers[q.ID] = answer
+							d.saveQuestions(view, *activity, state, questions)
+							if !q.Multiple && !q.MultiSelect {
+								advance()
+							}
 						}
 					}
+				})
+				if allowCustom {
+					field := n.Row(ctx.Key("custom")).AlignItems(n.End).Gap(8)
+					if compact {
+						field.Grow(1).Basis(180).MinWidth(0).AlignItems(n.Center)
+					} else {
+						field.FillWidth().MinWidth(0).Padding(6, 10).Radius(u.RadiusXL).Background(t.Tokens.Color("sunken"))
+					}
+					field.Children(func() {
+						if !compact {
+							n.Box(ctx).Size(24, 24).Shrink(0).AlignSelf(n.Start).Margin(4, 0, 0, 0).Center().Radius(24/2.0).Border(1, t.Tokens.Color("border")).Background(t.Tokens.Color("background")).AccessHidden(true).Children(func() {
+								n.Icon(ctx, icons.Get("Edit02Icon", false)).Size(14, 14).TextColor(t.Tokens.Color("icon"))
+							})
+						}
+						custom := state.custom[q.ID]
+						field := u.FieldOptions{Label: tr.ChatResponseCustomAnswer(), Placeholder: toolText(q.Placeholder, tr.ChatResponseCustomAnswer()), Bare: true, ReadOnly: busy}
+						var editor n.Element
+						if q.IsSecret {
+							// MyGo masks only single-line text inputs.
+							editor = t.Input(ctx.Key(q.ID), custom, field).Password()
+						} else {
+							editor = t.Textarea(ctx.Key(q.ID), custom, field).MinHeight(32).MaxHeight(192)
+							if q.Multiline {
+								editor.MinHeight(72)
+							}
+						}
+						editor.Width(0).Grow(1).MinWidth(0).Padding(6, 4).FontSize(t.UIFontSize).FontWeight(400).FixedLineHeight(t.UIFontSize + 6)
+						focusButton(editor, busy)
+						updateCustom := func(text string) {
+							if text == state.Answers[q.ID].Custom {
+								return
+							}
+							*custom = text
+							state.Answers[q.ID] = chatAnswer{Selected: []string{}, Custom: text}
+							d.saveQuestions(view, *activity, state, questions)
+						}
+						if interactive && !editor.Composing() {
+							updateCustom(*custom)
+						}
+						editor.OnTextKey(func(key n.TextKey) bool {
+							if key.Key == n.KeyEnter && key.Composing() {
+								return true
+							}
+							if key.Key != n.KeyEnter || !q.IsSecret && (key.Mods&n.Shift != 0 || q.Multiline && key.Mods&(n.Super|n.Ctrl) == 0) {
+								return false
+							}
+							current, _ := pendingChatInteraction(view)
+							if busy || view.interactionBusy || !sameComposerSurface(current, activity) {
+								return true
+							}
+							updateCustom(key.Text())
+							answer := state.Answers[q.ID]
+							explicit := q.Multiple || q.MultiSelect || len(q.Options) == 0 || strings.TrimSpace(answer.Custom) != ""
+							valid := !q.Required || q.ExactText || len(answer.Selected) != 0 || strings.TrimSpace(answer.Custom) != ""
+							if explicit && valid {
+								advance()
+							}
+							return true
+						})
+						answerActions()
+					})
+				} else {
+					n.Row(ctx).FillWidth().Justify(n.End).Gap(6).Children(answerActions)
+
 				}
 			})
-			if allowCustom {
-				n.Row(ctx).FillWidth().MinWidth(0).AlignItems(n.End).Gap(8).Padding(6, 10).Radius(u.RadiusXL).Background(t.Tokens.Color("sunken")).Children(func() {
-					n.Box(ctx).Size(24, 24).Shrink(0).AlignSelf(n.Start).Margin(4, 0, 0, 0).Center().Radius(24/2.0).Border(1, t.Tokens.Color("border")).Background(t.Tokens.Color("background")).AccessHidden(true).Children(func() {
-						n.Icon(ctx, icons.Get("Edit02Icon", false)).Size(14, 14).TextColor(t.Tokens.Color("icon"))
-					})
-					custom := state.custom[q.ID]
-					field := u.FieldOptions{Label: tr.ChatResponseCustomAnswer(), Placeholder: toolText(q.Placeholder, tr.ChatResponseCustomAnswer()), Bare: true, ReadOnly: busy}
-					var editor n.Element
-					if q.IsSecret {
-						// MyGo masks only single-line text inputs.
-						editor = t.Input(ctx.Key(q.ID), custom, field).Password()
-					} else {
-						editor = t.Textarea(ctx.Key(q.ID), custom, field).MinHeight(32).MaxHeight(192)
-						if q.Multiline {
-							editor.MinHeight(72)
-						}
-					}
-					editor.Width(0).Grow(1).MinWidth(0).Padding(6, 4).FontSize(t.UIFontSize).FontWeight(400).FixedLineHeight(t.UIFontSize + 6)
-					focusButton(editor, busy)
-					updateCustom := func(text string) {
-						if text == state.Answers[q.ID].Custom {
-							return
-						}
-						*custom = text
-						state.Answers[q.ID] = chatAnswer{Selected: []string{}, Custom: text}
-						d.saveQuestions(view, *activity, state, questions)
-					}
-					if interactive && !editor.Composing() {
-						updateCustom(*custom)
-					}
-					editor.OnTextKey(func(key n.TextKey) bool {
-						if key.Key == n.KeyEnter && key.Composing() {
-							return true
-						}
-						if key.Key != n.KeyEnter || !q.IsSecret && (key.Mods&n.Shift != 0 || q.Multiline && key.Mods&(n.Super|n.Ctrl) == 0) {
-							return false
-						}
-						current, _ := pendingChatInteraction(view)
-						if busy || view.interactionBusy || !sameComposerSurface(current, activity) {
-							return true
-						}
-						updateCustom(key.Text())
-						answer := state.Answers[q.ID]
-						explicit := q.Multiple || q.MultiSelect || len(q.Options) == 0 || strings.TrimSpace(answer.Custom) != ""
-						valid := !q.Required || q.ExactText || len(answer.Selected) != 0 || strings.TrimSpace(answer.Custom) != ""
-						if explicit && valid {
-							advance()
-						}
-						return true
-					})
-					answerActions()
-				})
-			} else {
-				n.Row(ctx).FillWidth().Justify(n.End).Gap(6).Children(answerActions)
-
-			}
 		})
 		if state.Step != step {
 			ctx.Invalidate()

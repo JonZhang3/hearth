@@ -477,6 +477,11 @@ func (d *desktop) beginQuit() {
 	}
 	// A setting changed just before quitting is written now, not after a delay.
 	d.preferences.Close()
+	// So is a text still being typed in Settings: its field never loses focus.
+	if d.settings.open {
+		d.commitSourcePrompt()
+		d.commitAgentModels()
+	}
 	if d.quitRequest == nil {
 		d.quitRequest = &desktopQuitRequest{}
 	}
@@ -1321,12 +1326,9 @@ func (d *desktop) viewResourceTab(worktree string, tab c.ViewTab) u.MorphingTabs
 	if agent, ok := tab.(*c.SubagentTab); ok {
 		item.Disabled, item.Unclosable = false, false
 		item.Content = func(ctx *n.Context) { d.agentContent(ctx, agent) }
+		item.Icon = func(ctx *n.Context) { n.Icon(ctx, icons.Get("BotIcon", false)).Size(16, 16) }
 		if agent.AgentID == "" {
 			item.Label = d.tr.ChatAgentsTitle()
-			item.Icon = func(ctx *n.Context) { n.Icon(ctx, icons.Get("BotIcon", false)).Size(16, 16) }
-		} else {
-			seed := u.AgentAvatarSeed(agent.ParentThreadID, agent.AgentID)
-			item.Icon = func(ctx *n.Context) { d.theme.AgentAvatar(ctx, seed, 14, "") }
 		}
 	}
 	if side, ok := tab.(*c.SideChatTab); ok {

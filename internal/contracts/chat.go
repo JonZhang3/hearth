@@ -58,9 +58,11 @@ type ChatThread struct {
 	LastAcceptedAccountID *string `json:"lastAcceptedAccountId,omitempty"`
 	// LastAcceptedProviderID is the Provider instance of the last accepted
 	// message, which the Chat's Provider session belongs to.
-	LastAcceptedProviderID      *string         `json:"lastAcceptedProviderId,omitempty"`
-	TurnConfiguration           json.RawMessage `json:"turnConfiguration,omitempty"`
-	AgentTurn                   json.RawMessage `json:"agentTurn"`
+	LastAcceptedProviderID *string         `json:"lastAcceptedProviderId,omitempty"`
+	TurnConfiguration      json.RawMessage `json:"turnConfiguration,omitempty"`
+	AgentTurn              json.RawMessage `json:"agentTurn"`
+	// AgentRun is what a managed child's last finished Turn came to.
+	AgentRun                    *ChatAgentRun   `json:"agentRun,omitempty"`
 	ContextAttachmentReferences json.RawMessage `json:"contextAttachmentReferences,omitempty"`
 	Branch                      json.RawMessage `json:"branch,omitempty"`
 	EditDraft                   json.RawMessage `json:"editDraft,omitempty"`
@@ -166,34 +168,37 @@ type ChatMessage struct {
 	// AcceptedModelID identifies the model at this position when forking history.
 	AcceptedModelID string `json:"acceptedModelId,omitempty"`
 	// AcceptedProviderID is the Provider instance that model was used with.
-	AcceptedProviderID string          `json:"acceptedProviderId,omitempty"`
-	ID                 string          `json:"id"`
-	ThreadID           string          `json:"threadId"`
-	TurnID             string          `json:"turnId,omitempty"`
-	LogicalTurnID      string          `json:"logicalTurnId,omitempty"`
-	ItemID             string          `json:"itemId,omitempty"`
-	NativeRefs         json.RawMessage `json:"nativeRefs,omitempty"`
-	EditBoundary       json.RawMessage `json:"editBoundary,omitempty"`
-	BlockID            string          `json:"blockId,omitempty"`
-	Ordinal            int             `json:"ordinal"`
-	VersionKey         string          `json:"versionKey,omitempty"`
-	TurnTiming         json.RawMessage `json:"turnTiming,omitempty"`
-	Role               string          `json:"role"`
-	Direct             bool            `json:"direct,omitempty"`
-	SentDuringTurn     bool            `json:"sentDuringTurn,omitempty"`
-	ReceiptUnknown     bool            `json:"receiptUnknown,omitempty"`
-	Source             string          `json:"source"`
-	Stream             string          `json:"stream"`
-	Content            string          `json:"content"`
-	Document           json.RawMessage `json:"document,omitempty"`
-	InteractionMode    string          `json:"interactionMode,omitempty"`
-	Status             string          `json:"status"`
-	Interrupted        bool            `json:"interrupted,omitempty"`
-	Phase              string          `json:"phase,omitempty"`
-	ProposedPlan       bool            `json:"proposedPlan,omitempty"`
-	CreatedAt          string          `json:"createdAt"`
-	UpdatedAt          string          `json:"updatedAt"`
-	LastContentAt      string          `json:"lastContentAt,omitempty"`
+	AcceptedProviderID string `json:"acceptedProviderId,omitempty"`
+	// AgentModels identifies the list of models for certain work that went to
+	// the Provider with this message. It is empty if the message brought none.
+	AgentModels     string          `json:"agentModels,omitempty"`
+	ID              string          `json:"id"`
+	ThreadID        string          `json:"threadId"`
+	TurnID          string          `json:"turnId,omitempty"`
+	LogicalTurnID   string          `json:"logicalTurnId,omitempty"`
+	ItemID          string          `json:"itemId,omitempty"`
+	NativeRefs      json.RawMessage `json:"nativeRefs,omitempty"`
+	EditBoundary    json.RawMessage `json:"editBoundary,omitempty"`
+	BlockID         string          `json:"blockId,omitempty"`
+	Ordinal         int             `json:"ordinal"`
+	VersionKey      string          `json:"versionKey,omitempty"`
+	TurnTiming      json.RawMessage `json:"turnTiming,omitempty"`
+	Role            string          `json:"role"`
+	Direct          bool            `json:"direct,omitempty"`
+	SentDuringTurn  bool            `json:"sentDuringTurn,omitempty"`
+	ReceiptUnknown  bool            `json:"receiptUnknown,omitempty"`
+	Source          string          `json:"source"`
+	Stream          string          `json:"stream"`
+	Content         string          `json:"content"`
+	Document        json.RawMessage `json:"document,omitempty"`
+	InteractionMode string          `json:"interactionMode,omitempty"`
+	Status          string          `json:"status"`
+	Interrupted     bool            `json:"interrupted,omitempty"`
+	Phase           string          `json:"phase,omitempty"`
+	ProposedPlan    bool            `json:"proposedPlan,omitempty"`
+	CreatedAt       string          `json:"createdAt"`
+	UpdatedAt       string          `json:"updatedAt"`
+	LastContentAt   string          `json:"lastContentAt,omitempty"`
 }
 
 const ChatModelChanged = "chat.model.changed"
@@ -445,11 +450,14 @@ const (
 	// ChatExecutionWorktreeMissing is a read-only transcript whose local
 	// checkout is gone from disk; the Chat runs again once it returns.
 	ChatExecutionWorktreeMissing ChatExecution = "worktree-missing"
+	// ChatExecutionAgent is the read-only transcript of a child agent, which
+	// can still be at work.
+	ChatExecutionAgent ChatExecution = "agent"
 )
 
 // TranscriptOnly reports whether the desktop may only read the Chat.
 func (e ChatExecution) TranscriptOnly() bool {
-	return e == ChatExecutionHostHistory || e == ChatExecutionWorktreeRemoved || e == ChatExecutionWorktreeMissing
+	return e == ChatExecutionHostHistory || e == ChatExecutionWorktreeRemoved || e == ChatExecutionWorktreeMissing || e == ChatExecutionAgent
 }
 
 type ChatPage struct {
@@ -760,6 +768,28 @@ func (reference ChatFileContext) ValidPluginReference() bool {
 		reference.Label != "" && len([]rune(reference.Label)) <= 512
 }
 
+// ChatContextAgent is the kind of a ChatFileContext that asks for an agent.
+const ChatContextAgent = "agent"
+
+// NewAgentReference makes the document entry that asks for an agent to work on a
+// message. Without a model or an effort the agent works with its default one.
+func NewAgentReference(id, instance, model, effort, label string) ChatFileContext {
+	return ChatFileContext{ID: id, Kind: ChatContextAgent, Label: label, Text: "Agent: " + label, ProviderInstanceID: instance, ModelID: model, ReasoningEffort: effort}
+}
+
+// ValidAgentReference reports whether the entry can name an agent to another one.
+func (reference ChatFileContext) ValidAgentReference() bool {
+	return reference.Kind == ChatContextAgent && reference.ProviderInstanceID != "" && len(reference.ProviderInstanceID) <= 256 &&
+		len(reference.ModelID) <= 256 && len(reference.ReasoningEffort) <= 64 && reference.Label != "" && len([]rune(reference.Label)) <= 512
+}
+
+// Named reports whether the entry stands for something this computer has by its
+// name: another Chat, a plugin or an agent. It belongs to no Worktree, and its
+// label is free text, unlike a path.
+func (reference ChatFileContext) Named() bool {
+	return reference.Kind == ChatContextChat || reference.Kind == ChatContextPlugin || reference.Kind == ChatContextAgent
+}
+
 // Methods that find the Chats a message can reference. Only this computer's
 // Chats are found, so they are never routed to an SSH host.
 const (
@@ -783,17 +813,20 @@ type ChatReferenceMatch struct {
 }
 
 // ChatFileContext is the document entry for a Worktree path reference, a Browser
-// selection, another Chat, or a plugin.
+// selection, another Chat, a plugin, or an agent.
 type ChatFileContext struct {
-	ID                string                 `json:"id"`
-	Kind              string                 `json:"kind"`
-	Label             string                 `json:"label"`
-	Text              string                 `json:"text"`
-	PathKind          string                 `json:"pathKind,omitempty"`
-	ThreadID          string                 `json:"threadId,omitempty"` // The Chat that a "chat" reference names.
-	PluginID          string                 `json:"pluginId,omitempty"` // The plugin that a "plugin" reference names.
-	PluginAccountID   string                 `json:"pluginAccountId,omitempty"`
-	BrowserAnnotation *ChatBrowserAnnotation `json:"browserAnnotation,omitempty"`
+	ID                 string                 `json:"id"`
+	Kind               string                 `json:"kind"`
+	Label              string                 `json:"label"`
+	Text               string                 `json:"text"`
+	PathKind           string                 `json:"pathKind,omitempty"`
+	ThreadID           string                 `json:"threadId,omitempty"` // The Chat that a "chat" reference names.
+	PluginID           string                 `json:"pluginId,omitempty"` // The plugin that a "plugin" reference names.
+	PluginAccountID    string                 `json:"pluginAccountId,omitempty"`
+	ProviderInstanceID string                 `json:"providerInstanceId,omitempty"` // The agent that an "agent" reference names.
+	ModelID            string                 `json:"modelId,omitempty"`            // Empty for the agent's default model.
+	ReasoningEffort    string                 `json:"reasoningEffort,omitempty"`    // Empty for the default effort of the agent's model.
+	BrowserAnnotation  *ChatBrowserAnnotation `json:"browserAnnotation,omitempty"`
 }
 
 // ChatBrowserAnnotation is the portable part of a Browser selection attached to a draft.

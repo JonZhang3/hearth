@@ -16,13 +16,39 @@ type ProviderApplicationSettings struct {
 	// PromptSuggestionModel writes them for Providers that offer none of their
 	// own. Without it the Chat's own model does.
 	PromptSuggestionModel *ModelSelection `json:"promptSuggestionModel"`
-	CommitMessageModel    *ModelSelection `json:"commitMessageModel"`
-	CommitMessagePrompt   string          `json:"commitMessagePrompt"`
-	DisabledPluginIDs     *[]string       `json:"disabledPluginIds,omitempty"`
-	DisabledSkillIDs      []string        `json:"disabledSkillIds"`
+	// AgentModels tells the agent of a Chat which model to give which work.
+	AgentModels         []AgentModel    `json:"agentModels"`
+	CommitMessageModel  *ModelSelection `json:"commitMessageModel"`
+	CommitMessagePrompt string          `json:"commitMessagePrompt"`
+	DisabledPluginIDs   *[]string       `json:"disabledPluginIds,omitempty"`
+	DisabledSkillIDs    []string        `json:"disabledSkillIds"`
 	// ConfigError says why config.toml cannot be used; the settings shown are
 	// the last ones it held validly. It is never saved.
 	ConfigError string `json:"configError,omitempty"`
+}
+
+// AgentModel is a model the agent of a Chat may give work to by itself, and the
+// user's own words for the work it suits.
+type AgentModel struct {
+	Model  ModelSelection `json:"model"`
+	UseFor string         `json:"useFor"`
+}
+
+// The limits keep the list short enough to go to an agent with a message.
+const (
+	AgentModelLimit       = 20
+	AgentModelUseForLimit = 500
+)
+
+func parseAgentModel(data []byte) (AgentModel, error) {
+	o := readSchemaObject(data)
+	value := AgentModel{UseFor: o.text("useFor", 0, AgentModelUseForLimit)}
+	model, err := ParseModelSelection(o.fields["model"])
+	o.accept("model", err)
+	if err == nil {
+		value.Model = *model
+	}
+	return value, o.err
 }
 
 // MarshalJSON preserves a present empty options object across persistence/RPC.
@@ -66,6 +92,7 @@ func ParseProviderApplicationSettings(data []byte) (*ProviderApplicationSettings
 	o.defaultValue("promptSuggestions", "true")
 	o.defaultValue("commitMessagePrompt", `""`)
 	o.defaultValue("disabledSkillIds", "[]")
+	o.defaultValue("agentModels", "[]")
 	value := &ProviderApplicationSettings{CheckForUpdates: o.boolean("checkForUpdates"), AutoRefreshUsage: o.boolean("autoRefreshUsage"), PromptSuggestions: o.boolean("promptSuggestions"), CommitMessagePrompt: o.text("commitMessagePrompt", 0, 4000), DisabledSkillIDs: o.stringArray("disabledSkillIds", 1000, 1, -1)}
 	for key, target := range map[string]**ModelSelection{"defaultChatModel": &value.DefaultChatModel, "chatTitleModel": &value.ChatTitleModel, "promptSuggestionModel": &value.PromptSuggestionModel, "commitMessageModel": &value.CommitMessageModel} {
 		o.defaultValue(key, "null")
@@ -74,6 +101,15 @@ func ParseProviderApplicationSettings(data []byte) (*ProviderApplicationSettings
 			o.accept(key, err)
 			*target = model
 		}
+	}
+	value.AgentModels = []AgentModel{}
+	if o.isNull("agentModels") {
+		o.fields["agentModels"] = json.RawMessage("[]")
+	}
+	for i, raw := range o.array("agentModels", 0, AgentModelLimit) {
+		model, err := parseAgentModel(raw)
+		o.acceptIndex("agentModels", i, err)
+		value.AgentModels = append(value.AgentModels, model)
 	}
 	if _, exists := o.fields["disabledPluginIds"]; exists {
 		ids := o.stringArray("disabledPluginIds", -1, 0, -1)

@@ -520,6 +520,7 @@ type desktopState struct {
 	LastChatProvider         string                             `json:"lastChatProvider,omitempty"`
 	ChatSelections           map[string]ChatSelectionPreference `json:"chatSelections,omitempty"`
 	HostChatSelections       map[string]HostChatSelections      `json:"hostChatSelections,omitempty"`
+	AgentModels              map[string]AgentModelPreference    `json:"agentModels,omitempty"`
 	SourceDiffTabs           map[string]DiffTabPreference       `json:"sourceDiffTabs,omitempty"`
 	SourceCommitDrafts       map[string]string                  `json:"sourceCommitDrafts,omitempty"`
 	SidebarCollapsedProjects map[string]bool                    `json:"sidebarCollapsedProjects,omitempty"`
@@ -529,7 +530,7 @@ type desktopState struct {
 }
 
 func stateBytes(p Preferences) []byte {
-	raw, _ := json.Marshal(desktopState{p.LastChatProvider, p.ChatSelections, p.HostChatSelections, p.SourceDiffTabs, p.SourceCommitDrafts, p.SidebarCollapsedProjects, p.HearthlingPlace, p.Onboarding, p.OpeningSeen})
+	raw, _ := json.Marshal(desktopState{p.LastChatProvider, p.ChatSelections, p.HostChatSelections, p.AgentModels, p.SourceDiffTabs, p.SourceCommitDrafts, p.SidebarCollapsedProjects, p.HearthlingPlace, p.Onboarding, p.OpeningSeen})
 	return raw
 }
 
@@ -545,7 +546,7 @@ func (s *PreferenceStore) loadState() {
 		return
 	}
 	p := &s.Current
-	for key, target := range map[string]any{"lastChatProvider": &p.LastChatProvider, "chatSelections": &p.ChatSelections, "hostChatSelections": &p.HostChatSelections, "sourceDiffTabs": &p.SourceDiffTabs, "sourceCommitDrafts": &p.SourceCommitDrafts, "sidebarCollapsedProjects": &p.SidebarCollapsedProjects, "hearthlingPlace": &p.HearthlingPlace, "onboarding": &p.Onboarding, "openingSeen": &p.OpeningSeen} {
+	for key, target := range map[string]any{"lastChatProvider": &p.LastChatProvider, "chatSelections": &p.ChatSelections, "hostChatSelections": &p.HostChatSelections, "agentModels": &p.AgentModels, "sourceDiffTabs": &p.SourceDiffTabs, "sourceCommitDrafts": &p.SourceCommitDrafts, "sidebarCollapsedProjects": &p.SidebarCollapsedProjects, "hearthlingPlace": &p.HearthlingPlace, "onboarding": &p.Onboarding, "openingSeen": &p.OpeningSeen} {
 		_ = json.Unmarshal(fields[key], target)
 	}
 	p.HearthlingPlace = min(1, max(0, p.HearthlingPlace))

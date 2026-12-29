@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -79,6 +80,10 @@ func (service *ChatService) projectProviderTurn(execution *chatExecution, provid
 	var limited *chatAccountSwitch
 	if turnFailure != nil {
 		limited = service.accountLimitReached(execution, turnFailure)
+	}
+	var left *c.ChatAgentRun
+	if event.Method == "turn/completed" {
+		left = service.settledAgentRun(execution, execution.input.ThreadID)
 	}
 	resend := false
 	// Reviews have their own identity even when several reviews target one command.
@@ -417,6 +422,7 @@ func (service *ChatService) projectProviderTurn(execution *chatExecution, provid
 			default:
 				return errors.New("Provider completion has no terminal status")
 			}
+			thread.AgentRun = cmp.Or(left, thread.AgentRun)
 			thread.LatestTurn.State = state
 			thread.LatestTurn.CompletedAt = &now
 			thread.ActiveTurnID = nil
@@ -934,6 +940,13 @@ func (service *ChatService) projectProviderTurn(execution *chatExecution, provid
 		// Managed watches read the child's committed transcript. Native agent
 		// metadata changes still arrive through their own snapshot events.
 		service.publishStreamingAgentWatches(delta.Thread, delta.Sequence)
+		for _, a := range delta.Activities {
+			// Output of the call the row already shows changes nothing there.
+			if shown, _ := service.agentRows.Load(id); a.Kind == "tool" && (shown == nil || !strings.HasSuffix(shown.(string), a.ID)) {
+				service.publishAgentRow(delta.Thread)
+				break
+			}
+		}
 	} else if _, err = service.publish(id); err != nil {
 		return err
 	}
@@ -984,10 +997,15 @@ func (service *ChatService) finishExecution(execution *chatExecution, id string,
 		limited = service.accountLimitReached(execution, failure)
 	}
 	resend, unsent := false, false
+	var left *c.ChatAgentRun
+	if !errors.Is(failure, errChatTurnComplete) {
+		left = service.settledAgentRun(execution, id)
+	}
 	err := service.storage.mutateChat(id, func(thread *c.ChatThread, write *chatWrite) error {
 		if thread.LatestTurn == nil || thread.LatestTurn.TurnID != execution.logicalTurn || thread.LatestTurn.State != "running" {
 			return nil
 		}
+		thread.AgentRun = cmp.Or(left, thread.AgentRun)
 		if agent, ok := thread.AgentTurnState(); ok && agent.Phase == c.ChatAgentTurnWaiting && errors.Is(failure, errChatTurnComplete) {
 			// The Provider Turn completed; the logical Turn waits for its Agents.
 			return nil

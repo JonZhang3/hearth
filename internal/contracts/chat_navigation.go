@@ -45,11 +45,14 @@ type ChatSummary struct {
 	SortAt             string  `json:"sortAt,omitempty"`
 	TabID              *string `json:"tabId"`
 	ThreadID           string  `json:"threadId,omitempty"`
-	Sequence           *int64  `json:"sequence,omitempty"`
-	ProviderSessionID  *string `json:"providerSessionId,omitempty"`
-	PaneID             string  `json:"paneId,omitempty"`
-	SessionID          *string `json:"sessionId,omitempty"`
-	StatusSequence     *int64  `json:"statusSequence,omitempty"`
+	// ParentThreadID is set for the Chat of a child agent. It is reported while
+	// it runs, so the computer stays awake for it, but has no row of its own.
+	ParentThreadID    *string `json:"parentThreadId,omitempty"`
+	Sequence          *int64  `json:"sequence,omitempty"`
+	ProviderSessionID *string `json:"providerSessionId,omitempty"`
+	PaneID            string  `json:"paneId,omitempty"`
+	SessionID         *string `json:"sessionId,omitempty"`
+	StatusSequence    *int64  `json:"statusSequence,omitempty"`
 	// AgentMessage is what a Terminal's agent says for its Activity: its
 	// answer once done, or what it asks while it waits.
 	AgentMessage string `json:"agentMessage,omitempty"`
