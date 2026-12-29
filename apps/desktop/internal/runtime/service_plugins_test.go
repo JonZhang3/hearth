@@ -382,7 +382,8 @@ func (f *servicePluginFixture) lastQuery() string {
 	return f.queries[len(f.queries)-1]
 }
 
-// Connecting adds a plugin only once the user signed in. Its tools can read but
+// Connecting adds a plugin only once the user signed in, and an attempt after a
+// canceled one does not download it again. Its tools can read but
 // not change anything until the user allows that, and stop everywhere when the
 // user removes it, with nothing left of the sign-in.
 func TestServicePluginAccessFollowsTheUser(t *testing.T) {
@@ -400,8 +401,15 @@ func TestServicePluginAccessFollowsTheUser(t *testing.T) {
 		t.Fatalf("a canceled sign-in was stored: %+v %v", records, err)
 	}
 
+	// The next attempt has the Skills already.
+	if err := os.Rename(f.origin, f.origin+"-away"); err != nil {
+		t.Fatal(err)
+	}
 	f.browser = browser
 	view := f.connect()
+	if err := os.Rename(f.origin+"-away", f.origin); err != nil {
+		t.Fatal(err)
+	}
 	if len(view.Accounts) != 1 || view.Accounts[0].Access != c.ServiceAccessRead || view.Accounts[0].Name != "Acme" {
 		t.Fatalf("new connection: %+v", view)
 	}

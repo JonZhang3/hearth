@@ -45,7 +45,7 @@ function Document({ children }: { children: ReactNode }) {
 function NotFound() {
   const { title, home } = notFoundMessages[useLocale()];
   return (
-    <main className="not-found">
+    <main className="notice">
       <title>{`${title} · Hearth`}</title>
       <h1>{title}</h1>
       <a className="btn dark" href="/">

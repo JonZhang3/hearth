@@ -12,6 +12,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -30,6 +31,10 @@ type mcpOAuthFixture struct {
 type mcpOAuthFixtureOptions struct {
 	preregistered bool
 	toolChallenge bool
+	// documents tells that the service reads who a client is from the client's site.
+	documents bool
+	// lost breaks off this many first requests to each path.
+	lost map[string]int
 }
 
 func newMcpOAuthFixture(t *testing.T, options mcpOAuthFixtureOptions) *mcpOAuthFixture {
@@ -95,6 +100,7 @@ func newMcpOAuthFixture(t *testing.T, options mcpOAuthFixtureOptions) *mcpOAuthF
 		if options.preregistered {
 			metadata["token_endpoint_auth_methods_supported"] = []string{"client_secret_basic"}
 		} else {
+			metadata["client_id_metadata_document_supported"] = options.documents
 			metadata["registration_endpoint"] = fixture.URL + "/register"
 		}
 		reply(w, metadata)
@@ -115,13 +121,35 @@ func newMcpOAuthFixture(t *testing.T, options mcpOAuthFixtureOptions) *mcpOAuthF
 				return
 			}
 		}
+		if options.documents && r.Header.Get("Authorization") != "" {
+			// Like Cloudflare, which refuses a client without a secret in the header.
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		if options.documents && (r.FormValue("client_id") != hearthOAuthClient || r.FormValue("redirect_uri") != hearthOAuthCallback) {
+			t.Errorf("signed in as %q for %q", r.FormValue("client_id"), r.FormValue("redirect_uri"))
+		}
 		fixture.tokenRequests.Add(1)
 		reply(w, map[string]any{"access_token": "fixture-token", "token_type": "Bearer", "expires_in": 3600})
 	})
-	fixture.Server = httptest.NewServer(mux)
+	var mu sync.Mutex
+	fixture.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		lost := options.lost[r.URL.Path] > 0
+		if lost {
+			options.lost[r.URL.Path]--
+		}
+		mu.Unlock()
+		if lost {
+			panic(http.ErrAbortHandler)
+		}
+		mux.ServeHTTP(w, r)
+	}))
 	return fixture
 }
 
+// openBrowser does what the browser does once the user agreed, by way of Hearth's
+// site if the service sends it there.
 func (s *mcpOAuthFixture) openBrowser(authorization string) error {
 	target, err := url.Parse(authorization)
 	if err != nil || target.Query().Get("code_challenge") == "" {
@@ -131,7 +159,13 @@ func (s *mcpOAuthFixture) openBrowser(authorization string) error {
 	if err != nil {
 		return err
 	}
-	client := &http.Client{Timeout: time.Second}
+	accepted := http.StatusOK
+	if callback.String() == hearthOAuthCallback {
+		port, _, _ := strings.Cut(target.Query().Get("state"), ".")
+		callback.Scheme, callback.Host = "http", net.JoinHostPort("127.0.0.1", port)
+		accepted = http.StatusFound
+	}
+	client := &http.Client{Timeout: time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	for _, state := range []string{"forged", target.Query().Get("state")} {
 		query := url.Values{"code": {"fixture-code"}, "state": {state}}
 		callback.RawQuery = query.Encode()
@@ -140,7 +174,7 @@ func (s *mcpOAuthFixture) openBrowser(authorization string) error {
 			return err
 		}
 		_ = response.Body.Close()
-		if state == "forged" && response.StatusCode != 400 || state != "forged" && response.StatusCode != 200 {
+		if state == "forged" && response.StatusCode != 400 || state != "forged" && response.StatusCode != accepted {
 			return errors.New("callback did not validate state")
 		}
 	}
@@ -456,6 +490,33 @@ func TestManagedMcpUsesToolChallengeOnLogin(t *testing.T) {
 			}
 			if code, body := call(tool); code != http.StatusOK || !strings.Contains(body, "OAUTH_TOOL_OK") {
 				t.Fatalf("explicit tool retry returned %d, %s", code, body)
+			}
+		})
+	}
+}
+
+// A connection that breaks off before the browser opens is tried again. The
+// exchange of the code is not, as the code can be used only once.
+func TestMcpSignInSurvivesALostConnection(t *testing.T) {
+	t.Parallel()
+	for name, test := range map[string]struct {
+		lost  map[string]int
+		state string
+	}{
+		"before the browser": {map[string]int{"/mcp": 2, "/.well-known/oauth-protected-resource/mcp": 2, "/.well-known/oauth-authorization-server": 2, "/register": 2}, "authorized"},
+		"for good":           {map[string]int{"/mcp": 3}, "failed"},
+		// The OAuth library itself sends it twice, to learn how the client is named.
+		"with the code": {map[string]int{"/token": 2}, "failed"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			s := mcpFixture(t, t.TempDir())
+			server := newMcpOAuthFixture(t, mcpOAuthFixtureOptions{lost: test.lost})
+			defer server.Close()
+			s.SetVault(func(_, value string) (string, error) { return "", server.openBrowser(value) })
+			record := mcpManagedRecord{Plugin: "demo", Config: c.McpConfig{Type: "http", URL: server.URL + "/mcp"}}
+			if _, state := s.fetchMcpAuthorization(t.Context(), record); state != test.state {
+				t.Fatalf("the sign-in ended as %q, not %q", state, test.state)
 			}
 		})
 	}

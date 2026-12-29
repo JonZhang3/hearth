@@ -36,3 +36,10 @@ export function preferredLocale(header: string): Locale {
   }
   return "en";
 }
+
+/** visitorLocale is the language the visitor chose before on this site, or else prefers. */
+export function visitorLocale(request: Request): Locale {
+  const cookies = request.headers.get("Cookie") ?? "";
+  const chosen = cookies.match(new RegExp(`(?:^|;\\s*)${localeCookie}=([\\w-]+)`))?.[1];
+  return isLocale(chosen) ? chosen : preferredLocale(request.headers.get("Accept-Language") ?? "");
+}
