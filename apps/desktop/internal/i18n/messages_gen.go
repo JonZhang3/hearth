@@ -2929,6 +2929,9 @@ func (t Translator) ErrorTitlesPasteEntry() string {
 func (t Translator) ErrorTitlesPasteImage() string {
 	return catalog.Format(t.Locale, "errorTitles.pasteImage", map[string]any{})
 }
+func (t Translator) ErrorTitlesProjectFolder() string {
+	return catalog.Format(t.Locale, "errorTitles.projectFolder", map[string]any{})
+}
 func (t Translator) ErrorTitlesPush() string {
 	return catalog.Format(t.Locale, "errorTitles.push", map[string]any{})
 }
@@ -4351,6 +4354,75 @@ func (t Translator) ProjectAddSourceCreateTitle() string {
 func (t Translator) ProjectAddSources() string {
 	return catalog.Format(t.Locale, "projectAdd.sources", map[string]any{})
 }
+func (t Translator) ProjectFoldersActions(name string) string {
+	return catalog.Format(t.Locale, "projectFolders.actions", map[string]any{"name": name})
+}
+func (t Translator) ProjectFoldersAdd() string {
+	return catalog.Format(t.Locale, "projectFolders.add", map[string]any{})
+}
+func (t Translator) ProjectFoldersAdded(name string) string {
+	return catalog.Format(t.Locale, "projectFolders.added", map[string]any{"name": name})
+}
+func (t Translator) ProjectFoldersApart(name string) string {
+	return catalog.Format(t.Locale, "projectFolders.apart", map[string]any{"name": name})
+}
+func (t Translator) ProjectFoldersChoose() string {
+	return catalog.Format(t.Locale, "projectFolders.choose", map[string]any{})
+}
+func (t Translator) ProjectFoldersChooseAgain() string {
+	return catalog.Format(t.Locale, "projectFolders.chooseAgain", map[string]any{})
+}
+func (t Translator) ProjectFoldersCount(count int) string {
+	return catalog.Format(t.Locale, "projectFolders.count", map[string]any{"count": count})
+}
+func (t Translator) ProjectFoldersDescription() string {
+	return catalog.Format(t.Locale, "projectFolders.description", map[string]any{})
+}
+func (t Translator) ProjectFoldersFound(name string, count int) string {
+	return catalog.Format(t.Locale, "projectFolders.found", map[string]any{"name": name, "count": count})
+}
+func (t Translator) ProjectFoldersLeaveOut(name string) string {
+	return catalog.Format(t.Locale, "projectFolders.leaveOut", map[string]any{"name": name})
+}
+func (t Translator) ProjectFoldersMakePrimary() string {
+	return catalog.Format(t.Locale, "projectFolders.makePrimary", map[string]any{})
+}
+func (t Translator) ProjectFoldersMerge() string {
+	return catalog.Format(t.Locale, "projectFolders.merge", map[string]any{})
+}
+func (t Translator) ProjectFoldersMergeDescription(name string, target string) string {
+	return catalog.Format(t.Locale, "projectFolders.mergeDescription", map[string]any{"name": name, "target": target})
+}
+func (t Translator) ProjectFoldersMergeManyDescription(target string) string {
+	return catalog.Format(t.Locale, "projectFolders.mergeManyDescription", map[string]any{"target": target})
+}
+func (t Translator) ProjectFoldersMergeManyTitle(count int, target string) string {
+	return catalog.Format(t.Locale, "projectFolders.mergeManyTitle", map[string]any{"count": count, "target": target})
+}
+func (t Translator) ProjectFoldersMergeTitle(name string, target string) string {
+	return catalog.Format(t.Locale, "projectFolders.mergeTitle", map[string]any{"name": name, "target": target})
+}
+func (t Translator) ProjectFoldersMissing(path string) string {
+	return catalog.Format(t.Locale, "projectFolders.missing", map[string]any{"path": path})
+}
+func (t Translator) ProjectFoldersNotGit() string {
+	return catalog.Format(t.Locale, "projectFolders.notGit", map[string]any{})
+}
+func (t Translator) ProjectFoldersOpenOnly(name string) string {
+	return catalog.Format(t.Locale, "projectFolders.openOnly", map[string]any{"name": name})
+}
+func (t Translator) ProjectFoldersPrimary() string {
+	return catalog.Format(t.Locale, "projectFolders.primary", map[string]any{})
+}
+func (t Translator) ProjectFoldersRemove() string {
+	return catalog.Format(t.Locale, "projectFolders.remove", map[string]any{})
+}
+func (t Translator) ProjectFoldersSelected(count int) string {
+	return catalog.Format(t.Locale, "projectFolders.selected", map[string]any{"count": count})
+}
+func (t Translator) ProjectFoldersTitle() string {
+	return catalog.Format(t.Locale, "projectFolders.title", map[string]any{})
+}
 func (t Translator) ProjectRelinkAction() string {
 	return catalog.Format(t.Locale, "projectRelink.action", map[string]any{})
 }
@@ -4368,9 +4440,6 @@ func (t Translator) ProjectRelinkDoneHint() string {
 }
 func (t Translator) ProjectRelinkDoneMany(count int) string {
 	return catalog.Format(t.Locale, "projectRelink.doneMany", map[string]any{"count": count})
-}
-func (t Translator) ProjectRelinkFolderMissing() string {
-	return catalog.Format(t.Locale, "projectRelink.folderMissing", map[string]any{})
 }
 func (t Translator) ProjectRelinkOfferDescription(path string) string {
 	return catalog.Format(t.Locale, "projectRelink.offerDescription", map[string]any{"path": path})
@@ -4407,6 +4476,9 @@ func (t Translator) ProjectSettingsNoScripts() string {
 }
 func (t Translator) ProjectSettingsNoSsh() string {
 	return catalog.Format(t.Locale, "projectSettings.noSsh", map[string]any{})
+}
+func (t Translator) ProjectSettingsNoWorktrees() string {
+	return catalog.Format(t.Locale, "projectSettings.noWorktrees", map[string]any{})
 }
 func (t Translator) ProjectSettingsRemoveProjectHint() string {
 	return catalog.Format(t.Locale, "projectSettings.removeProjectHint", map[string]any{})

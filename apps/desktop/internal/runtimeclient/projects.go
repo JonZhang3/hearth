@@ -63,6 +63,17 @@ func (client *Client) AddProjectFolders(ctx context.Context, input c.ProjectFold
 	return c.ParseProjectFoldersResult(raw)
 }
 
+// PutProjectFolderFirst makes new Chats of a Project start in the folder.
+func (client *Client) PutProjectFolderFirst(ctx context.Context, input c.ProjectFolderInput) error {
+	return client.Request(ctx, "project.folder.first", input, nil)
+}
+
+// RemoveProjectFolder takes a folder out of its Project. With Chats or commands of its
+// own, it is a Project by itself afterwards.
+func (client *Client) RemoveProjectFolder(ctx context.Context, input c.ProjectFolderInput) error {
+	return client.Request(ctx, "project.folder.remove", input, nil)
+}
+
 // UpdateProject preserves the complete original project response.
 func (client *Client) UpdateProject(ctx context.Context, input c.ProjectUpdateInput) (*c.ProjectWithWorktrees, error) {
 	var raw json.RawMessage

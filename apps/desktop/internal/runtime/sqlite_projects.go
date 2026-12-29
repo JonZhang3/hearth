@@ -64,8 +64,12 @@ func (s *SQLiteStorage) ListProjects() ([]c.ProjectWithWorktrees, error) {
 	}
 	return projects, nil
 }
+
+// listProjectWorktreesLocked lists a Project's Worktrees, the main checkouts first and
+// of those the one new Chats start in.
 func (s *SQLiteStorage) listProjectWorktreesLocked(projectID string) ([]c.Worktree, error) {
-	rows, err := s.conn.QueryContext(context.Background(), `SELECT id,project_id,binding_id,path,branch,head,is_main_worktree,`+presentedAvailability+`,display_name FROM worktrees WHERE project_id=? ORDER BY is_main_worktree DESC,path`, projectID)
+	rows, err := s.conn.QueryContext(context.Background(), `SELECT id,project_id,binding_id,path,branch,head,is_main_worktree,`+presentedAvailability+`,display_name FROM worktrees WHERE project_id=? ORDER BY is_main_worktree DESC,
+		CASE WHEN is_main_worktree THEN (SELECT position FROM project_host_bindings b WHERE b.id=worktrees.binding_id) END,path`, projectID)
 	if err != nil {
 		return nil, err
 	}

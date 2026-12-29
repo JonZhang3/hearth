@@ -5204,8 +5204,8 @@ func TestProjectHasSeveralFolders(t *testing.T) {
 	// anything is just gone from Hearth.
 	first, _ := folder(project, site)
 	projects := change("project.folder.first", shop, first.ID)
-	if at := slices.IndexFunc(projects, func(p c.ProjectWithWorktrees) bool { return p.Project.ID == shop }); projects[at].Project.RootPath != site {
-		t.Fatalf("new Chats still start in %s", projects[at].Project.RootPath)
+	if at := slices.IndexFunc(projects, func(p c.ProjectWithWorktrees) bool { return p.Project.ID == shop }); projects[at].Project.RootPath != site || projects[at].Worktrees[0].Path != site {
+		t.Fatalf("new Chats still start in %s, %s", projects[at].Project.RootPath, projects[at].Worktrees[0].Path)
 	}
 	projects = change("project.folder.remove", shop, first.ID)
 	at := slices.IndexFunc(projects, func(p c.ProjectWithWorktrees) bool { return p.Project.RootPath == site })

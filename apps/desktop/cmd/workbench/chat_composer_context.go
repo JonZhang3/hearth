@@ -54,6 +54,9 @@ func composerWorktreeName(project c.ProjectWithWorktrees, w c.Worktree) string {
 	if w.DisplayName != nil && *w.DisplayName != nil && **w.DisplayName != "" {
 		return **w.DisplayName
 	}
+	if folder := worktreeFolderName(project, w); folder != "" {
+		return folder
+	}
 	if project.Project.VCS == "git" && w.IsMainWorktree {
 		return "main"
 	}

@@ -309,7 +309,7 @@ func (d *desktop) quickOpenItems(ctx *n.Context, worktree *c.Worktree, project *
 			}}
 		// A Project opens its main checkout, where a new Chat starts by default.
 		for _, candidate := range entry.Worktrees {
-			if candidate.IsMainWorktree && candidate.Availability == "available" {
+			if item.run == nil && candidate.IsMainWorktree && candidate.Availability == "available" {
 				item.detail, item.run = projectDisplayPath(entry), func() { d.closeQuickOpenSettings(ctx); d.selectWorktree(candidate.ID) }
 			}
 		}

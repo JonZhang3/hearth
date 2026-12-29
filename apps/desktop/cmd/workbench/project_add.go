@@ -26,6 +26,9 @@ type projectAddState struct {
 	operationID, phase                              string
 	percent                                         int
 	remote                                          projectAddSSH
+	folders                                         projectAddFolders
+	// into is the Project that gets the clone as one more folder, if any.
+	into *c.Project
 	// invalidFirst and invalidParent say what is wrong with the address or name,
 	// and with the location. They show under their input until the next submit.
 	invalidFirst, invalidParent string
@@ -134,7 +137,6 @@ func (d *desktop) submitProject(s *projectAddState) {
 	}
 	d.projectAdding = true
 	d.failure = i18n.UserMessage{}
-	current := d.beginProjectNavigation()
 	operationID := uuid.NewString()
 	s.operationID = operationID
 	s.phase = "preparing"
@@ -155,6 +157,15 @@ func (d *desktop) submitProject(s *projectAddState) {
 			})
 		})
 	}
+	if s.into != nil {
+		d.runCloseWork(func() {
+			defer stop()
+			_, err := d.client.CloneProject(context.Background(), c.ProjectCloneInput{OperationID: operationID, RemoteURL: first, ParentPath: parent, ProjectID: s.into.ID})
+			d.clonedIntoProject(s.into.Name, err)
+		})
+		return
+	}
+	current := d.beginProjectNavigation()
 	d.runCloseWork(func() {
 		defer stop()
 		ctx := context.Background()
@@ -212,7 +223,14 @@ func (d *desktop) projectPalette(ctx *n.Context) {
 		if s.remote.host == "local" && d.projectAdding && s.operationID != "" {
 			panel.TabStop(false).FocusRing(false).Focus()
 		}
+		if s.step == "folders" {
+			d.projectFoldersForm(ctx, s, panel)
+			return
+		}
 		host := func() { d.projectAddHost(ctx, s) }
+		if s.into != nil {
+			host = func() {} // Only folders on this computer can be together.
+		}
 		remote := s.remote.host != "local"
 		if s.step != "source" {
 			n.Column(ctx).FillWidth().Children(func() { host(); d.projectForm(ctx, s, panel) })
@@ -305,16 +323,7 @@ func (d *desktop) projectForm(ctx *n.Context, s *projectAddState, panel n.Elemen
 	if busy {
 		action = pending
 	}
-	back := false
-	n.Row(ctx).FillWidth().Padding(12, 16).Gap(4).AlignItems(n.Center).BorderWidth(0, 0, 1, 0).BorderColor(t.Tokens.Color("border")).Children(func() {
-		// The margin puts the arrow itself, not the button around it, on the
-		// leading edge of the form.
-		back = t.Button(ctx, u.ButtonOptions{Label: tr.CommonBack(), Variant: u.ButtonGhost, Size: "icon-sm", Disabled: busy, Children: func() { n.Icon(ctx, icons.Get("ArrowLeft01Icon", false)).Size(16, 16) }}).Margin(0, 0, 0, -11).Clicked()
-		n.Column(ctx).MinWidth(0).Gap(2).Children(func() {
-			n.Text(ctx, title).FontWeight(500)
-			n.Text(ctx, description).FontSize(t.CaptionFontSize()).FixedLineHeight(t.UIFontSize + 2).TextColor(t.Tokens.Color("muted-foreground"))
-		})
-	})
+	back := d.projectFormHeader(ctx, title, description, busy)
 	submitted, editing := false, false
 	confirming := r.confirmation != ""
 	t.FieldGroup(ctx).Padding(16).Children(func() {
@@ -417,6 +426,8 @@ func (d *desktop) projectForm(ctx *n.Context, s *projectAddState, panel n.Elemen
 	case back || !editing && panel.Shortcut(0, n.KeyBackspace):
 		if r.folders.open {
 			r.folders.stop()
+		} else if s.into != nil {
+			d.palette = false
 		} else {
 			s.step = "source"
 			d.query = ""
@@ -429,6 +440,21 @@ func (d *desktop) projectForm(ctx *n.Context, s *projectAddState, panel n.Elemen
 	case submitted:
 		d.submitProject(s)
 	}
+}
+
+// projectFormHeader titles a form, beside the button that leaves it.
+func (d *desktop) projectFormHeader(ctx *n.Context, title, description string, busy bool) (back bool) {
+	t, tr := d.theme, d.tr
+	n.Row(ctx).FillWidth().Padding(12, 16).Gap(4).AlignItems(n.Center).BorderWidth(0, 0, 1, 0).BorderColor(t.Tokens.Color("border")).Children(func() {
+		// The margin puts the arrow itself, not the button around it, on the
+		// leading edge of the form.
+		back = t.Button(ctx, u.ButtonOptions{Label: tr.CommonBack(), Variant: u.ButtonGhost, Size: "icon-sm", Disabled: busy, Children: func() { n.Icon(ctx, icons.Get("ArrowLeft01Icon", false)).Size(16, 16) }}).Margin(0, 0, 0, -11).Clicked()
+		n.Column(ctx).MinWidth(0).Gap(2).Children(func() {
+			n.Text(ctx, title).FontWeight(500)
+			n.Text(ctx, description).FontSize(t.CaptionFontSize()).FixedLineHeight(t.UIFontSize + 2).TextColor(t.Tokens.Color("muted-foreground"))
+		})
+	})
+	return back
 }
 
 // projectDestination shows the folder that parent and name lead to, once both

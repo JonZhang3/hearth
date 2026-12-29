@@ -306,12 +306,19 @@ func (d *desktop) renderProjectMenu(ctx *n.Context, trigger n.Element, p c.Proje
 		{IconActions: d.sidebarOrderActions(target, region)},
 		{},
 		{ID: "script", Label: tr.ScriptsAdd(), Icon: "Add01Icon", Disabled: d.projectMutationPending(p.Project.ID)},
+		{ID: "folder", Label: tr.ProjectFoldersAdd(), Icon: "FolderAddIcon", Disabled: d.projectMutationPending(p.Project.ID)},
 		{ID: "edit", Label: tr.NavigationEditProject(), Icon: "Edit02Icon", Disabled: d.projectMutationPending(p.Project.ID)},
 		{ID: "ssh", Label: tr.SshBindProject(), Icon: "FolderCloudIcon", Disabled: d.projectMutationPending(p.Project.ID)},
 		{},
 		{ID: "remove", Label: tr.NavigationRemoveProject(), Icon: "Delete02Icon", Destructive: true, Disabled: d.projectMutationPending(p.Project.ID)},
 	}
-	if d.projectFolderMissing(&p) {
+	// A Project is on an SSH host or has several folders.
+	over, several := projectOverSSH(p), len(localFolders(p)) > 1
+	actions = slices.DeleteFunc(actions, func(action u.ContextMenuAction) bool {
+		return action.ID == "ssh" && several || action.ID == "folder" && over
+	})
+	missing := d.missingFolder(p)
+	if missing != nil {
 		actions = slices.Insert(actions, 2, u.ContextMenuAction{ID: "relink", Label: tr.ProjectRelinkChoose(), Icon: "FolderOpenIcon", Disabled: d.projectMutationPending(p.Project.ID)})
 	}
 	action := t.ContextMenu(ctx, menu, trigger, actions)
@@ -325,7 +332,11 @@ func (d *desktop) renderProjectMenu(ctx *n.Context, trigger n.Element, p c.Proje
 	}
 	switch action {
 	case "relink":
-		d.chooseMovedFolder(p)
+		if missing != nil {
+			d.chooseMovedFolder(p, *missing)
+		}
+	case "folder":
+		d.chooseProjectFolders(p)
 	case "ssh":
 		d.openSSHProject(p)
 	case "remove":
@@ -368,7 +379,7 @@ func (d *desktop) projectDialogs(ctx *n.Context) {
 }
 
 func (d *desktop) projectMutationPending(id string) bool {
-	return d.runtimeRecovering ||
+	return d.runtimeRecovering || d.projectAdding ||
 		d.settings.projects.busy && d.settings.projects.projectID == id ||
 		d.projectRelink != nil && d.projectRelink.busy ||
 		d.removal != nil && d.removal.busy && d.removal.project.Project.ID == id

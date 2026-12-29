@@ -29,6 +29,17 @@ type projectSettingsView struct {
 	menus map[string]*u.ContextMenuState
 }
 
+// menu is the state of one of the page's menus.
+func (s *projectSettingsView) menu(id string) *u.ContextMenuState {
+	if s.menus == nil {
+		s.menus = map[string]*u.ContextMenuState{}
+	}
+	if s.menus[id] == nil {
+		s.menus[id] = &u.ContextMenuState{FitContent: true}
+	}
+	return s.menus[id]
+}
+
 func settingsProjectID(section string) (string, bool) {
 	id, ok := strings.CutPrefix(section, projectSettingsSectionPrefix)
 	return id, ok && id != ""
@@ -130,7 +141,11 @@ func (d *desktop) projectSettingsPage(ctx *n.Context, id string, width float32) 
 
 	n.Column(ctx).FillWidth().Gap(4).Children(func() {
 		d.settingsPageTitle(ctx, project.Project.Name, "")
-		n.Text(ctx, projectDisplayPath(project)).FillWidth().Wrap().Selectable().FontSize(t.CaptionFontSize()).TextColor(t.Tokens.Color("muted-foreground"))
+		place := projectDisplayPath(project)
+		if folders := localFolders(project); len(folders) > 1 {
+			place = tr.ProjectFoldersCount(len(folders))
+		}
+		n.Text(ctx, place).FillWidth().Wrap().Selectable().FontSize(t.CaptionFontSize()).TextColor(t.Tokens.Color("muted-foreground"))
 	})
 
 	d.settingsGroupCard(ctx, tr.SettingsSectionsGeneral(), nil, func() {
@@ -157,6 +172,7 @@ func (d *desktop) projectSettingsPage(ctx *n.Context, id string, width float32) 
 		}, error: s.failure}, width)
 	})
 
+	d.projectSettingsFolders(ctx, project, width, busy)
 	d.projectSettingsAccounts(ctx, id, width)
 	d.projectSettingsWorktrees(ctx, project, width, busy)
 	d.projectSettingsSSH(ctx, project, width, busy)
@@ -214,6 +230,22 @@ func worktreeSSHHost(project c.ProjectWithWorktrees, w c.Worktree) (id, label st
 	return id, label
 }
 
+// renameWorktree opens the dialog that renames a Worktree, on the SSH host if it is on one.
+func (d *desktop) renameWorktree(w c.Worktree, name, host string) {
+	r := &d.worktreeRename
+	r.worktree, r.open, r.err, r.remoteHost = w.ID, true, nil, host
+	r.name = name
+}
+
+// settingTag marks a row of a list.
+func (d *desktop) settingTag(ctx *n.Context, text string) {
+	t := d.theme
+	n.Text(ctx, text).FontSize(t.CaptionFontSize()).Padding(2, 8).Radius(u.RadiusSM).
+		Border(1, t.Tokens.Color("edge")).TextColor(t.Tokens.Color("muted-foreground"))
+}
+
+// projectSettingsWorktrees lists the Worktrees of a Project, without its folders on this
+// computer, which have a list of their own.
 func (d *desktop) projectSettingsWorktrees(ctx *n.Context, project c.ProjectWithWorktrees, width float32, busy bool) {
 	s, t, tr := &d.settings.projects, d.theme, d.tr
 	create := func() {
@@ -227,49 +259,36 @@ func (d *desktop) projectSettingsWorktrees(ctx *n.Context, project c.ProjectWith
 	d.settingsGroupCard(ctx, tr.ProjectSettingsWorktrees(), create, func() {
 		first := true
 		for _, w := range project.Worktrees {
-			if w.Availability == "removed" {
+			hostID, hostLabel := worktreeSSHHost(project, w)
+			if w.Availability == "removed" || w.IsMainWorktree && hostID == "" {
 				continue
 			}
 			if !first {
 				t.Separator(ctx, false, true)
 			}
 			first = false
-			hostID, hostLabel := worktreeSSHHost(project, w)
 			description := worktreeDisplayPath(project, w)
 			if hostLabel != "" {
 				description = hostLabel + " · " + description
 			}
-			name, failure := worktreeName(w), ""
-			missing := w.IsMainWorktree && hostID == "" && d.projectFolderMissing(&project)
-			if missing {
-				failure = tr.ProjectRelinkFolderMissing()
-			}
-			d.settingRow(ctx, settingRow{id: "worktree:" + w.ID, label: name, description: description, error: failure, control: func(ctx *n.Context) {
+			d.settingRow(ctx, settingRow{id: "worktree:" + w.ID, label: worktreeName(w), description: description, control: func(ctx *n.Context) {
 				n.Row(ctx).Gap(8).AlignItems(n.Center).Children(func() {
-					if missing && d.settingButton(ctx, u.ButtonOptions{Label: tr.ProjectRelinkChoose(), Variant: u.ButtonOutline, Disabled: busy}).Clicked() {
-						d.chooseMovedFolder(project)
-					}
 					if w.IsMainWorktree {
-						n.Text(ctx, tr.ProjectSettingsMainWorktree()).FontSize(t.CaptionFontSize()).Padding(2, 8).Radius(u.RadiusSM).
-							Border(1, t.Tokens.Color("edge")).TextColor(t.Tokens.Color("muted-foreground"))
+						d.settingTag(ctx, tr.ProjectSettingsMainWorktree())
 					}
 					d.projectSettingsWorktreeMenu(ctx, s, project, w, hostID, busy)
 				})
 			}}, width)
+		}
+		if first {
+			d.settingsEmptyRow(ctx, tr.ProjectSettingsNoWorktrees(), width)
 		}
 	})
 }
 
 func (d *desktop) projectSettingsWorktreeMenu(ctx *n.Context, s *projectSettingsView, project c.ProjectWithWorktrees, w c.Worktree, hostID string, busy bool) {
 	t, tr := d.theme, d.tr
-	if s.menus == nil {
-		s.menus = map[string]*u.ContextMenuState{}
-	}
-	menu := s.menus[w.ID]
-	if menu == nil {
-		menu = &u.ContextMenuState{FitContent: true}
-		s.menus[w.ID] = menu
-	}
+	menu := s.menu(w.ID)
 	trigger := t.Button(ctx, u.ButtonOptions{Label: tr.ProjectSettingsWorktreeActions(), Variant: u.ButtonGhost, Size: "icon", Expanded: menu.Open, Popup: n.PopupMenu, Disabled: busy, Children: func() {
 		n.Icon(ctx, icons.Get("MoreHorizontalIcon", false)).Size(14, 14)
 	}})
@@ -286,9 +305,7 @@ func (d *desktop) projectSettingsWorktreeMenu(ctx *n.Context, s *projectSettings
 	}
 	switch t.ContextMenu(ctx, menu, trigger, actions) {
 	case "rename":
-		r := &d.worktreeRename
-		r.worktree, r.open, r.err, r.remoteHost = w.ID, true, nil, hostID
-		r.name = worktreeName(w)
+		d.renameWorktree(w, worktreeName(w), hostID)
 	case "reveal":
 		mygo.Shell.ShowItemInFolder(w.Path)
 	case "remove":
@@ -301,7 +318,7 @@ func (d *desktop) projectSettingsWorktreeMenu(ctx *n.Context, s *projectSettings
 func (d *desktop) projectSettingsSSH(ctx *n.Context, project c.ProjectWithWorktrees, width float32, busy bool) {
 	t, tr := d.theme, d.tr
 	bind := func() {
-		if d.settingButton(ctx, u.ButtonOptions{Label: tr.SshBindProject(), Variant: u.ButtonGhost, Disabled: busy, Children: func() {
+		if d.settingButton(ctx, u.ButtonOptions{Label: tr.SshBindProject(), Variant: u.ButtonGhost, Disabled: busy || len(localFolders(project)) > 1, Children: func() {
 			n.Icon(ctx, icons.Get("FolderCloudIcon", false)).Size(14, 14)
 			n.Text(ctx, tr.SshBindProject())
 		}}).Clicked() {

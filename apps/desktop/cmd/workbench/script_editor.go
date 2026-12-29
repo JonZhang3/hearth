@@ -70,11 +70,19 @@ func (d *desktop) editScript(project c.ProjectWithWorktrees, script c.ScriptDefi
 		d.scriptEditor.scanCancel()
 	}
 	edited := script
+	// The dialog reads a checkout of the folder that the command runs in.
+	if _, w := d.worktreeByID(preferred); script.BindingID != "" && (w == nil || w.BindingID == nil || *w.BindingID != script.BindingID) {
+		for _, w := range project.Worktrees {
+			if w.IsMainWorktree && w.BindingID != nil && *w.BindingID == script.BindingID {
+				preferred = w.ID
+			}
+		}
+	}
 	d.scriptEditor = &scriptEditorState{open: true, project: project, mode: 1, editing: &edited, name: script.Name, command: script.Command, directory: script.WorkingDirectory, worktreeID: d.scriptReferenceWorktree(project, preferred)}
 }
 
 // scriptReferenceWorktree picks the available Worktree the dialog reads: the
-// preferred one, else the current one, else the main one, else the first.
+// preferred one, else the current one, else the first, which is a main one.
 func (d *desktop) scriptReferenceWorktree(project c.ProjectWithWorktrees, preferred string) string {
 	if preferred == "" && d.data.Application.CurrentWorktreeID != nil {
 		preferred = *d.data.Application.CurrentWorktreeID
@@ -87,7 +95,7 @@ func (d *desktop) scriptReferenceWorktree(project c.ProjectWithWorktrees, prefer
 		if w.ID == preferred {
 			return w.ID
 		}
-		if chosen == "" || w.IsMainWorktree {
+		if chosen == "" {
 			chosen = w.ID
 		}
 	}
@@ -224,6 +232,14 @@ func (d *desktop) saveCommands(s *scriptEditorState, items []c.ScriptCreateInput
 	}
 	s.busy = true
 	s.failure = i18n.UserMessage{}
+	// With several folders, a command runs in the one it was made for.
+	if len(localFolders(s.project)) > 1 {
+		if _, w := d.worktreeByID(s.worktreeID); w != nil && w.BindingID != nil {
+			for i := range items {
+				items[i].BindingID = *w.BindingID
+			}
+		}
+	}
 	go func() {
 		var err error
 		if s.editing != nil {

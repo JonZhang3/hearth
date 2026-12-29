@@ -166,6 +166,7 @@ type desktop struct {
 	paletteState, confirmationState u.DialogState
 	projectCommands                 u.CommandState
 	projectAdd                      *projectAddState
+	projectMerge                    *projectMergeState
 	query, pendingPath              string
 	// failure is why the last Project could not be added.
 	failure  i18n.UserMessage
@@ -755,6 +756,8 @@ func (d *desktop) add(input c.ProjectAddInput) {
 			d.finishProjectNavigation(current, data, project)
 			if err != nil {
 				d.failure = d.tr.ExplainError(err, "userErrors.project")
+			} else if result.Status == "confirmation-required" && len(result.Repositories) > 0 {
+				d.offerFolders(result.Repositories, result.Path)
 			} else if result.Status == "confirmation-required" {
 				d.pendingPath = result.Path
 				d.confirmation = true
@@ -776,11 +779,13 @@ func (d *desktop) choose() {
 	}
 	d.projectAdding = true
 	d.runCloseWork(func() {
-		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: d.window, Title: d.tr.ProjectAddSelectDirectory(), Directory: true})
+		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: d.window, Title: d.tr.ProjectAddSelectDirectory(), Directory: true, Multiple: true})
 		mygo.RunOnMain(func() {
 			d.projectAdding = false
 			if err != nil {
 				d.failure = d.tr.ExplainError(err, "userErrors.project")
+			} else if len(paths) > 1 {
+				d.offerFolders(paths, "")
 			} else if len(paths) > 0 {
 				d.add(c.ProjectAddInput{Path: paths[0], Mode: "detect", OfferRelink: true})
 			}
@@ -879,7 +884,9 @@ func (d *desktop) render(ctx *n.Context) {
 		d.worktreeRemovalDialog(ctx)
 		d.worktreeCreateDialog(ctx)
 		d.projectRemovalDialog(ctx)
+		d.projectAddDialogs(ctx.Key("project-add"))
 		d.projectRelinkDialog(ctx)
+		d.projectMergeDialog(ctx)
 		d.browserClearDataDialog(ctx.Key("browser-clear-data"))
 		d.projectCommandsDialog(ctx)
 		d.projectCommandDeleteDialog(ctx)
@@ -1430,10 +1437,14 @@ func (d *desktop) viewResourceTab(worktree string, tab c.ViewTab) u.MorphingTabs
 }
 
 func (d *desktop) dialogs(ctx *n.Context) {
+	d.theme.ContextMenuExit(ctx, &d.worktreeToolbarMenu)
+	d.theme.ContextMenuExit(ctx, &d.rightSidebar.openMenu)
+}
+
+// projectAddDialogs add Projects, and folders to those there are.
+func (d *desktop) projectAddDialogs(ctx *n.Context) {
 	t, tr := d.theme, d.tr
 	d.projectPalette(ctx)
-	t.ContextMenuExit(ctx, &d.worktreeToolbarMenu)
-	t.ContextMenuExit(ctx, &d.rightSidebar.openMenu)
 	t.DialogContent(ctx, &d.confirmationState, &d.confirmation, u.DialogOptions{Title: tr.ProjectAddConfirmTitle(), Width: 448, HideCloseButton: true, AllowDismiss: func(u.DialogDismissReason) bool { return !d.projectAdding }}, func(n.Element) {
 		t.DialogTitle(ctx, tr.ProjectAddConfirmTitle())
 		t.DialogDescription(ctx, tr.ProjectAddConfirmDescription())

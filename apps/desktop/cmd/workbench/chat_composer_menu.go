@@ -849,7 +849,7 @@ func (d *desktop) chatComposerActionDrawer(ctx *n.Context, view *chatView, compo
 				row.Children(func() {
 					if len(steps) == 0 {
 						n.Box(ctx).Size(16, 16).Shrink(0).TextColor(t.Tokens.Color("muted-foreground")).Children(func() {
-							if item.reference.Path != "" {
+							if item.reference.Kind != "" {
 								if item.reference.Kind == "directory" {
 									n.Icon(ctx, icons.Get("Folder01Icon", false)).Size(16, 16)
 								} else {

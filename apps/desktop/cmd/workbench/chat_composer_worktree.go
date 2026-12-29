@@ -140,7 +140,7 @@ func composerLocalBranch(ref string) string {
 // and changes all three in one popup until the first message is sent.
 func (d *desktop) chatWorktreePicker(ctx *n.Context, view *chatView, project c.ProjectWithWorktrees, worktree c.Worktree, editable bool, textWidth float32) {
 	tr := d.tr
-	git := project.Project.VCS == "git"
+	git := worktreeInGit(project, worktree)
 	places := d.composerPlaces(project)
 	plan := view.plannedCheckout()
 	text, branch, host := composerWorktreeName(project, worktree), "", ""
@@ -671,7 +671,7 @@ func (d *desktop) presentComposerWorktrees(p *composerWorktreePicker, view *chat
 		plan = &c.ChatCheckout{}
 	}
 	p.places, p.worktreeID, p.current = places, current.ID, composerPlaceOf(project, current, places)
-	p.git, p.bound = project.Project.VCS == "git", view.presentedDraft().worktreeBound
+	p.git, p.bound = worktreeInGit(project, current), view.presentedDraft().worktreeBound
 	if !p.ready {
 		p.ready, p.place = true, p.current
 	}
@@ -699,13 +699,9 @@ func (d *desktop) presentComposerWorktrees(p *composerWorktreePicker, view *chat
 		} else if p.git && w.Head != nil && *w.Head != "" {
 			option.branch = d.tr.SourceControlDetachedHead()
 		}
-		if w.IsMainWorktree {
-			// Where a new Chat usually goes, so Return picks it.
-			p.worktrees = slices.Insert(p.worktrees, 0, option)
-		} else {
-			p.worktrees = append(p.worktrees, option)
-		}
-		if p.anchor == nil || w.IsMainWorktree {
+		// The first is where a new Chat usually goes, so Return picks it.
+		p.worktrees = append(p.worktrees, option)
+		if p.anchor == nil {
 			p.anchor = &w
 		}
 	}

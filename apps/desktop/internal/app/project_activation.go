@@ -51,6 +51,8 @@ func (a *ProjectActivation) load(ctx context.Context) (*ActivatedProjects, error
 		for _, p := range projects {
 			for _, w := range p.Worktrees {
 				if w.ID == *application.CurrentWorktreeID {
+					// Its folder may have gone to another Project since.
+					application.CurrentProjectID = &p.Project.ID
 					session, err := a.runtime.GetChatView(ctx, w.ID)
 					return &ActivatedProjects{Projects: projects, Application: application, Session: session}, err
 				}
@@ -92,7 +94,7 @@ func (a *ProjectActivation) AddWhileCurrent(ctx context.Context, input c.Project
 			continue
 		}
 		for _, w := range p.Worktrees {
-			if selected == nil || w.IsMainWorktree {
+			if selected == nil || w.IsMainWorktree && !selected.IsMainWorktree {
 				copy := w
 				selected = &copy
 			}
