@@ -1457,6 +1457,8 @@
   "providerUsage.windowDaysShort": "{count}d",
   "providerUsage.windowHours": "{count}h window",
   "providerUsage.windowHoursShort": "{count}h",
+  "quickSearch.categories.all": "All",
+  "quickSearch.categories.label": "Filter results by type",
   "quickSearch.commands.newBrowser": "New Browser",
   "quickSearch.commands.newChat": "New Chat",
   "quickSearch.commands.newTerminal": "New Terminal",

@@ -22,12 +22,30 @@ type CommandItem struct {
 type CommandState struct {
 	Selected  string
 	query     string
+	listKey   string
 	navigated bool
 }
 
+// commandListKey keys the results by CommandOptions.ListKey.
+type commandListKey struct{ value string }
+
+// commandPointer is where the pointer was last seen to move, in window
+// coordinates. It is known once the results have been laid out.
 type commandPointer struct {
-	x, y float32
-	over bool
+	x, y  float32
+	known bool
+}
+
+// movedTo records the pointer's position and reports whether it moved there.
+// Converting coordinates while a panel is scaled changes them slightly.
+func (p *commandPointer) movedTo(x, y float32) bool {
+	const tolerance = .1
+	if p.known && max(x-p.x, p.x-x, y-p.y, p.y-y) < tolerance {
+		return false
+	}
+	moved := p.known
+	*p = commandPointer{x, y, true}
+	return moved
 }
 
 type CommandOptions struct {
@@ -49,6 +67,9 @@ type CommandOptions struct {
 	ListAtEdge bool
 	// FadeEdges indicates clipped results in a command dialog.
 	FadeEdges bool
+	// ListKey names what the results are drawn from, such as a chosen category.
+	// Another key starts over at the first result, scrolled to the top.
+	ListKey string
 	// Transparent lets an enclosing panel supply the background.
 	Transparent bool
 	// Virtualize mounts only visible rows in large lists. GroupDescription identifies
@@ -63,7 +84,13 @@ type CommandOptions struct {
 	Focus                              bool
 	Back                               func()
 	BeforeInput, BeforeList, AfterList func()
-	Filter                             func(value, query string, keywords []string) float64
+	// Step is called with -1 or 1 for Left or Right where the caret has nowhere
+	// to go: at the start or the end of the query, so on both sides without one.
+	Step func(delta int)
+	// InputFooter draws below the default search field, above the line that
+	// divides the field from the results.
+	InputFooter func()
+	Filter      func(value, query string, keywords []string) float64
 }
 
 // Command lets the arrow keys move the active option
@@ -103,7 +130,7 @@ func (t *Theme) Command(ctx *n.Context, state *CommandState, query *string, item
 			} else if o.Input != nil {
 				input = o.Input(ctx, query)
 			} else {
-				input = t.commandInput(ctx, query, o.Label, o.Placeholder, o.StartContent, o.EndContent)
+				input = t.commandInput(ctx, query, o.Label, o.Placeholder, o.StartContent, o.EndContent, o.InputFooter)
 			}
 		})
 		input.Disabled(o.Disabled).Role(n.RoleComboBox).HasPopup(n.PopupListBox).Expanded(true).AutoComplete(n.AutoCompleteList)
@@ -126,6 +153,25 @@ func (t *Theme) Command(ctx *n.Context, state *CommandState, query *string, item
 			} else if input.Shortcut(0, n.KeyLeft) {
 				o.Back()
 			}
+		}
+		if o.Step != nil {
+			start, end := input.TextSelection()
+			length, composing := len([]rune(*query)), input.Composing()
+			input.HandleInput(func(event n.InputEvent) bool {
+				// A held key stops at the edge of the text instead of stepping on.
+				if event.Kind != n.InputKeyDown || event.Mods != 0 || event.Repeat || composing || o.Disabled || start != end {
+					return false
+				}
+				switch {
+				case event.Key == n.KeyLeft && start == 0:
+					o.Step(-1)
+				case event.Key == n.KeyRight && end == length:
+					o.Step(1)
+				default:
+					return false
+				}
+				return true
+			})
 		}
 		type ranked struct {
 			item  *CommandItem
@@ -166,9 +212,9 @@ func (t *Theme) Command(ctx *n.Context, state *CommandState, query *string, item
 				}
 			}
 		}
-		queryChanged := state.query != *query
+		queryChanged := state.query != *query || state.listKey != o.ListKey
 		if queryChanged {
-			state.query, state.Selected, state.navigated = *query, "", false
+			state.query, state.listKey, state.Selected, state.navigated = *query, o.ListKey, "", false
 		}
 		if !slices.Contains(active, state.Selected) || !state.navigated && o.PreferFirstResult {
 			state.Selected = ""
@@ -219,17 +265,25 @@ func (t *Theme) Command(ctx *n.Context, state *CommandState, query *string, item
 		withInset(o.BeforeList)
 		// Above this size the results already fill the picker's viewport.
 		virtual := o.Virtualize && len(visible) > 32
+		// An unnamed group has no heading row.
+		headings := 0
+		for _, group := range groups {
+			if group != "" {
+				headings++
+			}
+		}
 		var scroll *n.ListState
 		var list n.Element
+		listCtx := ctx.Key(commandListKey{o.ListKey})
 		if virtual {
-			viewport := n.Column(ctx.Key("virtual-results")).FillWidth()
+			viewport := n.Column(listCtx.Key("virtual-results")).FillWidth()
 			scroll = n.Local(viewport, "scroll", func() n.ListState { return n.ListState{} })
 			viewport.Children(func() {
-				list = n.List(ctx, scroll, len(visible)+len(groups)).
+				list = n.List(ctx, scroll, len(visible)+headings).
 					FillWidth().Height(o.MaxHeight).Role(n.RoleListBox).Label(o.Label)
 			})
 		} else {
-			list = t.CommandList(ctx, o.Label, o.MinHeight, o.MaxHeight)
+			list = t.CommandList(listCtx, o.Label, o.MinHeight, o.MaxHeight)
 		}
 		if o.FadeEdges {
 			DialogScrollEdges(list, t.Tokens.Color("popover"))
@@ -242,13 +296,15 @@ func (t *Theme) Command(ctx *n.Context, state *CommandState, query *string, item
 			list.PaddingEnd(gutter)
 		}
 		input.Controls(list)
-		pointer := n.Local(list, "pointer", func() commandPointer { return commandPointer{} })
-		x, y, over := list.PointerPosition()
-		x, y = list.LocalToWindow(x, y)
-		current := commandPointer{x, y, over}
-		// Arrow navigation stays active until the pointer actually moves.
-		pointerMoved := over && current != *pointer
-		*pointer = current
+		// The first option and arrow navigation stay active until the pointer
+		// actually moves. The position belongs to the root, as another ListKey
+		// puts a new list under a resting pointer.
+		pointer := n.Local(root, "pointer", func() commandPointer { return commandPointer{} })
+		pointerMoved := false
+		if root.LayoutBounds().W > 0 {
+			x, y, _ := root.PointerPosition()
+			pointerMoved = pointer.movedTo(root.LocalToWindow(x, y))
+		}
 		groupView := o.GroupView
 		if groupView == nil {
 			groupView = t.CommandGroup
@@ -279,13 +335,15 @@ func (t *Theme) Command(ctx *n.Context, state *CommandState, query *string, item
 				group string
 				item  *CommandItem
 			}
-			rows := make([]listRow, 0, len(visible)+len(groups))
+			rows := make([]listRow, 0, len(visible)+headings)
 			type headingKey struct{ Group string }
 			keys := make([]any, 0, cap(rows))
 			selectedIndex := 0
 			for _, group := range groups {
-				rows = append(rows, listRow{group: group})
-				keys = append(keys, headingKey{group})
+				if group != "" {
+					rows = append(rows, listRow{group: group})
+					keys = append(keys, headingKey{group})
+				}
 				for _, item := range byGroup[group] {
 					if item.ID == state.Selected {
 						selectedIndex = len(rows)
@@ -307,7 +365,16 @@ func (t *Theme) Command(ctx *n.Context, state *CommandState, query *string, item
 					groupView(row.Context.Key(r.group), r.group)
 					return
 				}
-				n.Box(row.Context).FillWidth().PaddingX(4).Children(func() {
+				// The ends of the list keep the inset of a mounted group. A heading
+				// brings its own at the top.
+				var top, bottom float32
+				if row.Index == 0 {
+					top = inset
+				}
+				if row.Index == len(rows)-1 {
+					bottom = inset
+				}
+				n.Box(row.Context).FillWidth().Padding(top, inset, bottom, inset).Children(func() {
 					option(row.Context, *r.item)
 				})
 			})
@@ -357,27 +424,37 @@ func (t *Theme) CommandDialog(ctx *n.Context, state *DialogState, open *bool, op
 }
 
 func (t *Theme) CommandInput(ctx *n.Context, value *string, label, placeholder string, start func()) n.Element {
-	return t.commandInput(ctx, value, label, placeholder, start, nil)
+	return t.commandInput(ctx, value, label, placeholder, start, nil, nil)
 }
 
-func (t *Theme) commandInput(ctx *n.Context, value *string, label, placeholder string, start, end func()) n.Element {
+// commandInput draws the search field with its line below. The optional start
+// replaces the search icon, end follows the text, and footer sits between the
+// field and the line.
+func (t *Theme) commandInput(ctx *n.Context, value *string, label, placeholder string, start, end, footer func()) n.Element {
 	var input n.Element
-	row := n.Row(ctx).FillWidth().Height(44).BorderWidth(0, 0, 1, 0).BorderColor(t.Tokens.Color("border")).AlignItems(n.Center)
-	row.Children(func() {
-		n.Box(ctx).Absolute().Left(12).TopPercent(50).TranslatePercent(0, -50).Size(16, 16).TextColor(t.Tokens.Color("muted-foreground")).Children(func() {
-			if start != nil {
-				start()
-			} else {
-				n.Icon(ctx, icons.Get("Search01Icon", false)).Size(16, 16)
+	frame := n.Column(ctx).FillWidth().BorderWidth(0, 0, 1, 0).BorderColor(t.Tokens.Color("border"))
+	frame.Children(func() {
+		// The line below completes the field's height of 44.
+		row := n.Row(ctx).FillWidth().Height(43).AlignItems(n.Center)
+		row.Children(func() {
+			n.Box(ctx).Absolute().Left(12).TopPercent(50).TranslatePercent(0, -50).Size(16, 16).TextColor(t.Tokens.Color("muted-foreground")).Children(func() {
+				if start != nil {
+					start()
+				} else {
+					n.Icon(ctx, icons.Get("Search01Icon", false)).Size(16, 16)
+				}
+			})
+			input = t.Input(ctx, value, FieldOptions{Label: label, Placeholder: placeholder, Bare: true}).FillWidth().Height(44).Padding(0, 12, 0, 40)
+			// Search can sit flush against a clipped panel edge.
+			t.fieldFocusRing(input, input, false, -2)
+			if end != nil {
+				row.PaddingEnd(8)
+				input.Width(0).Grow(1)
+				end()
 			}
 		})
-		input = t.Input(ctx, value, FieldOptions{Label: label, Placeholder: placeholder, Bare: true}).FillWidth().Height(44).Padding(0, 12, 0, 40)
-		// Search can sit flush against a clipped panel edge.
-		t.fieldFocusRing(input, input, false, -2)
-		if end != nil {
-			row.PaddingEnd(8)
-			input.Width(0).Grow(1)
-			end()
+		if footer != nil {
+			footer()
 		}
 	})
 	return input

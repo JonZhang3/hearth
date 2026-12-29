@@ -32,8 +32,10 @@ type DialogOptions struct {
 	Title, Description, CloseLabel string
 	HideCloseButton                bool
 	Scrollable                     bool
-	AnimateHeight                  bool // Animate intrinsic height changes in non-scrolling styled dialogs.
-	FlushBody                      bool // Place an independent scroll body against its fixed sections.
+	AnimateHeight                  bool   // Animate intrinsic height changes in non-scrolling styled dialogs.
+	HeightMotion                   string // Duration token of AnimateHeight. Empty is motion-base.
+	FlushBody                      bool   // Place an independent scroll body against its fixed sections.
+	Unpadded                       bool   // Let the content reach the panel's edges.
 	// Width is the caller's maximum-width override. Zero keeps sm:max-w-sm.
 	Width float32
 	// AllowDismiss returns false to prevent this close event, as preventDefault does.
@@ -140,9 +142,16 @@ func (t *Theme) dialogSurface(c *native.Context, s *DialogState, open *bool, o D
 		return
 	}
 	w, h := c.Size()
-	gap := float32(dialogGap)
-	if o.FlushBody {
+	gap, inset := float32(dialogGap), float32(dialogInset)
+	if o.FlushBody || o.Unpadded {
 		gap = 0
+	}
+	if o.Unpadded {
+		inset = 0
+	}
+	heightMotion := o.HeightMotion
+	if heightMotion == "" {
+		heightMotion = "motion-base"
 	}
 	width := w - 32
 	if w >= 640 {
@@ -184,7 +193,7 @@ func (t *Theme) dialogSurface(c *native.Context, s *DialogState, open *bool, o D
 			panel.ZIndex(1).Role(native.RoleDialog).Label(o.Title).Description(o.Description)
 			t.observeTransientInput(panel)
 			if styled {
-				panel.Width(max(0, width)).MinWidth(0).Gap(gap).Padding(dialogInset).Radius(RadiusXL).FontSize(t.UIFontSize).FixedLineHeight(t.UIFontSize + 6).TextColor(t.Tokens.Color("popover-foreground")).Background(background)
+				panel.Width(max(0, width)).MinWidth(0).Gap(gap).Padding(inset).Radius(RadiusXL).FontSize(t.UIFontSize).FixedLineHeight(t.UIFontSize + 6).TextColor(t.Tokens.Color("popover-foreground")).Background(background)
 				t.Tokens.Elevate(panel, "overlay")
 				outerBorder(panel, RadiusXL, 1, t.Tokens.Color("edge-strong"))
 				panel.Opacity(s.progress).Scale(.95+.05*s.progress, .95+.05*s.progress)
@@ -201,14 +210,14 @@ func (t *Theme) dialogSurface(c *native.Context, s *DialogState, open *bool, o D
 						body.Children(func() { content(panel) })
 						bodyHeight = dialogMeasuredHeight(c, body)
 					})
-					frameHeight := float32(2 * dialogInset)
+					frameHeight := 2 * inset
 					if o.footer != nil {
 						footer := o.footer().Shrink(0)
 						// The footer's negative bottom margin spans the panel inset.
 						frameHeight += gap + dialogMeasuredHeight(c, footer) - dialogInset
 					}
 					if bodyHeight > 0 {
-						height := panel.AnimateTo("dialog-height", bodyHeight+frameHeight, t.Tokens.Animation("motion-base", "easing-standard"))
+						height := panel.AnimateTo("dialog-height", bodyHeight+frameHeight, t.Tokens.Animation(heightMotion, "easing-standard"))
 						if !c.Preferences().ReduceMotion {
 							panel.Height(max(height, frameHeight)).Clip()
 						}
