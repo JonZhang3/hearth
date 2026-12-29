@@ -258,10 +258,9 @@ func (d *desktop) panelFolderSwitch(ctx *n.Context, git bool) bool {
 			}
 			if source.status != nil {
 				if count, added, deleted := sourceChangeTotals(source.status); count > 0 {
+					stats := c.SourceControlLineStats{Additions: added, Deletions: deleted}
 					action.Value = "+" + d.formatCount(added) + " −" + d.formatCount(deleted)
-					action.RenderValue = func(ctx *n.Context) {
-						d.sourceDiffStatsText(ctx, c.SourceControlLineStats{Additions: added, Deletions: deleted})
-					}
+					action.RenderValue = func(ctx *n.Context) { d.chatChangeStats(ctx, stats) }
 				}
 			}
 		}

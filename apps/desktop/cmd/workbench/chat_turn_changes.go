@@ -329,17 +329,18 @@ func (d *desktop) renderChatTurnChanges(ctx *n.Context, state *chatTurnChangesSt
 
 func (d *desktop) chatChangeFileRow(rc *n.Context, state *chatTurnChangesState, view *chatView, row chatChangeRow, compact bool, open func(string, string, bool)) {
 	t, tr := d.theme, d.tr
-	if row.heading {
-		name := d.checkoutName(cmp.Or(row.checkout, view.snapshot.Thread.WorktreeID))
-		n.Row(rc).FillWidth().Height(32).Shrink(0).PaddingX(8).AlignItems(n.Center).Children(func() {
-			n.Text(rc, name).SingleLine().MinWidth(0).FontSize(t.CaptionFontSize()).TextColor(t.Tokens.Color("muted-foreground"))
-		})
-		return
-	}
 	directories := state.directories(row)
-	indent := float32(8 + (row.depth-1)*14)
+	indent := float32(8 + max(0, row.depth-1)*14)
 	if compact {
 		indent = float32(4 + min(3, max(0, row.depth-1))*8)
+	}
+	if row.heading {
+		// It starts where the rows below do, which have a border.
+		n.Row(rc).FillWidth().Height(32).Shrink(0).PaddingX(indent + 1).AlignItems(n.Center).Children(func() {
+			n.Text(rc, d.checkoutName(cmp.Or(row.checkout, view.snapshot.Thread.WorktreeID))).SingleLine().MinWidth(0).
+				FontSize(t.CaptionFontSize()).TextColor(t.Tokens.Color("muted-foreground"))
+		})
+		return
 	}
 	content := func() {
 		color := t.Tokens.Color("foreground")

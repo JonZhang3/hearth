@@ -45,7 +45,7 @@ type sidebarWorktreeCreate struct {
 	// The source is the repository that the Worktree's Chats start in.
 	*worktreeCreateSource
 	// repositories are those of a Project with several, of which each chosen one gets
-	// a checkout at once. The first chosen one is the source.
+	// a checkout at once. The source is one of them.
 	repositories []*worktreeCreateSource
 	// folders tells that the Project has several folders, which are all on this computer.
 	folders               bool
@@ -310,13 +310,14 @@ func (d *desktop) worktreeCreateDialog(ctx *n.Context) {
 		if s.err != nil && invalid == "" {
 			d.errorNotice(ctx, s.err, "userErrors.project")
 		}
-		ready := s.open && !s.busy && s.base != ""
+		// The source is only not chosen if no repository is.
+		ready := s.open && !s.busy && s.base != "" && s.chosen == n.CheckOn && !d.runtimeRecovering
 		// Command-Return submits from anywhere in the form.
 		submit := panel.Shortcut(n.Cmd, n.KeyEnter) || name.Submitted() || branch.Valid() && branch.Submitted()
 		t.DialogFooter(ctx).Children(func() {
 			cancel()
-			save := t.Button(ctx, u.ButtonOptions{Label: tr.NavigationCreateWorktree(), Disabled: d.runtimeRecovering || s.busy || s.base == ""}).Clicked()
-			if ready && !d.runtimeRecovering && (save || submit) {
+			save := t.Button(ctx, u.ButtonOptions{Label: tr.NavigationCreateWorktree(), Disabled: !ready}).Clicked()
+			if ready && (save || submit) {
 				d.commitWorktreeCreate(s)
 			}
 		})
@@ -327,42 +328,35 @@ func (d *desktop) worktreeCreateDialog(ctx *n.Context) {
 // checkout at once, starting at its own branch.
 func (d *desktop) worktreeCreateRepositories(ctx *n.Context, s *sidebarWorktreeCreate) {
 	t, tr := d.theme, d.tr
-	n.Text(ctx, tr.WorktreeCreateRepositories()).FontSize(t.UIFontSize)
-	chosen := 0
-	for _, source := range s.repositories {
-		if source.chosen == n.CheckOn {
-			chosen++
-		}
-	}
-	n.Scroll(ctx.Key("repositories")).Column().FillWidth().MaxHeight(222).Shrink(0).Radius(u.RadiusLG).Border(1, t.Tokens.Color("border")).
-		Role(n.RoleGroup).Label(tr.WorktreeCreateRepositories()).Children(func() {
-		for i, source := range s.repositories {
-			ctx := ctx.Key(source.binding)
-			if i > 0 {
-				t.Separator(ctx, false, true)
-			}
-			n.Row(ctx).FillWidth().Height(44).Shrink(0).Padding(0, 8, 0, 12).Gap(10).AlignItems(n.Center).Children(func() {
-				before := source.chosen
-				// A Worktree needs one repository at least.
-				disabled := s.busy || before == n.CheckOn && chosen == 1
-				label := n.Row(ctx).Grow(1).MinWidth(0)
-				t.Checkbox(ctx, &source.chosen, u.CheckboxOptions{Label: source.name, Disabled: disabled}).LabelledBy(label)
-				label.Children(func() {
-					n.Text(ctx, source.name).SingleLine().Unselectable().Cursor(t.ActionCursor(disabled))
+	n.Column(ctx.Key("repositories")).FillWidth().Gap(8).Children(func() {
+		n.Text(ctx, tr.WorktreeCreateRepositories()).FontSize(t.UIFontSize)
+		n.Scroll(ctx).Column().FillWidth().MaxHeight(222).Shrink(0).Radius(u.RadiusLG).Border(1, t.Tokens.Color("border")).
+			Role(n.RoleGroup).Label(tr.WorktreeCreateRepositories()).Children(func() {
+			for i, source := range s.repositories {
+				ctx := ctx.Key(source.binding)
+				if i > 0 {
+					t.Separator(ctx, false, true)
+				}
+				n.Row(ctx).FillWidth().Height(44).Shrink(0).Padding(0, 8, 0, 12).Gap(10).AlignItems(n.Center).Children(func() {
+					before := source.chosen
+					t.Checkbox(ctx, &source.chosen, u.CheckboxOptions{Label: source.name, Disabled: s.busy}).
+						LabelledBy(n.Text(ctx, source.name).SingleLine().Grow(1).MinWidth(0).Unselectable().Cursor(t.ActionCursor(s.busy)))
+					if source.chosen != before && source.chosen == n.CheckOn && source.base == "" {
+						d.loadWorktreeCreateRepository(s, source)
+					}
+					if source.chosen == n.CheckOn {
+						d.worktreeCreateBasePicker(ctx, s, source)
+					}
 				})
-				if source.chosen != before && source.chosen == n.CheckOn && source.base == "" {
-					d.loadWorktreeCreateRepository(s, source)
-				}
-				if source.chosen == n.CheckOn {
-					d.worktreeCreateBasePicker(ctx, s, source)
-				}
-			})
-		}
+			}
+		})
+		n.Text(ctx, tr.WorktreeCreateRepositoriesHint()).FillWidth().Wrap().FontSize(t.CaptionFontSize()).TextColor(t.Tokens.Color("muted-foreground"))
 	})
-	n.Text(ctx, tr.WorktreeCreateRepositoriesHint()).FillWidth().Wrap().FontSize(t.CaptionFontSize()).TextColor(t.Tokens.Color("muted-foreground"))
-	first := slices.IndexFunc(s.repositories, func(source *worktreeCreateSource) bool { return source.chosen == n.CheckOn })
-	if first >= 0 && s.repositories[first] != s.worktreeCreateSource {
-		s.setSource(s.repositories[first])
+	// The source stays while it is chosen. After that the first chosen one takes its place.
+	if s.chosen != n.CheckOn {
+		if i := slices.IndexFunc(s.repositories, func(source *worktreeCreateSource) bool { return source.chosen == n.CheckOn }); i >= 0 {
+			s.setSource(s.repositories[i])
+		}
 	}
 }
 
@@ -446,7 +440,7 @@ func (d *desktop) worktreeCreatePlacement(ctx *n.Context, s *sidebarWorktreeCrea
 
 // placeWorktreeCreate starts the form over for another host, keeping the name.
 func (d *desktop) placeWorktreeCreate(s *sidebarWorktreeCreate, binding string) {
-	s.setSource(&worktreeCreateSource{binding: binding})
+	s.setSource(&worktreeCreateSource{binding: binding, chosen: n.CheckOn})
 	s.options = nil
 	d.loadWorktreeCreateOptions(s)
 }
