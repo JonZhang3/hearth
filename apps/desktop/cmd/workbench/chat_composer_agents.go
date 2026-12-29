@@ -383,8 +383,8 @@ func (d *desktop) composerStepPlaceholder(ctx *n.Context, view *chatView, line f
 		return
 	}
 	if caret, ok := doc.CaretRect(); ok && !view.composerRich.editor.composing { // Known once laid out.
-		n.Row(ctx.Key("composer-step-placeholder")).Absolute().Top(caret.Y).Left(caret.X + 6).Height(line).AlignItems(n.Center).PassThrough().Children(func() {
-			n.Text(ctx, d.tr.ChatComposerSearchModels()).SingleLine().FontSize(d.theme.UIFontSize).TextColor(d.theme.Tokens.Color("faint-foreground"))
+		n.Row(ctx.Key("composer-step-placeholder")).Absolute().Top(caret.Y).Left(caret.X + 6).Right(0).Height(line).AlignItems(n.Center).PassThrough().Children(func() {
+			n.Text(ctx, d.tr.ChatComposerSearchModels()).SingleLine().MinWidth(0).FontSize(d.theme.UIFontSize).TextColor(d.theme.Tokens.Color("faint-foreground"))
 		})
 	}
 }
