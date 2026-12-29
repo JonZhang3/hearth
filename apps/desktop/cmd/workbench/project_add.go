@@ -278,7 +278,8 @@ func (d *desktop) projectSourceButton(ctx *n.Context, s *projectAddState, busy b
 		more := group.Button(u.ButtonOptions{Label: tr.ProjectSourcesMore(), Variant: u.ButtonOutline, Size: "icon-sm", Disabled: busy, Popup: n.PopupMenu, Expanded: menu.Open, Children: func() {
 			n.Icon(ctx, icons.Get("ArrowDown01Icon", true)).Size(14, 14)
 		}})
-		if action := t.ContextMenu(ctx, menu, more, d.projectSourceActions()); action != "" {
+		// The button beside the menu is the first way.
+		if action := t.ContextMenu(ctx, menu, more, d.projectSourceActions()[1:]); action != "" {
 			chosen = action
 		}
 	})

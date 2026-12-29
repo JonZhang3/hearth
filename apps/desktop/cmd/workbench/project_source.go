@@ -175,7 +175,8 @@ func (d *desktop) authorizeSource(source *projectSource) (release func()) {
 	return d.authorizeSSH([]string{source.host})
 }
 
-// projectSourceActions are the menu entries for the ways to add a folder.
+// projectSourceActions are the menu entries for the ways to add a folder, the one from this
+// computer first.
 func (d *desktop) projectSourceActions() []u.ContextMenuAction {
 	return []u.ContextMenuAction{
 		{ID: sourceLocal, Label: d.tr.ProjectSourcesLocal(), Icon: "Folder01Icon"},
