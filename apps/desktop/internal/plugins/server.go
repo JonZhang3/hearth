@@ -37,7 +37,9 @@ func NewServer(development bool, appVersion, home string) *Server {
 	if !development {
 		return server
 	}
-	server.Address, server.Development = developmentServer, true
+	// Its version is still that of the last release, which its plugins may be
+	// too new for.
+	server.Address, server.Development, server.AppVersion = developmentServer, true, ""
 	if text, err := os.ReadFile(filepath.Join(home, filepath.FromSlash(developmentKey))); err == nil {
 		if key, err := base64.StdEncoding.DecodeString(strings.TrimSpace(string(text))); err == nil && len(key) == ed25519.PublicKeySize {
 			server.Keys = append(server.Keys, key)

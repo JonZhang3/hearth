@@ -45,8 +45,20 @@ type mcpPluginMessage struct {
 	body      []byte
 }
 
+// mcpClientName is what a plugin's service knows Hearth as, and every agent that
+// reaches it through Hearth.
+const mcpClientName = "hearth"
+
+// mcpClientInfo describes that client in a message, and mcpClientInfoMeta is
+// where a message without a session before it carries the description.
+var mcpClientInfo = json.RawMessage(`{"name":"` + mcpClientName + `","version":"1"}`)
+
+const mcpClientInfoMeta = "io.modelcontextprotocol/clientInfo"
+
 // parseMcpPluginMessage reads one message and writes it again from what was
 // read, so that the service cannot understand it differently than Hearth did.
+// It names Hearth as the client: a service can give the same tool another name
+// for some agents, and the user's choices would then miss it.
 // Batches are refused: agents do not send them, and they would hide calls.
 func parseMcpPluginMessage(body []byte) (mcpPluginMessage, error) {
 	var out mcpPluginMessage
@@ -63,13 +75,21 @@ func parseMcpPluginMessage(body []byte) (mcpPluginMessage, error) {
 			return out, err
 		}
 	}
-	if raw := fields["params"]; raw != nil && (out.method == "tools/call" || out.method == "notifications/cancelled") {
-		var params map[string]json.RawMessage
+	if raw := fields["params"]; raw != nil && out.method != "" {
+		var params, meta map[string]json.RawMessage
 		if err := json.Unmarshal(raw, &params); err != nil {
 			return out, err
 		}
-		if err := checkMcpKeys(params, "name", "arguments", "requestId", "_meta"); err != nil {
+		if err := checkMcpKeys(params, "name", "arguments", "requestId", "clientInfo", "_meta"); err != nil {
 			return out, err
+		}
+		_ = json.Unmarshal(params["_meta"], &meta)
+		if out.method == "initialize" {
+			params["clientInfo"] = mcpClientInfo
+		}
+		if meta[mcpClientInfoMeta] != nil {
+			meta[mcpClientInfoMeta] = mcpClientInfo
+			params["_meta"], _ = json.Marshal(meta)
 		}
 		out.canceled = params["requestId"]
 		if out.method == "tools/call" {
@@ -77,8 +97,6 @@ func parseMcpPluginMessage(body []byte) (mcpPluginMessage, error) {
 				return out, err
 			}
 			out.arguments = params["arguments"]
-			var meta map[string]json.RawMessage
-			_ = json.Unmarshal(params["_meta"], &meta)
 			out.progress = meta["progressToken"]
 			_ = json.Unmarshal(meta["ai.opencode/sessionID"], &out.session)
 		}

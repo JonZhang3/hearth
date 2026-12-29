@@ -5776,6 +5776,9 @@ func (t Translator) SettingsPluginsCategoriesCode() string {
 func (t Translator) SettingsPluginsCategoriesOther() string {
 	return catalog.Format(t.Locale, "settings.plugins.categories.other", map[string]any{})
 }
+func (t Translator) SettingsPluginsCategoriesProductivity() string {
+	return catalog.Format(t.Locale, "settings.plugins.categories.productivity", map[string]any{})
+}
 func (t Translator) SettingsPluginsCodeOpen(name string) string {
 	return catalog.Format(t.Locale, "settings.plugins.code.open", map[string]any{"name": name})
 }

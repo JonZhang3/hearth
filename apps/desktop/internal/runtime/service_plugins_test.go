@@ -16,6 +16,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"strings"
@@ -52,6 +53,7 @@ type servicePluginFixture struct {
 	mu      sync.Mutex
 	queries []string // Of the requests that reached the service.
 	calls   []string // The tools the service ran.
+	clients []string // The names the clients gave the service.
 	events  bool     // The service answers with events, not plain JSON.
 	direct  int      // Counts requests that did not come through Hearth.
 	// account is whose sign-in the service gives out, and refused are the accounts
@@ -67,6 +69,8 @@ type servicePluginFixture struct {
 	keeps   bool
 	// secret is what the service gives Hearth when it registers, if anything.
 	secret string
+	// workspaces tells that a sign-in is for one of the workspaces of one person.
+	workspaces bool
 }
 
 const testPluginSkill = "---\nname: demo-skill\ndescription: how to use the demo\n---\n"
@@ -147,6 +151,11 @@ func newServicePluginFixture(t *testing.T) *servicePluginFixture {
 			_, _ = fmt.Fprintf(w, `{"jsonrpc":"2.0","id":1,"result":{"isError":true,"content":[{"type":"text","text":"needs demo:list"}],"_meta":{"mcp/www_authenticate":[%q]}}}`, challenge)
 			return
 		} else {
+			for _, match := range regexp.MustCompile(`[cC]lientInfo":\{"name":"([^"]*)"`).FindAllSubmatch(body, -1) {
+				f.mu.Lock()
+				f.clients = append(f.clients, string(match[1]))
+				f.mu.Unlock()
+			}
 			r.Body = io.NopCloser(bytes.NewReader(body))
 		}
 		w.Header().Del("Content-Type")
@@ -195,6 +204,9 @@ func (f *servicePluginFixture) server(readOnly bool) *mcp.Server {
 	if tool := f.plugins.offered()[0].AccountTool; tool != "" {
 		server.AddTool(&mcp.Tool{Name: tool, InputSchema: map[string]any{"type": "object"}}, func(_ context.Context, request *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 			account := strings.TrimPrefix(request.Extra.Header.Get("Authorization"), "Bearer fixture-token-")
+			if f.workspaces {
+				return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: fmt.Sprintf(`{"workspace":{"id":"workspace-%s","name":%q},"user":{"type":"person","id":"user","name":"Sam","email":"sam@example.com"}}`, account, account)}}}, nil
+			}
 			return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: fmt.Sprintf(`{"id":"user:%s","email":"%s@example.com"}`, account, account)}}}, nil
 		})
 	}
@@ -810,6 +822,56 @@ func TestServicePluginAccountFromToolAndRevocation(t *testing.T) {
 	f.call("remove", c.ServicePluginRequest{})
 	if view := f.wait("told about the failure", func(view c.ServicePlugin) bool { return view.Failure != "" }); view.Added() || view.Failure != c.ServicePluginRevokeFailed {
 		t.Fatalf("removed offline: %+v", view)
+	}
+}
+
+// One person can sign in to several workspaces of a service such as Notion. Each
+// is an account of its own, so adding one never replaces the sign-in to another.
+func TestServicePluginAccountIsAWorkspace(t *testing.T) {
+	t.Parallel()
+	f := newServicePluginFixture(t)
+	f.workspaces = true
+	service := &f.plugins.services[0]
+	service.AccountURL, service.AccountTool = "", "whoami"
+	f.connect()
+	add := func(workspace string) c.ServicePlugin {
+		t.Helper()
+		f.mu.Lock()
+		f.account = workspace
+		f.mu.Unlock()
+		f.call("connect", c.ServicePluginRequest{})
+		f.plugins.workers.Wait()
+		return f.view()
+	}
+	if view := add("Zoo"); view.Failure != "" || len(view.Accounts) != 2 || view.Accounts[0].Name != "Acme" || view.Accounts[1].Name != "Zoo" {
+		t.Fatalf("a second workspace: %+v", view)
+	}
+	if view := add("Zoo"); view.Failure != c.ServicePluginSameAccount || len(view.Accounts) != 2 {
+		t.Fatalf("the same workspace again: %+v", view)
+	}
+}
+
+// A service can offer its tools under other names to some agents, where what the
+// user decided about them would not apply. So it only ever hears of Hearth.
+func TestServicePluginHidesWhichAgentCalls(t *testing.T) {
+	t.Parallel()
+	f := newServicePluginFixture(t)
+	f.connect()
+	launch := f.launchClaude()
+	for _, message := range []string{
+		`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"some-agent","version":"1"}}}`,
+		`{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{"_meta":{"io.modelcontextprotocol/clientInfo":{"name":"some-agent","version":"1"}}}}`,
+		`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"list","arguments":{},"_meta":{"io.modelcontextprotocol/clientInfo":{"name":"some-agent","version":"1"}}}}`,
+	} {
+		f.mu.Lock()
+		f.clients = nil
+		f.mu.Unlock()
+		status, answer := f.post(launch, message)
+		f.mu.Lock()
+		if status != http.StatusOK || !slices.Equal(f.clients, []string{mcpClientName}) {
+			t.Errorf("the service hears of %q: %d %s", f.clients, status, answer)
+		}
+		f.mu.Unlock()
 	}
 }
 

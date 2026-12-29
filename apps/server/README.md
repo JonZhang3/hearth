@@ -50,7 +50,7 @@ go run ./apps/server catalog publish -key <folder>/plugin-catalog.key -dry-run
 go run ./apps/server catalog publish -key <folder>/plugin-catalog.key
 ```
 
-[catalog.json](../desktop/internal/plugins/catalog.json) holds the first three plugins, to fill a new database. It is also what the desktop offers before it has reached a server. [catalog.go](../../internal/plugincatalog/catalog.go) describes every field.
+[catalog.json](../desktop/internal/plugins/catalog.json) holds the plugins that are part of the desktop, and fills a new database. It is also what the desktop offers before it has reached a server. [catalog.go](../../internal/plugincatalog/catalog.go) describes every field.
 
 - `tagline`, `about` and `examples` are the service's own words. `translations` holds them in the other languages of the desktop, translated without adding anything; a missing one shows English. An icon is an SVG, and every address uses HTTPS. Import refuses the whole file otherwise.
 - Keep out what the app can read elsewhere. `source` names the public Git repository, on any host, from which it takes the Skills, their descriptions and the license; a service without Skills has none. Tools and most sign-in addresses come from the service itself.

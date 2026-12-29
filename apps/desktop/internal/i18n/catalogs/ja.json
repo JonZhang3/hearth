@@ -3262,6 +3262,7 @@
   "errorTitles.git": "Git の操作に失敗しました",
   "errorTitles.exportPatch": "patch コマンドをコピーできませんでした",
   "settings.plugins.categories.other": "その他",
+  "settings.plugins.categories.productivity": "仕事の効率化",
   "settings.plugins.serverUnreachable": "プラグインサービス（{address}）に接続できません。保存済みの内容を表示しています。",
   "settings.plugins.serverUntrusted": "プラグインサービス（{address}）の一部の内容は署名が無効なため、使用していません。",
   "settings.plugins.skillsFailed": "Skills を読み込めませんでした。",
