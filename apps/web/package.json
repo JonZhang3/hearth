@@ -18,10 +18,12 @@
   },
   "devDependencies": {
     "@cloudflare/vite-plugin": "^2.0.0",
+    "@types/node": "^26.6.12",
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.4.0",
     "cf": "^1.4.0",
+    "marked": "^18.4.2",
     "typescript": "^7.1.2",
     "vite": "^8.4.6"
   }

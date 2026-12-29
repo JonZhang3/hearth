@@ -1,0 +1,578 @@
+/* The documentation: the list of pages, the page, and its headings. */
+.docs-wrap {
+  width: min(92%, 1320px);
+  margin: auto;
+}
+.docs {
+  --docs-bar: 65px;
+  --raised: light-dark(#fff, #272624);
+  display: grid;
+  grid-template-columns: 232px minmax(0, 1fr) 196px;
+  gap: 56px;
+}
+
+/* Header. The search starts where the page does. */
+.docs-header {
+  margin-block: 0;
+  border-bottom: 1px solid var(--line);
+  background: var(--paper);
+}
+.docs-header .bar {
+  display: grid;
+  grid-template-columns: 232px minmax(0, 1fr) auto auto;
+  column-gap: 56px;
+}
+.docs-brand {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.docs-brand > a + a {
+  padding-left: 12px;
+  border-left: 1px solid var(--line);
+  line-height: 20px;
+  color: var(--text);
+}
+.docs-header nav {
+  gap: 28px;
+  margin-right: -38px;
+}
+.docs-search {
+  justify-content: flex-start;
+  gap: 9px;
+  width: min(100%, 300px);
+  height: 36px;
+  padding: 0 10px 0 13px;
+  border-radius: 11px;
+  font-size: 14px;
+  color: var(--muted);
+  background: light-dark(#0000000a, #ffffff0f);
+  white-space: nowrap;
+  transition: color 0.2s;
+}
+.docs-search:hover {
+  color: var(--fg);
+}
+.docs-search kbd {
+  margin-left: auto;
+}
+.docs-page kbd {
+  padding: 4px 6px;
+  border-radius: 6px;
+  font:
+    12px/1 -apple-system,
+    "Helvetica Neue",
+    var(--cjk),
+    sans-serif;
+  color: var(--text);
+  background: light-dark(#fff, #2b2a28);
+  box-shadow:
+    0 0 0 1px light-dark(#00000014, #ffffff1c),
+    0 1px 1px #0001;
+}
+
+/* The list of pages. Its letters line up with the logo, and the row of the current page reaches out. */
+.docs-place {
+  display: none;
+}
+.docs-contents nav {
+  position: sticky;
+  top: var(--docs-bar);
+  display: block;
+  height: calc(100vh - var(--docs-bar));
+  margin-left: -14px;
+  padding: 30px 2px 40px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+}
+.docs-contents section + section {
+  margin-top: 26px;
+}
+.docs-contents h2 {
+  margin-bottom: 6px;
+  padding-left: 12px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--fg);
+}
+.docs-contents a {
+  display: flex;
+  padding: 6px 12px;
+  border-radius: 9px;
+  font-weight: 400;
+  line-height: 1.5;
+  color: var(--text);
+}
+.docs-contents a:is(:hover, [aria-current]) {
+  color: var(--fg);
+}
+.docs-contents a[aria-current] {
+  font-weight: 550;
+  background: var(--raised);
+  box-shadow:
+    0 0 0 1px light-dark(#0000000f, #ffffff12),
+    0 1px 3px light-dark(#0000000d, #0004);
+}
+.docs-contents a:focus-visible {
+  outline-offset: -2px;
+}
+
+/* The headings of the page. */
+.docs-headings nav {
+  position: sticky;
+  top: var(--docs-bar);
+  display: grid;
+  gap: 9px;
+  padding-top: 41px;
+  font-size: 13px;
+  font-weight: 400;
+}
+.docs-headings b {
+  margin-bottom: 2px;
+  font-weight: 600;
+  color: var(--fg);
+}
+.docs-headings a {
+  line-height: 1.5;
+  color: var(--muted);
+}
+.docs-headings a:hover {
+  color: var(--fg);
+}
+.docs-headings a[aria-current] {
+  color: var(--accent-text);
+}
+
+/* The page. */
+.docs article {
+  max-width: 760px;
+  margin: auto;
+  padding: 36px 0 72px;
+  line-height: 1.85;
+  color: var(--text);
+}
+.docs article h1 {
+  margin: 0 0 12px;
+  font-size: 38px;
+  font-weight: 620;
+  line-height: 1.3;
+  letter-spacing: -0.025em;
+  color: var(--fg);
+}
+.docs .lead {
+  margin-bottom: 34px;
+  font-size: 18px;
+  line-height: 1.75;
+}
+.docs-text :is(h2, h3) {
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--fg);
+}
+.docs-text h2 {
+  margin: 46px 0 10px;
+  font-size: 23px;
+}
+.docs-text h3 {
+  margin: 30px 0 6px;
+  font-size: 18px;
+}
+.docs-text > :first-child {
+  margin-top: 0;
+}
+.docs-text > :not(h2, h3) + p {
+  margin-top: 18px;
+}
+.docs-text > p + p {
+  margin-top: 12px;
+}
+.docs-text strong {
+  font-weight: 580;
+  color: var(--fg);
+}
+.docs-text a {
+  display: inline;
+  color: var(--accent-text);
+  text-decoration: underline 1px;
+  text-underline-offset: 3px;
+}
+.docs-text :not(pre) > code {
+  padding: 0.18em 0.42em;
+  border-radius: 6px;
+  font: 0.88em var(--mono);
+  overflow-wrap: anywhere;
+  color: var(--fg);
+  background: light-dark(#0000000b, #ffffff14);
+}
+.docs-text ul {
+  display: grid;
+  gap: 8px;
+  margin: 14px 0 0;
+  padding-left: 22px;
+}
+.docs-text li::marker {
+  color: var(--muted);
+}
+.docs-text ol {
+  display: grid;
+  gap: 12px;
+  margin: 16px 0 0;
+  padding: 0;
+  list-style: none;
+  counter-reset: step;
+}
+.docs-text ol > li {
+  position: relative;
+  padding-left: 38px;
+  counter-increment: step;
+}
+.docs-text ol > li::before {
+  content: counter(step);
+  position: absolute;
+  top: 3px;
+  left: 0;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--fg);
+  background: light-dark(#0000000d, #ffffff17);
+}
+.docs-text .note {
+  margin-top: 20px;
+  padding: 13px 18px;
+  border-radius: 13px;
+  font-size: 15px;
+  line-height: 1.75;
+  background: var(--ground);
+}
+.docs-text figure {
+  margin: 26px 0 0;
+  padding: clamp(14px, 4%, 34px);
+  border-radius: 18px;
+  background: var(--ground-warm);
+}
+.docs-text :is(img, video) {
+  display: block;
+  width: 100%;
+  height: auto;
+  filter: drop-shadow(0 12px 22px light-dark(#61462630, #0008));
+}
+.docs-text .table {
+  margin-top: 18px;
+  overflow-x: auto;
+}
+.docs-text table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 15px;
+  line-height: 1.7;
+}
+.docs-text :is(th, td) {
+  padding: 10px 20px 10px 0;
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+  vertical-align: top;
+}
+.docs-text th {
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  color: var(--fg);
+}
+.docs-text .code {
+  display: flex;
+  align-items: start;
+  margin-top: 16px;
+  border-radius: 13px;
+  background: var(--ground);
+}
+.docs-text pre {
+  flex: 1;
+  margin: 0;
+  padding: 15px 0 15px 18px;
+  overflow-x: auto;
+  font: 13px/1.7 var(--mono);
+  color: var(--fg);
+}
+.docs-text code {
+  font-family: inherit;
+}
+.docs-text [data-copy] {
+  flex: none;
+  padding: 15px 18px;
+  font-size: 13px;
+  line-height: 1.7;
+  color: var(--muted);
+  transition: color 0.2s;
+}
+.docs-text [data-copy]:hover {
+  color: var(--fg);
+}
+/* Without scripts the button does nothing, so it has no text and no place. */
+.docs-text [data-copy]:empty {
+  display: none;
+}
+.docs-pager {
+  justify-content: space-between;
+  gap: 20px;
+  margin-top: 64px;
+  padding-top: 24px;
+  border-top: 1px solid var(--line);
+  font-size: 16px;
+  font-weight: 530;
+  color: var(--fg);
+}
+.docs-pager a {
+  gap: 9px;
+}
+.docs-pager svg:not(.art) {
+  width: 1.2em;
+  margin: 0;
+  color: var(--muted);
+}
+.docs-pager [rel="prev"] svg {
+  transform: scaleX(-1);
+}
+.docs-pager [rel="next"] {
+  margin-left: auto;
+  text-align: right;
+}
+
+/* The search. */
+.docs-find {
+  width: min(92%, 620px);
+  max-width: none;
+  margin: 112px auto auto;
+  padding: 0;
+  border: 0;
+  border-radius: 18px;
+  color: var(--text);
+  background: light-dark(#fff, #232220);
+  box-shadow:
+    0 0 0 1px var(--card-edge),
+    0 30px 70px -20px var(--card-shadow);
+}
+.docs-find[open] {
+  animation: menu-in 0.16s cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+.docs-find::backdrop {
+  background: light-dark(#20180f33, #0009);
+}
+.docs-find label {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 0 20px;
+  color: var(--muted);
+}
+.docs-find input {
+  flex: 1;
+  min-width: 0;
+  height: 60px;
+  padding: 0;
+  border: 0;
+  outline: none;
+  font: inherit;
+  font-size: 17px;
+  color: var(--fg);
+  caret-color: var(--accent);
+  background: none;
+}
+.docs-find input::placeholder {
+  color: var(--muted);
+}
+.docs-find :is([role="listbox"], [role="status"]) {
+  border-top: 1px solid var(--line);
+}
+.docs-find [role="listbox"] {
+  display: grid;
+  max-height: min(56vh, 480px);
+  padding: 7px;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.docs-find [role="status"] {
+  padding: 26px 20px;
+  font-size: 14px;
+  text-align: center;
+}
+.docs-find a {
+  display: block;
+  min-width: 0;
+  padding: 10px 14px;
+  border-radius: 11px;
+  font-size: 14px;
+  line-height: 1.55;
+}
+.docs-find a[aria-selected="true"] {
+  background: light-dark(#0000000a, #ffffff12);
+}
+.docs-find :is(a b, a span) {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.docs-find a b {
+  font-size: 15px;
+  font-weight: 550;
+  color: var(--fg);
+}
+.docs-find a svg {
+  width: 14px;
+  height: 14px;
+  margin: 0 5px;
+  vertical-align: -2px;
+  color: var(--muted);
+}
+.docs-find mark {
+  font-weight: 550;
+  color: var(--accent-text);
+  background: none;
+}
+
+@media (max-width: 1180px) {
+  .docs {
+    grid-template-columns: 210px minmax(0, 1fr);
+    gap: 44px;
+  }
+  .docs-headings {
+    display: none;
+  }
+  .docs-header .bar {
+    grid-template-columns: 210px minmax(0, 1fr) auto auto;
+    column-gap: 44px;
+  }
+  .docs-header nav {
+    margin-right: -26px;
+  }
+}
+@media (max-width: 960px) {
+  .docs-header nav {
+    display: none;
+  }
+  .docs-header .bar {
+    grid-template-columns: 210px minmax(0, 1fr) auto;
+  }
+}
+@media (max-width: 760px) {
+  .docs-wrap {
+    width: auto;
+    margin-inline: 20px;
+  }
+  .docs {
+    --docs-bar: 57px;
+    display: block;
+  }
+  .docs-page {
+    /* The header and the line below it cover the top. */
+    --covered: 103px;
+  }
+  html:has(.docs-page) {
+    scroll-padding-top: 118px;
+  }
+  html.docs-locked {
+    overflow: hidden;
+  }
+  .docs-header .bar {
+    display: flex;
+    gap: 4px;
+  }
+  .docs-brand {
+    gap: 10px;
+    margin-right: auto;
+  }
+  .docs-brand > a + a {
+    padding-left: 10px;
+    font-size: 15px;
+  }
+  .docs-header .small {
+    display: none;
+  }
+  /* Only the icon is left, in the size of those next to it. */
+  .docs-search {
+    justify-content: center;
+    width: 36px;
+    padding: 0;
+    font-size: 16px;
+    color: light-dark(#454542, #c4c3be);
+    background: none;
+  }
+  .docs-search > :not(svg) {
+    display: none;
+  }
+  .docs-contents {
+    position: sticky;
+    top: var(--docs-bar);
+    z-index: 2;
+    margin-inline: -20px;
+    background: var(--paper);
+  }
+  .docs-place {
+    display: flex;
+    justify-content: flex-start;
+    gap: 9px;
+    width: 100%;
+    height: 46px;
+    padding: 0 20px;
+    border-bottom: 1px solid var(--line);
+    font-size: 14px;
+    color: var(--text);
+    white-space: nowrap;
+  }
+  .docs-place b {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    font-weight: 550;
+    color: var(--fg);
+  }
+  .docs-contents nav {
+    display: none;
+  }
+  .docs-contents.open nav {
+    position: absolute;
+    top: 100%;
+    inset-inline: 0;
+    display: block;
+    height: calc(100dvh - var(--covered));
+    margin: 0;
+    padding: 20px 8px 40px;
+    background: var(--paper);
+  }
+  .docs-contents h2 {
+    font-size: 14px;
+  }
+  .docs-contents a {
+    padding: 8px 12px;
+    font-size: 16px;
+  }
+  .docs article {
+    padding: 26px 0 48px;
+    line-height: 1.8;
+  }
+  .docs article h1 {
+    font-size: 30px;
+  }
+  .docs .lead {
+    margin-bottom: 22px;
+    font-size: 16.5px;
+  }
+  .docs-text h2 {
+    margin-top: 38px;
+    font-size: 21px;
+  }
+  .docs-text figure {
+    margin-top: 20px;
+    padding: 12px;
+    border-radius: 14px;
+  }
+  .docs-find {
+    margin-top: 12px;
+    width: calc(100% - 24px);
+  }
+}

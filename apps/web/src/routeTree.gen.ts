@@ -13,6 +13,7 @@ import { Route as IndexRouteImport } from './routes/index'
 import { Route as LocaleRouteImport } from './routes/$locale'
 import { Route as LocaleIndexRouteImport } from './routes/$locale.index'
 import { Route as LocalePrivacyRouteImport } from './routes/$locale.privacy'
+import { Route as LocaleDocsSplatRouteImport } from './routes/$locale.docs.$'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -34,17 +35,24 @@ const LocalePrivacyRoute = LocalePrivacyRouteImport.update({
   path: '/privacy',
   getParentRoute: () => LocaleRoute,
 } as any)
+const LocaleDocsSplatRoute = LocaleDocsSplatRouteImport.update({
+  id: '/docs/$',
+  path: '/docs/$',
+  getParentRoute: () => LocaleRoute,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/$locale': typeof LocaleRouteWithChildren
   '/$locale/privacy': typeof LocalePrivacyRoute
   '/$locale/': typeof LocaleIndexRoute
+  '/$locale/docs/$': typeof LocaleDocsSplatRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/$locale/privacy': typeof LocalePrivacyRoute
   '/$locale': typeof LocaleIndexRoute
+  '/$locale/docs/$': typeof LocaleDocsSplatRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -52,13 +60,21 @@ export interface FileRoutesById {
   '/$locale': typeof LocaleRouteWithChildren
   '/$locale/privacy': typeof LocalePrivacyRoute
   '/$locale/': typeof LocaleIndexRoute
+  '/$locale/docs/$': typeof LocaleDocsSplatRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/' | '/$locale' | '/$locale/privacy' | '/$locale/'
+  fullPaths:
+    '/' | '/$locale' | '/$locale/privacy' | '/$locale/' | '/$locale/docs/$'
   fileRoutesByTo: FileRoutesByTo
-  to: '/' | '/$locale/privacy' | '/$locale'
-  id: '__root__' | '/' | '/$locale' | '/$locale/privacy' | '/$locale/'
+  to: '/' | '/$locale/privacy' | '/$locale' | '/$locale/docs/$'
+  id:
+    | '__root__'
+    | '/'
+    | '/$locale'
+    | '/$locale/privacy'
+    | '/$locale/'
+    | '/$locale/docs/$'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -96,17 +112,26 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof LocalePrivacyRouteImport
       parentRoute: typeof LocaleRoute
     }
+    '/$locale/docs/$': {
+      id: '/$locale/docs/$'
+      path: '/docs/$'
+      fullPath: '/$locale/docs/$'
+      preLoaderRoute: typeof LocaleDocsSplatRouteImport
+      parentRoute: typeof LocaleRoute
+    }
   }
 }
 
 interface LocaleRouteChildren {
   LocalePrivacyRoute: typeof LocalePrivacyRoute
   LocaleIndexRoute: typeof LocaleIndexRoute
+  LocaleDocsSplatRoute: typeof LocaleDocsSplatRoute
 }
 
 const LocaleRouteChildren: LocaleRouteChildren = {
   LocalePrivacyRoute: LocalePrivacyRoute,
   LocaleIndexRoute: LocaleIndexRoute,
+  LocaleDocsSplatRoute: LocaleDocsSplatRoute,
 }
 
 const LocaleRouteWithChildren =

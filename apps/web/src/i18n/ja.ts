@@ -9,6 +9,7 @@ export default {
     parallel: "並行タスク",
     workflow: "ワークフロー",
     faq: "FAQ",
+    docs: "ドキュメント",
     download: "ダウンロード",
     menu: "ナビゲーションメニュー",
     language: "言語",
