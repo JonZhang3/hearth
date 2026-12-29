@@ -1044,14 +1044,18 @@ func (d *desktop) sidebar(ctx *n.Context) {
 		d.sidebarChats.restoreSidebarAnchor(ctx)
 		n.Column(ctx).Padding(8).Gap(8).FillWidth().Shrink(0).Children(func() {
 			d.providerUpdatesNotice(ctx)
-			n.Row(ctx).Gap(4).FillWidth().Children(func() {
+			// The update pill lies on the Settings row, so the row keeps its full
+			// width and hover fill whether an update waits or not.
+			n.Box(ctx.Key("settings-row")).FillWidth().Height(32).Children(func() {
 				if t.SidebarMenuButton(ctx, tr.NavigationSettings(), false, false, func() {
 					n.Icon(ctx, icons.Get("Settings02Icon", false)).Size(16, 16).Shrink(0)
 					n.Text(ctx, tr.NavigationSettings()).MinWidth(0).SingleLine()
-				}).Width(0).Grow(1).MinWidth(0).Clicked() {
+				}).Clicked() {
 					d.showSettings(ctx)
 				}
-				d.applicationUpdateButton(ctx)
+				n.Row(ctx).Absolute().Right(5).Top(0).Height(32).AlignItems(n.Center).Children(func() {
+					d.applicationUpdateButton(ctx)
+				})
 			})
 		})
 	})
