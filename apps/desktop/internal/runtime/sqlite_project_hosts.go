@@ -73,6 +73,9 @@ func (s *SQLiteStorage) ListProjectHostBindings(projectID string) ([]c.ProjectHo
 	defer s.mu.Unlock()
 	return s.listProjectHostBindingsLocked(projectID)
 }
+
+// GetLocalProjectBinding is the folder on this computer that new Chats of a
+// Project start in: the first of its local folders, or nil.
 func (s *SQLiteStorage) GetLocalProjectBinding(projectID string) (*c.ProjectHostBinding, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

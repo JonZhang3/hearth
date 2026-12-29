@@ -106,11 +106,33 @@ func (s *ScriptService) runnable(input c.ScriptRunInput) (*c.Worktree, *c.Script
 	if script == nil || script.ProjectID != worktree.ProjectID {
 		return nil, nil, sshPromptError("SCRIPT_NOT_FOUND", "The command no longer exists.")
 	}
-	return worktree, &c.ScriptCreateInput{Name: script.Name, Command: script.Command, WorkingDirectory: script.WorkingDirectory}, nil
+	return worktree, &c.ScriptCreateInput{Name: script.Name, Command: script.Command, WorkingDirectory: script.WorkingDirectory, BindingID: script.BindingID}, nil
+}
+
+// scriptRoot is where the commands of a Project's folder run for a Worktree: in
+// it if it is one of that folder, or else in the folder itself.
+func (s *ScriptService) scriptRoot(worktree c.Worktree, folder string) (string, error) {
+	if folder == "" || worktree.BindingID == nil || *worktree.BindingID == folder {
+		return worktree.Path, nil
+	}
+	own, err := s.storage.GetProjectHostBinding(*worktree.BindingID)
+	if err != nil {
+		return "", err
+	}
+	binding, err := s.storage.GetProjectHostBinding(folder)
+	if err != nil {
+		return "", err
+	}
+	// Commands saved for a Project on this computer also run on its SSH hosts,
+	// each of which has that one folder.
+	if own == nil || own.Host.Kind != "local" || binding == nil || binding.ProjectID != worktree.ProjectID || binding.Host.Kind != "local" {
+		return worktree.Path, nil
+	}
+	return binding.RootPath, nil
 }
 
 // startRun runs a command on this computer, in its working directory inside
-// the checkout. A command already running there is returned as it is rather
+// its folder's checkout. A command already running there is returned as it is rather
 // than started twice.
 func (s *ScriptService) startRun(input c.ScriptRunInput, worktree *c.Worktree, script c.ScriptCreateInput) (*c.ScriptRun, error) {
 	key := scriptRunKey{input.WorktreeID, input.ScriptID}
@@ -120,7 +142,11 @@ func (s *ScriptService) startRun(input c.ScriptRunInput, worktree *c.Worktree, s
 	if err := AssertLocalWorktree(s.storage, input.WorktreeID); err != nil {
 		return nil, err
 	}
-	dir, err := scriptDirectory(worktree.Path, script.WorkingDirectory)
+	root, err := s.scriptRoot(*worktree, script.BindingID)
+	if err != nil {
+		return nil, err
+	}
+	dir, err := scriptDirectory(root, script.WorkingDirectory)
 	if err != nil {
 		return nil, err
 	}
@@ -167,7 +193,7 @@ func (s *ScriptService) availability(worktreeID string) ([]c.ScriptAvailability,
 	}
 	directories := make([]c.ScriptHostDirectory, 0, len(scripts))
 	for _, script := range scripts {
-		directories = append(directories, c.ScriptHostDirectory{ScriptID: script.ID, Directory: script.WorkingDirectory})
+		directories = append(directories, c.ScriptHostDirectory{ScriptID: script.ID, Directory: script.WorkingDirectory, BindingID: script.BindingID})
 	}
 	return s.directoriesAvailable(worktreeID, directories)
 }
@@ -183,7 +209,11 @@ func (s *ScriptService) directoriesAvailable(worktreeID string, scripts []c.Scri
 		return result, nil
 	}
 	for _, script := range scripts {
-		_, missing := scriptDirectory(worktree.Path, script.Directory)
+		root, err := s.scriptRoot(*worktree, script.BindingID)
+		if err != nil {
+			return nil, err
+		}
+		_, missing := scriptDirectory(root, script.Directory)
 		result = append(result, c.ScriptAvailability{ScriptID: script.ScriptID, DirectoryMissing: missing != nil})
 	}
 	return result, nil
@@ -196,7 +226,11 @@ func (s *ScriptService) checkDirectory(input c.ScriptDirectoryInput) (c.ScriptDi
 	if err != nil || worktree == nil || worktree.Availability != "available" || AssertLocalWorktree(s.storage, input.WorktreeID) != nil {
 		return c.ScriptDirectoryResult{}, err
 	}
-	_, missing := scriptDirectory(worktree.Path, input.Directory)
+	root, err := s.scriptRoot(*worktree, input.BindingID)
+	if err != nil {
+		return c.ScriptDirectoryResult{}, err
+	}
+	_, missing := scriptDirectory(root, input.Directory)
 	return c.ScriptDirectoryResult{Missing: missing != nil}, nil
 }
 

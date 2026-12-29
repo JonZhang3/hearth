@@ -197,13 +197,16 @@ func canonicalProjectPath(path string) string {
 		current = parent
 	}
 }
+
+// pathContains tells whether b is the folder a or lies in it.
+func pathContains(a, b string) bool {
+	rel, err := filepath.Rel(a, b)
+	return err == nil && !filepath.IsAbs(rel) && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
+
 func (p *ProjectAdder) outsideWorkRoot(path string) error {
 	project, work := canonicalProjectPath(path), canonicalProjectPath(p.workRoot)
-	contains := func(a, b string) bool {
-		rel, err := filepath.Rel(a, b)
-		return err == nil && !filepath.IsAbs(rel) && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
-	}
-	if contains(project, work) || contains(work, project) {
+	if pathContains(project, work) || pathContains(work, project) {
 		return &c.RuntimeError{Code: "PROJECT_PATH_OVERLAPS_WORK_ROOT", Message: "The selected Project overlaps the managed Worktree directory at " + work + ". Choose a Project directory outside that path.", Details: map[string]any{"path": work}}
 	}
 	return nil
@@ -259,7 +262,16 @@ func (p *ProjectAdder) inspect(ctx context.Context, path string) []projectWorktr
 	return records
 }
 
-func (p *ProjectAdder) save(ctx context.Context, path, vcs string, records []projectWorktree, retained ...*c.Project) (*c.ProjectAddResult, error) {
+// localFolder is a folder on this computer as a Project has it: of a
+// repository, its main checkout, with every checkout Git lists.
+type localFolder struct {
+	root, vcs string
+	records   []projectWorktree
+}
+
+// save adds the folder at path as a Project, or refreshes it in the one that
+// has it already.
+func (p *ProjectAdder) save(ctx context.Context, path, vcs string, records []projectWorktree) (*c.ProjectAddResult, error) {
 	root, err := p.directory(path)
 	if err != nil {
 		return nil, err
@@ -267,25 +279,72 @@ func (p *ProjectAdder) save(ctx context.Context, path, vcs string, records []pro
 	if err = p.outsideWorkRoot(root); err != nil {
 		return nil, err
 	}
-	now := time.Now().UTC().Format("2006-01-02T15:04:05.000Z")
 	existing, err := p.storage.FindLocalProjectByPath(root)
 	if err != nil {
 		return nil, err
 	}
-	if existing == nil && len(retained) == 0 {
+	if existing == nil {
 		if existing, err = p.storage.RestoreRemovedLocalProject(root); err != nil {
 			return nil, err
 		}
 	}
-	if len(retained) > 0 {
-		existing = retained[0]
+	folder := localFolder{root: root, vcs: vcs, records: records}
+	var project c.Project
+	if existing == nil {
+		project = newProject(filepath.Base(root))
+		project.RootPath, project.VCS = root, vcs
+		worktrees, err := p.checkouts(project.ID, folder)
+		if err != nil {
+			return nil, err
+		}
+		if err := p.storage.SaveLocalProject(project, false, worktrees); err != nil {
+			return nil, err
+		}
+		if p.captureIcon != nil {
+			_ = p.captureIcon(ctx, project)
+		}
+	} else {
+		project = *existing
+		binding, err := p.storage.localFolderAt(root)
+		if err != nil {
+			return nil, err
+		}
+		if err := p.saveFolder(project, binding, folder); err != nil {
+			return nil, err
+		}
 	}
-	project := c.Project{ID: uuid.NewString(), Name: filepath.Base(root), RootPath: root, VCS: vcs, IconPreference: c.ProjectIconPreference{Kind: "automatic"}, CreatedAt: now, UpdatedAt: now}
-	if existing != nil {
-		project.ID, project.Name, project.CreatedAt = existing.ID, existing.Name, existing.CreatedAt
+	added, err := p.projectWithWorktrees(project.ID)
+	if err != nil {
+		return nil, err
 	}
-	if vcs == "none" {
-		records = []projectWorktree{{path: root}}
+	return &c.ProjectAddResult{Status: "added", Project: added}, nil
+}
+
+// newProject is a Project that is not stored yet and has no folder.
+func newProject(name string) c.Project {
+	now := chatNow()
+	return c.Project{ID: uuid.NewString(), Name: name, IconPreference: c.ProjectIconPreference{Kind: "automatic"}, CreatedAt: now, UpdatedAt: now}
+}
+
+// saveFolder records what a folder of a stored Project holds now.
+func (p *ProjectAdder) saveFolder(project c.Project, binding *c.ProjectHostBinding, folder localFolder) error {
+	if err := p.outsideWorkRoot(folder.root); err != nil {
+		return err
+	}
+	worktrees, err := p.checkouts(project.ID, folder)
+	if err != nil {
+		return err
+	}
+	project.RootPath, project.VCS, project.UpdatedAt = folder.root, folder.vcs, chatNow()
+	return p.storage.saveLocalFolder(project, true, binding, worktrees)
+}
+
+// checkouts are the Worktrees that a folder gives a Project, under the
+// identities they already have there.
+func (p *ProjectAdder) checkouts(project string, folder localFolder) ([]c.Worktree, error) {
+	records := folder.records
+	if folder.vcs == "none" {
+		records = []projectWorktree{{path: folder.root}}
 	}
 	worktrees := []c.Worktree{}
 	for index, record := range records {
@@ -296,7 +355,7 @@ func (p *ProjectAdder) save(ctx context.Context, path, vcs string, records []pro
 			availability = "unavailable"
 		}
 		if index != 0 {
-			detached, err := p.storage.IsLocalWorktreeDetached(project.ID, path)
+			detached, err := p.storage.IsLocalWorktreeDetached(project, path)
 			if err != nil {
 				return nil, err
 			}
@@ -308,35 +367,34 @@ func (p *ProjectAdder) save(ctx context.Context, path, vcs string, records []pro
 		// another Project already shows, such as a Worktree of a repository
 		// that moved, stays there with its Chats.
 		id := uuid.NewString()
-		known, err := p.storage.localWorktreeOwner(project.ID, path)
+		known, err := p.storage.localWorktreeOwner(project, path)
 		if err != nil {
 			return nil, err
 		}
-		if known != nil && known.ProjectID == project.ID {
+		if known != nil && known.ProjectID == project {
 			id = known.ID
 		} else if known != nil && index != 0 {
 			continue
 		}
-		worktree := c.Worktree{ID: id, ProjectID: project.ID, Path: path, Branch: record.branch, IsMainWorktree: index == 0, Availability: availability}
+		worktree := c.Worktree{ID: id, ProjectID: project, Path: path, Branch: record.branch, IsMainWorktree: index == 0, Availability: availability}
 		if record.head != "" {
 			head := record.head
 			worktree.Head = &head
 		}
 		worktrees = append(worktrees, worktree)
 	}
-	if err = p.storage.SaveLocalProject(project, existing != nil, worktrees); err != nil {
-		return nil, err
-	}
-	if existing == nil && p.captureIcon != nil {
-		_ = p.captureIcon(ctx, project)
-	}
+	return worktrees, nil
+}
+
+// projectWithWorktrees reads a stored Project as the interface shows it.
+func (p *ProjectAdder) projectWithWorktrees(id string) (*c.ProjectWithWorktrees, error) {
 	projects, err := p.storage.ListProjects()
 	if err != nil {
 		return nil, err
 	}
-	for _, value := range projects {
-		if value.Project.ID == project.ID {
-			return &c.ProjectAddResult{Status: "added", Project: &value}, nil
+	for i := range projects {
+		if projects[i].Project.ID == id {
+			return &projects[i], nil
 		}
 	}
 	return nil, sshPromptError("PROJECT_NOT_FOUND", "The Project does not exist.")

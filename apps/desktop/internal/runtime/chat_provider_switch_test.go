@@ -968,7 +968,7 @@ func (f *switchFixture) move() {
 		f.t.Fatal(err)
 	}
 	f.service.resources.ReleaseChats([]string{"ws"})
-	if err := f.storage.RelinkLocalProject(worktree.ProjectID, next, map[string]string{"ws": next}, ""); err != nil {
+	if err := f.storage.RelinkLocalProject(*worktree.BindingID, next, map[string]string{"ws": next}, ""); err != nil {
 		f.t.Fatal(err)
 	}
 }

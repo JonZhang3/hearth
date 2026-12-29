@@ -20,16 +20,6 @@ func (p *ProjectAdder) InspectWorktreeRemoval(ctx context.Context, id string, se
 	if worktree == nil {
 		return nil, sshPromptError("WORKTREE_NOT_FOUND", "The Worktree does not exist.")
 	}
-	project, err := p.storage.GetProject(worktree.ProjectID)
-	if err != nil {
-		return nil, err
-	}
-	if project == nil {
-		return nil, sshPromptError("PROJECT_NOT_FOUND", "The Project does not exist.")
-	}
-	if project.VCS != "git" {
-		return nil, sshPromptError("NOT_GIT_REPOSITORY", "Worktree removal requires a Git Project.")
-	}
 	binding, err := p.storage.ResolveWorktreeBinding(id)
 	if err != nil {
 		return nil, err
@@ -37,12 +27,15 @@ func (p *ProjectAdder) InspectWorktreeRemoval(ctx context.Context, id string, se
 	if binding == nil || binding.Host.Kind != "local" {
 		return nil, sshPromptError("REMOTE_EXECUTION_REQUIRED", "Inspect the Worktree on its owning host.")
 	}
+	if binding.VCS != "git" {
+		return nil, sshPromptError("NOT_GIT_REPOSITORY", "Worktree removal requires a Git Project.")
+	}
 	result := &c.WorktreeRemoveInspection{WorktreeID: id, Path: worktree.Path, Branch: worktree.Branch, MergeStatus: "unknown", Blockers: []string{}}
 	if worktree.IsMainWorktree {
 		result.Blockers = append(result.Blockers, "main-worktree")
 	}
 	operation, cancel := context.WithTimeout(ctx, 30*time.Second)
-	records := p.inspect(operation, project.RootPath)
+	records := p.inspect(operation, binding.RootPath)
 	cancel()
 	index := slices.IndexFunc(records, func(record projectWorktree) bool {
 		return canonicalProjectPath(record.path) == canonicalProjectPath(worktree.Path)
@@ -67,7 +60,7 @@ func (p *ProjectAdder) InspectWorktreeRemoval(ctx context.Context, id string, se
 	optional := func(args ...string) *string {
 		operation, cancel := context.WithTimeout(ctx, 30*time.Second)
 		defer cancel()
-		output, err := projectGit(operation, 1024*1024, false, append([]string{"-C", project.RootPath}, args...)...)
+		output, err := projectGit(operation, 1024*1024, false, append([]string{"-C", binding.RootPath}, args...)...)
 		output = strings.TrimSpace(output)
 		if err != nil || output == "" {
 			return nil
@@ -93,7 +86,7 @@ func (p *ProjectAdder) InspectWorktreeRemoval(ctx context.Context, id string, se
 	}
 	if result.Branch != nil && result.DefaultBaseRef != nil {
 		operation, cancel := context.WithTimeout(ctx, 30*time.Second)
-		_, err := projectGit(operation, 64*1024, false, "-C", project.RootPath, "merge-base", "--is-ancestor", "refs/heads/"+*result.Branch, *result.DefaultBaseRef)
+		_, err := projectGit(operation, 64*1024, false, "-C", binding.RootPath, "merge-base", "--is-ancestor", "refs/heads/"+*result.Branch, *result.DefaultBaseRef)
 		cancel()
 		var exit *exec.ExitError
 		if err == nil {

@@ -45,6 +45,24 @@ func (client *Client) RelinkProject(ctx context.Context, input c.ProjectRelinkIn
 	return c.ParseProjectRelinkResult(raw)
 }
 
+// InspectProjectFolders tells what a new Project of the folders would be.
+func (client *Client) InspectProjectFolders(ctx context.Context, paths []string) (*c.ProjectFoldersInspection, error) {
+	var result c.ProjectFoldersInspection
+	if err := client.Request(ctx, "project.folders.inspect", c.ProjectFoldersInput{Paths: paths}, &result); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+// AddProjectFolders adds folders to one Project, new or not.
+func (client *Client) AddProjectFolders(ctx context.Context, input c.ProjectFoldersInput) (*c.ProjectFoldersResult, error) {
+	var raw json.RawMessage
+	if err := client.Request(ctx, "project.folders.add", input, &raw); err != nil {
+		return nil, err
+	}
+	return c.ParseProjectFoldersResult(raw)
+}
+
 // UpdateProject preserves the complete original project response.
 func (client *Client) UpdateProject(ctx context.Context, input c.ProjectUpdateInput) (*c.ProjectWithWorktrees, error) {
 	var raw json.RawMessage

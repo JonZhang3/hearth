@@ -25,43 +25,49 @@ type projectOccupant struct {
 	id, name string
 	removed  bool
 	// used tells that it has something of the person's: a conversation, a text
-	// not sent yet, or a command.
+	// not sent yet, a command, or other folders.
 	used bool
 }
 
-// projectOccupantAt is the Project at root, other than the named one, or nil.
+// projectOccupantAt is the Project that has the folder root, unless that is the
+// binding named, or nil.
 func (s *SQLiteStorage) projectOccupantAt(root, except string) (*projectOccupant, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var found projectOccupant
 	err := s.conn.QueryRowContext(context.Background(), `SELECT p.id,p.name,p.removed_at IS NOT NULL,
 		EXISTS(SELECT 1 FROM project_scripts WHERE project_id=p.id)
+		OR EXISTS(SELECT 1 FROM project_host_bindings other WHERE other.project_id=p.id AND other.id!=b.id)
 		OR EXISTS(SELECT 1 FROM chats WHERE project_id=p.id AND kind='terminal')
 		OR EXISTS(SELECT 1 FROM chats JOIN chat_threads t ON t.chat_id=chats.id WHERE chats.project_id=p.id
 			AND (coalesce(json_extract(t.snapshot_json,'$.draft'),'')<>'' OR EXISTS(SELECT 1 FROM chat_messages WHERE thread_id=t.thread_id)))
 		FROM projects p JOIN project_host_bindings b ON b.project_id=p.id
-		WHERE b.host_key='local' AND b.root_path=? AND p.id!=?`, root, except).Scan(&found.id, &found.name, &found.removed, &found.used)
+		WHERE b.host_key='local' AND b.root_path=? AND b.id!=?`, root, except).Scan(&found.id, &found.name, &found.removed, &found.used)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
 	return &found, err
 }
 
-// RelinkLocalProject moves a Project to the folder root and its Worktrees to
+// RelinkLocalProject moves a Project's folder to root and its Worktrees to
 // paths, by their ID, with where the Agent sessions of their Chats and Terminals
 // run. Every identity stays. The unused Project replaced, if any, gives way in
 // the same transaction.
-func (s *SQLiteStorage) RelinkLocalProject(project, root string, paths map[string]string, replaced string) error {
+func (s *SQLiteStorage) RelinkLocalProject(folder, root string, paths map[string]string, replaced string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	ctx := context.Background()
 	return s.transaction(func() error {
-		binding, err := s.getLocalProjectBindingLocked(project)
+		binding, err := s.getProjectHostBindingLocked(folder)
 		if err != nil {
 			return err
 		}
 		if binding == nil {
 			return sshPromptError("PROJECT_NOT_FOUND", "The Project does not exist.")
+		}
+		first, err := s.getLocalProjectBindingLocked(binding.ProjectID)
+		if err != nil {
+			return err
 		}
 		if replaced != "" {
 			// The Worktrees name their binding, so they go before it.
@@ -72,8 +78,10 @@ func (s *SQLiteStorage) RelinkLocalProject(project, root string, paths map[strin
 			}
 		}
 		binding.RootPath, binding.UpdatedAt = root, chatNow()
-		if _, err := s.conn.ExecContext(ctx, `UPDATE projects SET root_path=?,updated_at=? WHERE id=?`, root, binding.UpdatedAt, project); err != nil {
-			return err
+		if first.ID == binding.ID {
+			if _, err := s.conn.ExecContext(ctx, `UPDATE projects SET root_path=?,updated_at=? WHERE id=?`, root, binding.UpdatedAt, binding.ProjectID); err != nil {
+				return err
+			}
 		}
 		if _, err := s.saveProjectHostBindingLocked(*binding); err != nil {
 			return err

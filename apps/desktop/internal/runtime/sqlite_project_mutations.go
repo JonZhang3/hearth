@@ -53,18 +53,26 @@ func (s *SQLiteStorage) RestoreRemovedLocalProject(path string) (*c.Project, err
 // SaveLocalProjectMetadata preserves user-owned presentation on repository
 // refresh, and commits the matching local binding in the same transaction.
 func (s *SQLiteStorage) SaveLocalProjectMetadata(value c.Project, existing bool) error {
-	return s.saveLocalProject(value, existing, nil)
+	return s.saveLocalProject(value, existing, nil, nil)
 }
 
 // SaveLocalProject is SaveLocalProjectMetadata together with the Project's
 // Worktrees as Git lists them: either both are saved or neither, so a Project
 // never stays behind without its Worktrees.
 func (s *SQLiteStorage) SaveLocalProject(value c.Project, existing bool, worktrees []c.Worktree) error {
-	return s.saveLocalProject(value, existing, func() error { return s.syncLocalWorktreesLocked(value.ID, worktrees) })
+	return s.saveLocalFolder(value, existing, nil, worktrees)
+}
+
+// saveLocalFolder is SaveLocalProject for the folder of the Project named, or
+// for its first one. The value's path and version control are the folder's.
+func (s *SQLiteStorage) saveLocalFolder(value c.Project, existing bool, folder *c.ProjectHostBinding, worktrees []c.Worktree) error {
+	return s.saveLocalProject(value, existing, folder, func(folder *c.ProjectHostBinding) error {
+		return s.syncLocalWorktreesLocked(folder, worktrees)
+	})
 }
 
 // saveLocalProject runs then, if there is one, in the same transaction.
-func (s *SQLiteStorage) saveLocalProject(value c.Project, existing bool, then func() error) error {
+func (s *SQLiteStorage) saveLocalProject(value c.Project, existing bool, folder *c.ProjectHostBinding, then func(*c.ProjectHostBinding) error) error {
 	raw, err := json.Marshal(value)
 	if err != nil {
 		return err
@@ -77,6 +85,14 @@ func (s *SQLiteStorage) saveLocalProject(value c.Project, existing bool, then fu
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.transaction(func() error {
+		// A Project shows the path and version control of its first folder.
+		first, err := s.getLocalProjectBindingLocked(value.ID)
+		if err != nil {
+			return err
+		}
+		if folder == nil {
+			folder = first
+		}
 		if existing {
 			current, err := s.getProjectLocked(value.ID)
 			if err != nil {
@@ -85,9 +101,10 @@ func (s *SQLiteStorage) saveLocalProject(value c.Project, existing bool, then fu
 			if current == nil {
 				return sshPromptError("PROJECT_NOT_FOUND", "The Project does not exist.")
 			}
-			_, err = s.conn.ExecContext(context.Background(), `UPDATE projects SET root_path=?,vcs=?,updated_at=? WHERE id=?`, value.RootPath, value.VCS, value.UpdatedAt, value.ID)
-			if err != nil {
-				return err
+			if first == nil || folder.ID == first.ID {
+				if _, err = s.conn.ExecContext(context.Background(), `UPDATE projects SET root_path=?,vcs=?,updated_at=? WHERE id=?`, value.RootPath, value.VCS, value.UpdatedAt, value.ID); err != nil {
+					return err
+				}
 			}
 		} else {
 			icon, _ := json.Marshal(value.IconPreference)
@@ -96,23 +113,25 @@ func (s *SQLiteStorage) saveLocalProject(value c.Project, existing bool, then fu
 				return err
 			}
 		}
-		id := "local:" + value.ID
-		previous, err := s.getProjectHostBindingLocked(id)
-		if err != nil {
-			return err
-		}
-		binding := c.ProjectHostBinding{ID: id, ProjectID: value.ID, Host: c.ExecutionHost{Kind: "local"}, RootPath: value.RootPath, VCS: value.VCS, State: "ready", PathFlavor: "posix", CreatedAt: value.CreatedAt, UpdatedAt: value.UpdatedAt}
-		if runtime.GOOS == "windows" {
-			binding.PathFlavor = "win32"
-		}
-		if previous != nil {
-			binding.WorkRootPath = previous.WorkRootPath
+		binding := newLocalFolder("local:"+value.ID, value)
+		if folder != nil {
+			binding.ID, binding.CreatedAt, binding.WorkRootPath = folder.ID, folder.CreatedAt, folder.WorkRootPath
 		}
 		if _, err = s.saveProjectHostBindingLocked(binding); err != nil || then == nil {
 			return err
 		}
-		return then()
+		return then(&binding)
 	})
+}
+
+// newLocalFolder is the binding of a Project's folder on this computer. The
+// value's path and version control are the folder's.
+func newLocalFolder(id string, value c.Project) c.ProjectHostBinding {
+	binding := c.ProjectHostBinding{ID: id, ProjectID: value.ID, Host: c.ExecutionHost{Kind: "local"}, RootPath: value.RootPath, VCS: value.VCS, State: "ready", PathFlavor: "posix", CreatedAt: value.CreatedAt, UpdatedAt: value.UpdatedAt}
+	if runtime.GOOS == "windows" {
+		binding.PathFlavor = "win32"
+	}
+	return binding
 }
 
 // FindLocalWorktreeByPath finds the Project Worktree at path. A Chat's own
@@ -183,23 +202,27 @@ func (s *SQLiteStorage) settleDetachedLocalWorktree(path, availability string) e
 	return err
 }
 
-// SyncLocalWorktrees retains missing rows and all existing display names/IDs.
+// SyncLocalWorktrees records the Worktrees of a Project's first folder. It
+// retains missing rows and all existing display names/IDs.
 // A Git refresh must not delete recoverable sessions or rename a user's worktree.
 func (s *SQLiteStorage) SyncLocalWorktrees(project string, values []c.Worktree) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.transaction(func() error { return s.syncLocalWorktreesLocked(project, values) })
+	return s.transaction(func() error {
+		binding, err := s.getLocalProjectBindingLocked(project)
+		if err != nil {
+			return err
+		}
+		if binding == nil {
+			return sshPromptError("PROJECT_HOST_NOT_FOUND", "The Project host binding does not exist.")
+		}
+		return s.syncLocalWorktreesLocked(binding, values)
+	})
 }
 
 // syncLocalWorktreesLocked runs inside the caller's transaction.
-func (s *SQLiteStorage) syncLocalWorktreesLocked(project string, values []c.Worktree) error {
-	binding, err := s.getLocalProjectBindingLocked(project)
-	if err != nil {
-		return err
-	}
-	if binding == nil {
-		return sshPromptError("PROJECT_HOST_NOT_FOUND", "The Project host binding does not exist.")
-	}
+func (s *SQLiteStorage) syncLocalWorktreesLocked(binding *c.ProjectHostBinding, values []c.Worktree) error {
+	project := binding.ProjectID
 	for _, value := range values {
 		raw, err := json.Marshal(value)
 		if err != nil {

@@ -36,13 +36,17 @@ func (p *ProjectAdder) RemoveWorktree(ctx context.Context, input c.WorktreeRemov
 	if w == nil {
 		return nil, sshPromptError("WORKTREE_NOT_FOUND", "The Worktree does not exist.")
 	}
-	project, err := p.localGitWorktreeProject(w.ProjectID, "")
+	binding, err := p.storage.ResolveWorktreeBinding(w.ID)
+	if err != nil {
+		return nil, err
+	}
+	_, repository, err := p.localRepository(w.ProjectID, binding.ID)
 	if err != nil {
 		return nil, err
 	}
 	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
-	records := p.inspect(ctx, project.RootPath)
+	records := p.inspect(ctx, repository.RootPath)
 	recordIndex := slices.IndexFunc(records, func(entry projectWorktree) bool {
 		return canonicalProjectPath(entry.path) == canonicalProjectPath(w.Path)
 	})
@@ -57,16 +61,16 @@ func (p *ProjectAdder) RemoveWorktree(ctx context.Context, input c.WorktreeRemov
 	// checkout, and a checkout left on disk is no longer Hearth's to guard.
 	ownLock := recordIndex >= 0 && records[recordIndex].locked && !records[recordIndex].foreignLock()
 	if ownLock && input.DeleteWorktree {
-		if out, err := worktreeGit(ctx, project.RootPath, "worktree", "unlock", "--", w.Path); err != nil {
+		if out, err := worktreeGit(ctx, repository.RootPath, "worktree", "unlock", "--", w.Path); err != nil {
 			return nil, sshPromptError("WORKTREE_REMOVE_FAILED", strings.TrimSpace(out))
 		}
 	}
 	if input.DeleteWorktree && recordIndex >= 0 {
 		// A command still writing to the checkout would make Git fail midway.
 		resources.ReleaseChats(ids)
-		if out, err := worktreeGit(ctx, project.RootPath, "worktree", "remove", "--", w.Path); err != nil {
+		if out, err := worktreeGit(ctx, repository.RootPath, "worktree", "remove", "--", w.Path); err != nil {
 			if ownLock {
-				_, _ = worktreeGit(ctx, project.RootPath, "worktree", "lock", "--reason", hearthWorktreeLock, "--", w.Path)
+				_, _ = worktreeGit(ctx, repository.RootPath, "worktree", "lock", "--reason", hearthWorktreeLock, "--", w.Path)
 			}
 			return nil, sshPromptError("WORKTREE_REMOVE_FAILED", strings.TrimSpace(out))
 		}
@@ -78,7 +82,7 @@ func (p *ProjectAdder) RemoveWorktree(ctx context.Context, input c.WorktreeRemov
 		return nil, err
 	}
 	if ownLock && !input.DeleteWorktree {
-		_, _ = worktreeGit(ctx, project.RootPath, "worktree", "unlock", "--", w.Path)
+		_, _ = worktreeGit(ctx, repository.RootPath, "worktree", "unlock", "--", w.Path)
 	}
 	if err := sessions.ForgetWorktrees(ids, nil); err != nil {
 		return nil, err
@@ -86,7 +90,7 @@ func (p *ProjectAdder) RemoveWorktree(ctx context.Context, input c.WorktreeRemov
 	resources.ForgetNavigation(ids)
 	result := &c.WorktreeRemoveResult{}
 	if input.DeleteBranch && inspection.Branch != nil {
-		if _, err = worktreeGit(ctx, project.RootPath, "branch", "-D", "--", *inspection.Branch); err == nil {
+		if _, err = worktreeGit(ctx, repository.RootPath, "branch", "-D", "--", *inspection.Branch); err == nil {
 			result.DeletedBranch = inspection.Branch
 		} else {
 			result.PreservedBranch = &c.WorktreePreservedBranch{BranchName: *inspection.Branch, Head: w.Head}

@@ -91,7 +91,7 @@ func (s *SQLiteStorage) listProjectWorktreesLocked(projectID string) ([]c.Worktr
 	return worktrees, rows.Err()
 }
 func (s *SQLiteStorage) listProjectHostBindingsLocked(projectID string) ([]c.ProjectHostBinding, error) {
-	rows, err := s.conn.QueryContext(context.Background(), `SELECT snapshot_json FROM project_host_bindings WHERE project_id=? ORDER BY rowid`, projectID)
+	rows, err := s.conn.QueryContext(context.Background(), `SELECT snapshot_json FROM project_host_bindings WHERE project_id=? ORDER BY position, rowid`, projectID)
 	if err != nil {
 		return nil, err
 	}

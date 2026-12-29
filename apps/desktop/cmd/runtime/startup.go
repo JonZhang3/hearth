@@ -448,6 +448,7 @@ func runRuntime(ctx context.Context, options runtimeOptions) (err error) {
 		scripts:     scripts,
 		removal:     removal,
 		relink:      r.NewProjectRelink(projects, removal),
+		folders:     r.NewProjectFolders(projects, removal),
 		events:      events,
 		sessions:    sessions,
 	}

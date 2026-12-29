@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -153,53 +154,70 @@ func (p *ProjectAdder) Clone(ctx context.Context, input c.ProjectCloneInput, pro
 	return result.Project, nil
 }
 
-// Sync preserves Project identity even when Git reports a different canonical
-// main-worktree path. It cannot replace a remote binding with local discovery.
+// Sync reads the folders of a Project again. It preserves the Project's identity
+// even when Git reports a different canonical main-worktree path, and can't
+// replace a remote binding with local discovery.
 func (p *ProjectAdder) Sync(ctx context.Context, id string) (*c.ProjectWithWorktrees, error) {
-	project, err := p.storage.GetProject(id)
+	project, folders, err := p.localFolders(id)
 	if err != nil {
 		return nil, err
 	}
-	if project == nil {
-		return nil, sshPromptError("PROJECT_NOT_FOUND", "The Project does not exist.")
-	}
-	binding, err := p.storage.GetLocalProjectBinding(id)
-	if err != nil {
-		return nil, err
-	}
-	if binding == nil {
-		return nil, sshPromptError("REMOTE_EXECUTION_REQUIRED", "The Project must be synchronized on its owning host.")
-	}
-	root, err := p.directory(project.RootPath)
-	if err != nil {
-		return nil, err
-	}
-	records := p.inspect(ctx, root)
-	vcs := project.VCS
-	if len(records) > 0 {
-		root, err = p.directory(records[0].path)
-		if err != nil {
+	for i := range folders {
+		if err := p.syncFolder(ctx, *project, &folders[i]); err != nil {
 			return nil, err
 		}
-		vcs = "git"
-	} else if vcs == "git" {
+	}
+	return p.projectWithWorktrees(id)
+}
+
+// localFolders reads a stored Project with its folders on this computer, of
+// which there is at least one.
+func (p *ProjectAdder) localFolders(id string) (*c.Project, []c.ProjectHostBinding, error) {
+	project, err := p.storage.GetProject(id)
+	if err != nil {
+		return nil, nil, err
+	}
+	if project == nil {
+		return nil, nil, sshPromptError("PROJECT_NOT_FOUND", "The Project does not exist.")
+	}
+	bindings, err := p.storage.ListProjectHostBindings(id)
+	if err != nil {
+		return nil, nil, err
+	}
+	folders := slices.DeleteFunc(bindings, func(binding c.ProjectHostBinding) bool { return binding.Host.Kind != "local" })
+	if len(folders) == 0 {
+		return nil, nil, sshPromptError("REMOTE_EXECUTION_REQUIRED", "The Project must be synchronized on its owning host.")
+	}
+	return project, folders, nil
+}
+
+// syncFolder records what one folder of a Project holds now.
+func (p *ProjectAdder) syncFolder(ctx context.Context, project c.Project, binding *c.ProjectHostBinding) error {
+	root, err := p.directory(binding.RootPath)
+	if err != nil {
+		return err
+	}
+	folder := localFolder{root: root, vcs: binding.VCS, records: p.inspect(ctx, root)}
+	if len(folder.records) > 0 {
+		if folder.root, err = p.directory(folder.records[0].path); err != nil {
+			return err
+		}
+		folder.vcs = "git"
+	} else if folder.vcs == "git" {
 		probe, cancel := context.WithTimeout(ctx, 5*time.Second)
 		_, gitErr := projectGit(probe, 64*1024, false, "--version")
 		cancel()
 		if gitErr != nil {
-			return nil, sshPromptError("GIT_UNAVAILABLE", "Git is not available on this machine.")
+			return sshPromptError("GIT_UNAVAILABLE", "Git is not available on this machine.")
 		}
-		return nil, sshPromptError("NOT_GIT_REPOSITORY", "The Project directory is not a Git repository.")
+		return sshPromptError("NOT_GIT_REPOSITORY", "The Project directory is not a Git repository.")
 	}
-	result, err := p.save(ctx, root, vcs, records, project)
-	if err != nil {
-		return nil, err
-	}
-	return result.Project, nil
+	return p.saveFolder(project, binding, folder)
 }
 
-// RefreshLocal refreshes an existing local binding. Missing paths stay in the
-// list with their original Worktree IDs and can recover when mounted again.
+// RefreshLocal refreshes the folders of a Project on this computer. Missing ones
+// stay in the list with their original Worktree IDs and can recover when mounted
+// again. Another folder's failure does not keep the rest from being read.
 func (p *ProjectAdder) RefreshLocal(ctx context.Context, id string) (*c.ProjectWithWorktrees, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -218,24 +236,26 @@ func (p *ProjectAdder) RefreshLocal(ctx context.Context, id string) (*c.ProjectW
 		}
 		return nil, err
 	}
-	result, err := p.Sync(ctx, id)
-	if err == nil || ctx.Err() != nil {
-		return result, err
+	project, folders, err := p.localFolders(id)
+	if err != nil {
+		return nil, err
 	}
-	info, statErr := os.Stat(binding.RootPath)
-	if errors.Is(statErr, os.ErrNotExist) || statErr == nil && !info.IsDir() {
-		if saveErr := p.storage.SyncLocalWorktrees(id, nil); saveErr != nil {
-			return nil, saveErr
+	var failed error
+	for i := range folders {
+		folder := &folders[i]
+		err := p.syncFolder(ctx, *project, folder)
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
 		}
-		projects, listErr := p.storage.ListProjects()
-		if listErr != nil {
-			return nil, listErr
+		if err != nil && folderGone(folder.RootPath) {
+			err = p.storage.SyncWorktrees(id, nil, &folder.ID)
 		}
-		for _, project := range projects {
-			if project.Project.ID == id {
-				return &project, nil
-			}
+		if failed == nil {
+			failed = err
 		}
 	}
-	return nil, err
+	if failed != nil {
+		return nil, failed
+	}
+	return p.projectWithWorktrees(id)
 }

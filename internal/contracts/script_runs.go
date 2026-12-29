@@ -121,6 +121,8 @@ type ScriptAvailability struct {
 type ScriptDirectoryInput struct {
 	WorktreeID string `json:"worktreeId"`
 	Directory  string `json:"directory"`
+	// BindingID names the Project's folder that holds the directory.
+	BindingID string `json:"bindingId,omitempty"`
 }
 
 // ScriptDirectoryResult says whether a command could not start in the
@@ -171,6 +173,7 @@ type ScriptHostAvailabilityInput struct {
 type ScriptHostDirectory struct {
 	ScriptID  string `json:"scriptId"`
 	Directory string `json:"directory"`
+	BindingID string `json:"bindingId,omitempty"`
 }
 
 // IsRemoteScriptMethod names what a host does for the commands and pages of

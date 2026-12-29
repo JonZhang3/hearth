@@ -40,23 +40,28 @@ func (s *ProjectRelink) relink(ctx context.Context, input c.ProjectRelinkInput) 
 	if err != nil {
 		return nil, err
 	}
-	binding, err := storage.GetLocalProjectBinding(input.ProjectID)
+	var binding *c.ProjectHostBinding
+	if input.BindingID == "" {
+		binding, err = storage.GetLocalProjectBinding(input.ProjectID)
+	} else {
+		binding, err = storage.GetProjectHostBinding(input.BindingID)
+	}
 	if err != nil {
 		return nil, err
 	}
-	if project == nil || binding == nil || project.ID == c.StandaloneProjectID {
+	if project == nil || binding == nil || binding.ProjectID != project.ID || binding.Host.Kind != "local" || project.ID == c.StandaloneProjectID {
 		return nil, sshPromptError("PROJECT_NOT_FOUND", "The Project does not exist.")
 	}
 	// Were the old folder there too, the new one would be a copy.
 	if !folderGone(binding.RootPath) {
 		return nil, sshPromptError("PROJECT_FOLDER_EXISTS", "The Project's folder is still at "+binding.RootPath+".")
 	}
-	root, err := s.newRoot(ctx, *project, input.Path)
+	root, err := s.newRoot(ctx, *binding, input.Path)
 	if err != nil {
 		return nil, err
 	}
-	if project.VCS == "git" && !input.Confirmed {
-		known, err := s.projects.knowsRepository(ctx, project.ID, root)
+	if binding.VCS == "git" && !input.Confirmed {
+		known, err := s.projects.knowsRepository(ctx, *binding, root)
 		if err != nil {
 			return nil, err
 		}
@@ -64,7 +69,7 @@ func (s *ProjectRelink) relink(ctx context.Context, input c.ProjectRelinkInput) 
 			return &c.ProjectRelinkResult{Status: "confirmation-required"}, nil
 		}
 	}
-	occupant, err := storage.projectOccupantAt(root, project.ID)
+	occupant, err := storage.projectOccupantAt(root, binding.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -84,13 +89,13 @@ func (s *ProjectRelink) relink(ctx context.Context, input c.ProjectRelinkInput) 
 		}
 		replaced = occupant.id
 	}
-	worktrees, _, err := s.settle(ctx, project.ID)
+	worktrees, _, err := s.settle(ctx, project.ID, binding.ID)
 	if err != nil {
 		return nil, err
 	}
 	var gone []string
 	if replaced != "" {
-		if _, gone, err = s.settle(ctx, replaced); err != nil {
+		if _, gone, err = s.settle(ctx, replaced, ""); err != nil {
 			return nil, err
 		}
 	}
@@ -110,7 +115,7 @@ func (s *ProjectRelink) relink(ctx context.Context, input c.ProjectRelinkInput) 
 			}
 		}
 	}
-	if err := storage.RelinkLocalProject(project.ID, root, paths, replaced); err != nil {
+	if err := storage.RelinkLocalProject(binding.ID, root, paths, replaced); err != nil {
 		return nil, err
 	}
 	if replaced != "" {
@@ -119,10 +124,10 @@ func (s *ProjectRelink) relink(ctx context.Context, input c.ProjectRelinkInput) 
 		}
 		s.removal.owners.ForgetNavigation(gone)
 	}
-	if project.VCS == "git" {
+	if binding.VCS == "git" {
 		s.projects.repairWorktrees(ctx, root, repair)
 	}
-	synced, err := s.projects.Sync(ctx, project.ID)
+	synced, err := s.projects.RefreshLocal(ctx, project.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -151,9 +156,9 @@ func folderGone(path string) bool {
 	return errors.Is(err, os.ErrNotExist) || err == nil && !info.IsDir()
 }
 
-// newRoot is the folder a Project would have after the person chose path: of a
-// repository, its main checkout.
-func (s *ProjectRelink) newRoot(ctx context.Context, project c.Project, path string) (string, error) {
+// newRoot is where a Project's folder would be after the person chose path: of
+// a repository, its main checkout.
+func (s *ProjectRelink) newRoot(ctx context.Context, folder c.ProjectHostBinding, path string) (string, error) {
 	root, err := s.projects.directory(path)
 	if err != nil {
 		return "", err
@@ -162,34 +167,44 @@ func (s *ProjectRelink) newRoot(ctx context.Context, project c.Project, path str
 		if root, err = s.projects.directory(records[0].path); err != nil {
 			return "", err
 		}
-	} else if project.VCS == "git" {
+	} else if folder.VCS == "git" {
 		return "", sshPromptError("NOT_GIT_REPOSITORY", "The Project directory is not a Git repository.")
 	}
 	return root, s.projects.outsideWorkRoot(root)
 }
 
 // knowsRepository tells whether the repository at root has a commit that one of
-// the Project's Worktrees was last seen at. A Project that was never seen at a
+// the folder's Worktrees was last seen at. A folder that was never seen at a
 // commit fits any repository.
-func (p *ProjectAdder) knowsRepository(ctx context.Context, project, root string) (bool, error) {
-	heads, err := p.projectHeads(project)
+func (p *ProjectAdder) knowsRepository(ctx context.Context, folder c.ProjectHostBinding, root string) (bool, error) {
+	worktrees, err := p.storage.projectWorktrees(folder.ProjectID)
 	if err != nil {
 		return false, err
 	}
-	for _, head := range heads {
-		if _, err := projectGit(ctx, 64*1024, false, "-C", root, "cat-file", "-e", head+"^{commit}"); err == nil {
+	heads := folderHeads(folder, worktrees)
+	known, err := p.hasCommit(ctx, root, heads)
+	return known || len(heads) == 0, err
+}
+
+// hasCommit tells whether the repository at root has one of the commits.
+func (p *ProjectAdder) hasCommit(ctx context.Context, root string, commits []string) (bool, error) {
+	for _, commit := range commits {
+		if _, err := projectGit(ctx, 64*1024, false, "-C", root, "cat-file", "-e", commit+"^{commit}"); err == nil {
 			return true, nil
 		}
 	}
-	return len(heads) == 0, ctx.Err()
+	return false, ctx.Err()
 }
 
-// settle makes sure that nothing works in a Project's folder, and ends what only
-// waits there: idle Terminals, watched files and the processes idle Chats keep.
-// It returns the Project's Worktrees and their IDs.
-func (s *ProjectRelink) settle(ctx context.Context, project string) (worktrees []c.Worktree, ids []string, err error) {
+// settle makes sure that nothing works in a folder of a Project, or in any of
+// them, and ends what only waits there: idle Terminals, watched files and the
+// processes idle Chats keep. It returns the folder's Worktrees and their IDs.
+func (s *ProjectRelink) settle(ctx context.Context, project, folder string) (worktrees []c.Worktree, ids []string, err error) {
 	if worktrees, err = s.projects.storage.projectWorktrees(project); err != nil {
 		return nil, nil, err
+	}
+	if folder != "" {
+		worktrees = slices.DeleteFunc(worktrees, func(worktree c.Worktree) bool { return worktree.BindingID == nil || *worktree.BindingID != folder })
 	}
 	for _, worktree := range worktrees {
 		ids = append(ids, worktree.ID)
@@ -235,86 +250,93 @@ func changedPath(old, next string) (string, string) {
 	return old, next
 }
 
-// movedAlong finds the other Projects that moved together with one that went
+// movedAlong finds the other folders of Projects that moved together with one that went
 // from old to next, as with the folder that held them.
 func (s *ProjectRelink) movedAlong(ctx context.Context, old, next string) ([]c.ProjectRelinkCandidate, error) {
 	old, next = changedPath(old, next)
-	missing, err := s.projects.missingProjects()
+	missing, err := s.projects.missingFolders()
 	if err != nil {
 		return nil, err
 	}
 	var found []c.ProjectRelinkCandidate
-	for _, project := range missing {
-		path := movedPath(project.RootPath, old, next)
-		if path == project.RootPath || folderGone(path) {
+	for _, folder := range missing {
+		path := movedPath(folder.RootPath, old, next)
+		if path == folder.RootPath || folderGone(path) {
 			continue
 		}
-		root, err := s.newRoot(ctx, project, path)
+		root, err := s.newRoot(ctx, folder.ProjectHostBinding, path)
 		if err != nil || root != path {
 			continue
 		}
-		if known, err := s.projects.knowsRepository(ctx, project.ID, root); project.VCS == "git" && (err != nil || !known) {
+		if known, err := s.projects.knowsRepository(ctx, folder.ProjectHostBinding, root); folder.VCS == "git" && (err != nil || !known) {
 			continue
 		}
-		if occupant, err := s.projects.storage.projectOccupantAt(root, project.ID); err != nil || occupant != nil && occupant.used {
+		if occupant, err := s.projects.storage.projectOccupantAt(root, folder.ID); err != nil || occupant != nil && occupant.used {
 			continue
 		}
-		found = append(found, c.ProjectRelinkCandidate{ProjectID: project.ID, Name: project.Name, OldPath: project.RootPath, Path: root})
+		found = append(found, folder.movedTo(root))
 	}
 	return found, ctx.Err()
 }
 
-// missingProjects are the local Projects in the Sidebar whose folder is gone.
-func (p *ProjectAdder) missingProjects() ([]c.Project, error) {
+// missingFolder is a folder of a Project that is not where it was.
+type missingFolder struct {
+	c.ProjectHostBinding
+	project string
+	// heads are the commits its Worktrees were last seen at.
+	heads []string
+}
+
+func (f missingFolder) movedTo(root string) c.ProjectRelinkCandidate {
+	return c.ProjectRelinkCandidate{ProjectID: f.ProjectID, BindingID: f.ID, Name: f.project, OldPath: f.RootPath, Path: root}
+}
+
+// missingFolders are the local folders gone of the Projects in the Sidebar.
+func (p *ProjectAdder) missingFolders() ([]missingFolder, error) {
 	projects, err := p.storage.ListProjects()
 	if err != nil {
 		return nil, err
 	}
-	var missing []c.Project
+	var missing []missingFolder
 	for _, value := range projects {
-		if value.Project.ID == c.StandaloneProjectID {
+		if value.Project.ID == c.StandaloneProjectID || value.HostBindings == nil {
 			continue
 		}
-		binding, err := p.storage.GetLocalProjectBinding(value.Project.ID)
-		if err != nil {
-			return nil, err
-		}
-		if binding != nil && folderGone(binding.RootPath) {
-			missing = append(missing, value.Project)
+		for _, binding := range *value.HostBindings {
+			if binding.Host.Kind == "local" && folderGone(binding.RootPath) {
+				missing = append(missing, missingFolder{ProjectHostBinding: binding, project: value.Project.Name, heads: folderHeads(binding, value.Worktrees)})
+			}
 		}
 	}
 	return missing, nil
 }
 
-// movedHere is the Project that the repository at root was before it moved, by
-// the commits both have, or nil. One whose folder had the same name comes first,
-// as clones of one repository share their commits.
+// movedHere is the Project folder that the repository at root was before it
+// moved, by the commits both have, or nil. One that had the same name comes
+// first, as clones of one repository share their commits.
 func (p *ProjectAdder) movedHere(ctx context.Context, root string) (*c.ProjectRelinkCandidate, error) {
-	missing, err := p.missingProjects()
+	missing, err := p.missingFolders()
 	if err != nil {
 		return nil, err
 	}
-	slices.SortStableFunc(missing, func(a, b c.Project) int {
-		same := func(project c.Project) int {
-			if strings.EqualFold(filepath.Base(project.RootPath), filepath.Base(root)) {
+	slices.SortStableFunc(missing, func(a, b missingFolder) int {
+		same := func(folder missingFolder) int {
+			if strings.EqualFold(filepath.Base(folder.RootPath), filepath.Base(root)) {
 				return 0
 			}
 			return 1
 		}
 		return same(a) - same(b)
 	})
-	for _, project := range missing {
-		heads, err := p.projectHeads(project.ID)
-		if err != nil {
-			return nil, err
-		}
-		if project.VCS != "git" || len(heads) == 0 {
+	for _, folder := range missing {
+		if folder.VCS != "git" || len(folder.heads) == 0 {
 			continue
 		}
-		if known, err := p.knowsRepository(ctx, project.ID, root); err != nil {
+		if known, err := p.hasCommit(ctx, root, folder.heads); err != nil {
 			return nil, err
 		} else if known {
-			return &c.ProjectRelinkCandidate{ProjectID: project.ID, Name: project.Name, OldPath: project.RootPath, Path: root}, nil
+			moved := folder.movedTo(root)
+			return &moved, nil
 		}
 	}
 	return nil, nil
@@ -327,15 +349,14 @@ func (s *SQLiteStorage) projectWorktrees(project string) ([]c.Worktree, error) {
 	return s.listProjectWorktreesLocked(project)
 }
 
-// projectHeads lists the commits a Project's Worktrees were last seen at. Git
+// folderHeads lists the commits that a folder's Worktrees were last seen at. Git
 // names a repository's missing first commit with zeros.
-func (p *ProjectAdder) projectHeads(project string) ([]string, error) {
-	worktrees, err := p.storage.projectWorktrees(project)
+func folderHeads(folder c.ProjectHostBinding, worktrees []c.Worktree) []string {
 	var heads []string
 	for _, worktree := range worktrees {
-		if worktree.Head != nil && strings.Trim(*worktree.Head, "0") != "" {
+		if worktree.BindingID != nil && *worktree.BindingID == folder.ID && worktree.Head != nil && strings.Trim(*worktree.Head, "0") != "" {
 			heads = append(heads, *worktree.Head)
 		}
 	}
-	return heads, err
+	return heads
 }

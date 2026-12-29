@@ -8,6 +8,8 @@ import (
 // ProjectRelinkInput names the folder a Project's missing folder moved to.
 type ProjectRelinkInput struct {
 	ProjectID string `json:"projectId"`
+	// BindingID names the folder that moved. Without it, it is the first one.
+	BindingID string `json:"bindingId,omitempty"`
 	Path      string `json:"path"`
 	// Confirmed is set once the person agreed to a repository that holds none
 	// of the commits the Project was last seen at.
@@ -17,16 +19,20 @@ type ProjectRelinkInput struct {
 func ParseProjectRelinkInput(raw []byte) (*ProjectRelinkInput, error) {
 	o := readSchemaObject(raw)
 	v := &ProjectRelinkInput{ProjectID: o.text("projectId", 1, -1), Path: o.text("path", 1, 4096)}
+	if _, ok := o.fields["bindingId"]; ok {
+		v.BindingID = o.text("bindingId", 1, 256)
+	}
 	if _, ok := o.fields["confirmed"]; ok {
 		v.Confirmed = o.boolean("confirmed")
 	}
 	return v, o.err
 }
 
-// ProjectRelinkCandidate is a Project whose folder is gone, with the folder it
-// most likely moved to.
+// ProjectRelinkCandidate is a Project one of whose folders is gone, with the
+// folder it most likely moved to.
 type ProjectRelinkCandidate struct {
 	ProjectID string `json:"projectId"`
+	BindingID string `json:"bindingId,omitempty"`
 	Name      string `json:"name"`
 	OldPath   string `json:"oldPath"`
 	Path      string `json:"path"`

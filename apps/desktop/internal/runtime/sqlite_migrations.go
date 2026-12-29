@@ -35,6 +35,31 @@ var sqliteMigrations = []sqliteMigration{
 	{version: 8, apply: migrateProjectProviderAccounts},
 	{version: 9, apply: migrateServicePlugins},
 	{version: 10, apply: migrateAgentWorktrees},
+	{version: 11, apply: migrateProjectFolders},
+}
+
+// migrateProjectFolders lets a Project have several folders on this computer.
+// Each one is a binding; the first is where new Chats start. A saved command
+// can name the folder it runs in; without one it runs in any.
+func migrateProjectFolders(ctx context.Context, s *SQLiteStorage) error {
+	_, err := s.conn.ExecContext(ctx, `CREATE TABLE project_host_bindings_new (
+  id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  host_key TEXT NOT NULL,
+  ssh_target_id TEXT REFERENCES ssh_targets(id) ON DELETE RESTRICT,
+  root_path TEXT NOT NULL,
+  snapshot_json TEXT NOT NULL,
+  position INTEGER NOT NULL DEFAULT 0,
+  UNIQUE(host_key, root_path)
+);
+INSERT INTO project_host_bindings_new(id, project_id, host_key, ssh_target_id, root_path, snapshot_json)
+  SELECT id, project_id, host_key, ssh_target_id, root_path, snapshot_json FROM project_host_bindings ORDER BY rowid;
+DROP TABLE project_host_bindings;
+ALTER TABLE project_host_bindings_new RENAME TO project_host_bindings;
+CREATE INDEX project_host_bindings_project ON project_host_bindings(project_id, position);
+CREATE UNIQUE INDEX project_host_bindings_ssh ON project_host_bindings(project_id, host_key) WHERE host_key != 'local';
+ALTER TABLE project_scripts ADD COLUMN binding_id TEXT REFERENCES project_host_bindings(id) ON DELETE SET NULL;`)
+	return err
 }
 
 // migrateAgentWorktrees lets an Agent Thread run in a Worktree of its own. A
