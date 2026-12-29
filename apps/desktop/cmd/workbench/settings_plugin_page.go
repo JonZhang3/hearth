@@ -834,7 +834,8 @@ func (d *desktop) usePlugin(ctx *n.Context, text string) {
 // share one column.
 const pluginSkillRowHeight, pluginSkillNameWidth = 24, 190
 
-// pluginSkills lists the plugin's Skills.
+// pluginSkills lists the plugin's Skills. A long list starts with the first ones
+// and has a button that shows all of them, or only the first ones again.
 func (d *desktop) pluginSkills(ctx *n.Context, plugin c.ServicePlugin) {
 	s, t, tr := &d.settings.plugins, d.theme, d.tr
 	skills := plugin.Skills
@@ -850,15 +851,18 @@ func (d *desktop) pluginSkills(ctx *n.Context, plugin c.ServicePlugin) {
 				d.pluginSkill(ctx, plugin, skills[i])
 			})
 		})
-		if len(skills) == len(plugin.Skills) {
+		if len(plugin.Skills) <= pluginSkillsShown {
 			return
 		}
-		label := tr.SettingsPluginsShowAll(len(plugin.Skills))
+		label, icon := tr.SettingsPluginsShowAll(len(plugin.Skills)), "ArrowDown01Icon"
+		if s.allSkills {
+			label, icon = tr.ChatShowLess(), "ArrowUp01Icon"
+		}
 		if t.Button(ctx.Key("all"), u.ButtonOptions{Label: label, Variant: u.ButtonGhost, Size: "sm", Children: func() {
 			n.Text(ctx, label).SingleLine().FontFeatures("tnum")
-			n.Icon(ctx, icons.Get("ArrowDown01Icon", false)).Size(16, 16).AccessHidden(true)
-		}}).AlignSelf(n.End).Clicked() {
-			s.allSkills = true
+			n.Icon(ctx, icons.Get(icon, false)).Size(16, 16).AccessHidden(true)
+		}}).AlignSelf(n.End).Expanded(s.allSkills).Clicked() {
+			s.allSkills = !s.allSkills
 		}
 	})
 }

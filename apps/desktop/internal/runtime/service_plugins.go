@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -241,11 +242,12 @@ func (p *ServicePlugins) describe(plugin, account string, agent c.ProviderInstan
 }
 
 // serviceAccountAlias is the part of a server's alias that stands for the
-// account. It is short, as agents limit the length of a tool's whole name.
+// account. It is short, as models limit a tool's whole name to 64 characters,
+// and "hearth_notion_" with Notion's longest one takes 57 of them.
 func serviceAccountAlias(name string) string {
 	words := strings.FieldsFunc(strings.ToLower(name), func(r rune) bool { return (r < 'a' || r > 'z') && (r < '0' || r > '9') })
 	alias := strings.Join(words, "_")
-	return strings.TrimRight(alias[:min(len(alias), 12)], "_")
+	return strings.TrimRight(alias[:min(len(alias), 7)], "_")
 }
 
 // Handle answers the "plugins." requests.
@@ -965,6 +967,9 @@ func readServiceAccount(ctx context.Context, service plugins.Service, token *oau
 
 // readServiceUser asks the service's MCP server who signed in. The answer is an
 // object with an ID and, if the service knows them, an email address and a name.
+// Where a sign-in is for one workspace, as with Notion, the answer has the user
+// and the workspace instead: the same person can add several of them, and each is
+// an account named after the workspace.
 func readServiceUser(ctx context.Context, service plugins.Service, token *oauth2.Token) (id, name string, err error) {
 	session, stop, err := openServiceSession(ctx, service, false, token.AccessToken, &atomic.Bool{})
 	if err != nil {
@@ -982,10 +987,18 @@ func readServiceUser(ctx context.Context, service plugins.Service, token *oauth2
 	if text == nil {
 		return "", "", errors.New("the service did not tell the account")
 	}
-	var user struct{ ID, Email, Name string }
-	if err := json.Unmarshal([]byte(text.Text), &user); err != nil {
+	type identity struct{ ID, Email, Name string }
+	var answer struct {
+		identity
+		User, Workspace identity
+	}
+	if err := json.Unmarshal([]byte(text.Text), &answer); err != nil {
 		return "", "", err
 	}
+	if workspace := answer.Workspace; workspace.ID != "" {
+		return workspace.ID + " " + answer.User.ID, cmp.Or(workspace.Name, answer.User.Email, answer.User.Name), nil
+	}
+	user := answer.identity
 	// People can have the same name, or several accounts under one.
 	return user.ID, mcpFirst(user.Email, user.Name), nil
 }

@@ -3240,6 +3240,7 @@
   "errorTitles.git": "Git 操作失敗",
   "errorTitles.exportPatch": "未能複製 patch 指令",
   "settings.plugins.categories.other": "其他",
+  "settings.plugins.categories.productivity": "效率工具",
   "settings.plugins.serverUnreachable": "無法連接插件服務（{address}），目前顯示已儲存的內容。",
   "settings.plugins.serverUntrusted": "插件服務（{address}）的部分內容簽署無效，未有使用。",
   "settings.plugins.skillsFailed": "未能讀取 Skills。",
