@@ -3289,5 +3289,11 @@
   "userErrors.projectFolderExists": "The project’s folder is still in its original place.",
   "userErrors.projectPathInUse": "This folder is already the project {name}, which has Chats or unsaved files. Choose another folder.",
   "userErrors.projectPathInUseRemoved": "This folder belongs to the removed project {name}, whose Chats are kept. Choose another folder.",
-  "userErrors.projectRelinkBusy": "Something in the project is still running or unsaved. Stop or save it first."
+  "userErrors.projectRelinkBusy": "Something in the project is still running or unsaved. Stop or save it first.",
+  "userErrors.projectFolderNested": "{path} is inside another folder of the project, or holds one. Such folders can't be in the same project.",
+  "userErrors.projectFolderAdded": "{path} is already in this project.",
+  "userErrors.projectFolderLast": "A project needs at least one folder.",
+  "userErrors.projectFolderMissing": "This folder is no longer in the project.",
+  "userErrors.projectFolderFirstGit": "New chats of this project have to start in a Git repository.",
+  "userErrors.projectFoldersSSH": "A project on an SSH host can have only one folder."
 }

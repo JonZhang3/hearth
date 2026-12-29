@@ -3289,5 +3289,11 @@
   "userErrors.projectFolderExists": "プロジェクトのフォルダーは元の場所に残っています。",
   "userErrors.projectPathInUse": "このフォルダーはすでにプロジェクト {name} で、チャットまたは未保存のファイルがあります。別のフォルダーを選択してください。",
   "userErrors.projectPathInUseRemoved": "このフォルダーは削除済みのプロジェクト {name} のもので、チャットが残っています。別のフォルダーを選択してください。",
-  "userErrors.projectRelinkBusy": "プロジェクトに実行中または未保存の項目があります。先に停止または保存してください。"
+  "userErrors.projectRelinkBusy": "プロジェクトに実行中または未保存の項目があります。先に停止または保存してください。",
+  "userErrors.projectFolderNested": "{path} はプロジェクト内の別のフォルダと入れ子になっているため、同じプロジェクトに追加できません。",
+  "userErrors.projectFolderAdded": "{path} はすでにこのプロジェクトにあります。",
+  "userErrors.projectFolderLast": "プロジェクトには少なくとも 1 つのフォルダが必要です。",
+  "userErrors.projectFolderMissing": "このフォルダはもうプロジェクトにありません。",
+  "userErrors.projectFolderFirstGit": "このプロジェクトの新しいチャットは Git リポジトリで開始する必要があります。",
+  "userErrors.projectFoldersSSH": "SSH ホストを使うプロジェクトに追加できるフォルダは 1 つだけです。"
 }

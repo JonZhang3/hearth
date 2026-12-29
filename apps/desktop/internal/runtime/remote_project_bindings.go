@@ -49,6 +49,19 @@ func (s *RemoteProjectBindings) Bind(ctx context.Context, input c.ProjectHostBin
 		if project == nil {
 			return nil, sshPromptError("PROJECT_NOT_FOUND", "The logical Project does not exist.")
 		}
+		bindings, err := s.storage.ListProjectHostBindings(input.ProjectID)
+		if err != nil {
+			return nil, err
+		}
+		folders := 0
+		for _, binding := range bindings {
+			if binding.Host.Kind == "local" {
+				folders++
+			}
+		}
+		if folders > 1 {
+			return nil, sshPromptError("PROJECT_FOLDERS_SSH", "A Project on an SSH host can have only one folder.")
+		}
 		relay, err := s.hosts.Relay(ctx, input.ConnectionProfileID)
 		if err != nil {
 			return nil, err
@@ -81,10 +94,6 @@ func (s *RemoteProjectBindings) Bind(ctx context.Context, input c.ProjectHostBin
 		}
 		if remote.Project.VCS != "git" {
 			return nil, sshPromptError("REMOTE_REPOSITORY_REQUIRED", "SSH worktrees require a Git repository.")
-		}
-		bindings, err := s.storage.ListProjectHostBindings(input.ProjectID)
-		if err != nil {
-			return nil, err
 		}
 		now := time.Now().UTC().Format("2006-01-02T15:04:05.000Z")
 		label, err := s.hosts.Label(input.ConnectionProfileID)

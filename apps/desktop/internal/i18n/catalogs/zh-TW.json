@@ -3289,5 +3289,11 @@
   "userErrors.projectFolderExists": "專案原來的資料夾仍然存在。",
   "userErrors.projectPathInUse": "此資料夾已是專案 {name}，其中有聊天或未儲存的檔案。請選擇其他資料夾。",
   "userErrors.projectPathInUseRemoved": "此資料夾屬於已移除的專案 {name}，它的聊天仍保留。請選擇其他資料夾。",
-  "userErrors.projectRelinkBusy": "專案中仍有內容正在執行或未儲存，請先停止或儲存。"
+  "userErrors.projectRelinkBusy": "專案中仍有內容正在執行或未儲存，請先停止或儲存。",
+  "userErrors.projectFolderNested": "{path} 與專案中的另一個資料夾互相包含，不能放在同一個專案中。",
+  "userErrors.projectFolderAdded": "{path} 已在此專案中。",
+  "userErrors.projectFolderLast": "專案至少需要一個資料夾。",
+  "userErrors.projectFolderMissing": "此資料夾已不在專案中。",
+  "userErrors.projectFolderFirstGit": "此專案的新聊天需要在 Git 儲存庫中開始。",
+  "userErrors.projectFoldersSSH": "使用 SSH 主機的專案只能有一個資料夾。"
 }

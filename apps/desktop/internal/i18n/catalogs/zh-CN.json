@@ -3289,5 +3289,11 @@
   "userErrors.projectFolderExists": "项目原来的文件夹仍然存在。",
   "userErrors.projectPathInUse": "此文件夹已是项目 {name}，其中有聊天或未保存的文件。请选择其他文件夹。",
   "userErrors.projectPathInUseRemoved": "此文件夹属于已移除的项目 {name}，它的聊天仍保留。请选择其他文件夹。",
-  "userErrors.projectRelinkBusy": "项目中仍有内容正在运行或未保存，请先停止或保存。"
+  "userErrors.projectRelinkBusy": "项目中仍有内容正在运行或未保存，请先停止或保存。",
+  "userErrors.projectFolderNested": "{path} 与项目中的另一个文件夹互相包含，不能放在同一个项目中。",
+  "userErrors.projectFolderAdded": "{path} 已在此项目中。",
+  "userErrors.projectFolderLast": "项目至少需要一个文件夹。",
+  "userErrors.projectFolderMissing": "此文件夹已不在项目中。",
+  "userErrors.projectFolderFirstGit": "此项目的新聊天需要在 Git 仓库中开始。",
+  "userErrors.projectFoldersSSH": "使用 SSH 主机的项目只能有一个文件夹。"
 }

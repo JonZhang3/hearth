@@ -108,7 +108,7 @@ func (p *ProjectAdder) Add(ctx context.Context, input c.ProjectAddInput) (*c.Pro
 		return p.save(ctx, records[0].path, "git", records)
 	}
 	if len(records) == 0 {
-		return &c.ProjectAddResult{Status: "confirmation-required", Path: selected}, nil
+		return &c.ProjectAddResult{Status: "confirmation-required", Path: selected, Repositories: p.repositoriesIn(ctx, selected)}, nil
 	}
 	if parsed.OfferRelink {
 		if offer, err := p.offerRelink(ctx, records[0].path); err != nil || offer != nil {
@@ -119,6 +119,41 @@ func (p *ProjectAdder) Add(ctx context.Context, input c.ProjectAddInput) (*c.Pro
 		return nil, err
 	}
 	return p.save(ctx, records[0].path, "git", records)
+}
+
+// mostRepositories is how many repositories a folder that holds a single Project may
+// have. One with more is where a person keeps all of theirs.
+const mostRepositories = 20
+
+// repositoriesIn lists the repositories that are directly in a folder, or none if there
+// is nothing to choose between.
+func (p *ProjectAdder) repositoriesIn(ctx context.Context, folder string) []string {
+	entries, err := os.ReadDir(folder)
+	if err != nil {
+		return nil
+	}
+	var found []string
+	for _, entry := range entries {
+		path := filepath.Join(folder, entry.Name())
+		if _, err := os.Lstat(filepath.Join(path, ".git")); err != nil || !entry.IsDir() {
+			continue
+		}
+		// A linked Worktree belongs to a repository elsewhere.
+		records := p.inspect(ctx, path)
+		if len(records) == 0 {
+			continue
+		}
+		if root, err := p.directory(records[0].path); err != nil || root != path {
+			continue
+		}
+		if found = append(found, path); len(found) > mostRepositories {
+			return nil
+		}
+	}
+	if len(found) < 2 {
+		return nil
+	}
+	return found
 }
 
 // offerRelink answers an Add with the Project whose missing folder the

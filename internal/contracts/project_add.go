@@ -28,6 +28,9 @@ type ProjectAddResult struct {
 	Project    *ProjectWithWorktrees `json:"project,omitempty"`
 	WorktreeID *string               `json:"worktreeId,omitempty"`
 	Path       string                `json:"path,omitempty"`
+	// Repositories are those in the folder at Path, which is none itself. There are
+	// several or none.
+	Repositories []string `json:"repositories,omitempty"`
 	// Relink is the Project whose folder probably moved to Path.
 	Relink *ProjectRelinkCandidate `json:"relink,omitempty"`
 }
@@ -40,6 +43,9 @@ func ParseProjectAddResult(raw []byte) (*ProjectAddResult, error) {
 		return v, errors.Join(o.err, json.Unmarshal(raw, v), v.Relink.check())
 	case "confirmation-required":
 		v.Path = o.text("path", 1, -1)
+		if raw, ok := o.fields["repositories"]; ok {
+			o.accept("repositories", json.Unmarshal(raw, &v.Repositories))
+		}
 	case "added":
 		var fields map[string]json.RawMessage
 		if err := json.Unmarshal(raw, &fields); err != nil {

@@ -9444,8 +9444,26 @@ func (t Translator) UserErrorsPreview() string {
 func (t Translator) UserErrorsProject() string {
 	return catalog.Format(t.Locale, "userErrors.project", map[string]any{})
 }
+func (t Translator) UserErrorsProjectFolderAdded(path string) string {
+	return catalog.Format(t.Locale, "userErrors.projectFolderAdded", map[string]any{"path": path})
+}
 func (t Translator) UserErrorsProjectFolderExists() string {
 	return catalog.Format(t.Locale, "userErrors.projectFolderExists", map[string]any{})
+}
+func (t Translator) UserErrorsProjectFolderFirstGit() string {
+	return catalog.Format(t.Locale, "userErrors.projectFolderFirstGit", map[string]any{})
+}
+func (t Translator) UserErrorsProjectFolderLast() string {
+	return catalog.Format(t.Locale, "userErrors.projectFolderLast", map[string]any{})
+}
+func (t Translator) UserErrorsProjectFolderMissing() string {
+	return catalog.Format(t.Locale, "userErrors.projectFolderMissing", map[string]any{})
+}
+func (t Translator) UserErrorsProjectFolderNested(path string) string {
+	return catalog.Format(t.Locale, "userErrors.projectFolderNested", map[string]any{"path": path})
+}
+func (t Translator) UserErrorsProjectFoldersSSH() string {
+	return catalog.Format(t.Locale, "userErrors.projectFoldersSSH", map[string]any{})
 }
 func (t Translator) UserErrorsProjectGitInit() string {
 	return catalog.Format(t.Locale, "userErrors.projectGitInit", map[string]any{})

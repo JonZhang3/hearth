@@ -4979,6 +4979,10 @@ func TestProjectHasSeveralFolders(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(docs, "guides"), 0o700); err != nil {
 		t.Fatal(err)
 	}
+	// The folder that holds them is no repository, but names what a Project can be made of.
+	if found, err := adder.Add(t.Context(), c.ProjectAddInput{Path: base, Mode: "detect"}); err != nil || !slices.Equal(found.Repositories, []string{api, site, web}) {
+		t.Fatalf("repositories not found: %+v, %v", found, err)
+	}
 	add := func(input c.ProjectFoldersInput) (*c.ProjectFoldersResult, error) {
 		t.Helper()
 		params, err := json.Marshal(input)
