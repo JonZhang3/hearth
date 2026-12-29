@@ -21,6 +21,15 @@ export const notFoundMessages: Record<Locale, { title: string; home: string }> =
   ja: { title: "ページが見つかりません", home: "ホームに戻る" },
 };
 
+/** The last page of a sign-in from the app. */
+export const returnMessages: Record<Locale, { title: string; text: string }> = {
+  en: { title: "Return to Hearth", text: "You can close this page." },
+  "zh-CN": { title: "请回到 Hearth", text: "可以关闭这个页面了。" },
+  "zh-TW": { title: "請回到 Hearth", text: "可以關閉這個頁面了。" },
+  "zh-HK": { title: "請回到 Hearth", text: "可以關閉這個頁面了。" },
+  ja: { title: "Hearth に戻ってください", text: "このページは閉じてかまいません。" },
+};
+
 export async function loadMessages(locale: Locale) {
   return (await catalogs[locale]()).default;
 }

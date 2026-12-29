@@ -1,6 +1,6 @@
 # Hearth website
 
-The official website, built with [TanStack Start](https://tanstack.com/start) (React) for Cloudflare Workers. The build writes the page of every language as HTML, which Cloudflare serves as a file. The Worker only answers the root address, which leads to the visitor's language, and wrong addresses.
+The official website, built with [TanStack Start](https://tanstack.com/start) (React) for Cloudflare Workers. The build writes the page of every language as HTML, which Cloudflare serves as a file. The Worker only answers the root address, which leads to the visitor's language, the end of a sign-in from the app, and wrong addresses.
 
 ## Commands
 
@@ -21,7 +21,8 @@ The site's address is `siteURL` in `src/lib/site.ts`. Search engines and link pr
 
 | Path | Purpose |
 | ---- | ------- |
-| `src/routes` | The document, the redirect at `/`, the page at `/<language>` and its `/privacy` |
+| `src/routes` | The document, the redirect at `/`, the page at `/<language>` and its `/privacy`, and the end of a sign-in from the app |
+| `public/oauth` | Who the app is, for services that the user signs in to. The app names this address, so keep it |
 | `src/i18n` | The languages and their texts |
 | `src/components` | The sections of the page |
 | `src/scenes` | Motion outside React: the demo window's tour, the companion, scrolling, flames |

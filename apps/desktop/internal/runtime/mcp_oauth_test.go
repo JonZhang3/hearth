@@ -30,6 +30,8 @@ type mcpOAuthFixture struct {
 type mcpOAuthFixtureOptions struct {
 	preregistered bool
 	toolChallenge bool
+	// documents tells that the service reads who a client is from the client's site.
+	documents bool
 }
 
 func newMcpOAuthFixture(t *testing.T, options mcpOAuthFixtureOptions) *mcpOAuthFixture {
@@ -95,6 +97,7 @@ func newMcpOAuthFixture(t *testing.T, options mcpOAuthFixtureOptions) *mcpOAuthF
 		if options.preregistered {
 			metadata["token_endpoint_auth_methods_supported"] = []string{"client_secret_basic"}
 		} else {
+			metadata["client_id_metadata_document_supported"] = options.documents
 			metadata["registration_endpoint"] = fixture.URL + "/register"
 		}
 		reply(w, metadata)
@@ -115,6 +118,14 @@ func newMcpOAuthFixture(t *testing.T, options mcpOAuthFixtureOptions) *mcpOAuthF
 				return
 			}
 		}
+		if options.documents && r.Header.Get("Authorization") != "" {
+			// Like Cloudflare, which refuses a client without a secret in the header.
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		if options.documents && (r.FormValue("client_id") != hearthOAuthClient || r.FormValue("redirect_uri") != hearthOAuthCallback) {
+			t.Errorf("signed in as %q for %q", r.FormValue("client_id"), r.FormValue("redirect_uri"))
+		}
 		fixture.tokenRequests.Add(1)
 		reply(w, map[string]any{"access_token": "fixture-token", "token_type": "Bearer", "expires_in": 3600})
 	})
@@ -122,6 +133,8 @@ func newMcpOAuthFixture(t *testing.T, options mcpOAuthFixtureOptions) *mcpOAuthF
 	return fixture
 }
 
+// openBrowser does what the browser does once the user agreed, by way of Hearth's
+// site if the service sends it there.
 func (s *mcpOAuthFixture) openBrowser(authorization string) error {
 	target, err := url.Parse(authorization)
 	if err != nil || target.Query().Get("code_challenge") == "" {
@@ -131,7 +144,13 @@ func (s *mcpOAuthFixture) openBrowser(authorization string) error {
 	if err != nil {
 		return err
 	}
-	client := &http.Client{Timeout: time.Second}
+	accepted := http.StatusOK
+	if callback.String() == hearthOAuthCallback {
+		port, _, _ := strings.Cut(target.Query().Get("state"), ".")
+		callback.Scheme, callback.Host = "http", net.JoinHostPort("127.0.0.1", port)
+		accepted = http.StatusFound
+	}
+	client := &http.Client{Timeout: time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	for _, state := range []string{"forged", target.Query().Get("state")} {
 		query := url.Values{"code": {"fixture-code"}, "state": {state}}
 		callback.RawQuery = query.Encode()
@@ -140,7 +159,7 @@ func (s *mcpOAuthFixture) openBrowser(authorization string) error {
 			return err
 		}
 		_ = response.Body.Close()
-		if state == "forged" && response.StatusCode != 400 || state != "forged" && response.StatusCode != 200 {
+		if state == "forged" && response.StatusCode != 400 || state != "forged" && response.StatusCode != accepted {
 			return errors.New("callback did not validate state")
 		}
 	}
