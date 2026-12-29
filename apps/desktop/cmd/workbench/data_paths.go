@@ -42,13 +42,22 @@ func homeRelativePath(path string) string {
 	return path
 }
 
-// worktreeDisplayPath is where w is checked out, shortened under the home
+// worktreeDisplayPath is where w is on disk, shortened under the home
 // directory when the checkout is on this machine.
 func worktreeDisplayPath(project c.ProjectWithWorktrees, w c.Worktree) string {
 	if binding := worktreeBinding(project, w); binding != nil && binding.Host.Kind != "local" {
 		return w.Path
 	}
-	return homeRelativePath(w.Path)
+	return homeRelativePath(worktreeFolder(w))
+}
+
+// worktreeFolder is what a Worktree takes on disk: the folder with the checkouts of all its
+// repositories if it has one, or else its only checkout.
+func worktreeFolder(w c.Worktree) string {
+	if w.Shared() {
+		return filepath.Dir(w.Path)
+	}
+	return w.Path
 }
 
 // projectDisplayPath is the Project's root as its main checkout presents it.

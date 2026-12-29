@@ -52,7 +52,7 @@ func (d *desktop) projectRemovalDialog(ctx *n.Context) {
 	t.AlertDialogContent(ctx, &s.dialog, &s.open, options, func(panel n.Element) {
 		t.AlertDialogHeader(ctx, options, nil, func() { t.AlertDialogTitle(ctx, options.Title); t.AlertDialogDescription(ctx, description) })
 		if s.inspection != nil && len(s.inspection.Blockers) > 0 {
-			d.removalBlockers(ctx, s.inspection.Blockers)
+			d.removalBlockers(ctx, s.inspection.Blockers, nil)
 		} else if s.inspection != nil && len(s.inspection.Running) > 0 {
 			n.Text(ctx, tr.NavigationRemoveProjectRunning()).FontSize(t.UIFontSize)
 			rows := make([]runningRow, len(s.inspection.Running))

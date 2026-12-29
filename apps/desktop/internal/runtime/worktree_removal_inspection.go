@@ -23,12 +23,16 @@ func (p *ProjectAdder) InspectWorktreeRemoval(ctx context.Context, id string, se
 	}
 	var result *c.WorktreeRemoveInspection
 	ids := make([]string, 0, len(checkouts))
+	var dirty []string
 	for _, checkout := range checkouts {
 		one, err := p.inspectCheckoutRemoval(ctx, checkout)
 		if err != nil {
 			return nil, err
 		}
 		ids = append(ids, checkout.ID)
+		if slices.Contains(one.Blockers, "dirty-files") {
+			dirty = append(dirty, checkout.ID)
+		}
 		if result == nil {
 			result = one
 		} else if one.MergeStatus == "unmerged" || one.MergeStatus == "unknown" && result.MergeStatus == "merged" {
@@ -40,6 +44,7 @@ func (p *ProjectAdder) InspectWorktreeRemoval(ctx context.Context, id string, se
 			}
 		}
 	}
+	result.DirtyCheckouts = dirty
 	blockers, err := resources.Blockers(ctx, ids)
 	if err != nil {
 		return nil, err

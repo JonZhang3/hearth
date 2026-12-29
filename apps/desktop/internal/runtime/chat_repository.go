@@ -32,7 +32,12 @@ func (s *ChatService) prepareRepository(ctx context.Context, id, path string) (*
 	if err != nil {
 		return nil, err
 	}
-	if thread.InteractionMode == "plan" {
+	// The user may have chosen another mode for the next turn meanwhile.
+	running, err := runningChatConfiguration(*thread)
+	if err != nil {
+		return nil, err
+	}
+	if running.InteractionMode == "plan" {
 		return nil, errors.New("This chat only plans for now, so nothing can change. Read the repository as it is and say in the plan what to do there")
 	}
 	if !worktree.Shared() {

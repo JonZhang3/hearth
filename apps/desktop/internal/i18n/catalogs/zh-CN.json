@@ -1129,6 +1129,7 @@
   "navigation.archivedAnnouncement": "已归档“{title}”",
   "navigation.blockerDirtyDraft": "有文件的编辑尚未保存。",
   "navigation.blockerDirtyFiles": "工作树中有未提交的更改。",
+  "navigation.blockerDirtyRepositories": "以下仓库有未提交的更改：{names}",
   "navigation.blockerMainWorktree": "这是项目的主工作树。",
   "navigation.blockerRunningAgent": "有智能体仍在工作或等待你处理。",
   "navigation.blockerRunningTerminal": "有终端仍在运行。",

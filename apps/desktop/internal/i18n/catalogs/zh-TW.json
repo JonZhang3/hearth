@@ -1129,6 +1129,7 @@
   "navigation.archivedAnnouncement": "已封存「{title}」",
   "navigation.blockerDirtyDraft": "有檔案的編輯尚未儲存。",
   "navigation.blockerDirtyFiles": "工作樹中有未提交的變更。",
+  "navigation.blockerDirtyRepositories": "以下儲存庫有未提交的變更：{names}",
   "navigation.blockerMainWorktree": "這是專案的主工作樹。",
   "navigation.blockerRunningAgent": "有智能體仍在工作或等待你處理。",
   "navigation.blockerRunningTerminal": "有終端機仍在執行。",

@@ -1129,6 +1129,7 @@
   "navigation.archivedAnnouncement": "Archived “{title}”",
   "navigation.blockerDirtyDraft": "A file has unsaved edits.",
   "navigation.blockerDirtyFiles": "The worktree has uncommitted changes.",
+  "navigation.blockerDirtyRepositories": "Uncommitted changes in: {names}",
   "navigation.blockerMainWorktree": "This is the project's main worktree.",
   "navigation.blockerRunningAgent": "An agent is still working or waiting for you.",
   "navigation.blockerRunningTerminal": "A terminal is still running.",

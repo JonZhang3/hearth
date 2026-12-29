@@ -3649,6 +3649,9 @@ func (t Translator) NavigationBlockerDirtyDraft() string {
 func (t Translator) NavigationBlockerDirtyFiles() string {
 	return catalog.Format(t.Locale, "navigation.blockerDirtyFiles", map[string]any{})
 }
+func (t Translator) NavigationBlockerDirtyRepositories(names string) string {
+	return catalog.Format(t.Locale, "navigation.blockerDirtyRepositories", map[string]any{"names": names})
+}
 func (t Translator) NavigationBlockerMainWorktree() string {
 	return catalog.Format(t.Locale, "navigation.blockerMainWorktree", map[string]any{})
 }

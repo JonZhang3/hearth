@@ -1129,6 +1129,7 @@
   "navigation.archivedAnnouncement": "「{title}」をアーカイブしました",
   "navigation.blockerDirtyDraft": "未保存の編集があるファイルがあります。",
   "navigation.blockerDirtyFiles": "ワークツリーに未コミットの変更があります。",
+  "navigation.blockerDirtyRepositories": "未コミットの変更があるリポジトリ：{names}",
   "navigation.blockerMainWorktree": "これはプロジェクトのメインワークツリーです。",
   "navigation.blockerRunningAgent": "作業中または応答待ちのエージェントがあります。",
   "navigation.blockerRunningTerminal": "実行中のターミナルがあります。",

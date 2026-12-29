@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -1581,6 +1582,172 @@ func TestAgentWorksInItsOwnWorktree(t *testing.T) {
 	if got := sqliteCount(t, f.storage, `SELECT COUNT(*) FROM chats JOIN chat_threads t ON t.chat_id=chats.id
 		WHERE chats.id='`+heir.ID+`' AND chats.worktree_id='`+heir.WorktreeID+`' AND t.worktree_id IS NULL`); got != 1 || !exists(heir) {
 		t.Fatal("the child lost its Worktree with its parent")
+	}
+}
+
+// A Chat in a Worktree reads the other repositories of its Project where the user has them.
+// One gets a checkout at the same path once something is to change there, whether the agent
+// asks for it, edits a file through the link or the user wants it, and the user's own stays
+// as it was. A child starts where its parent is.
+func TestChatChangesTheRepositoriesOfItsWorktree(t *testing.T) {
+	t.Parallel()
+	from, to := switchStandIns[0], otherStandIn(switchStandIns[0])
+	f := newSwitchFixture(t, from, to)
+	check := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	write := func(path, content string) {
+		t.Helper()
+		check(errors.Join(os.MkdirAll(filepath.Dir(path), 0o700), os.WriteFile(path, []byte(content), 0o600)))
+	}
+	commit := func(root string) string {
+		t.Helper()
+		mustProjectGit(t, "-C", root, "add", ".")
+		mustProjectGit(t, "-C", root, "-c", "user.name=t", "-c", "user.email=t@localhost", "-c", "commit.gpgsign=false", "commit", "-m", "work")
+		head, err := worktreeGit(t.Context(), root, "rev-parse", "HEAD")
+		check(err)
+		return strings.TrimSpace(head)
+	}
+	names := []string{"web", "api", "lib", "ops"}
+	var roots []string
+	for _, name := range names {
+		root := filepath.Join(f.root, "repos", name)
+		roots = append(roots, root)
+		write(filepath.Join(root, "file"), "original")
+		mustProjectGit(t, "init", "-b", "main", root)
+		commit(root)
+	}
+	adder := NewProjectAdder(f.storage, f.root, filepath.Join(f.root, "work"), nil)
+	f.service.AttachAgentWorktrees(adder, &KeyedOperationQueue{}, nil)
+	params, err := json.Marshal(c.ProjectFoldersInput{Paths: roots})
+	check(err)
+	added, err := NewProjectFolders(adder, NewProjectRemoval(f.storage, sqliteChatViews(t, f.storage), f.service.resources, &KeyedOperationQueue{})).
+		Handle(t.Context(), c.Request{Method: "project.folders.add", Params: params})
+	check(err)
+	project := added.(*c.ProjectFoldersResult).Project
+	bindings := map[string]string{}
+	for _, binding := range *project.HostBindings {
+		bindings[filepath.Base(binding.RootPath)] = binding.ID
+	}
+	created, err := adder.CreateWorktree(t.Context(), c.WorktreeCreateInput{ProjectID: project.Project.ID, Name: "orders"})
+	check(err)
+	worktree := created.Worktree
+	sqliteExec(t, f.storage, "UPDATE chats SET worktree_id=? WHERE id='chat'", worktree.ID)
+	settings, err := f.storage.GetProviderApplicationSettings()
+	check(err)
+	settings.AgentModels = []c.AgentModel{{Model: c.ModelSelection{InstanceID: to.id(), Model: to.model}, UseFor: "tests"}}
+	_, err = f.storage.SaveProviderApplicationSettings(*settings)
+	check(err)
+
+	// linked tells whether an entry of a Worktree's folder still leads to the user's own.
+	linked := func(of, name string) bool {
+		t.Helper()
+		path, err := filepath.EvalSymlinks(filepath.Join(filepath.Dir(of), name))
+		check(err)
+		return path == filepath.Join(f.root, "repos", name)
+	}
+	tools := map[string]agentTool{}
+	for _, tool := range agentTools() {
+		tools[tool.Name] = tool
+	}
+	call := func(chat, tool string, arguments map[string]string, answer any) {
+		t.Helper()
+		text, err := f.service.callAgentTool(t.Context(), chat, tools[tool], json.RawMessage(mcpJSON(arguments)))
+		if err == nil {
+			err = json.Unmarshal([]byte(text), answer)
+		}
+		if err != nil {
+			t.Fatal(text, err)
+		}
+	}
+	place := func(name string) string { return filepath.Join(filepath.Dir(worktree.Path), name) }
+
+	release, releaseChild := f.mark(from, "hold"), f.mark(to, "hold")
+	f.send("alpha")
+	waitUntil(t, from.name+" has the message", func() bool { return len(f.prompts(from)) == 1 })
+	if prompt := f.prompts(from)[0].Text; strings.Count(prompt, `"original":true`) != 3 || !strings.Contains(prompt, prepareRepositoryTool) {
+		t.Fatalf("the agent isn't told which repositories are the user's own:\n%s", prompt)
+	}
+	// owner is the checkout that a change of the running turn counts for.
+	owner := func(name string) string {
+		t.Helper()
+		f.service.mu.Lock()
+		defer f.service.mu.Unlock()
+		for _, execution := range f.service.live {
+			if execution.worktreeID == worktree.ID {
+				return execution.place(filepath.Join(place(name), "file")).checkout
+			}
+		}
+		t.Fatal("no turn is running")
+		return ""
+	}
+	before := owner("api")
+
+	// The agent asks, with a path inside the repository.
+	var prepared preparedRepository
+	call("chat", prepareRepositoryTool, map[string]string{"path": filepath.Join(place("api"), "file")}, &prepared)
+	if prepared.Path != place("api") || prepared.Branch != "orders" || linked(worktree.Path, "api") || !linked(worktree.Path, "lib") {
+		t.Fatalf("%+v", prepared)
+	}
+	checkouts, err := f.storage.WorktreeCheckouts(worktree.ID)
+	check(err)
+	if after := owner("api"); len(checkouts) != 2 || after == before || after != checkouts[1].ID {
+		t.Fatalf("a change in the new checkout counts for %q, want %+v", after, checkouts)
+	}
+	// It edits through a link, and reads nothing into existence twice.
+	for _, want := range []bool{true, false} {
+		if got, err := f.service.isolateEdited(t.Context(), "chat", filepath.Join("..", "lib", "file")); err != nil || got != want || linked(worktree.Path, "lib") {
+			t.Fatalf("the edit was sent on: %v, want %v, %v", got, want, err)
+		}
+	}
+	for _, name := range []string{"web", "api", "lib"} {
+		write(filepath.Join(place(name), "file"), "changed")
+	}
+	head := commit(place("api"))
+
+	// The user asks for the last one, starting at a commit of choice.
+	write(filepath.Join(roots[3], "later"), "later")
+	first, err := worktreeGit(t.Context(), roots[3], "rev-parse", "HEAD")
+	check(err)
+	commit(roots[3])
+	if checkout, err := f.service.AddRepository(t.Context(), c.WorktreeRepositoryInput{WorktreeID: worktree.ID, BindingID: bindings["ops"], BaseRef: strings.TrimSpace(first)}); err != nil || checkout.Path != place("ops") {
+		t.Fatalf("%+v %v", checkout, err)
+	}
+	if _, err := os.Stat(filepath.Join(place("ops"), "later")); !os.IsNotExist(err) {
+		t.Fatal("the repository doesn't start at the commit the user chose", err)
+	}
+
+	// A child in a Worktree of its own gets api as its parent has committed it.
+	var child createdAgent
+	call("chat", "create_agent", map[string]string{"title": "bravo", "prompt": "bravo", "agent": to.id(), "workspace": "worktree"}, &child)
+	if !linked(child.Workspace.Path, "api") {
+		t.Fatal("the child has a checkout that it does not need yet")
+	}
+	call(child.ID, prepareRepositoryTool, map[string]string{"path": filepath.Join("..", "api")}, &prepared)
+	if got, err := worktreeGit(t.Context(), prepared.Path, "rev-parse", "HEAD"); err != nil || strings.TrimSpace(got) != head || prepared.Path == place("api") {
+		t.Fatalf("the child starts at %s, not at its parent's %s: %v", got, head, err)
+	}
+	release()
+	releaseChild()
+	awaitChat(t, f.storage, "the end of the Turn", func(s *c.ChatThreadSnapshot) bool {
+		return s.Thread.Status != "running" && !f.service.working("chat") && !f.service.working(child.ID)
+	})
+
+	// While a Chat only plans, nothing gets a checkout.
+	check(f.storage.mutateChat("chat", func(thread *c.ChatThread, _ *chatWrite) error {
+		thread.InteractionMode = "plan"
+		return nil
+	}))
+	if _, err := f.service.prepareRepository(t.Context(), "chat", place("api")); err == nil {
+		t.Fatal("a plan got a checkout")
+	}
+	for _, root := range roots {
+		if content, err := os.ReadFile(filepath.Join(root, "file")); err != nil || string(content) != "original" {
+			t.Fatalf("the user's own %s has %q: %v", root, content, err)
+		}
 	}
 }
 
