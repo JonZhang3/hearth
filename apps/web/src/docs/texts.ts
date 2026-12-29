@@ -12,6 +12,17 @@ export const texts = {
     next: "下一页",
     copy: "复制",
     copied: "已复制",
-    groups: { start: "开始使用", chat: "聊天", agents: "智能体与账户" },
+    groups: {
+      start: "开始使用",
+      chat: "聊天",
+      agents: "智能体与账户",
+      projects: "项目与工作树",
+      workspace: "工作区",
+      review: "检查改动",
+      extend: "扩展",
+      remote: "远程主机",
+      examples: "示例",
+      reference: "参考",
+    },
   },
 };

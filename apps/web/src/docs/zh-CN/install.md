@@ -40,7 +40,7 @@ curl -fsSL https://github.com/JonZhang3/hearth/releases/latest/download/install.
 
 ## 更新 {#update}
 
-Hearth 会自动检查新版本。有新版本时，打开**设置 → 通用**，点击**下载更新**，完成后点击**重启更新**。
+Hearth 会自动检查新版本。有新版本时，左下角的“设置”旁会出现更新按钮，点击后下载，完成后再点击一次重启更新。也可以在**设置 → 通用**中操作。
 
 在 Linux 上，Hearth 会提示有新版本并打开下载页面，由你安装新的版本。
 

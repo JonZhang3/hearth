@@ -25,6 +25,32 @@ export const groups = [
     pages: ["chat/messages", "chat/permissions", "chat/branches", "chat/switch-agent", "chat/subagents", "chat/history"],
   },
   { id: "agents", pages: ["agents", "agents/accounts", "agents/models"] },
+  { id: "projects", pages: ["projects", "projects/worktrees"] },
+  {
+    id: "workspace",
+    pages: [
+      "workspace/tabs",
+      "workspace/files",
+      "workspace/terminal",
+      "workspace/browser",
+      "workspace/annotations",
+      "workspace/simulator",
+    ],
+  },
+  { id: "review", pages: ["review/changes", "review/commit"] },
+  { id: "extend", pages: ["extend/plugins", "extend/plugin-list", "extend/mcp", "extend/skills"] },
+  { id: "remote", pages: ["remote/connect", "remote/work"] },
+  { id: "examples", pages: ["examples/report", "examples/parallel", "examples/web-page"] },
+  {
+    id: "reference",
+    pages: [
+      "reference/settings",
+      "reference/shortcuts",
+      "reference/notifications",
+      "reference/data",
+      "reference/troubleshooting",
+    ],
+  },
 ] as const;
 const order: string[] = groups.flatMap(({ pages }) => pages);
 
