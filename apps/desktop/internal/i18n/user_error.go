@@ -102,6 +102,7 @@ var userErrorRules = []userErrorRule{
 	{pattern: regexp.MustCompile(`\b(?:CHAT_MOVE_NOT_EMPTY)\b`), key: "userErrors.chatMoveNotEmpty"},
 	{pattern: regexp.MustCompile(`\b(?:CHAT_COMMAND_UNSUPPORTED)\b`), key: "userErrors.chatCommandUnsupported"},
 	{pattern: regexp.MustCompile(`\b(?:MODEL_NOT_FOUND|PROVIDER_MODEL_UNAVAILABLE)\b`), key: "userErrors.chatModelUnavailable"},
+	{pattern: regexp.MustCompile(`\bAGENT_PROFILE_NOT_FOUND\b`), key: "userErrors.agentProfileMissing"},
 	{pattern: regexp.MustCompile(`\b(?:PROVIDER_NOT_INSTALLED|PROVIDER_NOT_AVAILABLE)\b`), key: "providerErrors.unavailable"},
 	{pattern: regexp.MustCompile(`\b(?:GIT_AUTHENTICATION_FAILED)\b`), key: "sourceControl.notifications.authFailure"},
 	{pattern: regexp.MustCompile(`\b(?:GIT_NETWORK_FAILURE)\b`), key: "sourceControl.notifications.networkFailure"},

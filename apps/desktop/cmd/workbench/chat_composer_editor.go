@@ -505,7 +505,9 @@ func pastedReferences(raw []byte, body, worktree string, chats bool) core.ChatDo
 		case chats && ref.ValidPluginReference():
 			ref = c.NewPluginReference(uuid.NewString(), ref.PluginID, ref.PluginAccountID, ref.Label)
 		case chats && ref.ValidAgentReference():
+			profile, avatar := ref.Profile, ref.Avatar
 			ref = c.NewAgentReference(uuid.NewString(), ref.ProviderInstanceID, ref.ModelID, ref.ReasoningEffort, ref.Label)
+			ref.Profile, ref.Avatar = profile, avatar
 		case sameWorktree && ref.Kind == "file" && c.ValidFileRelativePath(ref.Label) && core.UTF16Length(ref.Label) <= 512 &&
 			(ref.PathKind == "file" || ref.PathKind == "directory"):
 			ref = *composerFileReference(c.ChatPathMatch{Path: ref.Label, Kind: ref.PathKind})

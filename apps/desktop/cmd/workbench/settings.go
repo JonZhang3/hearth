@@ -192,7 +192,7 @@ func (d *desktop) closeSettings(ctx *n.Context) {
 		d.commitSourcePrompt()
 	}
 	if d.settings.section == agentModelsPage {
-		d.commitAgentModels()
+		d.closeAgentModel()
 	}
 	d.settings.source.picker.open = false
 	d.settings.skills.detailOpen = false
@@ -347,13 +347,16 @@ func (d *desktop) settingsPage(ctx *n.Context) {
 				if !hasWindowTitleBar {
 					n.Box(ctx).Height(52).Shrink(0).FillWidth().DragWindow()
 				}
-				// Each Provider's and plugin's page keeps its own scroll position.
+				// Each Provider's, plugin's and role's page keeps its own scroll position.
 				scrollKey := state.section
 				if state.section == "providers" && state.providers.selected != "" {
 					scrollKey += "/" + state.providers.selected
 				}
 				if state.section == "plugins" && state.plugins.selected != "" {
 					scrollKey += "/" + state.plugins.selected
+				}
+				if state.section == agentModelsPage && state.providers.agentModels.selected != "" {
+					scrollKey += "/" + state.providers.agentModels.selected
 				}
 				scroll := state.scroll[scrollKey]
 				if scroll == nil {
@@ -581,7 +584,7 @@ var settingsNavigation = []struct {
 		{"git", "GitCompareArrowsIcon", i18n.Translator.SettingsSectionsGitSourceControl},
 		{"ssh", "ServerStack01Icon", i18n.Translator.SettingsSectionsSsh},
 		{"plugins", "PuzzleIcon", i18n.Translator.SettingsSectionsPlugins},
-		{agentModelsPage, "SplitIcon", i18n.Translator.SettingsProvidersAgentModels},
+		{agentModelsPage, "UserCircleIcon", i18n.Translator.SettingsProvidersAgentModels},
 	}},
 	{i18n.Translator.SettingsGroupsAiCapabilities, []settingsDestination{
 		{"providers", "BotIcon", i18n.Translator.SettingsSectionsProviders},
@@ -628,8 +631,9 @@ func (d *desktop) selectSettingsSection(section, reveal string) {
 		d.commitSourcePrompt()
 		state.source.picker.open = false
 	}
-	if state.section == agentModelsPage {
-		d.commitAgentModels()
+	if state.section == agentModelsPage || section == agentModelsPage {
+		// Choosing the page from the navigation returns to the list.
+		d.closeAgentModel()
 	}
 	if section == "ssh" && state.section != section {
 		state.ssh.loaded = false

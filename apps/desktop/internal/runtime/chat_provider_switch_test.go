@@ -1278,6 +1278,123 @@ func TestPickedAgentNeedsNoQuestion(t *testing.T) {
 	}
 }
 
+// A role works with its own model and as the user wrote for it, for every task and
+// after a compaction. Only the role reads that, and a child keeps what it began
+// with. A role that is gone or can't work is refused, never replaced.
+func TestRoleWorksAsTheUserSetItUp(t *testing.T) {
+	t.Parallel()
+	eachSwitch(t, func(t *testing.T, from, to switchStandIn) {
+		f := newSwitchFixture(t, from, to)
+		set := func(roles ...c.AgentModel) {
+			t.Helper()
+			settings, err := f.storage.GetProviderApplicationSettings()
+			if err != nil {
+				t.Fatal(err)
+			}
+			settings.AgentModels = roles
+			if _, err := f.storage.SaveProviderApplicationSettings(*settings); err != nil {
+				t.Fatal(err)
+			}
+		}
+		role := c.AgentModel{Name: "Reviewer", Avatar: "stone", UseFor: "reviewing code", Instructions: "Only report problems", Model: c.ModelSelection{InstanceID: to.id(), Model: to.model}}
+		// A role takes work also when it has the model of the Chat itself.
+		own := c.AgentModel{Name: "Twin", Instructions: "Work as the twin", Model: c.ModelSelection{InstanceID: from.id(), Model: from.model}}
+		away := c.AgentModel{Name: "Away", Model: c.ModelSelection{InstanceID: to.id(), Model: "gone"}}
+		set(role, own, away)
+		tools := map[string]agentTool{}
+		for _, tool := range agentTools() {
+			tools[tool.Name] = tool
+		}
+		call := func(tool string, arguments map[string]string) (string, error) {
+			return f.service.callAgentTool(t.Context(), "chat", tools[tool], json.RawMessage(mcpJSON(arguments)))
+		}
+		asks := func(id, content string) error {
+			document, _ := json.Marshal(map[string]any{"contexts": []c.ChatFileContext{c.NewProfileReference("ref", role)}})
+			_, err := f.service.StartTurn(c.ChatSendInput{ThreadID: "chat", CommandID: id, MessageID: id, Content: content, Document: document, CreatedAt: chatNow()})
+			return err
+		}
+		release := f.mark(from, "hold")
+		if err := asks("alpha", "alpha @Reviewer"); err != nil {
+			t.Fatal(err)
+		}
+		waitUntil(t, from.name+" has the message", func() bool { return len(f.prompts(from)) == 1 })
+		text := f.prompts(from)[0].Text
+		if !strings.Contains(text, `profile: "Reviewer"`) || !strings.Contains(text, "reviewing code") || strings.Contains(text, role.Instructions) {
+			t.Fatalf("the agent should know the role without its instructions:\n%s", text)
+		}
+		for _, refused := range []map[string]string{{"profile": "Nobody"}, {"profile": "Away"}, {"profile": "Reviewer", "agent": from.id()}} {
+			refused["title"], refused["prompt"] = "refused", "refused"
+			if text, err := call("create_agent", refused); err == nil {
+				t.Fatalf("%v got work: %s", refused, text)
+			}
+		}
+		text, err := call("create_agent", map[string]string{"title": "bravo", "prompt": "bravo", "profile": "reviewer"})
+		if err != nil {
+			t.Fatal(text, err)
+		}
+		var child c.ChatAgent
+		if err := json.Unmarshal([]byte(text), &child); err != nil {
+			t.Fatal(err)
+		}
+		if list, err := call("list_agents", nil); err != nil || child.Profile == nil || child.Profile.Name != "Reviewer" || strings.Contains(text+list, role.Instructions) {
+			t.Fatalf("the parent should see the role without its instructions: %s %s %v", text, list, err)
+		}
+		waitUntil(t, "the role has its task", func() bool { return len(f.prompts(to)) == 1 })
+		if got := f.prompts(to)[0].Text; !strings.Contains(got, "bravo") || !strings.Contains(got, role.Instructions) {
+			t.Fatalf("the role doesn't know how to work:\n%s", got)
+		}
+		if text, err := call("create_agent", map[string]string{"title": "twin", "prompt": "twin", "profile": "Twin"}); err != nil {
+			t.Fatal(text, err)
+		}
+		// The role goes. Its child keeps how it works, and no message can ask for it.
+		set(own)
+		settled := func() {
+			awaitChat(t, f.storage, "the end of the task", func(s *c.ChatThreadSnapshot) bool {
+				return slices.ContainsFunc(s.Agents, func(a c.ChatAgent) bool { return a.ID == child.ID && a.Status == "completed" })
+			})
+		}
+		more := func(task string) string {
+			t.Helper()
+			settled()
+			if text, err := call("send_agent_input", map[string]string{"agent_id": child.ID, "prompt": task}); err != nil {
+				t.Fatal(text, err)
+			}
+			var got string
+			waitUntil(t, "the role has "+task, func() bool {
+				for _, prompt := range f.prompts(to) {
+					if strings.Contains(prompt.Text, task) {
+						got = prompt.Text
+					}
+				}
+				return got != ""
+			})
+			return got
+		}
+		if got := more("charlie"); strings.Contains(got, role.Instructions) {
+			t.Fatalf("the role is told again what it knows:\n%s", got)
+		}
+		settled()
+		if err := f.storage.mutateChat(child.ID, func(thread *c.ChatThread, write *chatWrite) error {
+			write.Activities = append(write.Activities, c.ChatActivity{ID: "compaction", ThreadID: child.ID, Kind: "compaction", Status: "done", Ordinal: thread.NextOrdinal, CreatedAt: chatNow(), UpdatedAt: chatNow()})
+			thread.NextOrdinal++
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if got := more("delta"); !strings.Contains(got, role.Instructions) {
+			t.Fatalf("the role forgot how to work:\n%s", got)
+		}
+		release()
+		waitUntil(t, "the Chat's own model has the role's task", func() bool {
+			return slices.ContainsFunc(f.prompts(from), func(p switchPrompt) bool { return strings.Contains(p.Text, own.Instructions) })
+		})
+		awaitChat(t, f.storage, "the end of the Turn", func(s *c.ChatThreadSnapshot) bool { return s.Thread.Status != "running" && !f.service.working("chat") })
+		if err := asks("echo", "echo @Reviewer"); err == nil || !strings.Contains(err.Error(), "AGENT_PROFILE_NOT_FOUND") {
+			t.Fatalf("a message asked for a role that is gone: %v", err)
+		}
+	})
+}
+
 // A child with a Worktree of its own leaves its parent's alone. The parent learns
 // what is there, and Hearth removes the Worktree only once the parent has it all.
 func TestAgentWorksInItsOwnWorktree(t *testing.T) {

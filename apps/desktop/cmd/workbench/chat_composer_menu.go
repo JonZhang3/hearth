@@ -58,6 +58,7 @@ type chatComposerMenuState struct {
 	plugins                           []c.ChatPlugin
 	agents                            []composerAgent
 	steps                             []composerAgentStep // What the right arrow opened, last first to close.
+	profiles                          []c.AgentModel      // The user's roles that match the query.
 	agentSources                      []c.ModelSelection  // Where an agent's effort comes from, the first match first.
 	allFiles                          bool                // "More files" was chosen for this query
 	skills                            []c.ChatResource
@@ -106,6 +107,7 @@ type chatComposerAction struct {
 	id, group, hint, badge, art string
 	plugin                      string // The plugin whose mark is the icon.
 	provider                    string // The kind of Provider whose mark is the icon.
+	portrait                    string // The picture of the role that is the icon, in place of the mark.
 	trailing                    bool   // detail sits at the row's end and the label takes the rest
 	open                        func() // Shows what else can be chosen for the item, on the right arrow.
 	openHint                    string // What applies without opening it.
@@ -245,7 +247,7 @@ func (d *desktop) loadComposerReferences(view *chatView) {
 		defer timer.Stop()
 		status := time.AfterFunc(300*time.Millisecond, func() {
 			mygo.RunOnMain(func() {
-				if ctx.Err() == nil && len(state.files)+len(state.chats)+len(state.plugins)+len(state.agents) == 0 {
+				if ctx.Err() == nil && len(state.files)+len(state.chats)+len(state.plugins)+len(state.agents)+len(state.profiles) == 0 {
 					state.showPathLoading = true
 					d.window.Invalidate()
 				}
@@ -283,8 +285,9 @@ func (d *desktop) loadComposerReferences(view *chatView) {
 			state.cancel = nil
 			state.files, state.chats, state.plugins, state.allFiles = paths, chats, matchingPlugins(plugins, query), false
 			state.loading, state.showPathLoading, state.failed = false, false, err != nil || chatsErr != nil
-			state.agents = nil
+			state.agents, state.profiles = nil, nil
 			if withChats {
+				state.profiles = matchingProfiles(settings, query)
 				own := chatConfigurationInput(view)
 				state.setAgents(d.chatHostCatalog(view), d.preferences.Current.AgentModels, c.ModelSelection{InstanceID: own.ProviderInstanceID, Model: own.ModelID, Options: own.ModelOptions}, settings)
 			}
@@ -375,7 +378,7 @@ const (
 	composerChatsBeforeTyping = 3
 )
 
-// composerReferenceActions lists what @ can reference: agents, plugins, files, then
+// composerReferenceActions lists what @ can reference: roles, agents, plugins, files, then
 // Chats. Agents and plugins are few and match only by the start of a name, so they
 // come first and hardly ever keep Return from picking a file.
 func (d *desktop) composerReferenceActions(view *chatView) []chatComposerAction {
@@ -389,14 +392,17 @@ func (d *desktop) composerReferenceActions(view *chatView) []chatComposerAction 
 		shown, chats = composerFilesBeforeTyping, chats[:min(len(chats), composerChatsBeforeTyping)]
 	}
 	filesGroup, more := "", false
-	if len(chats)+len(state.plugins)+len(state.agents) > 0 {
+	if len(chats)+len(state.plugins)+len(state.agents)+len(state.profiles) > 0 {
 		filesGroup = "files" // Files alone need no heading.
 		// A single hidden file takes no more room than the row that shows it.
 		if more = !state.allFiles && len(files) > shown+1; more {
 			files = files[:shown]
 		}
 	}
-	items := make([]chatComposerAction, 0, len(state.agents)+len(state.plugins)+len(files)+len(chats)+1)
+	items := make([]chatComposerAction, 0, len(state.profiles)+len(state.agents)+len(state.plugins)+len(files)+len(chats)+1)
+	for _, role := range state.profiles {
+		items = append(items, d.composerProfileAction(view, role))
+	}
 	for _, agent := range state.agents {
 		items = append(items, d.composerAgentAction(view, agent))
 	}
@@ -781,6 +787,8 @@ func (d *desktop) chatComposerActionDrawer(ctx *n.Context, view *chatView, compo
 					group = item.group
 					title := tr.ChatComposerGroupSkills()
 					switch group {
+					case "profiles":
+						title = tr.ChatComposerGroupProfiles()
 					case "agents":
 						title = tr.ChatComposerGroupAgents()
 					case "plugins":
@@ -844,7 +852,9 @@ func (d *desktop) chatComposerActionDrawer(ctx *n.Context, view *chatView, compo
 				}
 				opened := false
 				row.Children(func() {
-					if len(steps) == 0 {
+					if item.portrait != "" {
+						d.agentPortrait(ctx, item.portrait, item.provider, 22)
+					} else if len(steps) == 0 {
 						n.Box(ctx).Size(16, 16).Shrink(0).TextColor(t.Tokens.Color("muted-foreground")).Children(func() {
 							if item.reference.Path != "" {
 								if item.reference.Kind == "directory" {

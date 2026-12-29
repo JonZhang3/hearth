@@ -19,11 +19,14 @@ type ChatAgent struct {
 	ProviderInstanceID *string `json:"providerInstanceId"`
 	ProviderKind       *string `json:"providerKind"`
 	ModelID            *string `json:"modelId"`
-	Title              string  `json:"title"`
-	Description        string  `json:"description,omitempty"`
-	Progress           string  `json:"progress,omitempty"`
-	Subtitle           string  `json:"subtitle,omitempty"`
-	Status             string  `json:"status"`
+	// Profile is the role the child works as, if any. Its instructions are only
+	// in a ChatAgentDetail: the parent, which reads the rest, never gets them.
+	Profile     *AgentProfile `json:"profile,omitempty"`
+	Title       string        `json:"title"`
+	Description string        `json:"description,omitempty"`
+	Progress    string        `json:"progress,omitempty"`
+	Subtitle    string        `json:"subtitle,omitempty"`
+	Status      string        `json:"status"`
 	// Request is the oldest thing a waiting child needs the user for, and
 	// Requests how many there are. The child's own Chat takes the answer.
 	Request    *ChatActivity `json:"request,omitempty"`

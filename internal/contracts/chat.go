@@ -92,6 +92,8 @@ type ChatThread struct {
 	SuggestionsOff bool `json:"suggestionsOff,omitempty"`
 	// SideIndex numbers a side chat among its parent's side chats, from 1.
 	SideIndex int `json:"sideIndex,omitempty"`
+	// Profile is the role a child works as, as it was when the child began.
+	Profile *AgentProfile `json:"profile,omitempty"`
 	// SideMode is the ChatSideMode* capability of a side chat's session.
 	SideMode string `json:"sideMode,omitempty"`
 	// Checkout is what an unsent Chat wants checked out before it starts.
@@ -170,7 +172,8 @@ type ChatMessage struct {
 	// AcceptedProviderID is the Provider instance that model was used with.
 	AcceptedProviderID string `json:"acceptedProviderId,omitempty"`
 	// AgentModels identifies the list of models for certain work that went to
-	// the Provider with this message. It is empty if the message brought none.
+	// the Provider with this message, or in a child that works as a role, the
+	// role's instructions. It is empty if the message brought none.
 	AgentModels     string          `json:"agentModels,omitempty"`
 	ID              string          `json:"id"`
 	ThreadID        string          `json:"threadId"`
@@ -777,10 +780,18 @@ func NewAgentReference(id, instance, model, effort, label string) ChatFileContex
 	return ChatFileContext{ID: id, Kind: ChatContextAgent, Label: label, Text: "Agent: " + label, ProviderInstanceID: instance, ModelID: model, ReasoningEffort: effort}
 }
 
+// NewProfileReference makes the document entry that asks for a role. It names the
+// role alone: the settings say which model the role works with once it starts.
+func NewProfileReference(id string, role AgentModel) ChatFileContext {
+	reference := NewAgentReference(id, role.Model.InstanceID, "", "", role.Name)
+	reference.Profile, reference.Avatar = role.Name, role.Avatar
+	return reference
+}
+
 // ValidAgentReference reports whether the entry can name an agent to another one.
 func (reference ChatFileContext) ValidAgentReference() bool {
 	return reference.Kind == ChatContextAgent && reference.ProviderInstanceID != "" && len(reference.ProviderInstanceID) <= 256 &&
-		len(reference.ModelID) <= 256 && len(reference.ReasoningEffort) <= 64 && reference.Label != "" && len([]rune(reference.Label)) <= 512
+		len(reference.ModelID) <= 256 && len(reference.ReasoningEffort) <= 64 && len([]rune(reference.Profile)) <= AgentModelNameLimit && len(reference.Avatar) <= 80 && reference.Label != "" && len([]rune(reference.Label)) <= 512
 }
 
 // Named reports whether the entry stands for something this computer has by its
@@ -826,6 +837,8 @@ type ChatFileContext struct {
 	ProviderInstanceID string                 `json:"providerInstanceId,omitempty"` // The agent that an "agent" reference names.
 	ModelID            string                 `json:"modelId,omitempty"`            // Empty for the agent's default model.
 	ReasoningEffort    string                 `json:"reasoningEffort,omitempty"`    // Empty for the default effort of the agent's model.
+	Profile            string                 `json:"profile,omitempty"`            // The role asked for by its name, empty for a plain agent.
+	Avatar             string                 `json:"avatar,omitempty"`             // The role's picture when it was picked.
 	BrowserAnnotation  *ChatBrowserAnnotation `json:"browserAnnotation,omitempty"`
 }
 

@@ -108,7 +108,9 @@ func (p *chatProviderTurn) bind(cursor, sessionID string) error {
 	if p.config.Kind == "claude" && p.resume == cursor {
 		session.LastAssistantUUID, session.ClaudeRewind = p.priorAssistant, p.claudeRewind
 	}
-	if p.config.Kind == "antigravity" && p.resume == cursor {
+	// Without its instructions a role would do the wrong work, so a message too
+	// long for them fails instead.
+	if p.config.Kind == "antigravity" && p.thread.CreatedBy != "agent" && p.resume == cursor {
 		session.LastAssistantUUID = p.priorAssistant
 	}
 	if err := p.service.storage.writeChatNativeSession(session); err != nil {
@@ -344,9 +346,9 @@ func (service *ChatService) runOtherChatProvider(ctx context.Context, execution 
 	return cmp.Or(err, p.closeStream())
 }
 
-// tellAgentModels adds the user's list of models to the message if the session,
-// nil for a new one, has yet to learn it. A command takes everything after its
-// name as its own, so the message after it brings the list.
+// tellAgentModels adds the user's list of models, or a role's instructions, to
+// the message if the session, nil for a new one, has yet to learn it. A command
+// takes everything after its name as its own, so the message after it brings them.
 func (p *chatProviderTurn) tellAgentModels(ctx context.Context, native *chatNativeSession) error {
 	if p.command != "" || p.execution.agentModels != "" {
 		return nil

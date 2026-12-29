@@ -45,6 +45,7 @@ type runtimeRequests struct {
 	navigation            *r.ChatNavigation
 	bindings              *r.RemoteProjectBindings
 	projects              *r.ProjectAdder
+	avatars               r.AgentAvatars
 	snapshots             *r.ChatViewStore
 	resources             *r.WorktreeResources
 	resourceMonitor       *r.ResourceMonitor
@@ -413,6 +414,8 @@ func (rpc *runtimeRequests) handle(ctx context.Context, request c.Request) (any,
 			return nil, err
 		}
 		return rpc.projects.ReadProjectIcon(ctx, input.ProjectID)
+	case c.AgentAvatarSaveMethod, c.AgentAvatarReadMethod:
+		return rpc.avatars.Handle(request)
 	case "project.update":
 		input, err := c.ParseProjectUpdateInput(request.Params)
 		if err != nil {

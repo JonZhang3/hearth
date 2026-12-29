@@ -281,31 +281,54 @@ func (d *desktop) agentMark(ctx *n.Context, kind string, size float32) {
 	assets.ProviderLogo(ctx, kind, d.theme.Tokens.Dark).Size(size, size).Shrink(0)
 }
 
-// agentAvatar presents an Agent as a participant: its Provider's icon in a circle.
-func (d *desktop) agentAvatar(ctx *n.Context, kind string) n.Element {
+// agentFace is what an Agent is recognized by: the picture of its role, if it works
+// as one, and the kind of its Provider.
+type agentFace struct{ picture, kind string }
+
+// agentWho gives an Agent's face and name, which are those of its role if it works
+// as one and of its Provider otherwise.
+func (d *desktop) agentWho(view *chatView, a c.ChatAgent) (face agentFace, name, model string) {
+	face.kind, name, model = d.agentProvider(view, a)
+	if a.Profile != nil {
+		face.picture, name = a.Profile.Avatar, a.Profile.Name
+	}
+	return face, name, model
+}
+
+// agentAvatar presents an Agent as a participant: the picture of its role or its
+// Provider's icon, in a circle.
+func (d *desktop) agentAvatar(ctx *n.Context, face agentFace) n.Element {
+	kind := face.kind
+	if face.picture != "" {
+		return d.agentPortrait(ctx, face.picture, kind, agentRowAvatar)
+	}
 	return d.theme.Avatar(ctx, u.AvatarOptions{Size: u.AvatarSmall, FallbackContent: func() {
 		// A logo without colors of its own keeps the strength of the name beside it.
 		n.Box(ctx).TextColor(d.theme.Tokens.Color("foreground")).Children(func() { d.agentMark(ctx, kind, 14) })
 	}})
 }
 
-// agentKinds lists each Provider kind that Agents work with once.
-func (d *desktop) agentKinds(view *chatView, agents []c.ChatAgent) []string {
-	var kinds []string
+// agentFaces lists each face among the Agents once.
+func (d *desktop) agentFaces(view *chatView, agents []c.ChatAgent) []agentFace {
+	var faces []agentFace
 	for _, a := range agents {
-		if kind, _, _ := d.agentProvider(view, a); !slices.Contains(kinds, kind) {
-			kinds = append(kinds, kind)
+		if face, _, _ := d.agentWho(view, a); !slices.Contains(faces, face) {
+			faces = append(faces, face)
 		}
 	}
-	return kinds
+	return faces
 }
 
-// agentMarks shows the icon of each Provider that Agents work with once.
+// agentMarks shows each face among the Agents once.
 func (d *desktop) agentMarks(ctx *n.Context, view *chatView, agents []c.ChatAgent, size float32) {
-	kinds := d.agentKinds(view, agents)
+	faces := d.agentFaces(view, agents)
 	n.Row(ctx).Shrink(0).Gap(4).AlignItems(n.Center).Children(func() {
-		for _, kind := range kinds {
-			d.agentMark(ctx.Key(kind), kind, size)
+		for _, face := range faces {
+			if face.picture != "" {
+				d.agentPortrait(ctx.Key(face), face.picture, face.kind, size)
+				continue
+			}
+			d.agentMark(ctx.Key(face), face.kind, size)
 		}
 	})
 }
@@ -448,7 +471,7 @@ func (d *desktop) agentConnector(p *n.Painter, x, top, elbow, bottom float32) {
 func (d *desktop) agentRow(ctx *n.Context, view *chatView, a c.ChatAgent, o agentRowOptions) {
 	t := d.theme
 	muted := t.Tokens.Color("muted-foreground")
-	kind, name, model := d.agentProvider(view, a)
+	face, name, model := d.agentWho(view, a)
 	if model == "" {
 		model = a.Subtitle
 	}
@@ -476,11 +499,15 @@ func (d *desktop) agentRow(ctx *n.Context, view *chatView, a c.ChatAgent, o agen
 		d.openChatAgent(view.snapshot.Thread.WorktreeID, a)
 	}
 	row.Children(func() {
-		d.agentAvatar(ctx, kind)
+		d.agentAvatar(ctx, face)
 		n.Column(ctx).Grow(1).MinWidth(0).Children(func() {
 			n.Row(ctx).FillWidth().Height(agentRowAvatar).Gap(8).AlignItems(n.Center).Children(func() {
 				n.Text(ctx, name).SingleLine().Shrink(1).MinWidth(0).FontWeight(600)
 				if model != "" {
+					if face.picture != "" {
+						// The picture is the role's, so the Provider shows here.
+						n.Box(ctx).Shrink(0).MarginEnd(-4).Children(func() { d.agentMark(ctx, face.kind, 13) })
+					}
 					n.Text(ctx, model).SingleLine().Shrink(2).MinWidth(0).FontSize(t.CaptionFontSize()).TextColor(muted)
 				}
 				d.agentBranchLabel(ctx, d.agentBranch(view.snapshot.Thread.WorktreeID, a))
@@ -939,11 +966,15 @@ func (d *desktop) agentDetail(ctx *n.Context, tab *c.SubagentTab) {
 				return
 			}
 			a := p.detail.Agent
-			kind, provider, model := d.agentProvider(p.view, a)
-			d.agentMark(ctx, kind, 22)
+			face, who, model := d.agentWho(p.view, a)
+			if face.picture != "" {
+				d.agentPortrait(ctx, face.picture, face.kind, 28)
+			} else {
+				d.agentMark(ctx, face.kind, 22)
+			}
 			n.Column(ctx).Grow(1).MinWidth(0).Children(func() {
 				n.Text(ctx, agentTitle(a)).SingleLine().FillWidth().FontWeight(600).Role(n.RoleHeading)
-				if meta := joinAgentMeta(provider, model, a.Subtitle); meta != "" {
+				if meta := joinAgentMeta(who, model, a.Subtitle); meta != "" {
 					n.Text(ctx, meta).SingleLine().FillWidth().FontSize(t.CaptionFontSize()).TextColor(muted)
 				}
 				d.agentBranchLabel(ctx, joinAgentMeta(d.agentBranch(tab.WorktreeID, a), d.agentBranchWork(a)))
@@ -965,6 +996,9 @@ func (d *desktop) agentDetail(ctx *n.Context, tab *c.SubagentTab) {
 				t.Spinner(ctx, tr.ChatAgentsLoadingDetails())
 			})
 			return
+		}
+		if profile := p.detail.Agent.Profile; profile != nil && profile.Instructions != "" {
+			d.agentInstructions(ctx.Key("instructions"), profile.Instructions)
 		}
 		if children := p.detail.Children; len(children) > 0 {
 			n.Column(ctx).FillWidth().Padding(4, 8).Children(func() {
@@ -1038,6 +1072,33 @@ func (d *desktop) startAgentWatch(p *agentPane) {
 			}
 		}
 	}()
+}
+
+// agentInstructions folds the way of working that an Agent's role was given when
+// the Agent began.
+func (d *desktop) agentInstructions(ctx *n.Context, text string) {
+	t := d.theme
+	root := n.Column(ctx).FillWidth()
+	open := n.Local(root, "open", func() bool { return false })
+	disclosure := n.Local(root, "disclosure", func() u.AgentDisclosureState { return u.AgentDisclosureState{} })
+	root.Children(func() {
+		label := d.tr.SettingsProvidersAgentModelsInstructions()
+		header := n.Row(ctx.Key("header")).FillWidth().Height(32).PaddingX(12).Gap(6).AlignItems(n.Center).Expanded(*open).TextColor(t.Tokens.Color("muted-foreground"))
+		if d.chatPressableRow(header, label) {
+			*open = !*open
+			ctx.Invalidate()
+		}
+		header.Children(func() {
+			n.Text(ctx, label).SingleLine()
+			d.sourceRowChevron(ctx, *open, 14)
+		})
+		t.AgentDisclosure(ctx, disclosure, *open, func() {
+			n.Scroll(ctx).FillWidth().MaxHeight(200).Padding(0, 12, 10, 12).Children(func() {
+				n.Text(ctx, text).Wrap().Selectable()
+			})
+		})
+	})
+	t.Separator(ctx, false, true)
 }
 
 func (d *desktop) agentStatusLabel(status string) string {
@@ -1209,8 +1270,8 @@ func (d *desktop) chatAgentActivity(ctx *n.Context, view *chatView, activity c.C
 		}
 		header.TextColor(t.Tokens.Color("muted-foreground")).FontSize(t.UIFontSize).Children(func() {
 			n.Row(ctx).Shrink(0).Gap(4).Children(func() {
-				for _, kind := range d.agentKinds(view, agents) {
-					d.agentAvatar(ctx.Key(kind), kind)
+				for _, face := range d.agentFaces(view, agents) {
+					d.agentAvatar(ctx.Key(face), face)
 				}
 			})
 			n.Text(ctx, label).SingleLine().MinWidth(0).FontFeatures("tnum")
@@ -1246,7 +1307,7 @@ func (d *desktop) agentSummaryLabel(view *chatView, agents []c.ChatAgent) string
 	}
 	var names []string
 	for _, a := range agents {
-		_, name, _ := d.agentProvider(view, a)
+		_, name, _ := d.agentWho(view, a)
 		if name == "" {
 			return tr.ChatAgentsFinished(len(agents))
 		}

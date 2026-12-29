@@ -26,7 +26,7 @@ func managedAgent(parent string, t c.ChatThread) c.ChatAgent {
 	if queue := t.MessageQueue; t.Status != "running" && queue != nil && !queue.Paused && len(queue.Items) > 0 {
 		status = "pending"
 	}
-	a := c.ChatAgent{ID: t.ID, Kind: "managed", WorktreeID: t.WorktreeID, ParentThreadID: parent, ThreadID: &t.ID, Title: t.Title, Status: status, ProviderInstanceID: t.ProviderInstanceID, ModelID: t.ModelID, DetailMode: "chat-thread", CreatedAt: t.CreatedAt, UpdatedAt: t.UpdatedAt}
+	a := c.ChatAgent{ID: t.ID, Kind: "managed", Profile: visibleProfile(t.Profile), WorktreeID: t.WorktreeID, ParentThreadID: parent, ThreadID: &t.ID, Title: t.Title, Status: status, ProviderInstanceID: t.ProviderInstanceID, ModelID: t.ModelID, DetailMode: "chat-thread", CreatedAt: t.CreatedAt, UpdatedAt: t.UpdatedAt}
 	if t.ParentThreadID != nil && *t.ParentThreadID != parent {
 		a.ParentAgentID = t.ParentThreadID
 	}
@@ -39,6 +39,15 @@ func managedAgent(parent string, t c.ChatThread) c.ChatAgent {
 		a.Run = &run
 	}
 	return a
+}
+
+// visibleProfile is a child's role without its instructions, which only the child
+// and the user read.
+func visibleProfile(profile *c.AgentProfile) *c.AgentProfile {
+	if profile == nil {
+		return nil
+	}
+	return &c.AgentProfile{Name: profile.Name, Avatar: profile.Avatar}
 }
 
 // agentDoingLocked returns the latest tool call of a child at work, or nil. It
@@ -205,6 +214,8 @@ type chatAgentRequest struct {
 	ParentThreadID, ThreadID, AgentID, Title, Prompt, Action string
 	ProviderInstanceID, ModelID                              *string
 	ModelOptions                                             map[string]any
+	// Profile is the role the child works as, whose model is the one above.
+	Profile *c.AgentProfile
 	// WorktreeID is the child's own Worktree, made for it just before. Empty
 	// lets it share its parent's.
 	WorktreeID string
@@ -487,7 +498,7 @@ func (s *ChatService) createAgent(ctx context.Context, parent c.ChatThread, q ch
 		command = uuid.NewString()
 	}
 	childID := uuid.NewSHA1(uuid.NameSpaceOID, []byte("hearth/agent/"+parent.ID+"/"+command)).String()
-	thread := c.ChatThread{ID: childID, WorktreeID: worktree, ParentThreadID: &parent.ID, CreatedBy: "agent", ManualTitle: true, Title: title, ProviderInstanceID: provider, ModelID: model, ModelOptions: options, ProviderAccountID: account, RuntimeMode: permission.mode, InteractionMode: cmp.Or(parent.InteractionMode, "default"), AutoAcceptPermissions: permission.auto, Status: "idle", CreatedAt: stamp, UpdatedAt: stamp, NextOrdinal: 1, MessageQueue: &c.ChatMessageQueue{Items: []c.ChatQueuedMessage{{CommandID: command, MessageID: uuid.NewString(), Content: prompt, CreatedAt: stamp}}}}
+	thread := c.ChatThread{ID: childID, WorktreeID: worktree, ParentThreadID: &parent.ID, CreatedBy: "agent", ManualTitle: true, Title: title, Profile: q.Profile, ProviderInstanceID: provider, ModelID: model, ModelOptions: options, ProviderAccountID: account, RuntimeMode: permission.mode, InteractionMode: cmp.Or(parent.InteractionMode, "default"), AutoAcceptPermissions: permission.auto, Status: "idle", CreatedAt: stamp, UpdatedAt: stamp, NextOrdinal: 1, MessageQueue: &c.ChatMessageQueue{Items: []c.ChatQueuedMessage{{CommandID: command, MessageID: uuid.NewString(), Content: prompt, CreatedAt: stamp}}}}
 	raw, err := json.Marshal(thread)
 	if err != nil {
 		return empty, err
@@ -561,6 +572,12 @@ func (s *ChatService) agentDetail(ctx context.Context, a c.ChatAgent, agents []c
 	if a.Kind == "managed" {
 		s.storage.mu.Lock()
 		children, err := s.storage.chatAgentsLocked(a.ID)
+		if err == nil && a.Profile != nil {
+			var thread *c.ChatThread
+			if thread, err = s.storage.chatThreadLocked(a.ID); err == nil {
+				d.Agent.Profile = thread.Profile
+			}
+		}
 		s.storage.mu.Unlock()
 		if err != nil {
 			return nil, err

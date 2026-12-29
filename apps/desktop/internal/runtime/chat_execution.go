@@ -502,10 +502,35 @@ func (service *ChatService) checkChatSend(thread *c.ChatThread, input c.ChatSend
 	if thread.ProviderInstanceID == nil || thread.ModelID == nil {
 		return sshPromptError("PROVIDER_MODEL_UNAVAILABLE", "Select an available Provider and model before sending.")
 	}
+	if err := service.checkAskedProfiles(input); err != nil {
+		return err
+	}
 	if chatDraftNativeCommand(input) != "" {
 		config, ok := service.storage.providers.Instance(*thread.ProviderInstanceID)
 		if !ok || !config.Enabled || config.Kind != "opencode" && config.Kind != "pi" && config.Kind != "claude" {
 			return sshPromptError("CHAT_COMMAND_UNSUPPORTED", "This Provider cannot run the selected command in Native Chat.")
+		}
+	}
+	return nil
+}
+
+// checkAskedProfiles refuses a message that asks for a role the user has renamed
+// or removed since it was picked.
+func (service *ChatService) checkAskedProfiles(input c.ChatSendInput) error {
+	var document struct{ Contexts []c.ChatFileContext }
+	if len(input.Document) == 0 {
+		return nil
+	}
+	if err := json.Unmarshal(input.Document, &document); err != nil {
+		return err
+	}
+	settings, err := service.storage.GetProviderApplicationSettings()
+	if err != nil {
+		return err
+	}
+	for _, reference := range document.Contexts {
+		if reference.ValidAgentReference() && reference.Profile != "" && settings.FindAgentProfile(reference.Profile) == nil {
+			return sshPromptError("AGENT_PROFILE_NOT_FOUND", "A role this message asks for no longer exists.")
 		}
 	}
 	return nil
@@ -1365,7 +1390,7 @@ const chatPluginFallback = "If a plugin does not have relevant callable capabili
 
 // chatAgentInstruction introduces the agents a message asks for. Codex delegates
 // only what it was explicitly asked to, so it says that this is such a request.
-const chatAgentInstruction = "This request explicitly asks for the agents below. Give each its part of the work with the create_agent tool, passing agent, model and effort as listed, or with send_agent_input when it already works for this conversation. Then go on with what it reports."
+const chatAgentInstruction = "This request explicitly asks for the agents below. Give each its part of the work with the create_agent tool, passing profile, or agent, model and effort, as listed, or with send_agent_input when it already works for this conversation. Then go on with what it reports."
 
 // chatProviderPrompt applies the same separation of visible text and attached
 // context as the original Chat dispatcher. plugins describes those the message picks
@@ -1403,6 +1428,9 @@ func chatProviderPrompt(input c.ChatSendInput, plugins *ServicePlugins, agent c.
 		}
 		if reference.ValidAgentReference() {
 			asked := fmt.Sprintf("- %q, agent: %q", reference.Label, reference.ProviderInstanceID)
+			if reference.Profile != "" {
+				asked = fmt.Sprintf("- profile: %q", reference.Profile)
+			}
 			if reference.ModelID != "" {
 				asked += fmt.Sprintf(", model: %q", reference.ModelID)
 			}

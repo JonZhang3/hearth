@@ -3714,6 +3714,7 @@ func TestSQLiteProviderSettingsPreserveChoices(t *testing.T) {
 	value.AgentModels = []c.AgentModel{
 		{Model: c.ModelSelection{InstanceID: "painter", Model: "big/model", Options: map[string]any{"reasoningEffort": "high"}}, UseFor: "Pictures, \"logos\"\nand icons = 图标"},
 		{Model: c.ModelSelection{InstanceID: "reviewer", Model: "small"}},
+		{Model: c.ModelSelection{InstanceID: "reviewer", Model: "small"}, Name: "审查员", Avatar: "stone", Instructions: "Only \"report\" problems.\n\nDon't change '''code'''\" or C:\\files.\n"},
 	}
 	ids := []string{"disabled-plugin"}
 	value.DisabledPluginIDs = &ids
@@ -3729,6 +3730,12 @@ func TestSQLiteProviderSettingsPreserveChoices(t *testing.T) {
 	invalid.DisabledSkillIDs = []string{""}
 	if _, err = reopened.SaveProviderApplicationSettings(invalid); err == nil {
 		t.Fatal("invalid preferences replaced saved choices")
+	}
+	// A name stands for one role: with two, work could go to the wrong one.
+	invalid = *got
+	invalid.AgentModels = append(slices.Clone(got.AgentModels), got.AgentModels[2])
+	if _, err = reopened.SaveProviderApplicationSettings(invalid); err == nil {
+		t.Fatal("two roles took the same name")
 	}
 	got, err = reopened.GetProviderApplicationSettings()
 	if err != nil || !reflect.DeepEqual(got, value) {

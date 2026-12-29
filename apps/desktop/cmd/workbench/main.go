@@ -126,23 +126,25 @@ type desktop struct {
 	closingTerminals           map[viewTabTarget]bool
 	// replacingTerminals opens a new Terminal in the named view once the
 	// Terminal it replaces has closed.
-	replacingTerminals              map[viewTabTarget]string
-	terminatingTerminals            map[viewTabTarget]bool
-	movingChatWorktrees             map[string]bool
-	closingChats                    map[viewTabTarget]bool
-	runtimeRecovering               bool
-	sidebarChats                    sidebarChatState
-	quickOpen                       quickOpenState
-	keymap                          shortcutState
-	zoomCommandAt                   time.Time // when a zoom command last ran
-	menu                            applicationMenu
-	sidebarProviders                sidebarProviderUpdatesState
-	providerUsage                   providerUsageView
-	resourceUsage                   resourceUsageView
-	sidebarChatActions              sidebarChatActions
-	scriptEditor                    *scriptEditorState
-	sidebarState                    *c.SidebarState
-	projectIcons                    map[string]*desktopProjectIcon
+	replacingTerminals   map[viewTabTarget]string
+	terminatingTerminals map[viewTabTarget]bool
+	movingChatWorktrees  map[string]bool
+	closingChats         map[viewTabTarget]bool
+	runtimeRecovering    bool
+	sidebarChats         sidebarChatState
+	quickOpen            quickOpenState
+	keymap               shortcutState
+	zoomCommandAt        time.Time // when a zoom command last ran
+	menu                 applicationMenu
+	sidebarProviders     sidebarProviderUpdatesState
+	providerUsage        providerUsageView
+	resourceUsage        resourceUsageView
+	sidebarChatActions   sidebarChatActions
+	scriptEditor         *scriptEditorState
+	sidebarState         *c.SidebarState
+	projectIcons         map[string]*desktopProjectIcon
+	// agentAvatarImages holds the uploaded pictures of roles, nil until loaded.
+	agentAvatarImages               map[string]n.ImageSource
 	projectRefreshing               bool
 	projectCommandsView             projectCommandsView
 	window                          *mygo.Window

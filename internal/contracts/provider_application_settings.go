@@ -1,6 +1,10 @@
 package contracts
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"regexp"
+	"strings"
+)
 
 // ProviderApplicationSettings retains the original singleton document, including
 // absent plugin preferences and explicit null model selections.
@@ -29,20 +33,86 @@ type ProviderApplicationSettings struct {
 
 // AgentModel is a model the agent of a Chat may give work to by itself, and the
 // user's own words for the work it suits.
+//
+// One with a name is a role: the user, or an agent on the user's behalf, asks
+// for it by that name. Code calls it a profile, since a role is also what the
+// author of a Chat message is.
 type AgentModel struct {
 	Model  ModelSelection `json:"model"`
 	UseFor string         `json:"useFor"`
+	Name   string         `json:"name,omitempty"`
+	// Avatar is the ID of the role's picture, one that comes with Hearth or one
+	// that the user uploaded; see UploadedAgentAvatar.
+	Avatar string `json:"avatar,omitempty"`
+	// Instructions tell the role how to work. Only the role itself reads them.
+	Instructions string `json:"instructions,omitempty"`
 }
 
 // The limits keep the list short enough to go to an agent with a message.
 const (
-	AgentModelLimit       = 20
-	AgentModelUseForLimit = 500
+	AgentModelLimit             = 20
+	AgentModelUseForLimit       = 500
+	AgentModelNameLimit         = 40
+	AgentModelInstructionsLimit = 8000
 )
+
+// AgentProfile is a role as a Chat keeps it: a later change to the role, or its
+// removal, leaves the Chats that worked as it unchanged.
+type AgentProfile struct {
+	Name         string `json:"name"`
+	Avatar       string `json:"avatar,omitempty"`
+	Instructions string `json:"instructions,omitempty"`
+}
+
+// FindAgentProfile finds the role of a name, ignoring case, or returns nil.
+func (s *ProviderApplicationSettings) FindAgentProfile(name string) *AgentModel {
+	name = strings.TrimSpace(name)
+	for i := range s.AgentModels {
+		if name != "" && strings.EqualFold(s.AgentModels[i].Name, name) {
+			return &s.AgentModels[i]
+		}
+	}
+	return nil
+}
+
+const (
+	// AgentAvatarSaveMethod stores an uploaded picture, a PNG, and returns its ID.
+	AgentAvatarSaveMethod = "agentAvatar.save"
+	// AgentAvatarReadMethod returns the PNG of an uploaded picture.
+	AgentAvatarReadMethod = "agentAvatar.read"
+	// AgentAvatarSize is the width and height of a role's picture.
+	AgentAvatarSize = 256
+)
+
+// AgentAvatar is a picture that crosses to the Runtime or back.
+type AgentAvatar struct {
+	ID   string `json:"id,omitempty"`
+	Data []byte `json:"data,omitempty"`
+}
+
+var (
+	agentAvatarID       = regexp.MustCompile(`^[a-z0-9-]{1,80}$`)
+	uploadedAgentAvatar = regexp.MustCompile(`^upload-[0-9a-f]{64}$`)
+)
+
+// UploadedAgentAvatar reports whether the ID names a picture the user uploaded.
+// Its hash is that of the file, so a picture never changes under its ID.
+func UploadedAgentAvatar(id string) bool { return uploadedAgentAvatar.MatchString(id) }
 
 func parseAgentModel(data []byte) (AgentModel, error) {
 	o := readSchemaObject(data)
-	value := AgentModel{UseFor: o.text("useFor", 0, AgentModelUseForLimit)}
+	for _, key := range []string{"name", "avatar", "instructions"} {
+		o.defaultValue(key, `""`)
+	}
+	value := AgentModel{
+		UseFor:       o.text("useFor", 0, AgentModelUseForLimit),
+		Name:         strings.TrimSpace(o.text("name", 0, AgentModelNameLimit)),
+		Avatar:       o.text("avatar", 0, 80),
+		Instructions: o.text("instructions", 0, AgentModelInstructionsLimit),
+	}
+	if value.Avatar != "" && !agentAvatarID.MatchString(value.Avatar) {
+		o.fail("avatar", "expected the ID of a picture")
+	}
 	model, err := ParseModelSelection(o.fields["model"])
 	o.accept("model", err)
 	if err == nil {
@@ -109,6 +179,9 @@ func ParseProviderApplicationSettings(data []byte) (*ProviderApplicationSettings
 	for i, raw := range o.array("agentModels", 0, AgentModelLimit) {
 		model, err := parseAgentModel(raw)
 		o.acceptIndex("agentModels", i, err)
+		if value.FindAgentProfile(model.Name) != nil {
+			o.fail("agentModels", "two entries have the name "+model.Name)
+		}
 		value.AgentModels = append(value.AgentModels, model)
 	}
 	if _, exists := o.fields["disabledPluginIds"]; exists {

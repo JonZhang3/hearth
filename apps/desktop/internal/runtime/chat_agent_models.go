@@ -17,6 +17,22 @@ import (
 	"github.com/google/uuid"
 )
 
+// agentProfileNote is what the first message of a child that works as a role
+// tells it, and its identity. Both are empty for a role without instructions.
+func agentProfileNote(profile *c.AgentProfile) (note, identity string, err error) {
+	if profile == nil || profile.Instructions == "" {
+		return "", "", nil
+	}
+	payload := struct {
+		Kind         string `json:"kind"`
+		Note         string `json:"note"`
+		Name         string `json:"name"`
+		Instructions string `json:"instructions"`
+	}{"agent-profile", "The user set you up as this role. These are the user's own instructions for how you work; follow them for every task in this conversation.", profile.Name, profile.Instructions}
+	note, err = c.FormatChatSystemMessage(payload)
+	return note, uuid.NewSHA1(uuid.NameSpaceOID, []byte(note)).String(), err
+}
+
 // agentModelNote is what a message tells its Provider about the user's list of
 // models beside the message itself, and the identity recorded with the message
 // once the Provider took it. Both are empty if the session knows the list.
@@ -25,21 +41,20 @@ import (
 // Provider keeps as they were when the session began. The message is the only
 // record that the session knows it: a rewind that takes the message back also
 // takes back that record, and so does a compaction, which may drop the text.
+//
+// A child gets no list. One that works as a role gets the role's instructions the
+// same way.
 func (service *ChatService) agentModelNote(ctx context.Context, thread c.ChatThread, native *chatNativeSession) (note, identity string, err error) {
-	if thread.IsSideChat() || thread.CreatedBy == "agent" || thread.ProviderInstanceID == nil {
+	if thread.IsSideChat() || thread.ProviderInstanceID == nil {
 		return "", "", nil
 	}
-	settings, err := service.storage.GetProviderApplicationSettings()
-	if err != nil {
-		return "", "", err
+	if thread.CreatedBy == "agent" {
+		note, identity, err = agentProfileNote(thread.Profile)
+	} else {
+		note, identity, err = service.agentModelList()
 	}
-	identity = "none"
-	if len(settings.AgentModels) > 0 {
-		raw, err := json.Marshal(settings.AgentModels)
-		if err != nil {
-			return "", "", err
-		}
-		identity = uuid.NewSHA1(uuid.NameSpaceOID, raw).String()
+	if err != nil || identity == "" {
+		return "", "", err
 	}
 	known := "none"
 	// A session that has yet to take a message of the Chat knows nothing.
@@ -51,11 +66,24 @@ func (service *ChatService) agentModelNote(ctx context.Context, thread c.ChatThr
 	if known == identity {
 		return "", "", nil
 	}
+	return note, identity, nil
+}
+
+// agentModelList is the user's list of models and roles as an agent reads it, and
+// its identity, which is "none" for an empty list.
+func (service *ChatService) agentModelList() (note, identity string, err error) {
+	settings, err := service.storage.GetProviderApplicationSettings()
+	if err != nil {
+		return "", "", err
+	}
 	type entry struct {
-		Agent  string `json:"agent"`
-		Model  string `json:"model"`
-		Effort string `json:"effort,omitempty"`
-		Suits  string `json:"suits,omitempty"`
+		// Profile is the name of a role. Its instructions are left out: the
+		// agent only decides who gets the work.
+		Profile string `json:"profile,omitempty"`
+		Agent   string `json:"agent"`
+		Model   string `json:"model"`
+		Effort  string `json:"effort,omitempty"`
+		Suits   string `json:"suits,omitempty"`
 	}
 	payload := struct {
 		Kind   string  `json:"kind"`
@@ -65,13 +93,20 @@ func (service *ChatService) agentModelNote(ctx context.Context, thread c.ChatThr
 	if len(settings.AgentModels) > 0 {
 		payload.Note = "From the user's settings, not part of the message: which models suit which work. It replaces any earlier list. " +
 			"The user explicitly asks for this delegation: when a task, or a separable part of it, clearly matches what a model suits, give it to that model with create_agent, passing agent, model and effort as listed. " +
-			"Do the work yourself when you are that model or nothing matches. What the user says in this chat comes first."
+			"An entry with a profile is a role: pass only its profile, and use it as well when the user asks for the role by name. " +
+			"Do the work yourself when nothing matches or you are the model of an entry without a profile; give a role its work even if you are its model. What the user says in this chat comes first."
 		for _, model := range settings.AgentModels {
-			payload.Models = append(payload.Models, entry{model.Model.InstanceID, model.Model.Model, cmp.Or(core.GetReasoningEffort(&model.Model), core.GetModelVariant(&model.Model)), model.UseFor})
+			payload.Models = append(payload.Models, entry{model.Name, model.Model.InstanceID, model.Model.Model, cmp.Or(core.GetReasoningEffort(&model.Model), core.GetModelVariant(&model.Model)), model.UseFor})
 		}
 	}
-	note, err = c.FormatChatSystemMessage(payload)
-	return note, identity, err
+	if note, err = c.FormatChatSystemMessage(payload); err != nil {
+		return "", "", err
+	}
+	identity = "none"
+	if len(settings.AgentModels) > 0 {
+		identity = uuid.NewSHA1(uuid.NameSpaceOID, []byte(note)).String()
+	}
+	return note, identity, nil
 }
 
 // knownAgentModels is the identity of the list a Provider instance was last told
@@ -318,11 +353,33 @@ func runningChatConfiguration(thread c.ChatThread) (c.ChatThread, error) {
 	return thread, err
 }
 
+// agentChoice is who create_agent was asked to give a task to. All empty is the
+// agent of the Chat itself.
+type agentChoice struct{ agent, model, effort, profile string }
+
+// profileSelection finds a role and what it works with. Nothing takes the place
+// of a role that can't work: the user chose its model.
+func (view ProviderSelectionView) profileSelection(settings *c.ProviderApplicationSettings, choice agentChoice) (c.ModelSelection, *c.AgentProfile, error) {
+	var none c.ModelSelection
+	if choice.agent != "" || choice.model != "" || choice.effort != "" {
+		return none, nil, errors.New("A profile brings its own agent, model and effort. Pass only the profile")
+	}
+	role := settings.FindAgentProfile(choice.profile)
+	if role == nil {
+		return none, nil, fmt.Errorf("The user has no role %q. Call list_agent_models for the roles that exist", choice.profile)
+	}
+	selection, err := view.agentSelection(role.Model, settings, role.Model.InstanceID, role.Model.Model, "")
+	if err != nil {
+		return none, nil, fmt.Errorf("The role %q can't work now. Tell the user why, and don't give its work to another agent unless they agree: %w", role.Name, err)
+	}
+	return selection, &c.AgentProfile{Name: role.Name, Avatar: role.Avatar, Instructions: role.Instructions}, nil
+}
+
 // requestAgent creates the child an agent asked for with create_agent. It asks
 // the user first when the child could do more than this Chat may, once per Chat
 // and agent. An agent on the user's own list of models, or one a message of the
 // Chat asks for, needs no question.
-func (s *ChatService) requestAgent(ctx context.Context, parent, title, prompt, agent, model, effort, workspace string) (any, error) {
+func (s *ChatService) requestAgent(ctx context.Context, parent string, choice agentChoice, title, prompt, workspace string) (any, error) {
 	if workspace != "" && workspace != "shared" && workspace != "worktree" {
 		return nil, fmt.Errorf("workspace is worktree or shared, not %q", workspace)
 	}
@@ -346,11 +403,17 @@ func (s *ChatService) requestAgent(ctx context.Context, parent, title, prompt, a
 		return nil, err
 	}
 	parentModel := c.ModelSelection{InstanceID: *thread.ProviderInstanceID, Model: *thread.ModelID, Options: thread.ModelOptions}
-	selection, err := view.agentSelection(parentModel, settings, agent, model, effort)
+	var selection c.ModelSelection
+	var profile *c.AgentProfile
+	if choice.profile != "" {
+		selection, profile, err = view.profileSelection(settings, choice)
+	} else {
+		selection, err = view.agentSelection(parentModel, settings, choice.agent, choice.model, choice.effort)
+	}
 	if err != nil {
 		return nil, err
 	}
-	request := chatAgentRequest{ParentThreadID: parent, Title: title, Prompt: prompt, ProviderInstanceID: &selection.InstanceID, ModelID: &selection.Model, ModelOptions: selection.Options}
+	request := chatAgentRequest{ParentThreadID: parent, Title: title, Prompt: prompt, Profile: profile, ProviderInstanceID: &selection.InstanceID, ModelID: &selection.Model, ModelOptions: selection.Options}
 	target := view.find(selection.InstanceID)
 	var from *c.ProviderSnapshot
 	if entry := view.find(parentModel.InstanceID); entry != nil {
@@ -459,9 +522,10 @@ type agentModelOption struct {
 }
 
 type agentModelSuited struct {
-	Agent string `json:"agent"`
-	Model string `json:"model"`
-	Suits string `json:"suits,omitempty"`
+	Profile string `json:"profile,omitempty"`
+	Agent   string `json:"agent"`
+	Model   string `json:"model"`
+	Suits   string `json:"suits,omitempty"`
 }
 
 // agentModelListLimit is how many models of one agent an answer names. OpenCode
@@ -515,7 +579,7 @@ func (s *ChatService) listAgentModels(parent, query string) (*agentModelCatalog,
 		result.Agents = append(result.Agents, agent)
 	}
 	for _, model := range settings.AgentModels {
-		result.Suited = append(result.Suited, agentModelSuited{model.Model.InstanceID, model.Model.Model, model.UseFor})
+		result.Suited = append(result.Suited, agentModelSuited{model.Name, model.Model.InstanceID, model.Model.Model, model.UseFor})
 	}
 	return result, nil
 }
