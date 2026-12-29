@@ -1,5 +1,30 @@
 /** The words around the pages of the documentation, for each language it is written in. */
 export const texts = {
+  en: {
+    title: "Docs",
+    home: "Home",
+    contents: "Contents",
+    onThisPage: "On this page",
+    search: "Search docs",
+    noResults: "No results",
+    close: "Close",
+    previous: "Previous",
+    next: "Next",
+    copy: "Copy",
+    copied: "Copied",
+    groups: {
+      start: "Get started",
+      chat: "Chats",
+      agents: "Agents and accounts",
+      projects: "Projects and worktrees",
+      workspace: "Workspace",
+      review: "Review changes",
+      extend: "Extend",
+      remote: "Remote hosts",
+      examples: "Examples",
+      reference: "Reference",
+    },
+  },
   "zh-CN": {
     title: "文档",
     home: "首页",

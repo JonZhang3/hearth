@@ -14,7 +14,7 @@ export const isDocsLocale = (value: string): value is DocsLocale => Object.hasOw
 /** docsLocaleFor picks the language of the documentation that a reader of the site's language gets. */
 export function docsLocaleFor(locale: Locale): DocsLocale {
   if (isDocsLocale(locale)) return locale;
-  return "zh-CN";
+  return locale.startsWith("zh") ? "zh-CN" : "en";
 }
 
 /** The order of the pages, by group. A page is named by its address after "/docs/"; the first one has none. */

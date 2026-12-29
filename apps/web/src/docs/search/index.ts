@@ -2,6 +2,7 @@ import { type DocsLocale, type DocsSection, groups, pageMeta } from "../contents
 
 /** Every language has its words in a chunk of its own, which loads when the search opens. */
 const indexes: Record<DocsLocale, () => Promise<{ default: Record<string, DocsSection[]> }>> = {
+  en: () => import("./en"),
   "zh-CN": () => import("./zh-CN"),
 };
 
