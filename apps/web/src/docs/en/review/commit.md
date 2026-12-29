@@ -1,6 +1,6 @@
 ---
 title: Commit and push
-description: Save your changes, push them to a remote repository and create a PR.
+description: When the work is done, commit it, push it and create a PR.
 ---
 ## Commit {#commit}
 

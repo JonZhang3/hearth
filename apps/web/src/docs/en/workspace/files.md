@@ -1,6 +1,6 @@
 ---
 title: Files
-description: Browse, edit and preview your project's files, and send parts of them to the agent.
+description: Read and edit files next to your chat, or send a part of one to the agent.
 ---
 ## Browse {#browse}
 

@@ -1,6 +1,6 @@
 ---
 title: Data and privacy
-description: Where Hearth keeps your data, and what leaves your computer.
+description: Where your data is, and what is sent elsewhere.
 ---
 ## Where it is {#location}
 
@@ -21,12 +21,14 @@ If something in them is wrong, Hearth tells you which entry it can't use. Your o
 
 ## What leaves your computer {#network}
 
+You don't need an account to use Hearth, and your chats and files aren't sent to Hearth's servers. These things do go out:
+
 - **What you send to an agent** goes from the agent to its provider, such as OpenAI or Anthropic. The provider's terms and privacy policy apply.
 - **Plugins and MCP servers** receive what an agent passes to them when it uses them.
 - **Hearth itself** goes online to check for updates, get the list of plugins, look up account usage, and show avatars and link previews.
 - **The built-in browser** connects to the sites you open. If you search in its address bar, the text goes to Google.
 
-You don't need an account to use Hearth, and your chats and files aren't sent to Hearth's servers. See the [privacy notice](https://ifhearth.dev/en/privacy) for details.
+See the [privacy notice](https://ifhearth.dev/en/privacy) for details.
 
 ## Passwords and keys {#secrets}
 

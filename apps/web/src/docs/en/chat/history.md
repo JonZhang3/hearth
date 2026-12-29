@@ -1,6 +1,6 @@
 ---
 title: Resume and archive
-description: Continue earlier sessions, keep the chat list tidy, and find archived chats again.
+description: Continue an earlier session, or put away chats you have finished.
 ---
 ## Continue a session from the command line {#resume}
 

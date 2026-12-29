@@ -1,6 +1,6 @@
 ---
 title: iOS Simulator
-description: Run and control the iOS Simulator in Hearth.
+description: Try your iOS app right next to the chat.
 ---
 ## What you need {#requirements}
 

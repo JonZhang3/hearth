@@ -1,10 +1,10 @@
 ---
 title: MCP
-description: Give agents more tools. Set them up once and share them between agents.
+description: Give agents more tools. Set one up once, and several agents can use it.
 ---
 ## What MCP is {#about}
 
-MCP is a common way to connect agents to outside tools and data. Many services and open source projects offer MCP servers.
+Agents use MCP to reach outside tools and data, such as a database or a design file. Many services and open source projects offer MCP servers.
 
 If there is a [plugin](/docs/extend/plugin-list) for the service, use that instead. It needs no configuration.
 

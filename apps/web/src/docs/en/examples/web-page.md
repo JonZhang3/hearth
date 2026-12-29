@@ -1,8 +1,8 @@
 ---
 title: Make a web page and mark changes
-description: Start a page from one description, then point at what should change.
+description: Say what page you want, then click whatever isn't right.
 ---
-You don't need to know how to code for this example. You are making a page for an event and have some text and a few photos.
+You are making a page for a book club and have a few photos. You don't need to know how to code.
 
 ## Make a first version {#first}
 

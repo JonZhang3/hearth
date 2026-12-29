@@ -1,6 +1,6 @@
 ---
 title: Review changes
-description: Go through what the agent changed line by line, and edit or discard parts of it.
+description: See what the agent changed line by line, and undo what you don't like.
 ---
 ## The latest changes {#last-turn}
 
@@ -26,9 +26,7 @@ For images and PDFs, the old and new versions are shown side by side.
 
 Choose the layout to start with in **Settings → Git & Source Control**.
 
-## Change or discard {#discard}
-
-If you find a problem, you have three options:
+## If you don't like it {#discard}
 
 - Tell the agent what to change and let it continue.
 - Open the file and edit it yourself.
