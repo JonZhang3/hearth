@@ -563,6 +563,7 @@ func (d *desktop) chatQuestionHistory(ctx *n.Context, view *chatView, activity c
 		t.AgentDisclosure(ctx, disclosure, open, func() {
 			muted := t.Tokens.Color("muted-foreground")
 			const answerIconSize, answerGap = 14, 8
+			answerLine := t.UIFontSize + 6
 			n.Column(ctx).FillWidth().Padding(4, 8, 0, 8).Gap(14).Children(func() {
 				for _, q := range questions {
 					n.Column(ctx.Key(q.ID)).FillWidth().Gap(6).Children(func() {
@@ -595,8 +596,8 @@ func (d *desktop) chatQuestionHistory(ctx *n.Context, view *chatView, activity c
 									}
 								}
 							}
-							n.Row(ctx).FillWidth().Gap(answerGap).AlignItems(n.Start).Children(func() {
-								n.Icon(ctx, icons.Get("Tick02Icon", false)).Size(answerIconSize, answerIconSize).Shrink(0).Margin(2, 0, 0, 0).AccessHidden(true).TextColor(t.Tokens.Color("icon"))
+							n.Row(ctx).FillWidth().Gap(answerGap).AlignItems(n.Start).FixedLineHeight(answerLine).Children(func() {
+								n.Icon(ctx, icons.Get("Tick02Icon", false)).Size(answerIconSize, answerIconSize).Shrink(0).Margin((answerLine-answerIconSize)/2, 0, 0, 0).AccessHidden(true).TextColor(t.Tokens.Color("icon"))
 								n.Column(ctx).Grow(1).MinWidth(0).Gap(4).Children(func() {
 									n.Text(ctx, title).FillWidth().Wrap().FontSize(t.UIFontSize)
 									if description != "" {
