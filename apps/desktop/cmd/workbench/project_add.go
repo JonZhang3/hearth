@@ -20,14 +20,12 @@ import (
 // that ends later belongs to the opening that began it and never changes another one.
 type projectAddState struct {
 	dialog u.DialogState
-	// name follows the folders, as suggested, until the person changes it.
+	// name follows the first folder, as suggested, until the person changes it.
 	name, suggested string
 	icon            c.ProjectIconPreference
 	iconPicker      u.ProjectIconPickerState
 	menu            u.ContextMenuState
 	sources         []*projectSource
-	// together is what several folders on this computer suggest as a name.
-	together string
 	// inside is the plain folder that was chosen and holds the repositories listed
 	// instead, if any. It can be taken by itself.
 	inside string
@@ -152,10 +150,7 @@ func (d *desktop) offerFolders(paths []string) {
 				return
 			}
 			add := func() {
-				s.inside, s.together = inside, ""
-				if len(found.Folders) > 1 {
-					s.together = found.Name
-				}
+				s.inside = inside
 				for _, folder := range found.Folders {
 					if !slices.Contains(listed, folder.Path) {
 						s.sources = append(s.sources, &projectSource{kind: sourceLocal, path: folder.Path, vcs: folder.VCS})
@@ -172,14 +167,11 @@ func (d *desktop) offerFolders(paths []string) {
 	})
 }
 
-// suggest names the Project after its folders, unless the person named it.
+// suggest names the Project after its first folder, unless the person named it.
 func (s *projectAddState) suggest() {
 	suggested := ""
 	if len(s.sources) > 0 {
 		suggested = s.sources[0].name()
-	}
-	if s.together != "" && len(s.sources) > 1 {
-		suggested = s.together
 	}
 	if s.name == s.suggested {
 		s.name = suggested

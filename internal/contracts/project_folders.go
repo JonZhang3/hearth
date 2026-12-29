@@ -14,7 +14,8 @@ const maxProjectFolders = 100
 // opens instead.
 type ProjectFoldersInput struct {
 	ProjectID string `json:"projectId,omitempty"`
-	// Name is what a new Project is called. Without it, its folders decide.
+	// Name is what a new Project is called. Without it, it has the name of
+	// its first folder.
 	Name  string   `json:"name,omitempty"`
 	Paths []string `json:"paths"`
 	// Create names those of Paths that do not exist yet. Each becomes a new repository.
@@ -59,7 +60,6 @@ type ProjectFolder struct {
 
 // ProjectFoldersInspection is what a new Project of some folders would be.
 type ProjectFoldersInspection struct {
-	Name    string          `json:"name"`
 	Folders []ProjectFolder `json:"folders"`
 	// Relink is the Project whose missing folder the only one of Folders seems to be.
 	Relink *ProjectRelinkCandidate `json:"relink,omitempty"`

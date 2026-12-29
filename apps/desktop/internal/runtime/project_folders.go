@@ -129,7 +129,7 @@ func (s *ProjectFolders) inspect(ctx context.Context, input c.ProjectFoldersInpu
 	if err != nil {
 		return nil, err
 	}
-	result := &c.ProjectFoldersInspection{Name: s.name(folders)}
+	result := &c.ProjectFoldersInspection{}
 	for _, folder := range folders {
 		result.Folders = append(result.Folders, c.ProjectFolder{Path: folder.root, VCS: folder.vcs})
 	}
@@ -141,24 +141,6 @@ func (s *ProjectFolders) inspect(ctx context.Context, input c.ProjectFoldersInpu
 		return nil, err
 	}
 	return result, nil
-}
-
-// name is what a new Project of the folders is called: as the folder that holds
-// them all, unless that is a general one, or else as the first repository.
-func (s *ProjectFolders) name(folders []localFolder) string {
-	common := filepath.Dir(folders[0].root)
-	for _, folder := range folders[1:] {
-		for !pathContains(common, folder.root) && filepath.Dir(common) != common {
-			common = filepath.Dir(common)
-		}
-	}
-	if len(folders) > 1 && filepath.Dir(common) != common && !pathContains(common, canonicalProjectPath(s.projects.home)) {
-		return filepath.Base(common)
-	}
-	if at := slices.IndexFunc(folders, func(folder localFolder) bool { return folder.vcs == "git" }); at > 0 {
-		return filepath.Base(folders[at].root)
-	}
-	return filepath.Base(folders[0].root)
 }
 
 // add gives the folders to a stored Project, or to a new one unless a Project has exactly
@@ -198,7 +180,7 @@ func (s *ProjectFolders) add(ctx context.Context, input c.ProjectFoldersInput) (
 		}
 		name := input.Name
 		if name == "" {
-			name = s.name(folders)
+			name = filepath.Base(folders[0].root)
 		}
 		project = newProject(name)
 		project.RootPath = folders[0].root

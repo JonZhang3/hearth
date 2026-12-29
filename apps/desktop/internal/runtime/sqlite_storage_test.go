@@ -5074,13 +5074,13 @@ func TestProjectHasSeveralFolders(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Worktrees need a repository, so new Chats start in the first one.
-	if project := created.Project; project.Name != "shop" || project.RootPath != web || project.VCS != "git" || len(created.Worktrees) != 3 {
+	if project := created.Project; project.Name != "docs" || project.RootPath != web || project.VCS != "git" || len(created.Worktrees) != 3 {
 		t.Fatalf("%+v", created)
 	}
 	shop := created.Project.ID
 
 	// Exactly the same folders lead to the Project that has them, some of them to a new one.
-	if same, err := add(c.ProjectFoldersInput{Name: "Again", Paths: []string{api, docs, web}}); err != nil || same.Project.ID != shop || same.Project.Name != "shop" {
+	if same, err := add(c.ProjectFoldersInput{Name: "Again", Paths: []string{api, docs, web}}); err != nil || same.Project.ID != shop || same.Project.Name != "docs" {
 		t.Fatalf("adding a Project again did not lead to it: %+v %v", same, err)
 	}
 	alone, err := add(c.ProjectFoldersInput{Paths: []string{web}})
