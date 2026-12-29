@@ -58,6 +58,17 @@ type ChatAgentWorkspace struct {
 	// Commits counts those its parent's Worktree does not have.
 	Commits     int `json:"commits"`
 	Uncommitted int `json:"uncommittedFiles"`
+	// Others are the other repositories of the Project that the child changed there.
+	Others []ChatAgentWorkspace `json:"otherRepositories,omitempty"`
+}
+
+// Work adds up what no parent has yet, in all repositories.
+func (w ChatAgentWorkspace) Work() (commits, uncommitted int) {
+	commits, uncommitted = w.Commits, w.Uncommitted
+	for _, other := range w.Others {
+		commits, uncommitted = commits+other.Commits, uncommitted+other.Uncommitted
+	}
+	return commits, uncommitted
 }
 
 type ChatAgentPage struct {

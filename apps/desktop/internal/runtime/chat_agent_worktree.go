@@ -69,7 +69,11 @@ func (s *ChatService) createAgentWorktree(ctx context.Context, parent c.ChatThre
 	if err != nil {
 		return nil, nil, err
 	}
-	if project == nil || project.VCS != "git" {
+	folder, err := s.storage.ResolveWorktreeBinding(worktree.ID)
+	if err != nil {
+		return nil, nil, err
+	}
+	if project == nil || folder.VCS != "git" {
 		return nil, nil, errors.New("This folder is not a Git repository, so an agent can't have a worktree of its own. Create it without workspace, and don't let agents change the same files")
 	}
 	head, err := worktreeGit(ctx, worktree.Path, "rev-parse", "--verify", "HEAD^{commit}")
@@ -81,7 +85,7 @@ func (s *ChatService) createAgentWorktree(ctx context.Context, parent c.ChatThre
 		return nil, nil, err
 	}
 	created, err := s.worktrees.queue.Run(project.ID, func() (any, error) {
-		return s.worktrees.projects.CreateWorktree(ctx, c.WorktreeCreateInput{ProjectID: project.ID, Name: title, BaseRef: strings.TrimSpace(head)})
+		return s.worktrees.projects.CreateWorktree(ctx, c.WorktreeCreateInput{ProjectID: project.ID, BindingID: folder.ID, Name: title, BaseRef: strings.TrimSpace(head)})
 	})
 	if err != nil {
 		return nil, nil, err
@@ -131,23 +135,54 @@ func (s *ChatService) agentWorkspace(ctx context.Context, child string) (*c.Chat
 	}
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
-	workspace := &c.ChatAgentWorkspace{Path: own.Path}
-	// The child may have changed to another branch, or to none.
-	if branch, err := worktreeGit(ctx, own.Path, "symbolic-ref", "--quiet", "--short", "HEAD"); err == nil {
-		workspace.Branch = strings.TrimSpace(branch)
-	}
-	head, err := worktreeGit(ctx, from.Path, "rev-parse", "--verify", "HEAD^{commit}")
+	checkouts, err := s.storage.WorktreeCheckouts(own.ID)
 	if err != nil {
 		return nil, err
 	}
-	count, err := worktreeGit(ctx, own.Path, "rev-list", "--count", strings.TrimSpace(head)+"..HEAD")
+	var workspace *c.ChatAgentWorkspace
+	for _, checkout := range checkouts {
+		if checkout.Availability != "available" || checkout.BindingID == nil {
+			continue
+		}
+		parent := from.Path
+		if checkout.ID != own.ID {
+			if parent, err = s.storage.repositoryIn(*from, *checkout.BindingID); err != nil {
+				return nil, err
+			}
+		}
+		state, err := agentCheckout(ctx, checkout.Path, parent)
+		if err != nil {
+			return nil, err
+		}
+		if workspace == nil {
+			workspace = state
+		} else if state.Commits > 0 || state.Uncommitted > 0 {
+			workspace.Others = append(workspace.Others, *state)
+		}
+	}
+	return workspace, nil
+}
+
+// agentCheckout reads what a child has in one repository that its parent, whose checkout
+// is at parent, does not.
+func agentCheckout(ctx context.Context, path, parent string) (*c.ChatAgentWorkspace, error) {
+	workspace := &c.ChatAgentWorkspace{Path: path}
+	// The child may have changed to another branch, or to none.
+	if branch, err := worktreeGit(ctx, path, "symbolic-ref", "--quiet", "--short", "HEAD"); err == nil {
+		workspace.Branch = strings.TrimSpace(branch)
+	}
+	head, err := worktreeGit(ctx, parent, "rev-parse", "--verify", "HEAD^{commit}")
+	if err != nil {
+		return nil, err
+	}
+	count, err := worktreeGit(ctx, path, "rev-list", "--count", strings.TrimSpace(head)+"..HEAD")
 	if err != nil {
 		return nil, err
 	}
 	if workspace.Commits, err = strconv.Atoi(strings.TrimSpace(count)); err != nil {
 		return nil, err
 	}
-	workspace.Uncommitted, err = uncommittedFiles(ctx, own.Path)
+	workspace.Uncommitted, err = uncommittedFiles(ctx, path)
 	return workspace, err
 }
 
@@ -175,8 +210,11 @@ func (s *ChatService) releaseAgentWorktree(ctx context.Context, child, worktree 
 		return nil
 	}
 	workspace, err := s.agentWorkspace(ctx, child)
-	if err != nil || workspace == nil || workspace.Branch == "" || workspace.Commits > 0 || workspace.Uncommitted > 0 {
+	if err != nil || workspace == nil || workspace.Branch == "" {
 		return err
+	}
+	if commits, uncommitted := workspace.Work(); commits > 0 || uncommitted > 0 {
+		return nil
 	}
 	// The user, or a child of this child, may work there too.
 	threads, err := s.storage.ListChatThreads(worktree)
@@ -191,11 +229,15 @@ func (s *ChatService) releaseAgentWorktree(ctx context.Context, child, worktree 
 	return s.removeAgentWorktree(ctx, worktree, workspace.Branch)
 }
 
-// removeAgentWorktree deletes the checkout and its branch. Git keeps a checkout
+// removeAgentWorktree deletes the checkouts and their branches. Git keeps a checkout
 // with uncommitted files.
 func (s *ChatService) removeAgentWorktree(ctx context.Context, id, branch string) error {
 	worktree, err := s.storage.GetWorktree(id)
 	if err != nil || worktree == nil {
+		return err
+	}
+	checkouts, err := s.storage.WorktreeCheckouts(id)
+	if err != nil {
 		return err
 	}
 	_, err = s.worktrees.queue.Run(worktree.ProjectID, func() (any, error) {
@@ -205,7 +247,9 @@ func (s *ChatService) removeAgentWorktree(ctx context.Context, id, branch string
 		return err
 	}
 	if s.worktrees.forget != nil {
-		s.worktrees.forget(id)
+		for _, checkout := range checkouts {
+			s.worktrees.forget(checkout.ID)
+		}
 	}
 	s.publishProjects()
 	return nil

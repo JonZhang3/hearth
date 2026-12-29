@@ -106,6 +106,42 @@ func worktreeRemoteBranchName(ctx context.Context, root, ref string) string {
 	return name
 }
 
+// defaultWorktreeBase is what a new branch of the repository starts from unless the
+// user names something else: the default branch of its remote, or else what is checked
+// out. It is empty if there is neither.
+func defaultWorktreeBase(ctx context.Context, root string) string {
+	for _, args := range [][]string{{"symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"}, {"symbolic-ref", "--quiet", "HEAD"}} {
+		if out, err := worktreeGit(ctx, root, args...); err == nil && strings.TrimSpace(out) != "" {
+			return strings.TrimSpace(out)
+		}
+	}
+	if _, err := worktreeGit(ctx, root, "rev-parse", "--verify", "HEAD"); err == nil {
+		return "HEAD"
+	}
+	return ""
+}
+
+// addWorktreeCheckout makes a checkout of the repository at target, on a new branch from
+// base or, with reuse, on the branch as it is. Its error is what Git said.
+func addWorktreeCheckout(ctx context.Context, root, target, branch, base string, reuse bool) error {
+	args := []string{"worktree", "add"}
+	if reuse {
+		args = append(args, "--", target, branch)
+	} else {
+		if strings.HasPrefix(base, "refs/remotes/") {
+			args = append(args, "--track")
+		}
+		args = append(args, "-b", branch, "--", target, base)
+	}
+	if out, err := worktreeGit(ctx, root, args...); err != nil {
+		return sshPromptError("WORKTREE_CREATE_FAILED", strings.TrimSpace(out))
+	}
+	// Best effort: the checkout works without the lock, which only keeps
+	// other tools from removing it behind Hearth's back.
+	_, _ = worktreeGit(ctx, root, "worktree", "lock", "--reason", hearthWorktreeLock, "--", target)
+	return nil
+}
+
 func (p *ProjectAdder) WorktreeCreateOptions(ctx context.Context, input c.WorktreeReferenceInput, fetch bool) (c.WorktreeCreateOptions, error) {
 	var options c.WorktreeCreateOptions
 	_, repository, err := p.localRepository(input.ProjectID, input.BindingID)
@@ -123,18 +159,8 @@ func (p *ProjectAdder) WorktreeCreateOptions(ctx context.Context, input c.Worktr
 	if input.RemoteRef != "" {
 		options.SuggestedBranch = worktreeRemoteBranchName(ctx, repository.RootPath, input.RemoteRef)
 	}
-	for _, args := range [][]string{{"symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"}, {"symbolic-ref", "--quiet", "HEAD"}} {
-		if out, e := worktreeGit(ctx, repository.RootPath, args...); e == nil && strings.TrimSpace(out) != "" {
-			ref := strings.TrimSpace(out)
-			options.DefaultBaseRef = &ref
-			break
-		}
-	}
-	if options.DefaultBaseRef == nil {
-		if _, e := worktreeGit(ctx, repository.RootPath, "rev-parse", "--verify", "HEAD"); e == nil {
-			head := "HEAD"
-			options.DefaultBaseRef = &head
-		}
+	if base := defaultWorktreeBase(ctx, repository.RootPath); base != "" {
+		options.DefaultBaseRef = &base
 	}
 	generated := [...]string{"Badger", "Cedar", "Dolphin", "Falcon", "Juniper", "Kestrel", "Lynx", "Maple", "Otter", "Puffin", "Raven", "Willow"}
 	occupied := map[string]bool{}
@@ -216,6 +242,8 @@ func (p *ProjectAdder) SearchWorktreeReferences(ctx context.Context, input c.Wor
 	return result, nil
 }
 
+// CreateWorktree makes a Worktree of a repository in a folder of its own, where the
+// other folders of the Project have their place beside it; see worktree_folder.go.
 func (p *ProjectAdder) CreateWorktree(ctx context.Context, input c.WorktreeCreateInput) (*c.WorktreeCreateResult, error) {
 	project, repository, err := p.localRepository(input.ProjectID, input.BindingID)
 	if err != nil {
@@ -239,6 +267,7 @@ func (p *ProjectAdder) CreateWorktree(ctx context.Context, input c.WorktreeCreat
 	if err != nil {
 		return nil, err
 	}
+	whole := ctx
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	if _, err = worktreeGit(ctx, repository.RootPath, "rev-parse", "--verify", "--end-of-options", base+"^{commit}"); err != nil {
@@ -292,8 +321,8 @@ func (p *ProjectAdder) CreateWorktree(ctx context.Context, input c.WorktreeCreat
 		if i > 1 {
 			candidate = fmt.Sprintf("%s-%d", slug, i)
 		}
-		target := filepath.Join(folder, candidate)
-		if _, err = os.Lstat(target); err == nil {
+		place := filepath.Join(folder, candidate)
+		if _, err = os.Lstat(place); err == nil {
 			continue
 		} else if !errors.Is(err, os.ErrNotExist) {
 			return nil, err
@@ -305,44 +334,34 @@ func (p *ProjectAdder) CreateWorktree(ctx context.Context, input c.WorktreeCreat
 				continue
 			}
 		}
-		args := []string{"worktree", "add"}
-		if input.ReuseExistingBranch {
-			args = append(args, "--", target, usedBranch)
-		} else {
-			if strings.HasPrefix(base, "refs/remotes/") {
-				args = append(args, "--track")
-			}
-			args = append(args, "-b", usedBranch, "--", target, base)
-		}
-		if out, e := worktreeGit(ctx, repository.RootPath, args...); e != nil {
-			return nil, sshPromptError("WORKTREE_CREATE_FAILED", strings.TrimSpace(out))
-		}
-		// Best effort: the checkout works without the lock, which only keeps
-		// other tools from removing it behind Hearth's back.
-		_, _ = worktreeGit(ctx, repository.RootPath, "worktree", "lock", "--reason", hearthWorktreeLock, "--", target)
-		path := canonicalProjectPath(target)
-		if err = p.storage.RetireLocalWorktree(path); err != nil {
+		if err = os.Mkdir(place, 0700); err != nil {
 			return nil, err
 		}
-		if err = p.syncFolder(ctx, *project, repository); err != nil {
+		target := filepath.Join(place, filepath.Base(repository.RootPath))
+		if err = addWorktreeCheckout(ctx, repository.RootPath, target, usedBranch, base, input.ReuseExistingBranch); err != nil {
+			_ = os.Remove(place)
 			return nil, err
 		}
-		added, err := p.projectWithWorktrees(project.ID)
+		worktree, err := p.recordCheckout(ctx, *project, repository, target, "", name)
 		if err != nil {
 			return nil, err
 		}
-		for i, w := range added.Worktrees {
-			if canonicalProjectPath(w.Path) != path {
-				continue
+		warning := options.FetchWarning
+		for _, binding := range input.AlsoBindingIDs {
+			// The Worktree is there; one that failed can still get its checkout later.
+			if _, _, err := p.isolateFolder(whole, worktree.ID, binding, ""); err != nil {
+				text := err.Error()
+				warning = &text
 			}
-			updated, e := p.storage.UpdateWorktreeDisplayName(w.ID, name)
-			if e != nil {
-				return nil, e
-			}
-			added.Worktrees[i] = *updated
-			return &c.WorktreeCreateResult{Project: *added, Worktree: *updated, Warning: options.FetchWarning}, nil
 		}
-		return nil, sshPromptError("WORKTREE_CREATE_FAILED", "Git created the worktree but Hearth could not find it.")
+		if err = p.linkFolders(whole, *worktree); err != nil {
+			return nil, err
+		}
+		saved, err := p.projectWithWorktrees(project.ID)
+		if err != nil {
+			return nil, err
+		}
+		return &c.WorktreeCreateResult{Project: *saved, Worktree: *worktree, Warning: warning}, nil
 	}
 	return nil, sshPromptError("WORKTREE_PATH_UNAVAILABLE", "A Worktree directory could not be allocated.")
 }

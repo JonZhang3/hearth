@@ -24,6 +24,8 @@ type ProjectAdder struct {
 	home, workRoot, iconRoot string
 	captureIcon              func(context.Context, c.Project) error
 	iconReads                KeyedOperationQueue
+	// layouts orders what changes the entries of one Worktree's folder.
+	layouts KeyedOperationQueue
 }
 
 func NewProjectAdder(storage *SQLiteStorage, home, workRoot string, captureIcon func(context.Context, c.Project) error) *ProjectAdder {
@@ -388,6 +390,10 @@ func (p *ProjectAdder) checkouts(project string, folder localFolder) ([]c.Worktr
 			path = resolved
 		} else {
 			availability = "unavailable"
+		}
+		// A link stands where a checkout that Git still knows was deleted.
+		if index != 0 && path == folder.root {
+			continue
 		}
 		if index != 0 {
 			detached, err := p.storage.IsLocalWorktreeDetached(project, path)

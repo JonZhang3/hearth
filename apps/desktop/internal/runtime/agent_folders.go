@@ -2,8 +2,9 @@ package runtime
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
-	"os"
+	"errors"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -19,61 +20,120 @@ type agentFolder struct {
 	Git  bool   `json:"git"`
 	// Current marks the folder that the Chat works in.
 	Current bool `json:"current,omitempty"`
+	// Original marks a repository that has no checkout yet in the Chat's Worktree. Its
+	// path leads to the user's own.
+	Original bool `json:"original,omitempty"`
 }
 
-// agentFolders lists the folders of the Project whose checkout is at cwd, with that
-// checkout in the place of its own folder. Folders that are not there now are left
-// out, as an agent may refuse to start with one. linked is true in a linked Worktree.
-// A path that is no checkout of a local Project has none.
-func (s *SQLiteStorage) agentFolders(cwd string) (folders []agentFolder, linked bool, err error) {
+// agentPlaces is what a Chat can reach of its Project.
+type agentPlaces struct {
+	folders []agentFolder
+	// linked is true in a linked Worktree, which keeps its work apart from the user's
+	// own folders.
+	linked bool
+	// root is the folder of such a Worktree, if it has one.
+	root string
+	// roots are the user's own folders behind the entries in folders, in that order.
+	roots []string
+}
+
+// agentPlaces lists the folders of the Project whose checkout is at cwd, with what a
+// Worktree has of its own in the place of the user's. Folders that are not there now are
+// left out, as an agent may refuse to start with one. A path that is no checkout of a
+// local Project has none.
+func (s *SQLiteStorage) agentPlaces(cwd string) (places agentPlaces, err error) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	rows, err := s.conn.QueryContext(context.Background(), `SELECT b.root_path,json_extract(b.snapshot_json,'$.vcs'),b.id=w.binding_id,w.is_main_worktree
-		FROM worktrees w JOIN project_host_bindings b ON b.project_id=w.project_id AND b.host_key='local'
-		WHERE w.path=? AND w.availability='available' ORDER BY b.position,b.rowid`, cwd)
+	var id string
+	err = s.conn.QueryRowContext(context.Background(), `SELECT w.id FROM worktrees w JOIN project_host_bindings b ON b.id=w.binding_id AND b.host_key='local'
+		WHERE w.path=? AND w.availability='available'`, cwd).Scan(&id)
+	var own *c.Worktree
+	if err == nil {
+		own, err = s.getWorktreeLocked(id)
+	}
+	s.mu.Unlock()
+	if errors.Is(err, sql.ErrNoRows) {
+		return places, nil
+	}
 	if err != nil {
-		return nil, false, err
+		return places, err
 	}
-	defer rows.Close()
-	for rows.Next() {
-		var path, vcs string
-		var current, main bool
-		if err := rows.Scan(&path, &vcs, &current, &main); err != nil {
-			return nil, false, err
-		}
-		folder := agentFolder{Name: filepath.Base(path), Path: path, Git: vcs == "git", Current: current}
-		if current {
-			folder.Path, linked = cwd, !main
-		} else if info, err := os.Stat(path); err != nil || !info.IsDir() {
-			continue
-		}
-		folders = append(folders, folder)
+	add := func(folder c.ProjectHostBinding, path string, original bool) {
+		places.folders = append(places.folders, agentFolder{Name: filepath.Base(folder.RootPath), Path: path, Git: folder.VCS == "git",
+			Current: own.BindingID != nil && *own.BindingID == folder.ID, Original: original})
+		places.roots = append(places.roots, folder.RootPath)
 	}
-	return folders, linked, rows.Err()
+	places.linked = !own.IsMainWorktree
+	if own.Shared() {
+		places.root = filepath.Dir(own.Path)
+		entries, err := s.worktreeEntries(*own)
+		if err != nil {
+			return places, err
+		}
+		for _, entry := range entries {
+			if entry.path != "" {
+				add(entry.folder, entry.path, entry.original())
+			}
+		}
+		return places, nil
+	}
+	folders, err := s.ListProjectHostBindings(own.ProjectID)
+	if err != nil {
+		return places, err
+	}
+	for _, folder := range folders {
+		if own.BindingID != nil && *own.BindingID == folder.ID {
+			add(folder, cwd, false)
+		} else if folder.Host.Kind == "local" && !folderGone(folder.RootPath) {
+			add(folder, folder.RootPath, false)
+		}
+	}
+	return places, nil
 }
 
 // writableFolders are the folders beside the checkout at cwd that its Chats may change
-// as freely as the checkout itself. A linked Worktree keeps its work apart from the
-// user's own folders, so its Chats ask first.
+// as freely as the checkout itself. In a Worktree with a folder of its own, that folder is
+// one: a write through a link in it still ends in the original, which is none. Folders
+// without version control can't be kept apart, so they stay open. Chats of an older
+// Worktree ask first.
 func (service *ChatService) writableFolders(cwd string) ([]string, error) {
-	folders, linked, err := service.storage.agentFolders(cwd)
-	if err != nil || linked {
+	places, err := service.storage.agentPlaces(cwd)
+	if err != nil || places.linked && places.root == "" {
 		return nil, err
 	}
 	var paths []string
-	for _, folder := range folders {
-		if !folder.Current {
-			paths = append(paths, folder.Path)
+	if places.root != "" {
+		paths = append(paths, places.root)
+	}
+	for i, folder := range places.folders {
+		if !folder.Current && (places.root == "" || !folder.Git) {
+			paths = append(paths, places.roots[i])
 		}
 	}
 	return paths, nil
 }
 
-// foldersRevision changes with the writable folders, which some agents take only when
+// readableFolders are the user's own repositories that the links in a Worktree's folder
+// lead to, or will if a checkout goes, which Chats there only read.
+func (service *ChatService) readableFolders(cwd string) ([]string, error) {
+	places, err := service.storage.agentPlaces(cwd)
+	if err != nil || places.root == "" {
+		return nil, err
+	}
+	var paths []string
+	for i, folder := range places.folders {
+		if !folder.Current && folder.Git {
+			paths = append(paths, places.roots[i])
+		}
+	}
+	return paths, nil
+}
+
+// foldersRevision changes with the folders beside the checkout at cwd, which some agents take only when
 // their process starts. A failed read shows when the process does.
 func (service *ChatService) foldersRevision(cwd string) string {
-	folders, _ := service.writableFolders(cwd)
-	return strings.Join(folders, "\x00")
+	writable, _ := service.writableFolders(cwd)
+	readable, _ := service.readableFolders(cwd)
+	return strings.Join(writable, "\x00") + "\x00\x00" + strings.Join(readable, "\x00")
 }
 
 // mayEnter tells whether an OpenCode request to leave the worktree only reaches folders
@@ -99,10 +159,11 @@ func (service *ChatService) folderNote(ctx context.Context, thread c.ChatThread,
 	if thread.IsSideChat() || thread.ProviderInstanceID == nil {
 		return "", "", nil
 	}
-	folders, linked, err := service.storage.agentFolders(cwd)
+	places, err := service.storage.agentPlaces(cwd)
 	if err != nil {
 		return "", "", err
 	}
+	folders := places.folders
 	payload := struct {
 		Kind    string        `json:"kind"`
 		Note    string        `json:"note"`
@@ -114,7 +175,11 @@ func (service *ChatService) folderNote(ctx context.Context, thread c.ChatThread,
 		payload.Note = "From the app, not part of the message: the folders of the user's project. It replaces any earlier list. " +
 			"You started in the one marked current. Work in the folder the request is about, or in several if it needs that; with @ the user names the one they mean. " +
 			"Before you first change something in another folder, read its AGENTS.md or CLAUDE.md, if it has one. Each Git repository has its own history, so run Git inside the one concerned."
-		if linked {
+		switch {
+		case places.root != "":
+			payload.Note += " This chat works in Git worktrees of its own. A repository marked original has none yet: its path leads to the user's own checkout, which you may read but must not change, neither through that path nor directly. " +
+				"Before you change something in one, call " + prepareRepositoryTool + " with its path. The same path then holds a new worktree, where you read the files again before you edit them."
+		case places.linked:
 			payload.Note += " This chat works in a Git worktree of its own. The other folders are the user's originals: read them freely, but change them only if the user asks for that."
 		}
 		raw, err := json.Marshal(payload)

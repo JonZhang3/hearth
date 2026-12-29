@@ -12,15 +12,52 @@ import (
 
 // InspectWorktreeRemoval checks repository safety and live ownership without
 // changing a checkout. The SSH unbind path uses the same inspection as deletion.
+// It covers every repository that has a checkout in the Worktree.
 func (p *ProjectAdder) InspectWorktreeRemoval(ctx context.Context, id string, sessions *ChatViewStore, resources *WorktreeResources) (*c.WorktreeRemoveInspection, error) {
-	worktree, err := p.storage.GetWorktree(id)
+	checkouts, err := p.storage.WorktreeCheckouts(id)
 	if err != nil {
 		return nil, err
 	}
-	if worktree == nil {
+	if len(checkouts) == 0 {
 		return nil, sshPromptError("WORKTREE_NOT_FOUND", "The Worktree does not exist.")
 	}
-	binding, err := p.storage.ResolveWorktreeBinding(id)
+	var result *c.WorktreeRemoveInspection
+	ids := make([]string, 0, len(checkouts))
+	for _, checkout := range checkouts {
+		one, err := p.inspectCheckoutRemoval(ctx, checkout)
+		if err != nil {
+			return nil, err
+		}
+		ids = append(ids, checkout.ID)
+		if result == nil {
+			result = one
+		} else if one.MergeStatus == "unmerged" || one.MergeStatus == "unknown" && result.MergeStatus == "merged" {
+			result.MergeStatus = one.MergeStatus
+		}
+		for _, blocker := range one.Blockers {
+			if !slices.Contains(result.Blockers, blocker) {
+				result.Blockers = append(result.Blockers, blocker)
+			}
+		}
+	}
+	blockers, err := resources.Blockers(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	result.Blockers = append(result.Blockers, blockers...)
+	drafts, err := sessions.ListDirtyDrafts()
+	if err != nil {
+		return nil, err
+	}
+	if slices.ContainsFunc(drafts, func(draft c.FileDraftRef) bool { return slices.Contains(ids, draft.WorktreeID) }) {
+		result.Blockers = append(result.Blockers, "dirty-draft")
+	}
+	return result, nil
+}
+
+// inspectCheckoutRemoval looks at one repository's checkout alone.
+func (p *ProjectAdder) inspectCheckoutRemoval(ctx context.Context, worktree c.Worktree) (*c.WorktreeRemoveInspection, error) {
+	binding, err := p.storage.ResolveWorktreeBinding(worktree.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -30,7 +67,7 @@ func (p *ProjectAdder) InspectWorktreeRemoval(ctx context.Context, id string, se
 	if binding.VCS != "git" {
 		return nil, sshPromptError("NOT_GIT_REPOSITORY", "Worktree removal requires a Git Project.")
 	}
-	result := &c.WorktreeRemoveInspection{WorktreeID: id, Path: worktree.Path, Branch: worktree.Branch, MergeStatus: "unknown", Blockers: []string{}}
+	result := &c.WorktreeRemoveInspection{WorktreeID: worktree.ID, Path: worktree.Path, Branch: worktree.Branch, MergeStatus: "unknown", Blockers: []string{}}
 	if worktree.IsMainWorktree {
 		result.Blockers = append(result.Blockers, "main-worktree")
 	}
@@ -93,21 +130,6 @@ func (p *ProjectAdder) InspectWorktreeRemoval(ctx context.Context, id string, se
 			result.MergeStatus = "merged"
 		} else if errors.As(err, &exit) && exit.ExitCode() == 1 {
 			result.MergeStatus = "unmerged"
-		}
-	}
-	blockers, err := resources.Blockers(ctx, []string{id})
-	if err != nil {
-		return nil, err
-	}
-	result.Blockers = append(result.Blockers, blockers...)
-	drafts, err := sessions.ListDirtyDrafts()
-	if err != nil {
-		return nil, err
-	}
-	for _, draft := range drafts {
-		if draft.WorktreeID == id {
-			result.Blockers = append(result.Blockers, "dirty-draft")
-			break
 		}
 	}
 	return result, nil

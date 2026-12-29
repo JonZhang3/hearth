@@ -5226,6 +5226,200 @@ func TestProjectHasSeveralFolders(t *testing.T) {
 	}
 }
 
+// A Worktree has a place for every folder of its Project: a link to the user's own, which
+// a checkout replaces at the same path once something is to change there. The user's own
+// folders are never changed, and the Worktree goes as a whole or not at all.
+func TestWorktreeHoldsTheFoldersOfItsProject(t *testing.T) {
+	t.Parallel()
+	storage, _ := sqliteFixture(t)
+	sessions, resources, queue := sqliteChatViews(t, storage), NewWorktreeResources(), &KeyedOperationQueue{}
+	adder := NewProjectAdder(storage, t.TempDir(), canonicalProjectPath(t.TempDir()), nil)
+	removal := NewProjectRemoval(storage, sessions, resources, queue)
+	folders, relink := NewProjectFolders(adder, removal), NewProjectRelink(adder, removal)
+	base := canonicalProjectPath(t.TempDir())
+	web, api, other, empty, docs := filepath.Join(base, "web"), filepath.Join(base, "api"), filepath.Join(base, "old", "api"), filepath.Join(base, "empty"), filepath.Join(base, "docs")
+	write := func(path, content string) {
+		t.Helper()
+		if err := errors.Join(os.MkdirAll(filepath.Dir(path), 0o700), os.WriteFile(path, []byte(content), 0o600)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	read := func(path string) string {
+		content, _ := os.ReadFile(path)
+		return string(content)
+	}
+	for _, root := range []string{web, api, other, empty, docs} {
+		write(filepath.Join(root, "file"), "original")
+		if root == docs {
+			continue
+		}
+		mustProjectGit(t, "init", "-b", "main", root)
+		if root != empty {
+			mustProjectGit(t, "-C", root, "add", ".")
+			mustProjectGit(t, "-C", root, "-c", "user.name=Test", "-c", "user.email=test@example.test", "commit", "-m", "start")
+		}
+	}
+	// request sends one of the folder requests that answer with all Projects.
+	request := func(handle func(context.Context, c.Request) (any, error), method string, input any) any {
+		t.Helper()
+		params, err := json.Marshal(input)
+		if err != nil {
+			t.Fatal(err)
+		}
+		result, err := handle(t.Context(), c.Request{Method: method, Params: params})
+		if err != nil {
+			t.Fatal(method, err)
+		}
+		return result
+	}
+	added := request(folders.Handle, "project.folders.add", c.ProjectFoldersInput{Paths: []string{web, api, other, docs}}).(*c.ProjectFoldersResult)
+	project := added.Project.Project.ID
+	bindings := map[string]string{}
+	bind := func(project *c.ProjectWithWorktrees) {
+		for _, binding := range *project.HostBindings {
+			bindings[binding.RootPath] = binding.ID
+		}
+	}
+	bind(added.Project)
+	// A branch of the Worktree's name is in use in one repository already.
+	mustProjectGit(t, "-C", other, "branch", "orders")
+	created, err := adder.CreateWorktree(t.Context(), c.WorktreeCreateInput{ProjectID: project, Name: "orders", AlsoBindingIDs: []string{bindings[other]}})
+	if err != nil || created.Warning != nil {
+		t.Fatal(created, err)
+	}
+	worktree := created.Worktree
+	place := filepath.Dir(worktree.Path)
+	// layout tells for each entry of the Worktree's folder where it leads.
+	layout := func() map[string]string {
+		t.Helper()
+		entries, err := os.ReadDir(place)
+		if err != nil {
+			t.Fatal(err)
+		}
+		found := map[string]string{}
+		for _, entry := range entries {
+			path, err := filepath.EvalSymlinks(filepath.Join(place, entry.Name()))
+			if err != nil {
+				path = "nowhere"
+			}
+			found[entry.Name()] = path
+		}
+		return found
+	}
+	own := func(name string) string { return filepath.Join(place, name) }
+	if got, want := layout(), map[string]string{"web": own("web"), "api": own("api"), "api-2": api, "docs": docs}; !maps.Equal(got, want) {
+		t.Fatalf("the Worktree has %v, want %v", got, want)
+	}
+	if places, err := storage.agentPlaces(worktree.Path); err != nil || places.root != place || len(places.folders) != 4 ||
+		places.folders[1] != (agentFolder{Name: "api", Path: own("api-2"), Git: true, Original: true}) || places.folders[2].Path != own("api") || places.folders[2].Original {
+		t.Fatalf("an agent is told %+v, %v", places, err)
+	}
+
+	isolate := func(root string) (*c.Worktree, bool, error) {
+		return adder.isolateFolder(t.Context(), worktree.ID, bindings[root], "")
+	}
+	checkout, fresh, err := isolate(api)
+	if err != nil || !fresh || checkout.Path != own("api-2") || *checkout.Branch != "orders" || !checkout.Beside() {
+		t.Fatalf("%+v %v %v", checkout, fresh, err)
+	}
+	if again, fresh, err := isolate(api); err != nil || fresh || again.ID != checkout.ID {
+		t.Fatalf("a repository got two checkouts in one Worktree: %+v %v %v", again, fresh, err)
+	}
+	if _, _, err := isolate(docs); !refusedWith(err, "NOT_GIT_REPOSITORY") {
+		t.Fatal("a plain folder got a checkout", err)
+	}
+	write(filepath.Join(own("api-2"), "file"), "changed")
+	if read(filepath.Join(api, "file")) != "original" {
+		t.Fatal("work in the Worktree reached the user's own repository")
+	}
+	listed, err := adder.RefreshLocal(t.Context(), project)
+	if err != nil {
+		t.Fatal(err)
+	}
+	beside := map[string]string{}
+	for _, w := range listed.Worktrees {
+		if w.Beside() && *w.OwnerWorktreeID == worktree.ID {
+			beside[w.Path] = *w.Branch
+		}
+	}
+	if want := map[string]string{own("api"): "orders-2", own("api-2"): "orders"}; !maps.Equal(beside, want) || len(listed.Worktrees) != 4+3 {
+		t.Fatalf("the other checkouts are %v, want %v", beside, want)
+	}
+
+	// A folder that joins gets its place, and a repository without a commit stays as it is.
+	bind(request(folders.Handle, "project.folders.add", c.ProjectFoldersInput{ProjectID: project, Paths: []string{empty}}).(*c.ProjectFoldersResult).Project)
+	if err := adder.linkFolders(t.Context(), worktree); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := isolate(empty); !refusedWith(err, "WORKTREE_FOLDER_EMPTY") || layout()["empty"] != empty {
+		t.Fatalf("%v, %v", err, layout())
+	}
+
+	remove := func(input c.WorktreeRemoveInput) (*c.WorktreeRemoveResult, error) {
+		input.WorktreeID = worktree.ID
+		return adder.RemoveWorktree(t.Context(), input, sessions, resources)
+	}
+	// Changes in any repository keep all of them.
+	if _, err := remove(c.WorktreeRemoveInput{DeleteWorktree: true}); !refusedWith(err, "WORKTREE_REMOVE_BLOCKED") || len(layout()) != 5 || read(filepath.Join(own("api-2"), "file")) != "changed" {
+		t.Fatalf("unsaved work did not keep the Worktree: %v", err)
+	}
+	// Someone deletes a checkout, and its repository moves.
+	if err := os.RemoveAll(own("api-2")); err != nil {
+		t.Fatal(err)
+	}
+	moved := filepath.Join(base, "moved")
+	if err := os.Rename(api, moved); err != nil {
+		t.Fatal(err)
+	}
+	request(relink.Handle, "project.relink", c.ProjectRelinkInput{ProjectID: project, BindingID: bindings[api], Path: moved})
+	bindings[moved] = bindings[api]
+	if err := adder.linkFolders(t.Context(), worktree); err != nil {
+		t.Fatal(err)
+	}
+	refreshed, err := adder.RefreshLocal(t.Context(), project)
+	if err != nil || layout()["api-2"] != moved || !slices.ContainsFunc(refreshed.Worktrees, func(w c.Worktree) bool { return w.Path == moved && w.IsMainWorktree }) {
+		t.Fatalf("the lost checkout is no link again: %v, %+v, %v", layout(), refreshed, err)
+	}
+	if again, fresh, err := isolate(moved); err != nil || !fresh || again.ID != checkout.ID || again.Path != checkout.Path {
+		t.Fatalf("the repository did not get its checkout back: %+v %v %v", again, fresh, err)
+	}
+
+	// Hidden and shown again, it is the same Worktree.
+	if _, err := remove(c.WorktreeRemoveInput{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := adder.Add(t.Context(), c.ProjectAddInput{Path: worktree.Path, Mode: "detect"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := adder.RefreshLocal(t.Context(), project); err != nil {
+		t.Fatal(err)
+	}
+	if checkouts, err := storage.WorktreeCheckouts(worktree.ID); err != nil || len(checkouts) != 3 {
+		t.Fatalf("not all repositories came back: %+v %v", checkouts, err)
+	}
+
+	// A repository that leaves the Project keeps its work, as a Worktree by itself.
+	projects := request(folders.Handle, "project.folder.remove", c.ProjectFolderInput{ProjectID: project, BindingID: bindings[other]}).([]c.ProjectWithWorktrees)
+	at := slices.IndexFunc(projects, func(p c.ProjectWithWorktrees) bool { return p.Project.RootPath == other })
+	if at < 0 || !slices.ContainsFunc(projects[at].Worktrees, func(w c.Worktree) bool { return w.Path == own("api") && w.OwnerWorktreeID == nil }) {
+		t.Fatalf("%+v", projects)
+	}
+	if _, err := remove(c.WorktreeRemoveInput{DeleteWorktree: true, DeleteBranch: true}); err != nil {
+		t.Fatal(err)
+	}
+	if got := layout(); !maps.Equal(got, map[string]string{"api": own("api")}) {
+		t.Fatalf("the Worktree left %v", got)
+	}
+	if worktreeRefExists(t.Context(), web, "refs/heads/orders") || len(adder.inspect(t.Context(), moved)) != 1 {
+		t.Fatal("a branch or checkout stayed behind")
+	}
+	for _, root := range []string{web, moved, other, empty, docs} {
+		if read(filepath.Join(root, "file")) != "original" {
+			t.Fatalf("the user's own %s was changed", root)
+		}
+	}
+}
+
 // When a folder with several Projects moved, relinking one finds the others.
 func TestRelinkFindsProjectsThatMovedAlong(t *testing.T) {
 	t.Parallel()

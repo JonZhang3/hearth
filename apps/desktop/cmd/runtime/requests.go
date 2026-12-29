@@ -225,9 +225,15 @@ func (rpc *runtimeRequests) handle(ctx context.Context, request c.Request) (any,
 			return nil, &c.RuntimeError{Code: "WORKTREE_NOT_FOUND", Message: "The Worktree does not exist."}
 		}
 		return rpc.queue.Run(w.ProjectID, func() (any, error) {
+			checkouts, err := rpc.storage.WorktreeCheckouts(w.ID)
+			if err != nil {
+				return nil, err
+			}
 			result, err := rpc.projects.RemoveWorktree(ctx, input, rpc.snapshots, rpc.resources)
 			if err == nil {
-				rpc.navigation.ForgetWorktree(input.WorktreeID)
+				for _, checkout := range checkouts {
+					rpc.navigation.ForgetWorktree(checkout.ID)
+				}
 			}
 			return result, err
 		})

@@ -123,7 +123,10 @@ func (s *SQLiteStorage) moveFoldersLocked(ctx context.Context, selected, paramet
 			return err
 		}
 	}
-	return nil
+	// A checkout whose Worktree is in another Project now is a Worktree by itself.
+	_, err := s.conn.ExecContext(ctx, `UPDATE worktrees SET owner_worktree_id=NULL
+		WHERE project_id<>(SELECT owner.project_id FROM worktrees owner WHERE owner.id=worktrees.owner_worktree_id)`)
+	return err
 }
 
 // settleFirstFolderLocked numbers a Project's folders in their order, with a

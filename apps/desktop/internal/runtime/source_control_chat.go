@@ -192,14 +192,16 @@ func (s *SQLiteStorage) holdChats(ctx context.Context, worktree, except string) 
 	}, nil
 }
 
-// sharedCheckoutsLocked lists a Worktree with those whose Chats may change it as freely
-// as its own: the main checkouts of one Project do so with each other.
+// sharedCheckoutsLocked lists a checkout with those whose Chats may change it as freely
+// as its own: the main checkouts of one Project do so with each other, and so do the
+// repositories in one Worktree.
 func (s *SQLiteStorage) sharedCheckoutsLocked(ctx context.Context, worktree string) ([]string, error) {
 	rows, err := s.conn.QueryContext(ctx, `SELECT o.id FROM worktrees w
 		JOIN project_host_bindings b ON b.id=w.binding_id AND b.host_key='local'
 		JOIN project_host_bindings ob ON ob.project_id=b.project_id AND ob.host_key='local'
 		JOIN worktrees o ON o.binding_id=ob.id AND o.is_main_worktree
-		WHERE w.id=? AND w.is_main_worktree AND o.id<>w.id`, worktree)
+		WHERE w.id=?1 AND w.is_main_worktree AND o.id<>w.id
+		UNION ALL SELECT o.id FROM worktrees w JOIN worktrees o ON o.owner_worktree_id=w.owner_worktree_id WHERE w.id=?1 AND o.id<>w.id`, worktree)
 	if err != nil {
 		return nil, err
 	}

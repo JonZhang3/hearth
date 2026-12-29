@@ -764,6 +764,12 @@ func (service *ChatService) runTurn(ctx context.Context, execution *chatExecutio
 			defer func() { _ = lease.Close() }()
 		}
 	}
+	if service.worktrees != nil {
+		if err := service.worktrees.projects.linkFolders(ctx, *worktree); err != nil {
+			// The Chat's own checkout works without its neighbours.
+			log.Printf("Links in the Worktree %s: %v", worktree.Path, err)
+		}
+	}
 	execution.turnRoot = worktree.Path
 	if execution.turnCheckouts, err = service.storage.otherCheckouts(ctx, worktree.ID); err != nil {
 		finish(err)

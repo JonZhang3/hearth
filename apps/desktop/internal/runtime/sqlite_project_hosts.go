@@ -121,16 +121,16 @@ func (s *SQLiteStorage) GetWorktree(id string) (*c.Worktree, error) {
 }
 func (s *SQLiteStorage) getWorktreeLocked(id string) (*c.Worktree, error) {
 	var project, path, availability string
-	var binding, branch, head, display any
+	var binding, branch, head, display, owner any
 	var main int
-	err := s.conn.QueryRowContext(context.Background(), `SELECT project_id,binding_id,path,branch,head,is_main_worktree,`+presentedAvailability+`,display_name FROM worktrees WHERE id=?`, id).Scan(&project, &binding, &path, &branch, &head, &main, &availability, &display)
+	err := s.conn.QueryRowContext(context.Background(), `SELECT project_id,binding_id,path,branch,head,is_main_worktree,`+presentedAvailability+`,display_name,owner_worktree_id FROM worktrees WHERE id=?`, id).Scan(&project, &binding, &path, &branch, &head, &main, &availability, &display, &owner)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	raw, err := json.Marshal(map[string]any{"id": id, "projectId": project, "bindingId": binding, "path": path, "branch": branch, "head": head, "isMainWorktree": main == 1, "availability": availability, "displayName": display})
+	raw, err := json.Marshal(map[string]any{"id": id, "projectId": project, "bindingId": binding, "path": path, "branch": branch, "head": head, "isMainWorktree": main == 1, "availability": availability, "displayName": display, "ownerWorktreeId": owner})
 	if err != nil {
 		return nil, err
 	}

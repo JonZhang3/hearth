@@ -301,8 +301,11 @@ func (s *SQLiteStorage) agentResultLocked(child *c.ChatThread, turn, outcome str
 	if settled := child.AgentRun; settled != nil && settled.TurnID == turn && settled.Workspace != nil {
 		run.Workspace = settled.Workspace
 		result.Workspace = &agentResultWorkspace{ChatAgentWorkspace: *settled.Workspace}
-		if settled.Workspace.Commits > 0 || settled.Workspace.Uncommitted > 0 {
+		if commits, uncommitted := settled.Workspace.Work(); commits > 0 || uncommitted > 0 {
 			result.Workspace.Note = agentWorkspaceNote
+			if len(settled.Workspace.Others) > 0 {
+				result.Workspace.Note += " Do the same for each of otherRepositories, in your own worktree of that repository."
+			}
 		}
 	}
 	ctx := context.Background()

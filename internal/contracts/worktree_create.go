@@ -8,6 +8,9 @@ type WorktreeCreateInput struct {
 	BaseRef             string `json:"baseRef,omitempty"`
 	BranchName          string `json:"branchName,omitempty"`
 	ReuseExistingBranch bool   `json:"reuseExistingBranch"`
+	// AlsoBindingIDs are other repositories of the Project that get a checkout
+	// from the start. The rest get theirs when it is needed.
+	AlsoBindingIDs []string `json:"alsoBindingIds,omitempty"`
 	// RequiredPaths are files and directories the base must hold. Without one
 	// of them nothing is created.
 	RequiredPaths []string `json:"requiredPaths,omitempty"`

@@ -3,7 +3,10 @@ package runtime
 import (
 	"cmp"
 	"context"
+	"errors"
+	"io/fs"
 	"maps"
+	"os"
 	"path/filepath"
 	"slices"
 
@@ -33,13 +36,12 @@ type turnCheckout struct{ id, root string }
 // path in it.
 type turnPlace struct{ checkout, path string }
 
-// otherCheckouts lists the folders of a Worktree's Project other than that Worktree. The
-// folder a linked Worktree belongs to is one, as an agent can leave its Worktree.
-func (s *SQLiteStorage) otherCheckouts(ctx context.Context, worktree string) (checkouts []turnCheckout, err error) {
+// mainCheckouts lists the folders of a Worktree's Project other than that Worktree.
+func (s *SQLiteStorage) mainCheckouts(ctx context.Context, worktree string) (checkouts []turnCheckout, err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	rows, err := s.conn.QueryContext(ctx, `SELECT o.id,o.path FROM worktrees w JOIN worktrees o ON o.project_id=w.project_id AND o.id<>w.id
-		WHERE w.id=? AND w.project_id<>? AND o.is_main_worktree=1 AND o.availability='available'`, worktree, c.StandaloneProjectID)
+		WHERE w.id=? AND o.is_main_worktree=1 AND o.availability='available'`, worktree)
 	if err != nil {
 		return nil, err
 	}
@@ -52,6 +54,44 @@ func (s *SQLiteStorage) otherCheckouts(ctx context.Context, worktree string) (ch
 		checkouts = append(checkouts, checkout)
 	}
 	return checkouts, rows.Err()
+}
+
+// otherCheckouts lists the checkouts beside a Worktree's own that its Chats may change, by
+// every path that leads there: those in the Worktree's folder, behind a link or not, and
+// the folders of its Project. The folder a linked Worktree belongs to is one, as an agent
+// can leave its Worktree.
+func (s *SQLiteStorage) otherCheckouts(ctx context.Context, id string) ([]turnCheckout, error) {
+	worktree, err := s.GetWorktree(id)
+	if err != nil || worktree == nil || worktree.ProjectID == c.StandaloneProjectID {
+		return nil, err
+	}
+	checkouts, err := s.WorktreeCheckouts(id)
+	if err != nil {
+		return nil, err
+	}
+	var others []turnCheckout
+	for _, checkout := range checkouts[1:] {
+		if info, err := os.Lstat(checkout.Path); err == nil && info.IsDir() {
+			others = append(others, turnCheckout{checkout.ID, checkout.Path})
+		}
+	}
+	mains, err := s.mainCheckouts(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if worktree.Shared() {
+		// A Worktree whose folder is gone can't run a Chat, but its history stays readable.
+		links, err := folderLinks(filepath.Dir(worktree.Path))
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return nil, err
+		}
+		for _, main := range mains {
+			if link := links[accountPathKey(main.root)]; link != "" {
+				others = append(others, turnCheckout{main.id, link})
+			}
+		}
+	}
+	return append(others, mains...), nil
 }
 
 // place finds the checkout of a path that an agent reported, which may be relative to the

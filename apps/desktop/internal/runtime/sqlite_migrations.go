@@ -36,6 +36,15 @@ var sqliteMigrations = []sqliteMigration{
 	{version: 9, apply: migrateServicePlugins},
 	{version: 10, apply: migrateAgentWorktrees},
 	{version: 11, apply: migrateProjectFolders},
+	{version: 12, apply: migrateWorktreeFolders},
+}
+
+// migrateWorktreeFolders lets a Worktree hold checkouts of several repositories.
+// A Worktree with a folder for them names itself as the owner, the further
+// checkouts in it name that one. Older Worktrees have none.
+func migrateWorktreeFolders(ctx context.Context, s *SQLiteStorage) error {
+	_, err := s.conn.ExecContext(ctx, `ALTER TABLE worktrees ADD COLUMN owner_worktree_id TEXT REFERENCES worktrees(id) ON DELETE SET NULL`)
+	return err
 }
 
 // migrateProjectFolders lets a Project have several folders on this computer.

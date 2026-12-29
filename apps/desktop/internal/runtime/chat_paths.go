@@ -74,8 +74,8 @@ func (service *ChatService) searchedFolders(worktree c.Worktree) ([]agentFolder,
 	if err != nil || binding == nil || binding.Host.Kind != "local" {
 		return nil, err
 	}
-	folders, _, err := service.storage.agentFolders(worktree.Path)
-	return folders, err
+	places, err := service.storage.agentPlaces(worktree.Path)
+	return places.folders, err
 }
 
 // searchChatFolders searches the folders of a Project together. One that can't be read

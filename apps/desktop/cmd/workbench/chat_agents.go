@@ -240,11 +240,12 @@ func (d *desktop) agentBranchWork(a c.ChatAgent) string {
 		return ""
 	}
 	commits, uncommitted := "", ""
-	if count := a.Run.Workspace.Commits; count > 0 {
+	count, files := a.Run.Workspace.Work()
+	if count > 0 {
 		commits = d.tr.ChatAgentsBranchCommits(count)
 	}
-	if count := a.Run.Workspace.Uncommitted; count > 0 {
-		uncommitted = d.tr.ChatAgentsBranchUncommitted(count)
+	if files > 0 {
+		uncommitted = d.tr.ChatAgentsBranchUncommitted(files)
 	}
 	return joinAgentMeta(commits, uncommitted)
 }

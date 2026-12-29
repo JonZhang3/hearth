@@ -197,8 +197,10 @@ func (s *SQLiteStorage) RetireLocalWorktree(path string) error {
 func (s *SQLiteStorage) settleDetachedLocalWorktree(path, availability string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	_, err := s.conn.ExecContext(context.Background(), `UPDATE worktrees SET availability=? WHERE availability='detached' AND path=?
-		AND binding_id IN (SELECT id FROM project_host_bindings WHERE host_key='local')`, availability, path)
+	// All repositories of a Worktree were hidden together.
+	_, err := s.conn.ExecContext(context.Background(), `UPDATE worktrees SET availability=? WHERE availability='detached' AND coalesce(owner_worktree_id,id) IN (
+		SELECT coalesce(w.owner_worktree_id,w.id) FROM worktrees w JOIN project_host_bindings b ON b.id=w.binding_id
+		WHERE w.path=? AND w.availability='detached' AND b.host_key='local')`, availability, path)
 	return err
 }
 
