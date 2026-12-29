@@ -2092,6 +2092,72 @@ func TestChatStopRacingCompletionPreservesQueue(t *testing.T) {
 	}
 }
 
+// A parent that reads its child before the result reaches it gets the whole result
+// then, and not a second time when its own Turn ends. A child at work has none yet.
+func TestAgentResultReadEarlyIsNotDeliveredAgain(t *testing.T) {
+	t.Parallel()
+	db, _, service := sqliteChatFixture(t, "ws")
+	seedSQLiteThread(t, db, "ws", "parent", map[string]any{
+		"status": "running", "activeTurnId": "owner", "providerInstanceId": "provider", "modelId": "model",
+		"latestTurn": c.ChatLatestTurn{TurnID: "owner", State: "running", RequestedAt: chatNow()},
+	})
+	for _, child := range []string{"read", "unread"} {
+		seedSQLiteThread(t, db, "ws", child, map[string]any{
+			"createdBy": "agent", "parentThreadId": "parent", "status": "running", "title": child,
+			"agentRun":   c.ChatAgentRun{TurnID: "turn", Workspace: &c.ChatAgentWorkspace{Branch: "branch-of-" + child, Commits: 1}},
+			"latestTurn": c.ChatLatestTurn{TurnID: "turn", State: "running"},
+		})
+		db.mu.Lock()
+		err := db.recordAgentTaskLocked("parent", child, "task-"+child, "investigate", "owner")
+		if err == nil {
+			err = db.startAgentTaskLocked(child, "task-"+child)
+		}
+		db.mu.Unlock()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	read := func() string {
+		t.Helper()
+		page, err := service.callAgentTool(t.Context(), "parent", threadReaderTool(), json.RawMessage(`{"threadId":"read"}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return page
+	}
+	if page := read(); c.IsChatSystemMessage(page) {
+		t.Fatalf("a child at work gave a result: %s", page)
+	}
+	for _, child := range []string{"read", "unread"} {
+		if err := db.mutateChat(child, func(thread *c.ChatThread, w *chatWrite) error {
+			thread.Status, thread.LatestTurn.State = "idle", "done"
+			w.Messages = append(w.Messages, c.ChatMessage{ID: "answer-" + child, ThreadID: child, LogicalTurnID: "turn", Role: "assistant", Stream: "assistant", Content: "answer from " + child, CreatedAt: chatNow(), UpdatedAt: chatNow()})
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if page := read(); !c.IsChatSystemMessage(page) || !strings.Contains(page, "answer from read") || !strings.Contains(page, "branch-of-read") || strings.Contains(page, "answer from unread") {
+		t.Fatalf("the parent did not get the child's whole result: %s", page)
+	}
+	if page := read(); c.IsChatSystemMessage(page) {
+		t.Fatalf("the result was given twice: %s", page)
+	}
+	if err := db.mutateChat("parent", func(thread *c.ChatThread, _ *chatWrite) error {
+		waiting, err := db.settleAgentTurnLocked(thread, "owner", true)
+		if err == nil && !waiting {
+			t.Error("the Turn ended without the unread result")
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	input, _, _, err := service.advanceAgentTurn("parent")
+	if err != nil || input == nil || strings.Contains(input.Content, "answer from read") || !strings.Contains(input.Content, "answer from unread") {
+		t.Fatalf("the Turn went on with the wrong results: %+v %v", input, err)
+	}
+}
+
 // An Agent's result continues the parent's Turn that sent the task: the
 // parent stays running until it has read every result, which arrives as
 // Runtime input rather than a queued user message, and the Turn keeps one

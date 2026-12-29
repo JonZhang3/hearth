@@ -91,9 +91,15 @@ func (s *ChatService) callAgentTool(ctx context.Context, parent string, t agentT
 		result, err = s.handleAgent(ctx, c.Request{ID: uuid.NewString(), Method: "chat.agents." + t.method, Params: q})
 	}
 	if agents, ok := result.([]c.ChatAgent); ok {
-		// The user answers a child's request; its details are not for the parent.
+		// The user answers a child's request; its details are not for the parent. What
+		// a child reported reaches the parent as its result, once.
 		for i := range agents {
 			agents[i].Request = nil
+			if agents[i].Run != nil {
+				run := *agents[i].Run
+				run.Report = ""
+				agents[i].Run = &run
+			}
 		}
 	}
 	if err != nil {
