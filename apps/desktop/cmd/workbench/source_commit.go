@@ -287,13 +287,10 @@ func (s *sourceWorktree) openCommitDialog() {
 	s.commitOpen = true
 }
 
-// sourceCommitDialog mounts the active Worktree's commit dialog, which Chat
+// sourceCommitDialog mounts a Worktree's commit dialog, which Chat
 // details opens through openCommitDialog.
-func (d *desktop) sourceCommitDialog(ctx *n.Context) {
-	if d.data == nil || d.data.Session == nil || !d.explorerGitEnabled(d.data.Session.WorktreeID) {
-		return
-	}
-	s := d.sourceWorktreeFor(d.data.Session.WorktreeID)
+func (d *desktop) sourceCommitDialog(ctx *n.Context, worktree string) {
+	s := d.sourceWorktreeFor(worktree)
 	if s.status == nil {
 		return
 	}

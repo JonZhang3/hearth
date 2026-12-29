@@ -13,7 +13,9 @@ type ContextMenuAction struct {
 	Heading               bool
 	OmitIconPlaceholder   bool
 	// Value is the current setting shown on the trailing side of a menu item.
-	Value                 string
+	Value string
+	// RenderValue draws Value in its own way. Value stays what is measured and read out.
+	RenderValue           func(*n.Context)
 	HintKeys              []string
 	Checked               *bool
 	Children              []ContextMenuAction
@@ -234,7 +236,9 @@ func (t *Theme) contextItem(c *n.Context, item n.Element, action ContextMenuActi
 		}
 		if action.Value != "" || submenu {
 			n.Row(c).MinWidth(0).MaxWidthPercent(56).Shrink(0).Gap(8).AlignItems(n.Center).AccessHidden(true).Children(func() {
-				if action.Value != "" {
+				if action.RenderValue != nil {
+					action.RenderValue(c)
+				} else if action.Value != "" {
 					n.Text(c, action.Value).SingleLine().MinWidth(0).Shrink(1).TextColor(t.Tokens.Color("muted-foreground"))
 				}
 				if submenu {

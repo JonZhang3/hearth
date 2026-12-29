@@ -3319,5 +3319,13 @@
   "projectFolders.mergeManyDescription": "Their Chats, worktrees and commands move to {target}. The files stay where they are.",
   "projectFolders.merge": "Merge",
   "projectSettings.noWorktrees": "No worktrees yet.",
-  "errorTitles.projectFolder": "Couldn’t change the project’s folders"
+  "errorTitles.projectFolder": "Couldn’t change the project’s folders",
+  "panelFolder.choose": "Folder shown: {name}",
+  "panelFolder.missing": "{name} is not in this worktree yet",
+  "panelFolder.missingDescription": "It is added automatically when something needs to change.",
+  "panelFolder.add": "Add now",
+  "panelFolder.addFailed": "Could not add the repository",
+  "worktreeCreate.repositories": "Repositories",
+  "worktreeCreate.repositoriesHint": "Other repositories are added automatically when something needs to change.",
+  "userErrors.worktreeRepositoryEmpty": "This repository has no commit yet. Make a first commit, then try again."
 }

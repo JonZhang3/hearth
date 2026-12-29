@@ -260,7 +260,7 @@ func (d *desktop) projectSettingsWorktrees(ctx *n.Context, project c.ProjectWith
 		first := true
 		for _, w := range project.Worktrees {
 			hostID, hostLabel := worktreeSSHHost(project, w)
-			if w.Availability == "removed" || w.IsMainWorktree && hostID == "" {
+			if w.Availability == "removed" || w.Beside() || w.IsMainWorktree && hostID == "" {
 				continue
 			}
 			if !first {

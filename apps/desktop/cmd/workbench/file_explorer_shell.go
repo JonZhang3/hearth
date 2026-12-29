@@ -6,6 +6,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"slices"
 
 	"github.com/JonZhang3/hearth/apps/desktop/internal/app"
 	c "github.com/JonZhang3/hearth/internal/contracts"
@@ -72,33 +73,49 @@ func (d *desktop) writeExplorerVisibility(v *explorerView) {
 	}
 }
 
-// explorerWatchTarget returns the file tree to keep watched: the one the
-// right Sidebar shows, or the presented Worktree's when Git decorations or
-// open file and Diff tabs depend on disk changes.
-func (d *desktop) explorerWatchTarget(shown *explorerView) *explorerView {
-	if shown != nil || d.data == nil || d.data.Session == nil {
-		return shown
+// explorerWatchTargets returns the file trees to keep watched: the one the
+// right Sidebar shows, the presented Worktree's when Git decorations depend on
+// disk changes, and those that open file and Diff Tabs belong to.
+func (d *desktop) explorerWatchTargets(shown *explorerView) []*explorerView {
+	if d.data == nil || d.data.Session == nil {
+		return nil
 	}
-	if d.explorerGitEnabled(d.data.Session.WorktreeID) {
-		return d.explorerView()
-	}
-	for _, item := range d.data.Session.Tabs {
-		file, isFile := item.(*c.FileTab)
-		_, isDiff := item.(*c.GitDiffTab)
-		if (isFile && file.ExternalPath == nil) || isDiff {
-			return d.explorerView()
+	var targets []*explorerView
+	add := func(v *explorerView) {
+		if !slices.Contains(targets, v) {
+			targets = append(targets, v)
 		}
 	}
-	return nil
+	if d.explorerGitEnabled(d.data.Session.WorktreeID) {
+		add(d.explorerView())
+	}
+	if shown != nil {
+		add(shown)
+		if folder, ok := d.panelFolder(true); ok && folder.worktree != "" {
+			add(d.explorerViewOf(folder.worktree))
+		}
+	}
+	for _, item := range d.data.Session.Tabs {
+		worktree := ""
+		switch tab := item.(type) {
+		case *c.FileTab:
+			if tab.ExternalPath == nil {
+				worktree = tab.In()
+			}
+		case *c.GitDiffTab:
+			worktree = tab.In()
+		}
+		if d.viewShows(worktree) {
+			add(d.explorerViewOf(worktree))
+		}
+	}
+	return targets
 }
 
 // syncExplorerWatch starts the watch, or stops it for a missing or removed
 // checkout: there is nothing to watch or re-read, and trying would only
 // raise a failure toast whenever its read-only Chat is shown.
 func (d *desktop) syncExplorerWatch(watch *explorerView) {
-	if watch == nil {
-		return
-	}
 	if !d.worktreeBrowsable(watch.worktree) {
 		if watch.watchStarted {
 			d.stopExplorerView(watch)
@@ -167,9 +184,9 @@ func (d *desktop) startExplorerWatch(v *explorerView) {
 						d.refreshExplorerGit(v)
 					}
 				}
-				if event.Overflow && d.data.Session != nil && d.data.Session.WorktreeID == v.worktree {
+				if event.Overflow && d.data.Session != nil {
 					for _, tab := range d.data.Session.Tabs {
-						if file, ok := tab.(*c.FileTab); ok && file.ExternalPath == nil {
+						if file, ok := tab.(*c.FileTab); ok && file.ExternalPath == nil && file.In() == v.worktree {
 							changes = append(changes, app.ExplorerWatchChange{Path: file.RelativePath, Change: "changed"})
 						}
 					}
@@ -261,18 +278,19 @@ func (d *desktop) stopExplorerView(v *explorerView) {
 	}
 	v.watchStarted = false
 }
-func (d *desktop) activateExplorerView(v *explorerView) {
-	id := ""
-	if v != nil {
-		id = v.worktree
+
+// activateExplorerViews ends the watch of every file tree that is not among those in use.
+func (d *desktop) activateExplorerViews(views []*explorerView) {
+	active := make([]string, 0, len(views))
+	for _, v := range views {
+		active = append(active, v.worktree)
 	}
-	if d.explorer.activeWorktree == id {
-		return
+	for _, id := range d.explorer.activeWorktrees {
+		if previous := d.explorer.views[id]; previous != nil && !slices.Contains(active, id) {
+			d.stopExplorerView(previous)
+		}
 	}
-	if previous := d.explorer.views[d.explorer.activeWorktree]; previous != nil {
-		d.stopExplorerView(previous)
-	}
-	d.explorer.activeWorktree = id
+	d.explorer.activeWorktrees = active
 }
 
 func (d *desktop) explorerDialogs(ctx *n.Context) {

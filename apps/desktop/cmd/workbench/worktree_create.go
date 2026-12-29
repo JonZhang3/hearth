@@ -17,32 +17,52 @@ import (
 	"github.com/google/uuid"
 )
 
-type sidebarWorktreeCreate struct {
-	bindings                           []c.ProjectHostBinding
-	binding, operation, signature      string
-	projectName                        string
-	open, busy, loading                bool
-	project, name, branch, query, base string
-	options                            *c.WorktreeCreateOptions
-	selectedReference                  *c.WorktreeCreateReference
-	refs                               []c.WorktreeCreateReference
+// worktreeCreateSource is a repository in the form, and where the branch of its
+// checkout starts.
+type worktreeCreateSource struct {
+	binding, query, base string
+	loading              bool
+	selectedReference    *c.WorktreeCreateReference
+	refs                 []c.WorktreeCreateReference
 	// ordered and owners are refs as listed, with the Worktree holding each
 	// checked-out branch; nil until refs change and the list is drawn.
 	ordered      []c.WorktreeCreateReference
 	owners       map[string]c.Worktree
 	refList      n.ListState
 	cursor       *string
-	reuse        n.CheckState
-	dialog       u.DialogState
-	err, refErr  error
+	refErr       error
 	searchSerial uint64
 	searchTimer  *time.Timer
+	// baseOpen shows the base-branch popover.
+	baseOpen   bool
+	baseMotion u.MorphPopoverState
+	// name and chosen are for the list of repositories.
+	name   string
+	chosen n.CheckState
+}
+
+type sidebarWorktreeCreate struct {
+	// The source is the repository that the Worktree's Chats start in.
+	*worktreeCreateSource
+	// repositories are those of a Project with several, of which each chosen one gets
+	// a checkout at once. The first chosen one is the source.
+	repositories []*worktreeCreateSource
+	// folders tells that the Project has several folders, which are all on this computer.
+	folders               bool
+	bindings              []c.ProjectHostBinding
+	operation, signature  string
+	projectName           string
+	open, busy            bool
+	project, name, branch string
+	options               *c.WorktreeCreateOptions
+	reuse                 n.CheckState
+	dialog                u.DialogState
+	err                   error
 	// created, when set, receives the new Worktree instead of navigating to
 	// it, as when a Chat moves into the Worktree it asked for.
 	created func(worktree string)
-	// baseOpen shows the base-branch popover; advanced the folded options.
-	baseOpen, advanced bool
-	baseMotion         u.MorphPopoverState
+	// advanced shows the folded options.
+	advanced           bool
 	advancedDisclosure u.DisclosureState
 }
 
@@ -52,7 +72,7 @@ func (d *desktop) startWorktreeCreateFrom(s *sidebarWorktreeCreate, base string)
 	if strings.HasPrefix(base, "refs/remotes/") {
 		ref.Kind = "remote"
 	} else {
-		_, ref.CheckedOut = d.worktreeCreateBranchOwners(s.project)[ref.Name]
+		_, ref.CheckedOut = d.worktreeCreateBranchOwners(s.project, s.binding)[ref.Name]
 	}
 	s.base, s.selectedReference = base, &ref
 }
@@ -64,7 +84,7 @@ func projectHasLocalBinding(p c.ProjectWithWorktrees) bool {
 // openWorktreeCreateFor opens the dialog and hands the created Worktree to
 // created rather than navigating to it.
 func (d *desktop) openWorktreeCreateFor(project c.ProjectWithWorktrees, binding string, ref *c.WorktreeCreateReference, created func(worktree string)) {
-	s := &sidebarWorktreeCreate{open: true, created: created}
+	s := &sidebarWorktreeCreate{worktreeCreateSource: &worktreeCreateSource{}, open: true, created: created}
 	d.worktreeCreate = s
 	d.targetWorktreeCreate(s, project, binding, ref)
 }
@@ -77,27 +97,37 @@ func (d *desktop) openWorktreeCreate(project c.ProjectWithWorktrees) {
 // and starts over from its options. The open dialog keeps its own state.
 func (d *desktop) targetWorktreeCreate(s *sidebarWorktreeCreate, project c.ProjectWithWorktrees, preferredBinding string, ref *c.WorktreeCreateReference) {
 	s.project, s.projectName = project.Project.ID, project.Project.Name
-	s.bindings, s.binding = nil, preferredBinding
+	s.bindings, s.repositories = nil, nil
+	binding := preferredBinding
 	if project.HostBindings != nil {
 		s.bindings = slices.Clone(*project.HostBindings)
 	}
-	if s.binding == "" {
+	if binding == "" {
 		for _, b := range s.bindings {
-			if s.binding == "" || b.Host.Kind == "local" {
-				s.binding = b.ID
+			if binding == "" || b.Host.Kind == "local" {
+				binding = b.ID
 			}
 			if b.Host.Kind == "local" {
 				break
 			}
 		}
 	}
-	s.options, s.refs, s.cursor, s.err, s.refErr = nil, nil, nil, nil, nil
-	s.ordered = nil
-	s.base, s.query, s.branch, s.reuse, s.selectedReference = "", "", "", n.CheckOff, nil
-	if s.searchTimer != nil {
-		s.searchTimer.Stop()
+	s.setSource(&worktreeCreateSource{binding: binding, chosen: n.CheckOn})
+	folders := localFolders(project)
+	s.folders = len(folders) > 1
+	names := folderNames(folders)
+	for _, folder := range folders {
+		if folder.VCS != "git" {
+			continue
+		}
+		repository := s.worktreeCreateSource
+		if folder.ID != binding {
+			repository = &worktreeCreateSource{binding: folder.ID}
+		}
+		repository.name = names[folder.ID]
+		s.repositories = append(s.repositories, repository)
 	}
-	s.searchSerial++
+	s.options, s.err, s.branch = nil, nil, ""
 	if ref != nil {
 		s.selectedReference, s.base = ref, ref.FullName
 		if ref.Kind == "remote" {
@@ -109,8 +139,21 @@ func (d *desktop) targetWorktreeCreate(s *sidebarWorktreeCreate, project c.Proje
 	d.loadWorktreeCreateOptions(s)
 }
 
+// setSource makes another repository the one that Chats start in.
+func (s *sidebarWorktreeCreate) setSource(source *worktreeCreateSource) {
+	if previous := s.worktreeCreateSource; previous != nil && previous != source && !slices.Contains(s.repositories, previous) {
+		// Nothing shows the answers it still waits for.
+		previous.searchSerial++
+		if previous.searchTimer != nil {
+			previous.searchTimer.Stop()
+		}
+	}
+	s.worktreeCreateSource, s.reuse = source, n.CheckOff
+}
+
 func (d *desktop) loadWorktreeCreateOptions(s *sidebarWorktreeCreate) {
 	s.busy, s.err = true, nil
+	source := s.worktreeCreateSource
 	input := c.WorktreeReferenceInput{ProjectID: s.project, BindingID: s.binding}
 	if s.selectedReference != nil && s.selectedReference.Kind == "remote" {
 		input.RemoteRef = s.selectedReference.FullName
@@ -121,7 +164,7 @@ func (d *desktop) loadWorktreeCreateOptions(s *sidebarWorktreeCreate) {
 		err := d.client.Request(context.Background(), "worktree.createOptions", input, &opts)
 		mygo.RunOnMain(func() {
 			release()
-			if d.worktreeCreate != s || !s.open || s.project != input.ProjectID || s.binding != input.BindingID {
+			if d.worktreeCreate != s || !s.open || s.worktreeCreateSource != source {
 				return
 			}
 			s.busy, s.err = false, err
@@ -133,40 +176,57 @@ func (d *desktop) loadWorktreeCreateOptions(s *sidebarWorktreeCreate) {
 				if s.selectedReference == nil && opts.DefaultBaseRef != nil {
 					s.base = *opts.DefaultBaseRef
 				}
-				d.searchWorktreeCreateReferences(s, false)
+				d.searchWorktreeCreateReferences(s, source, false)
 			}
 			d.window.Invalidate()
 		})
 	}()
 }
 
-func (d *desktop) searchWorktreeCreateReferences(s *sidebarWorktreeCreate, more bool) {
-	s.searchSerial++
-	serial := s.searchSerial
-	query := s.query
-	input := c.WorktreeReferenceInput{ProjectID: s.project, BindingID: s.binding, Query: query, Limit: 50}
-	release := d.authorizeSSH(worktreeCreateHosts(s.bindings, s.binding))
+// loadWorktreeCreateRepository reads where the branch of one more chosen repository starts
+// by default. Without an answer the Runtime decides it.
+func (d *desktop) loadWorktreeCreateRepository(s *sidebarWorktreeCreate, source *worktreeCreateSource) {
+	d.searchWorktreeCreateReferences(s, source, false)
+	input := c.WorktreeReferenceInput{ProjectID: s.project, BindingID: source.binding}
+	go func() {
+		var opts c.WorktreeCreateOptions
+		err := d.client.Request(context.Background(), "worktree.createOptions", input, &opts)
+		mygo.RunOnMain(func() {
+			if err == nil && opts.DefaultBaseRef != nil && source.base == "" {
+				source.base = *opts.DefaultBaseRef
+				d.window.Invalidate()
+			}
+		})
+	}()
+}
+
+func (d *desktop) searchWorktreeCreateReferences(s *sidebarWorktreeCreate, source *worktreeCreateSource, more bool) {
+	source.searchSerial++
+	serial := source.searchSerial
+	query := source.query
+	input := c.WorktreeReferenceInput{ProjectID: s.project, BindingID: source.binding, Query: query, Limit: 50}
+	release := d.authorizeSSH(worktreeCreateHosts(s.bindings, source.binding))
 	if more {
-		input.Cursor = s.cursor
+		input.Cursor = source.cursor
 	}
-	s.loading, s.refErr = true, nil
+	source.loading, source.refErr = true, nil
 	go func() {
 		var result c.WorktreeReferenceResult
 		err := d.client.Request(context.Background(), "worktree.references.search", input, &result)
 		mygo.RunOnMain(func() {
 			release()
-			if d.worktreeCreate != s || !s.open || serial != s.searchSerial || query != s.query || s.binding != input.BindingID {
+			if d.worktreeCreate != s || !s.open || serial != source.searchSerial || query != source.query {
 				return
 			}
-			s.loading, s.refErr = false, err
+			source.loading, source.refErr = false, err
 			if err == nil {
 				if more {
-					s.refs = append(s.refs, result.References...)
+					source.refs = append(source.refs, result.References...)
 				} else {
-					s.refs = result.References
+					source.refs = result.References
 				}
-				s.ordered = nil
-				s.cursor = result.NextCursor
+				source.ordered = nil
+				source.cursor = result.NextCursor
 			}
 			d.window.Invalidate()
 		})
@@ -215,10 +275,14 @@ func (d *desktop) worktreeCreateDialog(ctx *n.Context) {
 		if invalid == "name" {
 			name.DescribedBy(t.FieldError(ctx, tr.UserError(s.err, "userErrors.project")))
 		}
-		n.Row(ctx).FillWidth().AlignItems(n.Center).Children(func() {
-			n.Text(ctx, tr.WorktreeCreateSource()).Grow(1).FontSize(t.UIFontSize)
-			d.worktreeCreateBasePicker(ctx, s)
-		})
+		if len(s.repositories) > 1 {
+			d.worktreeCreateRepositories(ctx, s)
+		} else {
+			n.Row(ctx).FillWidth().AlignItems(n.Center).Children(func() {
+				n.Text(ctx, tr.WorktreeCreateSource()).Grow(1).FontSize(t.UIFontSize)
+				d.worktreeCreateBasePicker(ctx, s, s.worktreeCreateSource)
+			})
+		}
 		var branch n.Element
 		t.DisclosureButton(ctx, tr.WorktreeCreateAdvanced(), &s.advanced)
 		t.Disclosure(ctx, &s.advancedDisclosure, s.advanced, func() {
@@ -257,6 +321,49 @@ func (d *desktop) worktreeCreateDialog(ctx *n.Context) {
 			}
 		})
 	})
+}
+
+// worktreeCreateRepositories lists the repositories of the Project. Each chosen one gets a
+// checkout at once, starting at its own branch.
+func (d *desktop) worktreeCreateRepositories(ctx *n.Context, s *sidebarWorktreeCreate) {
+	t, tr := d.theme, d.tr
+	n.Text(ctx, tr.WorktreeCreateRepositories()).FontSize(t.UIFontSize)
+	chosen := 0
+	for _, source := range s.repositories {
+		if source.chosen == n.CheckOn {
+			chosen++
+		}
+	}
+	n.Scroll(ctx.Key("repositories")).Column().FillWidth().MaxHeight(222).Shrink(0).Radius(u.RadiusLG).Border(1, t.Tokens.Color("border")).
+		Role(n.RoleGroup).Label(tr.WorktreeCreateRepositories()).Children(func() {
+		for i, source := range s.repositories {
+			ctx := ctx.Key(source.binding)
+			if i > 0 {
+				t.Separator(ctx, false, true)
+			}
+			n.Row(ctx).FillWidth().Height(44).Shrink(0).Padding(0, 8, 0, 12).Gap(10).AlignItems(n.Center).Children(func() {
+				before := source.chosen
+				// A Worktree needs one repository at least.
+				disabled := s.busy || before == n.CheckOn && chosen == 1
+				label := n.Row(ctx).Grow(1).MinWidth(0)
+				t.Checkbox(ctx, &source.chosen, u.CheckboxOptions{Label: source.name, Disabled: disabled}).LabelledBy(label)
+				label.Children(func() {
+					n.Text(ctx, source.name).SingleLine().Unselectable().Cursor(t.ActionCursor(disabled))
+				})
+				if source.chosen != before && source.chosen == n.CheckOn && source.base == "" {
+					d.loadWorktreeCreateRepository(s, source)
+				}
+				if source.chosen == n.CheckOn {
+					d.worktreeCreateBasePicker(ctx, s, source)
+				}
+			})
+		}
+	})
+	n.Text(ctx, tr.WorktreeCreateRepositoriesHint()).FillWidth().Wrap().FontSize(t.CaptionFontSize()).TextColor(t.Tokens.Color("muted-foreground"))
+	first := slices.IndexFunc(s.repositories, func(source *worktreeCreateSource) bool { return source.chosen == n.CheckOn })
+	if first >= 0 && s.repositories[first] != s.worktreeCreateSource {
+		s.setSource(s.repositories[first])
+	}
 }
 
 // invalidField names the input that the last failure is about: "name",
@@ -303,6 +410,9 @@ func (d *desktop) worktreeCreatePlacement(ctx *n.Context, s *sidebarWorktreeCrea
 				}
 			}
 		})
+		if s.folders {
+			return
+		}
 		n.Column(ctx).Grow(1).Basis(0).MinWidth(0).Gap(8).Children(func() {
 			n.Text(ctx, tr.WorktreeCreateRunOn()).FontSize(t.UIFontSize)
 			choices := make([]u.SelectOption, 0, len(s.bindings))
@@ -336,14 +446,8 @@ func (d *desktop) worktreeCreatePlacement(ctx *n.Context, s *sidebarWorktreeCrea
 
 // placeWorktreeCreate starts the form over for another host, keeping the name.
 func (d *desktop) placeWorktreeCreate(s *sidebarWorktreeCreate, binding string) {
-	s.binding = binding
-	s.options, s.refs, s.cursor, s.ordered = nil, nil, nil, nil
-	s.base, s.query, s.reuse = "", "", n.CheckOff
-	s.selectedReference = nil
-	if s.searchTimer != nil {
-		s.searchTimer.Stop()
-	}
-	s.searchSerial++
+	s.setSource(&worktreeCreateSource{binding: binding})
+	s.options = nil
 	d.loadWorktreeCreateOptions(s)
 }
 
@@ -366,48 +470,48 @@ func (d *desktop) addWorktreeCreateHost(s *sidebarWorktreeCreate) {
 
 // worktreeCreateBasePicker is the compact base-branch trigger; its popover
 // holds the searchable reference list.
-func (d *desktop) worktreeCreateBasePicker(ctx *n.Context, s *sidebarWorktreeCreate) {
+func (d *desktop) worktreeCreateBasePicker(ctx *n.Context, s *sidebarWorktreeCreate, source *worktreeCreateSource) {
 	t, tr := d.theme, d.tr
-	label := strings.TrimPrefix(strings.TrimPrefix(s.base, "refs/heads/"), "refs/remotes/")
+	label := strings.TrimPrefix(strings.TrimPrefix(source.base, "refs/heads/"), "refs/remotes/")
 	if label == "" {
 		label = tr.NavigationCreateFrom()
 	}
-	trigger := t.Button(ctx, u.ButtonOptions{Label: tr.NavigationCreateFrom(), Variant: u.ButtonOutline, Size: "sm", Disabled: s.busy, Popup: n.PopupDialog, Expanded: s.baseOpen, Children: func() {
+	trigger := t.Button(ctx, u.ButtonOptions{Label: tr.NavigationCreateFrom(), Variant: u.ButtonOutline, Size: "sm", Disabled: s.busy, Popup: n.PopupDialog, Expanded: source.baseOpen, Children: func() {
 		n.Icon(ctx, icons.Get("GitBranchIcon", false)).Size(14, 14).Shrink(0)
 		n.Text(ctx, label).MinWidth(0).MaxWidth(200).SingleLine()
 		n.Icon(ctx, icons.Get("ArrowDown01Icon", false)).Size(14, 14).Shrink(0)
 	}}).MinWidth(0).Shrink(1)
 	if trigger.Clicked() {
-		s.baseOpen = !s.baseOpen
+		source.baseOpen = !source.baseOpen
 	}
-	t.MorphPopover(ctx, &s.baseMotion, trigger, &s.baseOpen, 360, tr.NavigationCreateFrom(), func() {
-		d.worktreeCreateReferences(ctx, s)
+	t.MorphPopover(ctx, &source.baseMotion, trigger, &source.baseOpen, 360, tr.NavigationCreateFrom(), func() {
+		d.worktreeCreateReferences(ctx, s, source)
 	}, u.MorphPopoverOptions{Radius: u.RadiusXL, CollisionPadding: 8, TrapFocus: true, Unpadded: true, AlignEnd: true})
 }
 
-// worktreeCreateReferences searches and lists the Project's branches; picking
+// worktreeCreateReferences searches and lists the branches of a repository; picking
 // one sets the base and closes the popover.
-func (d *desktop) worktreeCreateReferences(ctx *n.Context, s *sidebarWorktreeCreate) {
+func (d *desktop) worktreeCreateReferences(ctx *n.Context, s *sidebarWorktreeCreate, source *worktreeCreateSource) {
 	t, tr := d.theme, d.tr
-	previous := s.query
-	if s.ordered == nil {
-		s.owners = d.worktreeCreateBranchOwners(s.project)
-		s.ordered = worktreeCreateReferenceOrder(s.refs, s.owners)
+	previous := source.query
+	if source.ordered == nil {
+		source.owners = d.worktreeCreateBranchOwners(s.project, source.binding)
+		source.ordered = worktreeCreateReferenceOrder(source.refs, source.owners)
 	}
-	owners, ordered := s.owners, s.ordered
+	owners, ordered := source.owners, source.ordered
 	n.Column(ctx.Key("reference-picker")).FillWidth().Children(func() {
-		t.CommandInput(ctx, &s.query, tr.NavigationCreateFrom(), tr.NavigationSearchReferences(), nil).Disabled(s.busy).MaxLength(256)
-		if previous != s.query {
-			s.searchSerial++
-			s.refs, s.ordered, s.cursor, s.refErr, s.loading = nil, nil, nil, nil, true
-			if s.searchTimer != nil {
-				s.searchTimer.Stop()
+		t.CommandInput(ctx, &source.query, tr.NavigationCreateFrom(), tr.NavigationSearchReferences(), nil).Disabled(s.busy).MaxLength(256)
+		if previous != source.query {
+			source.searchSerial++
+			source.refs, source.ordered, source.cursor, source.refErr, source.loading = nil, nil, nil, nil, true
+			if source.searchTimer != nil {
+				source.searchTimer.Stop()
 			}
-			serial := s.searchSerial
-			s.searchTimer = time.AfterFunc(150*time.Millisecond, func() {
+			serial := source.searchSerial
+			source.searchTimer = time.AfterFunc(150*time.Millisecond, func() {
 				mygo.RunOnMain(func() {
-					if d.worktreeCreate == s && s.open && serial == s.searchSerial {
-						d.searchWorktreeCreateReferences(s, false)
+					if d.worktreeCreate == s && s.open && serial == source.searchSerial {
+						d.searchWorktreeCreateReferences(s, source, false)
 						d.window.Invalidate()
 					}
 				})
@@ -418,11 +522,11 @@ func (d *desktop) worktreeCreateReferences(ctx *n.Context, s *sidebarWorktreeCre
 		const rowHeight = float32(32)
 		n.Column(ctx).FillWidth().Padding(4).Children(func() {
 			if len(ordered) > 0 {
-				n.List(ctx, &s.refList, len(ordered)).FillWidth().Height(min(float32(len(ordered))*rowHeight, 232)).
+				n.List(ctx, &source.refList, len(ordered)).FillWidth().Height(min(float32(len(ordered))*rowHeight, 232)).
 					ItemKey(func(i int) any { return ordered[i].FullName }).Rows(func(item n.ListRow) {
 					ctx := item.Context
 					ref := ordered[item.Index]
-					selected := ref.FullName == s.base
+					selected := ref.FullName == source.base
 					// A checked-out branch is still a valid base for a new branch;
 					// only reusing it is impossible, which the checkbox enforces.
 					row := t.SidebarMenuButton(ctx.Key(ref.FullName), ref.Name, selected, s.busy, func() {
@@ -450,9 +554,12 @@ func (d *desktop) worktreeCreateReferences(ctx *n.Context, s *sidebarWorktreeCre
 						row.Background(t.Tokens.Color("state-active")).NoShadow()
 					}
 					if row.Clicked() {
-						s.baseOpen = false
-						s.base = ref.FullName
-						s.selectedReference = &ref
+						source.baseOpen = false
+						source.base = ref.FullName
+						source.selectedReference = &ref
+						if source != s.worktreeCreateSource {
+							return // The other repositories always get a new branch.
+						}
 						s.reuse = n.CheckOff
 						if ref.Kind == "local" && !ref.CheckedOut {
 							s.reuse = n.CheckOn
@@ -460,16 +567,16 @@ func (d *desktop) worktreeCreateReferences(ctx *n.Context, s *sidebarWorktreeCre
 					}
 				})
 			}
-			if s.refErr != nil {
-				d.errorNotice(ctx, s.refErr, "userErrors.project")
+			if source.refErr != nil {
+				d.errorNotice(ctx, source.refErr, "userErrors.project")
 				if t.Button(ctx, u.ButtonOptions{Label: tr.NavigationRetryAgents(), Variant: u.ButtonGhost}).Clicked() {
-					d.searchWorktreeCreateReferences(s, false)
+					d.searchWorktreeCreateReferences(s, source, false)
 				}
-			} else if s.loading {
+			} else if source.loading {
 				label := tr.NavigationLoadingReferences()
 				status := n.Row(ctx.Key("references-loading")).FillWidth().Gap(8).Justify(n.Center).AlignItems(n.Center).Role(n.RoleStatus).
 					TextColor(t.Tokens.Color("muted-foreground")).FontSize(t.CaptionFontSize())
-				if len(s.refs) == 0 {
+				if len(source.refs) == 0 {
 					status.MinHeight(88)
 				} else {
 					status.Height(32)
@@ -478,11 +585,11 @@ func (d *desktop) worktreeCreateReferences(ctx *n.Context, s *sidebarWorktreeCre
 					t.Spinner(ctx, label).Size(14, 14)
 					n.Text(ctx, label)
 				})
-			} else if s.cursor != nil {
+			} else if source.cursor != nil {
 				if t.Button(ctx, u.ButtonOptions{Label: tr.NavigationLoadMoreReferences(), Variant: u.ButtonGhost, Size: "sm", Disabled: s.busy}).FillWidth().Clicked() {
-					d.searchWorktreeCreateReferences(s, true)
+					d.searchWorktreeCreateReferences(s, source, true)
 				}
-			} else if len(s.refs) == 0 {
+			} else if len(source.refs) == 0 {
 				n.Row(ctx.Key("references-empty")).FillWidth().MinHeight(88).Justify(n.Center).AlignItems(n.Center).Children(func() {
 					n.Text(ctx, tr.NavigationNoReferences()).TextColor(t.Tokens.Color("muted-foreground")).FontSize(t.CaptionFontSize())
 				})
@@ -496,6 +603,11 @@ func (d *desktop) commitWorktreeCreate(s *sidebarWorktreeCreate) {
 		return
 	}
 	input := c.WorktreeCreateInput{ProjectID: s.project, BindingID: s.binding, Name: s.name, BranchName: s.branch, BaseRef: s.base, ReuseExistingBranch: s.reuse == n.CheckOn}
+	for _, source := range s.repositories {
+		if source != s.worktreeCreateSource && source.chosen == n.CheckOn {
+			input.Also = append(input.Also, c.WorktreeRepository{BindingID: source.binding, BaseRef: source.base})
+		}
+	}
 	raw, _ := json.Marshal(input)
 	if s.signature != string(raw) {
 		s.signature, s.operation = string(raw), uuid.NewString()
@@ -542,7 +654,12 @@ func (d *desktop) finishWorktreeCreate(s *sidebarWorktreeCreate, current func() 
 	}
 	s.open = false
 	if result.Warning != nil {
-		d.toasts.Show(u.ToastWarning, d.tr.UserErrorsWorktreeFetch(), u.ToastOptions{})
+		if len(s.repositories) > 1 {
+			// The Worktree is there, but one of the other repositories is not in it.
+			d.toastError(d.tr.PanelFolderAddFailed(), errors.New(*result.Warning), "userErrors.project")
+		} else {
+			d.toasts.Show(u.ToastWarning, d.tr.UserErrorsWorktreeFetch(), u.ToastOptions{})
+		}
 	}
 	if d.collapsed[s.project] {
 		d.toggleSidebarDisclosure(s.project)
@@ -563,9 +680,9 @@ func worktreeCreateHosts(bindings []c.ProjectHostBinding, id string) []string {
 	return nil
 }
 
-// worktreeCreateBranchOwners maps each branch checked out in the Project to
+// worktreeCreateBranchOwners maps each branch that is checked out of a repository to
 // the Worktree holding it, so the reference list can say where it lives.
-func (d *desktop) worktreeCreateBranchOwners(project string) map[string]c.Worktree {
+func (d *desktop) worktreeCreateBranchOwners(project, binding string) map[string]c.Worktree {
 	owners := map[string]c.Worktree{}
 	if d.data == nil {
 		return owners
@@ -575,7 +692,7 @@ func (d *desktop) worktreeCreateBranchOwners(project string) map[string]c.Worktr
 			continue
 		}
 		for _, w := range p.Worktrees {
-			if w.Branch != nil && w.Availability != "removed" {
+			if w.Branch != nil && w.Availability != "removed" && (w.BindingID == nil || *w.BindingID == binding) {
 				owners[*w.Branch] = w
 			}
 		}

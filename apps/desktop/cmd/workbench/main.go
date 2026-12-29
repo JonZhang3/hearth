@@ -63,6 +63,7 @@ type desktop struct {
 	runtimeRecoveryPending      bool
 	explorer                    explorerState
 	rightSidebar                rightSidebarState
+	panels                      panelFolderState
 	worktreeToolbarMenu         u.ContextMenuState
 	webServers                  webServerWatch
 	downloads                   downloadList
@@ -428,8 +429,10 @@ func main() {
 			d.refreshProjects()
 			// Attached files may have moved while another app was in front.
 			d.window.Invalidate()
-			if v := d.explorer.views[d.explorer.activeWorktree]; v != nil {
-				d.scheduleExplorerGit(v)
+			for _, id := range d.explorer.activeWorktrees {
+				if v := d.explorer.views[id]; v != nil {
+					d.scheduleExplorerGit(v)
+				}
 			}
 			if d.settings.open && d.settings.section == "notifications" {
 				d.refreshNotificationPermission(false)
@@ -864,7 +867,9 @@ func (d *desktop) render(ctx *n.Context) {
 			d.sidebarChatDialogs(ctx)
 			d.chatEndingDialogs(ctx)
 			d.sidebarChatDepartureLayer(ctx)
-			d.sourceCommitDialog(ctx.Key("source-commit"))
+			for _, worktree := range d.panelRepositories() {
+				d.sourceCommitDialog(ctx.Key("source-commit").Key(worktree), worktree)
+			}
 			d.sourceBranchDialogs(ctx.Key("source-branch"))
 			d.renderProviderHistoryDialog(ctx.Key("provider-history"))
 			d.chatContextDialog(ctx.Key("chat-context"))
@@ -949,8 +954,8 @@ func (d *desktop) renderToasts(ctx *n.Context, w *mygo.Window, state *u.ToasterS
 func (d *desktop) main(ctx *n.Context, widths app.ShellWidths) {
 	row := n.Row(ctx).Key("worktree-with-tools").Fill().MinWidth(0)
 	sidebar := d.layoutRightSidebar(row, widths)
-	watch := d.explorerWatchTarget(sidebar.view)
-	d.activateExplorerView(watch)
+	watched := d.explorerWatchTargets(sidebar.view)
+	d.activateExplorerViews(watched)
 	row.Children(func() {
 		content := n.Box(ctx).Key("worktree-main").Grow(1).MinWidth(0).FillHeight()
 		if sidebar.expanded {
@@ -963,7 +968,9 @@ func (d *desktop) main(ctx *n.Context, widths app.ShellWidths) {
 		content.Children(func() { d.chatViewContent(ctx) })
 		d.renderRightSidebar(ctx, widths, sidebar)
 	})
-	d.syncExplorerWatch(watch)
+	for _, v := range watched {
+		d.syncExplorerWatch(v)
+	}
 }
 
 // sidebarCreateButton opens something in the right Sidebar of the presented

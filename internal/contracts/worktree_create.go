@@ -8,12 +8,25 @@ type WorktreeCreateInput struct {
 	BaseRef             string `json:"baseRef,omitempty"`
 	BranchName          string `json:"branchName,omitempty"`
 	ReuseExistingBranch bool   `json:"reuseExistingBranch"`
-	// AlsoBindingIDs are other repositories of the Project that get a checkout
-	// from the start. The rest get theirs when it is needed.
-	AlsoBindingIDs []string `json:"alsoBindingIds,omitempty"`
+	// Also are other repositories of the Project that get a checkout from the
+	// start. The rest get theirs when it is needed.
+	Also []WorktreeRepository `json:"also,omitempty"`
 	// RequiredPaths are files and directories the base must hold. Without one
 	// of them nothing is created.
 	RequiredPaths []string `json:"requiredPaths,omitempty"`
+}
+
+// WorktreeRepository is one more repository that a Worktree gets. Its branch starts at
+// BaseRef, or at the repository's default if that is empty.
+type WorktreeRepository struct {
+	BindingID string `json:"bindingId"`
+	BaseRef   string `json:"baseRef,omitempty"`
+}
+
+// WorktreeRepositoryInput gives a Worktree that exists one more repository.
+type WorktreeRepositoryInput struct {
+	WorktreeID string `json:"worktreeId"`
+	WorktreeRepository
 }
 type WorktreeCreateOptions struct {
 	SuggestedBranch string  `json:"suggestedBranch,omitempty"`

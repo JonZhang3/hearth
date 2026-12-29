@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"slices"
 	"strconv"
@@ -16,21 +17,59 @@ import (
 
 const chatEmptyTurnDiff = "empty"
 
+// chatChangeGroup holds the files that a turn changed in one checkout.
+type chatChangeGroup struct {
+	// checkout is empty for the Chat's own Worktree.
+	checkout string
+	files    []*c.SourceControlChange
+	// directories are the line counts of the folders, by path.
+	directories map[string]c.SourceControlLineStats
+}
+
+// chatChangeRow is a row of the changes card: a file, a folder, or the name of a repository.
+type chatChangeRow struct {
+	sourceFileRow
+	checkout string
+	heading  bool
+}
+
+// key tells rows of two repositories with the same path apart.
+func (r chatChangeRow) key() string { return r.checkout + "\x00" + r.path }
+
 type chatTurnChangesState struct {
-	request           uint64
-	revision          string
-	files             []*c.SourceControlChange
-	rows              []sourceFileRow
+	request  uint64
+	revision string
+	// groups are the changed files by repository, the Chat's own first.
+	groups []chatChangeGroup
+	rows   []chatChangeRow
+	// folders are the collapsed ones, by the key of their row.
 	folders           map[string]bool
 	expanded, partial bool
 	total             c.SourceControlLineStats
-	directoryStats    map[string]c.SourceControlLineStats
 	list              n.ListState
 	retryAfter        time.Time
 }
 
 func (s *chatTurnChangesState) project() {
-	s.rows = projectSourceFiles(s.files, true, func(path string) bool { return s.folders[path] })
+	s.rows = nil
+	for _, group := range s.groups {
+		if len(s.groups) > 1 || group.checkout != "" {
+			s.rows = append(s.rows, chatChangeRow{checkout: group.checkout, heading: true})
+		}
+		for _, row := range projectSourceFiles(group.files, true, func(path string) bool { return s.folders[group.checkout+"\x00"+path] }) {
+			s.rows = append(s.rows, chatChangeRow{sourceFileRow: row, checkout: group.checkout})
+		}
+	}
+}
+
+// directories are the line counts of the folders that a row belongs to.
+func (s *chatTurnChangesState) directories(row chatChangeRow) map[string]c.SourceControlLineStats {
+	for _, group := range s.groups {
+		if group.checkout == row.checkout {
+			return group.directories
+		}
+	}
+	return nil
 }
 
 // Load the durable turn, including evidence outside the current transcript page.
@@ -61,11 +100,10 @@ func (d *desktop) chatTurnChanges(ctx *n.Context, view *chatView, turn, revision
 			defer cancel()
 			var summaries []c.SourceControlTurnSummary
 			err := d.client.Request(call, "git.turnChanges", c.SourceControlRequest{WorktreeID: thread.WorktreeID, ThreadID: thread.ID, TurnIDs: []string{turn}}, &summaries)
-			var files []*c.SourceControlChange
+			var groups []chatChangeGroup
 			var total c.SourceControlLineStats
-			var directories map[string]c.SourceControlLineStats
 			if err == nil && len(summaries) == 1 && summaries[0].TurnID == turn {
-				files, total, directories = chatChangeTreeData(summaries[0].Files)
+				groups, total = chatChangeGroups(summaries[0].Files)
 			}
 			mygo.RunOnMain(func() {
 				if d.chat.views[thread.ID] != view || view.turnChanges[turn] != next || next.request != request {
@@ -76,21 +114,22 @@ func (d *desktop) chatTurnChanges(ctx *n.Context, view *chatView, turn, revision
 					return
 				}
 
-				next.files, next.total, next.directoryStats = files, total, directories
+				next.groups, next.total = groups, total
 				next.partial = len(summaries) == 1 && summaries[0].State != "ready"
 				next.project()
 				d.window.Invalidate()
 			})
 		}()
 	}
-	if len(state.files) == 0 {
+	if len(state.groups) == 0 {
 		return
 	}
-	open := func(path string, all bool) {
+	open := func(checkout, path string, all bool) {
 		src := c.GitDiffSource{Kind: "chat-activity", ThreadID: thread.ID, TurnID: &turn, ActivityID: "turn:" + turn, Path: path}
 		if turn == view.projection.changedTurn && view.minimap.window == nil {
 			src = sourceLastTurn(thread.ID, path)
 		}
+		src.Checkout = checkout
 		d.sourceOpenDiffWithExpansion(thread.WorktreeID, src, all)
 	}
 	d.renderChatTurnChanges(ctx.Key("changes:"+turn), state, view, open)
@@ -102,16 +141,22 @@ func chatChangeHasDiff(file *c.SourceControlChange) bool {
 	return file.Status != "missing" && file.Status != c.SourceControlDiffExpired
 }
 
-func chatChangeTreeData(diffs []c.SourceControlDiff) ([]*c.SourceControlChange, c.SourceControlLineStats, map[string]c.SourceControlLineStats) {
-	files := make([]*c.SourceControlChange, 0, len(diffs))
+// chatChangeGroups sorts the changed files of a turn by repository, with the line counts of
+// all of them, which are empty unless every file has its own.
+func chatChangeGroups(diffs []c.SourceControlDiff) ([]chatChangeGroup, c.SourceControlLineStats) {
+	var groups []chatChangeGroup
 	var total c.SourceControlLineStats
-	directories := map[string]c.SourceControlLineStats{}
 	complete := true
 	for _, file := range diffs {
 		if file.Additions == nil || file.Deletions == nil {
 			complete = false
 		}
-		files = append(files, &c.SourceControlChange{Path: file.Path, Status: file.State, Additions: file.Additions, Deletions: file.Deletions})
+		i := slices.IndexFunc(groups, func(group chatChangeGroup) bool { return group.checkout == file.Checkout })
+		if i < 0 {
+			i = len(groups)
+			groups = append(groups, chatChangeGroup{checkout: file.Checkout})
+		}
+		groups[i].files = append(groups[i].files, &c.SourceControlChange{Path: file.Path, Status: file.State, Additions: file.Additions, Deletions: file.Deletions})
 		if file.Additions != nil {
 			total.Additions += *file.Additions
 		}
@@ -122,6 +167,24 @@ func chatChangeTreeData(diffs []c.SourceControlDiff) ([]*c.SourceControlChange, 
 	if !complete {
 		total = c.SourceControlLineStats{}
 	}
+	slices.SortStableFunc(groups, func(a, b chatChangeGroup) int {
+		switch {
+		case a.checkout == "" && b.checkout != "":
+			return -1
+		case a.checkout != "" && b.checkout == "":
+			return 1
+		}
+		return 0
+	})
+	for i := range groups {
+		groups[i].directories = chatChangeDirectories(groups[i].files)
+	}
+	return groups, total
+}
+
+// chatChangeDirectories adds up the line counts of each folder.
+func chatChangeDirectories(files []*c.SourceControlChange) map[string]c.SourceControlLineStats {
+	directories := map[string]c.SourceControlLineStats{}
 	// A directory count is exact only if every descendant has that count.
 	for _, row := range projectSourceFiles(files, true, func(string) bool { return false }) {
 		if row.file != nil {
@@ -149,10 +212,10 @@ func chatChangeTreeData(diffs []c.SourceControlDiff) ([]*c.SourceControlChange, 
 		}
 		directories[row.path] = stats
 	}
-	return files, total, directories
+	return directories
 }
 
-func (d *desktop) renderChatTurnChanges(ctx *n.Context, state *chatTurnChangesState, view *chatView, open func(string, bool)) {
+func (d *desktop) renderChatTurnChanges(ctx *n.Context, state *chatTurnChangesState, view *chatView, open func(string, string, bool)) {
 	t, tr := d.theme, d.tr
 	const previewRows = 3
 	const rowHeight = 32
@@ -162,7 +225,20 @@ func (d *desktop) renderChatTurnChanges(ctx *n.Context, state *chatTurnChangesSt
 	width := card.LayoutBounds().W
 	compact := width < 460
 	rows := state.rows // Folder toggles may replace the projection during this build.
-	hasMore := len(rows) > previewRows
+	// The preview counts files and folders, not the names of repositories.
+	preview, shown := 0, 0
+	for preview < len(rows) && shown < previewRows {
+		if !rows[preview].heading {
+			shown++
+		}
+		preview++
+	}
+	files, folders := 0, 0
+	for _, group := range state.groups {
+		files += len(group.files)
+		folders += len(group.directories)
+	}
+	hasMore := len(rows) > preview
 	expanded := state.expanded && hasMore
 	card.Children(func() {
 		var header n.Element
@@ -170,7 +246,7 @@ func (d *desktop) renderChatTurnChanges(ctx *n.Context, state *chatTurnChangesSt
 			header = n.Column(ctx.Key("summary")).Grow(1).MinWidth(0).Gap(2)
 			header.Children(func() {
 				n.Row(ctx).FillWidth().MinWidth(0).AlignItems(n.Center).Gap(6).Children(func() {
-					n.Text(ctx, tr.DiffViewerTurnFiles(len(state.files))).SingleLine().MinWidth(0).FontWeight(500).FontFeatures("tnum")
+					n.Text(ctx, tr.DiffViewerTurnFiles(files)).SingleLine().MinWidth(0).FontWeight(500).FontFeatures("tnum")
 					d.chatChangeStats(ctx, state.total)
 				})
 				if state.partial {
@@ -178,7 +254,7 @@ func (d *desktop) renderChatTurnChanges(ctx *n.Context, state *chatTurnChangesSt
 				}
 			})
 			view.reading.Mark(header, false)
-			if state.expanded && len(state.directoryStats) > 0 {
+			if state.expanded && folders > 0 {
 				label, icon := tr.DiffViewerCollapseFolders(), "UnfoldLessIcon"
 				if len(state.folders) > 0 {
 					label, icon = tr.DiffViewerExpandFolders(), "UnfoldMoreIcon"
@@ -188,15 +264,24 @@ func (d *desktop) renderChatTurnChanges(ctx *n.Context, state *chatTurnChangesSt
 					if len(state.folders) > 0 {
 						clear(state.folders)
 					} else {
-						for path := range state.directoryStats {
-							state.folders[path] = true
+						for _, group := range state.groups {
+							for path := range group.directories {
+								state.folders[group.checkout+"\x00"+path] = true
+							}
 						}
 					}
 					state.project()
 				}
 			}
-			first := slices.IndexFunc(state.files, chatChangeHasDiff)
-			if first < 0 {
+			var firstFile *c.SourceControlChange
+			firstCheckout := ""
+			for _, group := range state.groups {
+				if i := slices.IndexFunc(group.files, chatChangeHasDiff); i >= 0 {
+					firstFile, firstCheckout = group.files[i], group.checkout
+					break
+				}
+			}
+			if firstFile == nil {
 				return
 			}
 			var diff n.Element
@@ -206,19 +291,19 @@ func (d *desktop) renderChatTurnChanges(ctx *n.Context, state *chatTurnChangesSt
 				diff = t.Button(ctx, u.ButtonOptions{Label: tr.DiffViewerOpenTurnDiff(), Variant: u.ButtonOutline, Size: "sm"})
 			}
 			if diff.Clicked() {
-				open(state.files[first].Path, true)
+				open(firstCheckout, firstFile.Path, true)
 			}
 		})
 		n.Column(ctx).FillWidth().MinWidth(0).BorderWidth(1, 0, 0, 0).BorderColor(t.Tokens.Color("edge")).Children(func() {
 			if expanded {
-				n.List(ctx.Key("full-tree"), &state.list, len(rows)).FillWidth().Padding(6).Height(min(maxTreeHeight, 12+float32(len(rows))*rowHeight)).ItemKey(func(i int) any { return rows[i].path }).Rows(func(r n.ListRow) {
+				n.List(ctx.Key("full-tree"), &state.list, len(rows)).FillWidth().Padding(6).Height(min(maxTreeHeight, 12+float32(len(rows))*rowHeight)).ItemKey(func(i int) any { return rows[i].key() }).Rows(func(r n.ListRow) {
 					d.chatChangeFileRow(r.Context, state, view, rows[r.Index], compact, open)
 				})
 			} else {
 				// The preview has no scroll owner. Wheel and trackpad input reach the timeline directly.
 				n.Column(ctx.Key("preview")).FillWidth().MinHeight(12 + rowHeight).Padding(6).Children(func() {
-					for _, row := range rows[:min(previewRows, len(rows))] {
-						d.chatChangeFileRow(ctx.Key(row.path), state, view, row, compact, open)
+					for _, row := range rows[:preview] {
+						d.chatChangeFileRow(ctx.Key(row.key()), state, view, row, compact, open)
 					}
 				})
 			}
@@ -242,8 +327,16 @@ func (d *desktop) renderChatTurnChanges(ctx *n.Context, state *chatTurnChangesSt
 	})
 }
 
-func (d *desktop) chatChangeFileRow(rc *n.Context, state *chatTurnChangesState, view *chatView, row sourceFileRow, compact bool, open func(string, bool)) {
+func (d *desktop) chatChangeFileRow(rc *n.Context, state *chatTurnChangesState, view *chatView, row chatChangeRow, compact bool, open func(string, string, bool)) {
 	t, tr := d.theme, d.tr
+	if row.heading {
+		name := d.checkoutName(cmp.Or(row.checkout, view.snapshot.Thread.WorktreeID))
+		n.Row(rc).FillWidth().Height(32).Shrink(0).PaddingX(8).AlignItems(n.Center).Children(func() {
+			n.Text(rc, name).SingleLine().MinWidth(0).FontSize(t.CaptionFontSize()).TextColor(t.Tokens.Color("muted-foreground"))
+		})
+		return
+	}
+	directories := state.directories(row)
 	indent := float32(8 + (row.depth-1)*14)
 	if compact {
 		indent = float32(4 + min(3, max(0, row.depth-1))*8)
@@ -255,14 +348,14 @@ func (d *desktop) chatChangeFileRow(rc *n.Context, state *chatTurnChangesState, 
 			d.sourceRowChevron(rc, row.expanded, 14)
 			n.Icon(rc, icons.Get("Folder01Icon", false)).Size(16, 16).Shrink(0).TextColor(color)
 		} else {
-			if len(state.directoryStats) > 0 {
+			if len(directories) > 0 {
 				n.Box(rc).Size(14, 14).Shrink(0)
 			}
 			n.Box(rc).Size(16, 16).Shrink(0).Children(func() { fileicons.Draw(rc, row.path, t.Tokens.Dark) })
 		}
 		name := n.Text(rc, row.label).Grow(1).MinWidth(0).SingleLine().FontWeight(400).TextColor(color)
 		t.TooltipIfTruncated(rc, name, name, row.path)
-		stats := state.directoryStats[row.path]
+		stats := directories[row.path]
 		if file := row.file; file != nil {
 			if file.Status == "missing" {
 				if compact {
@@ -296,13 +389,13 @@ func (d *desktop) chatChangeFileRow(rc *n.Context, state *chatTurnChangesState, 
 	}
 	if button.Clicked() {
 		if row.file != nil {
-			open(row.path, false)
+			open(row.checkout, row.path, false)
 		} else {
 			view.holdChatTitle(button)
 			if row.expanded {
-				state.folders[row.path] = true
+				state.folders[row.key()] = true
 			} else {
-				delete(state.folders, row.path)
+				delete(state.folders, row.key())
 			}
 			state.project()
 		}

@@ -3319,5 +3319,13 @@
   "projectFolders.mergeManyDescription": "チャット、ワークツリー、コマンドは {target} に移ります。ファイルの場所は変わりません。",
   "projectFolders.merge": "統合",
   "projectSettings.noWorktrees": "ワークツリーはまだありません。",
-  "errorTitles.projectFolder": "プロジェクトのフォルダを変更できません"
+  "errorTitles.projectFolder": "プロジェクトのフォルダを変更できません",
+  "panelFolder.choose": "表示中のフォルダー: {name}",
+  "panelFolder.missing": "{name} はまだこのワークツリーにありません",
+  "panelFolder.missingDescription": "変更が必要になると自動的に追加されます。",
+  "panelFolder.add": "今すぐ追加",
+  "panelFolder.addFailed": "リポジトリを追加できませんでした",
+  "worktreeCreate.repositories": "リポジトリ",
+  "worktreeCreate.repositoriesHint": "ほかのリポジトリは、変更が必要になると自動的に追加されます。",
+  "userErrors.worktreeRepositoryEmpty": "このリポジトリにはまだコミットがありません。最初のコミットを作成してから、もう一度お試しください。"
 }

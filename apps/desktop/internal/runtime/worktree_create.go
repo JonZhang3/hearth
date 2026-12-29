@@ -347,9 +347,9 @@ func (p *ProjectAdder) CreateWorktree(ctx context.Context, input c.WorktreeCreat
 			return nil, err
 		}
 		warning := options.FetchWarning
-		for _, binding := range input.AlsoBindingIDs {
+		for _, also := range input.Also {
 			// The Worktree is there; one that failed can still get its checkout later.
-			if _, _, err := p.isolateFolder(whole, worktree.ID, binding, ""); err != nil {
+			if _, _, err := p.isolateFolder(whole, worktree.ID, also.BindingID, also.BaseRef); err != nil {
 				text := err.Error()
 				warning = &text
 			}

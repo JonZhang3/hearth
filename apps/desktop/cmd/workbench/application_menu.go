@@ -474,7 +474,7 @@ func (d *desktop) syncApplicationMenu() {
 		case shortcuts.ViewFiles:
 			enabled = view && d.worktreeBrowsable(session.WorktreeID)
 		case shortcuts.ViewSourceControl:
-			enabled = view && d.explorerGitEnabled(session.WorktreeID)
+			enabled = view && d.sourceControlEnabled(session.WorktreeID)
 		}
 		if item.Disabled == enabled {
 			item.SetEnabled(enabled)

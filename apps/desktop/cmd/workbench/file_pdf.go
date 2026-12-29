@@ -161,7 +161,7 @@ func (d *desktop) filePDF(ctx *n.Context, tab *c.FileTab, v *fileView) {
 				err := d.client.Request(ctx, "terminal.link.preview", terminalFileRequest(&file), &data)
 				return data, err
 			}
-			return d.readWorktreePreview(ctx, file.WorktreeID, file.RelativePath, "application/pdf", 50<<20)
+			return d.readWorktreePreview(ctx, file.In(), file.RelativePath, "application/pdf", 50<<20)
 		})
 		state.result = v.result
 	}

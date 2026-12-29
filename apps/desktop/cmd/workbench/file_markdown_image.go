@@ -114,7 +114,7 @@ func (d *desktop) fileMarkdownPictureSource(tab *c.FileTab, dest string) picture
 	if strings.HasPrefix(dest, "data:") {
 		source.name = "image"
 	} else if relative, err := markdownRelative(tab.RelativePath, dest); err == nil && tab.ExternalPath == nil {
-		source.locate = d.worktreePicture(tab.WorktreeID, relative)
+		source.locate = d.worktreePicture(tab.In(), relative)
 	}
 	return source
 }
@@ -155,7 +155,7 @@ func (d *desktop) fileMarkdownImage(tab *c.FileTab, dest string) ([]byte, error)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	return d.readMarkdownWorktreeImage(ctx, tab.WorktreeID, target)
+	return d.readMarkdownWorktreeImage(ctx, tab.In(), target)
 }
 
 func (d *desktop) readMarkdownWorktreeImage(ctx context.Context, worktree, target string) ([]byte, error) {

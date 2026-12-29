@@ -89,7 +89,7 @@ func (d *desktop) scriptReferenceWorktree(project c.ProjectWithWorktrees, prefer
 	}
 	chosen := ""
 	for _, w := range project.Worktrees {
-		if w.Availability != "available" {
+		if w.Availability != "available" || w.Beside() {
 			continue
 		}
 		if w.ID == preferred {
@@ -106,7 +106,7 @@ func (d *desktop) scriptReferenceWorktree(project c.ProjectWithWorktrees, prefer
 func (d *desktop) scriptWorktreeOptions(s *scriptEditorState) []u.SelectOption {
 	options := []u.SelectOption{}
 	for _, w := range s.project.Worktrees {
-		if w.Availability != "available" {
+		if w.Availability != "available" || w.Beside() {
 			continue
 		}
 		// Named as the Composer names it, with its checked-out branch below.

@@ -145,7 +145,7 @@ func (d *desktop) worktreeTitlePicker(ctx *n.Context, s *worktreeTitleState, onS
 	d.theme.MorphPopover(ctx, &s.worktreePopover, worktreeAnchor, &s.worktreeOpen, 224, d.tr.ChatChooseWorktree(), func() {
 		var options []u.PopoverListOption
 		for _, w := range pending.Worktrees {
-			if w.Availability != "available" {
+			if w.Availability != "available" || w.Beside() {
 				continue
 			}
 			badge, status, description := "", "", ""

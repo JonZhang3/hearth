@@ -88,15 +88,33 @@ func (s *ChatService) chatPlace(id string) (*c.ChatThread, *c.Worktree, error) {
 // isolateRepository gives a repository a checkout in the Worktree that a Chat runs in, or
 // returns the one that another Chat got there meanwhile.
 func (s *ChatService) isolateRepository(ctx context.Context, thread c.ChatThread, worktree c.Worktree, folder c.ProjectHostBinding) (*c.Worktree, error) {
-	if s.worktrees == nil {
-		return nil, errors.New("Worktrees can't have more repositories on this host")
-	}
 	base, err := s.parentCommit(ctx, thread, worktree, folder)
 	if err != nil {
 		return nil, err
 	}
+	return s.addRepository(ctx, worktree, folder.ID, base)
+}
+
+// AddRepository gives a repository a checkout in a Worktree because the user asks for it.
+func (s *ChatService) AddRepository(ctx context.Context, input c.WorktreeRepositoryInput) (*c.Worktree, error) {
+	worktree, err := s.storage.GetWorktree(input.WorktreeID)
+	if err != nil {
+		return nil, err
+	}
+	if worktree == nil {
+		return nil, sshPromptError("WORKTREE_NOT_FOUND", "The Worktree does not exist.")
+	}
+	return s.addRepository(ctx, *worktree, input.BindingID, input.BaseRef)
+}
+
+// addRepository gives a repository a checkout that starts at base, and tells the turns that
+// run in the Worktree about it.
+func (s *ChatService) addRepository(ctx context.Context, worktree c.Worktree, folder, base string) (*c.Worktree, error) {
+	if s.worktrees == nil {
+		return nil, errors.New("Worktrees can't have more repositories on this host")
+	}
 	checkout, err := s.worktrees.queue.Run(worktree.ProjectID, func() (any, error) {
-		checkout, _, err := s.worktrees.projects.isolateFolder(ctx, worktree.ID, folder.ID, base)
+		checkout, _, err := s.worktrees.projects.isolateFolder(ctx, worktree.ID, folder, base)
 		return checkout, err
 	})
 	if err != nil {

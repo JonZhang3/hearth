@@ -25,7 +25,7 @@ func (d *desktop) chooseSourceComparison(s *sourceWorktree) {
 	d.loadSourceBranches(s)
 	d.loadSourceRemotes(s)
 	if r.comparisonTarget == "" && s.status != nil {
-		preferred := d.data.Session.Sidebar.SourceControl.TargetBranch
+		preferred := d.sourcePanelPrefs(s).TargetBranch
 		if preferred == nil {
 			for _, remote := range r.remotes {
 				if remote.HeadBranch != nil && (preferred == nil || remote.Name == "origin") {
@@ -59,6 +59,7 @@ func (d *desktop) sourceSummary(ctx *n.Context, s *sourceWorktree) {
 	row := n.Row(ctx).FillWidth().Height(36).Shrink(0).PaddingX(8).Gap(8).AlignItems(n.Center).
 		BorderWidth(0, 0, 1, 0).BorderColor(tokens.Color("edge"))
 	row.Children(func() {
+		d.panelFolderSwitch(ctx, true)
 		refs := n.Row(ctx).Grow(1).MinWidth(0).FillHeight().Gap(8).AlignItems(n.Center)
 		revealed := refs.Hovered() || r.comparisonOpen || !ctx.Preferences().Hover()
 		refs.Children(func() {

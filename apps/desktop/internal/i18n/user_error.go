@@ -94,6 +94,7 @@ var userErrorRules = []userErrorRule{
 	{pattern: regexp.MustCompile(`\b(?:INVALID_WORKTREE_NAME)\b`), key: "userErrors.worktreeName"},
 	{pattern: regexp.MustCompile(`\b(?:WORKTREE_BASE_REQUIRED)\b`), key: "userErrors.worktreeBase"},
 	{pattern: regexp.MustCompile(`\b(?:WORKTREE_PATH_MISSING|CHAT_WORKTREE_PATH_MISSING)\b`), key: "userErrors.worktreePathMissing", detail: "path"},
+	{pattern: regexp.MustCompile(`\bWORKTREE_FOLDER_EMPTY\b`), key: "userErrors.worktreeRepositoryEmpty"},
 	{pattern: regexp.MustCompile(`\b(?:WORKTREE_PATH_UNAVAILABLE)\b`), key: "userErrors.worktreeFolder"},
 	{pattern: regexp.MustCompile(`\b(?:WORKTREE_CREATE_FAILED)\b`), key: "userErrors.worktreeCreate", broad: true},
 	{pattern: regexp.MustCompile(`\b(?:WORKTREE_REMOVE_BLOCKED)\b`), key: "userErrors.worktreeInUse"},

@@ -202,6 +202,12 @@ func (rpc *runtimeRequests) handle(ctx context.Context, request c.Request) (any,
 		return rpc.navigation.Snapshot()
 	case "worktree.createOptions", "worktree.references.search", "worktree.create":
 		return rpc.bindings.HandleWorktreeCreation(ctx, request, rpc.projects)
+	case "worktree.repository.add":
+		var input c.WorktreeRepositoryInput
+		if err := json.Unmarshal(request.Params, &input); err != nil {
+			return nil, err
+		}
+		return rpc.chats.AddRepository(ctx, input)
 	case "worktree.detach.inspect", "worktree.detach":
 		var input c.WorktreeRemoveInput
 		if err := json.Unmarshal(request.Params, &input); err != nil {

@@ -84,7 +84,7 @@ func (d *desktop) fileEditorToolbar(ctx *n.Context, tab *c.FileTab, v *fileView)
 		location := tab.RelativePath
 		if tab.ExternalPath != nil {
 			location = *tab.ExternalPath
-		} else if root, ok := d.explorerWorktree(tab.WorktreeID); ok {
+		} else if root, ok := d.explorerWorktree(tab.In()); ok {
 			location = strings.TrimRight(root, "/") + "/" + location
 		}
 		n.Box(ctx).Grow(1).MinWidth(0).Clip().Children(func() {
@@ -504,6 +504,6 @@ func (d *desktop) fileMarkdownLink(tab *c.FileTab, m *fileMarkdownState, dest st
 	}
 	target, err := markdownRelative(tab.RelativePath, dest)
 	if err == nil && d.data.Session != nil && d.data.Session.WorktreeID == tab.WorktreeID {
-		d.openExplorerFileAt(d.explorerView(), target, 0, 0, d.fileInSidebar(tab))
+		d.openExplorerFileAt(d.explorerViewOf(tab.In()), target, 0, 0, d.fileInSidebar(tab))
 	}
 }

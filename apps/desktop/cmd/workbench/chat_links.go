@@ -200,6 +200,10 @@ func (d *desktop) openChatPathWithAction(worktree string, target chatPathTarget,
 	if action == "openSystem" && !local {
 		return
 	}
+	checkout := worktree
+	if beside, relative := d.panelFolderPath(target); beside != "" {
+		checkout, target.relative, target.inside = beside, relative, true
+	}
 	if !target.inside {
 		if !local {
 			d.toasts.Show(u.ToastError, d.tr.ChatFileLinkNotFound(), u.ToastOptions{})
@@ -222,7 +226,7 @@ func (d *desktop) openChatPathWithAction(worktree string, target chatPathTarget,
 			if action == "openSystem" {
 				purpose = "system"
 			}
-			file, err = d.client.FileTarget(ctx, worktree, target.relative, purpose)
+			file, err = d.client.FileTarget(ctx, checkout, target.relative, purpose)
 		} else {
 			// Resolve through the relay without treating the remote path as local.
 			file = &c.NativeFileTarget{Kind: "directory", RelativePath: target.relative}
@@ -272,12 +276,13 @@ func (d *desktop) openChatPathWithAction(worktree string, target chatPathTarget,
 			}
 			switch file.Kind {
 			case "directory":
+				d.showPanelCheckout(checkout)
 				d.openViewTool(worktree, "file-explorer")
 				if file.RelativePath != "" {
-					d.revealExplorerPath(d.explorerView(), file.RelativePath, visible)
+					d.revealExplorerPath(d.explorerViewOf(checkout), file.RelativePath, visible)
 				}
 			case "file", "symlink":
-				d.openExplorerFileAt(d.explorerView(), target.relative, target.line, target.column, true)
+				d.openExplorerFileAt(d.explorerViewOf(checkout), target.relative, target.line, target.column, true)
 			default:
 				d.toasts.Show(u.ToastError, d.tr.ChatFileLinkNotFound(), u.ToastOptions{})
 				d.window.Invalidate()
@@ -512,7 +517,9 @@ func (d *desktop) chatPathInteraction(ctx *n.Context, e n.Element, worktree stri
 		mygo.Clipboard.WriteText(target.full)
 	default:
 		if strings.HasPrefix(action, "open:") && d.data != nil && d.data.Session != nil && d.data.Session.WorktreeID == worktree {
-			if target.inside {
+			if beside, relative := d.panelFolderPath(target); beside != "" {
+				d.explorerAction(d.explorerViewOf(beside), &c.DirectoryEntry{RelativePath: relative, Kind: "file"}, action)
+			} else if target.inside {
 				d.explorerAction(d.explorerView(), &c.DirectoryEntry{RelativePath: target.relative, Kind: "file"}, action)
 			} else if d.chatWorktreeIsLocal(worktree) {
 				d.openExternalChatFile(worktree, target, action, true)

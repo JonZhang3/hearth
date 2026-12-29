@@ -3319,5 +3319,13 @@
   "projectFolders.mergeManyDescription": "它們的聊天、工作樹和命令會移到 {target}，檔案位置不變。",
   "projectFolders.merge": "合併",
   "projectSettings.noWorktrees": "暫無工作樹。",
-  "errorTitles.projectFolder": "無法變更專案的資料夾"
+  "errorTitles.projectFolder": "無法變更專案的資料夾",
+  "panelFolder.choose": "顯示的資料夾：{name}",
+  "panelFolder.missing": "{name} 還不在這個工作樹中",
+  "panelFolder.missingDescription": "需要修改時會自動加入。",
+  "panelFolder.add": "現在加入",
+  "panelFolder.addFailed": "無法加入儲存庫",
+  "worktreeCreate.repositories": "儲存庫",
+  "worktreeCreate.repositoriesHint": "其他儲存庫在需要修改時自動加入。",
+  "userErrors.worktreeRepositoryEmpty": "這個儲存庫還沒有提交。請先建立一次提交，然後重試。"
 }

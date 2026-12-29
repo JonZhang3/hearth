@@ -144,3 +144,8 @@ func (client *Client) AddRemoteProject(ctx context.Context, input c.RemoteProjec
 	}
 	return c.ParseProjectAddResult(raw)
 }
+
+// AddWorktreeRepository gives a repository of the Project a checkout in a Worktree.
+func (client *Client) AddWorktreeRepository(ctx context.Context, input c.WorktreeRepositoryInput) error {
+	return client.Request(ctx, "worktree.repository.add", input, nil)
+}

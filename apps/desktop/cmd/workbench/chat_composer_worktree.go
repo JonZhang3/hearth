@@ -400,7 +400,7 @@ func (d *desktop) composerPlaceList(ctx *n.Context, view *chatView, state *compo
 	if !p.git {
 		// Without branches the place is all there is to choose.
 		for _, w := range project.Worktrees {
-			if w.Availability == "available" && composerPlaceOf(project, w, p.places) == id {
+			if w.Availability == "available" && !w.Beside() && composerPlaceOf(project, w, p.places) == id {
 				return "worktree:" + w.ID
 			}
 		}
@@ -690,7 +690,7 @@ func (d *desktop) presentComposerWorktrees(p *composerWorktreePicker, view *chat
 	}
 	p.worktrees, p.anchor = p.worktrees[:0], nil
 	for _, w := range project.Worktrees {
-		if w.Availability != "available" || composerPlaceOf(project, w, places) != p.place {
+		if w.Availability != "available" || w.Beside() || composerPlaceOf(project, w, places) != p.place {
 			continue
 		}
 		option := composerWorktreeOption{worktree: w, name: composerWorktreeName(project, w), path: worktreeDisplayPath(project, w)}

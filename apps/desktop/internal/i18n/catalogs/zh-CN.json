@@ -3319,5 +3319,13 @@
   "projectFolders.mergeManyDescription": "它们的聊天、工作树和命令会移到 {target}，文件位置不变。",
   "projectFolders.merge": "合并",
   "projectSettings.noWorktrees": "暂无工作树。",
-  "errorTitles.projectFolder": "无法更改项目的文件夹"
+  "errorTitles.projectFolder": "无法更改项目的文件夹",
+  "panelFolder.choose": "显示的文件夹：{name}",
+  "panelFolder.missing": "{name} 还不在这个工作树中",
+  "panelFolder.missingDescription": "需要修改时会自动加入。",
+  "panelFolder.add": "现在加入",
+  "panelFolder.addFailed": "无法加入仓库",
+  "worktreeCreate.repositories": "仓库",
+  "worktreeCreate.repositoriesHint": "其他仓库在需要修改时自动加入。",
+  "userErrors.worktreeRepositoryEmpty": "这个仓库还没有提交。请先创建一次提交，然后重试。"
 }

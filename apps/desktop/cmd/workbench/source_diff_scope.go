@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"slices"
 
@@ -33,13 +34,13 @@ func sourceLastTurn(thread, path string) c.GitDiffSource {
 // sameSourceDiffScope reports whether two Diffs show the same changes, whichever file of
 // them each one was opened for. The target of a comparison may change without another scope.
 func sameSourceDiffScope(a, b *c.GitDiffTab) bool {
-	if optionalID(a.Collection) != optionalID(b.Collection) {
+	if optionalID(a.Collection) != optionalID(b.Collection) || a.In() != b.In() {
 		return false
 	}
 	x, y := a.Source, b.Source
 	switch optionalID(a.Collection) {
 	case "":
-		return x.Kind == y.Kind && x.Path == y.Path && x.Area == y.Area && x.Target == y.Target && x.Commit == y.Commit && x.ActivityID == y.ActivityID
+		return x.Kind == y.Kind && x.Checkout == y.Checkout && x.Path == y.Path && x.Area == y.Area && x.Target == y.Target && x.Commit == y.Commit && x.ActivityID == y.ActivityID
 	case "commit":
 		return x.Commit == y.Commit
 	case "turn":
@@ -50,7 +51,7 @@ func sameSourceDiffScope(a, b *c.GitDiffTab) bool {
 
 // sourceDiffEntries lists the files of a Diff that shows a group of changes.
 func (d *desktop) sourceDiffEntries(ctx context.Context, tab *c.GitDiffTab) ([]c.SourceControlDiffEntry, error) {
-	in := c.SourceControlRequest{WorktreeID: tab.WorktreeID, Source: tab.Source, Collection: *tab.Collection}
+	in := c.SourceControlRequest{WorktreeID: tab.In(), Source: tab.Source, Collection: *tab.Collection}
 	var changes []c.SourceControlChange
 	var err error
 	switch in.Collection {
@@ -59,14 +60,14 @@ func (d *desktop) sourceDiffEntries(ctx context.Context, tab *c.GitDiffTab) ([]c
 		err = d.client.Request(ctx, "git.turnDiffFiles", in, &entries)
 		return entries, err
 	case "commit":
-		err = d.client.Request(ctx, "git.commitFiles", c.SourceControlRequest{WorktreeID: tab.WorktreeID, Commit: tab.Source.Commit}, &changes)
+		err = d.client.Request(ctx, "git.commitFiles", c.SourceControlRequest{WorktreeID: tab.In(), Commit: tab.Source.Commit}, &changes)
 	case "committed":
 		var comparison c.SourceControlComparison
-		err = d.client.Request(ctx, "git.compare", c.SourceControlRequest{WorktreeID: tab.WorktreeID, Target: tab.Source.Target}, &comparison)
+		err = d.client.Request(ctx, "git.compare", c.SourceControlRequest{WorktreeID: tab.In(), Target: tab.Source.Target}, &comparison)
 		changes = comparison.Entries
 	default:
 		var status c.SourceControlStatus
-		err = d.client.Request(ctx, "git.status", c.SourceControlRequest{WorktreeID: tab.WorktreeID, Collection: "uncommitted"}, &status)
+		err = d.client.Request(ctx, "git.status", c.SourceControlRequest{WorktreeID: tab.In(), Collection: "uncommitted"}, &status)
 		if in.Collection == "uncommitted" {
 			return sourceUncommittedDiffEntries(status), err
 		}
@@ -143,13 +144,14 @@ func (d *desktop) sourceDiffChat() string {
 
 // loadSourceDiffScopes reads what the open menu offers: whether the Chat has a last turn,
 // and the commits. The commits wait until the branch to compare with is known.
-func (d *desktop) loadSourceDiffScopes(s *sourceWorktree, scopes *sourceDiffScopes, opened bool, chat string) {
+func (d *desktop) loadSourceDiffScopes(v *sourceDiffView, s *sourceWorktree, opened bool, chat string) {
+	scopes := &v.scopes
 	if opened {
 		scopes.commitsTarget = nil
 	}
 	if opened && chat != "" {
 		in := c.SourceControlRequest{Source: sourceLastTurn(chat, ""), Collection: "turn"}
-		sourceRead(d, s, "git.turnDiffFiles", in, func(entries []c.SourceControlDiffEntry, err error) {
+		sourceRead(d, d.sourceWorktreeFor(v.tab.WorktreeID), "git.turnDiffFiles", in, func(entries []c.SourceControlDiffEntry, err error) {
 			scopes.noTurn = err != nil || len(entries) == 0
 		})
 	}
@@ -176,7 +178,7 @@ func (d *desktop) loadSourceDiffScopes(s *sourceWorktree, scopes *sourceDiffScop
 // turn of the Chat, the changes in the Worktree by area, and the commits.
 func (d *desktop) sourceDiffScopeMenu(ctx *n.Context, v *sourceDiffView) {
 	t, tr, scopes := d.theme, d.tr, &v.scopes
-	s := d.sourceWorktreeFor(v.tab.WorktreeID)
+	s := d.sourceWorktreeFor(cmp.Or(v.tab.Checkout, v.tab.WorktreeID))
 	chat, shown := d.sourceDiffChat(), optionalID(v.tab.Collection)
 	if shown == "turn" && v.tab.Source.TurnID != nil {
 		shown = "" // One certain turn, which the menu does not offer.
@@ -187,7 +189,7 @@ func (d *desktop) sourceDiffScopeMenu(ctx *n.Context, v *sourceDiffView) {
 	}
 	label, named := names[shown]
 	if !named {
-		label = d.sourceDiffTitle(v.tab)
+		label = d.sourceDiffScopeTitle(v.tab)
 	}
 
 	var actions []u.ContextMenuAction
@@ -228,7 +230,7 @@ func (d *desktop) sourceDiffScopeMenu(ctx *n.Context, v *sourceDiffView) {
 	choice := t.ContextMenu(ctx, &scopes.menu, trigger, actions)
 	// The subject of a commit is only known from the list, which a restored Tab has not read yet.
 	if scopes.menu.Open || shown == "commit" && scopes.commitsTarget == nil {
-		d.loadSourceDiffScopes(s, scopes, scopes.menu.Open && !wasOpen, chat)
+		d.loadSourceDiffScopes(v, s, scopes.menu.Open && !wasOpen, chat)
 	}
 
 	src := c.GitDiffSource{Kind: "status", Area: "unstaged", Path: v.tab.Source.Path}

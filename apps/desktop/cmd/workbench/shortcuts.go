@@ -374,7 +374,7 @@ func (d *desktop) runWindowShortcut(ctx *n.Context, id shortcuts.CommandID, inde
 			tool := "file-explorer"
 			if id == shortcuts.ViewSourceControl {
 				tool = "source-control"
-				if !d.explorerGitEnabled(session.WorktreeID) {
+				if !d.sourceControlEnabled(session.WorktreeID) {
 					return
 				}
 			} else if !d.worktreeBrowsable(session.WorktreeID) {

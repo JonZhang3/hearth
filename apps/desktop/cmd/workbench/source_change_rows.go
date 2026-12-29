@@ -60,7 +60,7 @@ func (d *desktop) sourceChangeGroupRow(ctx *n.Context, s *sourceWorktree, row so
 			}
 		})
 		if button.Clicked() {
-			prefs := d.data.Session.Sidebar.SourceControl
+			prefs := d.sourcePanelPrefs(s)
 			if s.changeDisclosure != nil {
 				prefs = *s.changeDisclosure
 			}
@@ -190,7 +190,7 @@ type sourceChangeRow struct {
 }
 
 func (d *desktop) sourceChangeProjection(s *sourceWorktree) ([]sourceChangeRow, bool) {
-	prefs := d.data.Session.Sidebar.SourceControl
+	prefs := d.sourcePanelPrefs(s)
 	if override := s.changeDisclosure; override != nil {
 		prefs.CollapsedBranchPaths, prefs.CollapsedChangeAreas = override.CollapsedBranchPaths, override.CollapsedChangeAreas
 	}
@@ -306,6 +306,12 @@ func reconcileSourceChangeDisclosure(p *c.ViewSourceControlState, previous []sou
 }
 
 func (d *desktop) saveSourceChangeDisclosure(s *sourceWorktree, prefs c.ViewSourceControlState) {
+	if d.data.Session.WorktreeID != s.id {
+		d.sourcePrefs(s, func(p *c.ViewSourceControlState) {
+			p.CollapsedBranchPaths, p.CollapsedChangeAreas = prefs.CollapsedBranchPaths, prefs.CollapsedChangeAreas
+		})
+		return
+	}
 	s.changeDisclosure = &prefs
 	d.reconcileChatView(s.id, func(current *c.ChatView) *c.ChatView {
 		if current == nil {

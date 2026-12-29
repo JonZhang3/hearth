@@ -434,7 +434,7 @@ func (d *desktop) runNotebookCell(tab *c.FileTab, v *fileView, id string) {
 			// Allow process-tree cleanup and transport of the final captured output.
 			ctx, cancel := context.WithTimeout(context.Background(), c.NotebookRunTimeout+15*time.Second)
 			defer cancel()
-			err = d.client.Request(ctx, c.FileRunNotebookCell, c.FileRequest{WorktreeID: file.WorktreeID, RelativePath: file.RelativePath, CellID: id, ETag: etag}, &result)
+			err = d.client.Request(ctx, c.FileRunNotebookCell, c.FileRequest{WorktreeID: file.In(), RelativePath: file.RelativePath, CellID: id, ETag: etag}, &result)
 		}
 		mygo.RunOnMain(func() {
 			s.runID = ""

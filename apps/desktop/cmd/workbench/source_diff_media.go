@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/binary"
 	"errors"
@@ -515,7 +516,7 @@ func (d *desktop) sourceDiffContent(ctx *n.Context, v *sourceDiffView, src c.Git
 	media := result.State == "binary" || m.picture
 	if media {
 		for _, i := range shown {
-			d.loadDiffMedia(v.tab.WorktreeID, sourceDiffSidePath(src, result, i), &m.sides[i])
+			d.loadDiffMedia(cmp.Or(src.Checkout, v.tab.In()), sourceDiffSidePath(src, result, i), &m.sides[i])
 		}
 		d.diffMedia.show(m)
 	}
@@ -536,7 +537,7 @@ func (d *desktop) sourceDiffContent(ctx *n.Context, v *sourceDiffView, src c.Git
 			column.Children(func() {
 				d.sourceDiffSideHeading(ctx, side, i, len(shown) > 1)
 				if media {
-					d.sourceDiffMediaSide(ctx, column, m, i, scale, v.tab.WorktreeID, sourceDiffSidePath(src, result, i))
+					d.sourceDiffMediaSide(ctx, column, m, i, scale, cmp.Or(src.Checkout, v.tab.In()), sourceDiffSidePath(src, result, i))
 				}
 			})
 		}

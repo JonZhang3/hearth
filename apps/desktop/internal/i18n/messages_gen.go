@@ -4159,6 +4159,21 @@ func (t Translator) OnboardingSignInNeeded() string {
 func (t Translator) OnboardingSignedIn() string {
 	return catalog.Format(t.Locale, "onboarding.signedIn", map[string]any{})
 }
+func (t Translator) PanelFolderAdd() string {
+	return catalog.Format(t.Locale, "panelFolder.add", map[string]any{})
+}
+func (t Translator) PanelFolderAddFailed() string {
+	return catalog.Format(t.Locale, "panelFolder.addFailed", map[string]any{})
+}
+func (t Translator) PanelFolderChoose(name string) string {
+	return catalog.Format(t.Locale, "panelFolder.choose", map[string]any{"name": name})
+}
+func (t Translator) PanelFolderMissing(name string) string {
+	return catalog.Format(t.Locale, "panelFolder.missing", map[string]any{"name": name})
+}
+func (t Translator) PanelFolderMissingDescription() string {
+	return catalog.Format(t.Locale, "panelFolder.missingDescription", map[string]any{})
+}
 func (t Translator) PlanUiFeedbackPlaceholder() string {
 	return catalog.Format(t.Locale, "planUi.feedbackPlaceholder", map[string]any{})
 }
@@ -9726,6 +9741,9 @@ func (t Translator) UserErrorsWorktreeName() string {
 func (t Translator) UserErrorsWorktreePathMissing(path string) string {
 	return catalog.Format(t.Locale, "userErrors.worktreePathMissing", map[string]any{"path": path})
 }
+func (t Translator) UserErrorsWorktreeRepositoryEmpty() string {
+	return catalog.Format(t.Locale, "userErrors.worktreeRepositoryEmpty", map[string]any{})
+}
 func (t Translator) ViewBrowser() string {
 	return catalog.Format(t.Locale, "view.browser", map[string]any{})
 }
@@ -9914,6 +9932,12 @@ func (t Translator) WorktreeCreateAddSsh() string {
 }
 func (t Translator) WorktreeCreateAdvanced() string {
 	return catalog.Format(t.Locale, "worktreeCreate.advanced", map[string]any{})
+}
+func (t Translator) WorktreeCreateRepositories() string {
+	return catalog.Format(t.Locale, "worktreeCreate.repositories", map[string]any{})
+}
+func (t Translator) WorktreeCreateRepositoriesHint() string {
+	return catalog.Format(t.Locale, "worktreeCreate.repositoriesHint", map[string]any{})
 }
 func (t Translator) WorktreeCreateRunOn() string {
 	return catalog.Format(t.Locale, "worktreeCreate.runOn", map[string]any{})

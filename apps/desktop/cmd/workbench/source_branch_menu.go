@@ -182,18 +182,16 @@ func (d *desktop) chatDetailsRowAction(ctx *n.Context, label, icon, help string,
 	return button.Clicked()
 }
 
-// sourceBranchDialogs mounts the active Worktree's branch and remote dialogs,
+// sourceBranchDialogs mounts the branch and remote dialogs of the shown repositories,
 // which Chat details and the Source Control panel both open.
 func (d *desktop) sourceBranchDialogs(ctx *n.Context) {
-	if d.data == nil || d.data.Session == nil || !d.explorerGitEnabled(d.data.Session.WorktreeID) {
-		return
+	for _, worktree := range d.panelRepositories() {
+		if s := d.sourceWorktreeFor(worktree); s.status != nil {
+			ctx := ctx.Key(worktree)
+			d.sourceRefDialog(ctx.Key("ref"), s)
+			d.sourceBranchSwitchDialog(ctx.Key("switch"), s)
+		}
 	}
-	s := d.sourceWorktreeFor(d.data.Session.WorktreeID)
-	if s.status == nil {
-		return
-	}
-	d.sourceRefDialog(ctx.Key("ref"), s)
-	d.sourceBranchSwitchDialog(ctx.Key("switch"), s)
 }
 
 // sourceBranchSwitchDialog lists every branch once. A remote branch without a

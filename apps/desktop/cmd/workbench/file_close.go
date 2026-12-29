@@ -33,7 +33,7 @@ func (d *desktop) confirmDirtyFileClose(file *c.FileTab) {
 }
 
 func (d *desktop) closeFileTab(file *c.FileTab) {
-	if d.resourceRestartActive() || d.fileCloseQueued(file) || file.ExternalPath == nil && d.explorerMutationLocked(file.WorktreeID, file.RelativePath) {
+	if d.resourceRestartActive() || d.fileCloseQueued(file) || file.ExternalPath == nil && d.explorerMutationLocked(file.In(), file.RelativePath) {
 		return
 	}
 	d.captureFileEditorDraft(file, d.explorer.files[file.ID])
@@ -165,7 +165,7 @@ func (d *desktop) saveFileForClose(file *c.FileTab) (*c.FileReadResult, *c.FileD
 		Result   *c.FileReadResult   `json:"result"`
 		Baseline *c.FileDiskBaseline `json:"baseline"`
 	}
-	err := d.client.Request(context.Background(), "files.writeTextConditional", c.FileRequest{WorktreeID: file.WorktreeID, RelativePath: file.RelativePath, Content: *file.DirtyDraftContent, Baseline: file.DiskBaseline}, &response)
+	err := d.client.Request(context.Background(), "files.writeTextConditional", c.FileRequest{WorktreeID: file.In(), RelativePath: file.RelativePath, Content: *file.DirtyDraftContent, Baseline: file.DiskBaseline}, &response)
 	if err != nil {
 		return nil, nil, false, err
 	}
@@ -310,7 +310,7 @@ func (d *desktop) fileCloseDialog(ctx *n.Context) {
 			saveBlocked := s.pending
 			if !s.application && s.unlockPath == nil && len(s.files) != 0 {
 				file := d.latestFileTab(s.files[0])
-				saveBlocked = saveBlocked || file.ExternalPath == nil && d.explorerMutationLocked(file.WorktreeID, file.RelativePath)
+				saveBlocked = saveBlocked || file.ExternalPath == nil && d.explorerMutationLocked(file.In(), file.RelativePath)
 			}
 			if t.Button(ctx, u.ButtonOptions{Label: tr.ViewSave(), Disabled: saveBlocked}).Clicked() {
 				d.confirmFileClose(true)
@@ -327,7 +327,7 @@ func (d *desktop) confirmFileClose(save bool) {
 	target := d.latestFileTab(state.files[0])
 	if !application {
 		if save && target.ExternalPath == nil && state.unlockPath == nil {
-			state.unlockPath = d.reserveExplorerMutation(target.WorktreeID, target.RelativePath)
+			state.unlockPath = d.reserveExplorerMutation(target.In(), target.RelativePath)
 			if state.unlockPath == nil {
 				return
 			}

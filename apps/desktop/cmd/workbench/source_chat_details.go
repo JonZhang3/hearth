@@ -306,6 +306,7 @@ func (d *desktop) chatDetailsGitRows(ctx *n.Context, worktree string, p chatDeta
 	}
 	row := n.Row(ctx.Key("changes")).FillWidth().Height(chatDetailsRowHeight).PaddingX(14).Gap(6).AlignItems(n.Center)
 	if d.chatPressableRow(row, accessible) && d.data.Session != nil && d.data.Session.WorktreeID == worktree {
+		d.showPanelCheckout(worktree)
 		d.openViewTool(worktree, "source-control")
 	}
 	row.Children(func() {

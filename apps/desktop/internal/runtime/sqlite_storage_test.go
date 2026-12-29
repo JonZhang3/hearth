@@ -5283,7 +5283,7 @@ func TestWorktreeHoldsTheFoldersOfItsProject(t *testing.T) {
 	bind(added.Project)
 	// A branch of the Worktree's name is in use in one repository already.
 	mustProjectGit(t, "-C", other, "branch", "orders")
-	created, err := adder.CreateWorktree(t.Context(), c.WorktreeCreateInput{ProjectID: project, Name: "orders", AlsoBindingIDs: []string{bindings[other]}})
+	created, err := adder.CreateWorktree(t.Context(), c.WorktreeCreateInput{ProjectID: project, Name: "orders", Also: []c.WorktreeRepository{{BindingID: bindings[other]}}})
 	if err != nil || created.Warning != nil {
 		t.Fatal(created, err)
 	}
