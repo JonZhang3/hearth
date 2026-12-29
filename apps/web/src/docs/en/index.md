@@ -2,7 +2,7 @@
 title: Meet Hearth
 description: Hearth is a desktop app for Codex, Claude Code and other agents.
 ---
-Tell an agent what you want done. It looks things up, edits files and runs commands by itself, and you can watch it work and step in at any time. Use it to write code, sort through material, build a web page or draft a report.
+Tell Hearth what you want done. An agent looks things up, edits files and runs commands for you, and you can watch it work and step in at any time. Use it to write code, sort through material, build a web page or draft a report.
 
 ![Hearth's main window: projects and chats on the left, the current chat on the right](./workspace.png)
 
