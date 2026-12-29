@@ -584,7 +584,7 @@ var settingsNavigation = []struct {
 		{"git", "GitCompareArrowsIcon", i18n.Translator.SettingsSectionsGitSourceControl},
 		{"ssh", "ServerStack01Icon", i18n.Translator.SettingsSectionsSsh},
 		{"plugins", "PuzzleIcon", i18n.Translator.SettingsSectionsPlugins},
-		{agentModelsPage, "UserCircleIcon", i18n.Translator.SettingsProvidersAgentModels},
+		{agentModelsPage, "HearthlingIcon", i18n.Translator.SettingsProvidersAgentModels},
 	}},
 	{i18n.Translator.SettingsGroupsAiCapabilities, []settingsDestination{
 		{"providers", "BotIcon", i18n.Translator.SettingsSectionsProviders},

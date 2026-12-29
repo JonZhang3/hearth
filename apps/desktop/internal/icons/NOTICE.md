@@ -5,7 +5,8 @@ The SVG catalog preserves the geometry of Hugeicons Free Stroke Rounded from
 https://hugeicons.com and keep their original geometry and names.
 GitRebaseIcon, GitFastForwardIcon, CloudPublishIcon, SshPortForwardIcon,
 EmptyInboxIcon, DuoClosedIcon, DuoHalfOpenIcon, DuoOpenIcon,
-SodaCanIcon, SodaCanBuckledIcon and SodaCanCrushedIcon are Hearth artwork.
+SodaCanIcon, SodaCanBuckledIcon, SodaCanCrushedIcon and HearthlingIcon are Hearth
+artwork.
 
 Copyright Hugeicons. Used under the MIT License.
 
