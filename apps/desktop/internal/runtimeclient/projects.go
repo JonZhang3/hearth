@@ -54,13 +54,14 @@ func (client *Client) InspectProjectFolders(ctx context.Context, paths []string)
 	return &result, nil
 }
 
-// AddProjectFolders adds folders to one Project, new or not.
-func (client *Client) AddProjectFolders(ctx context.Context, input c.ProjectFoldersInput) (*c.ProjectFoldersResult, error) {
+// AddProjectFolders adds folders to one Project, new or not. Instead of a new one it can
+// return the Project that has exactly these.
+func (client *Client) AddProjectFolders(ctx context.Context, input c.ProjectFoldersInput) (*c.ProjectWithWorktrees, error) {
 	var raw json.RawMessage
 	if err := client.Request(ctx, "project.folders.add", input, &raw); err != nil {
 		return nil, err
 	}
-	return c.ParseProjectFoldersResult(raw)
+	return c.ParseProjectWithWorktrees(raw)
 }
 
 // PutProjectFolderFirst makes new Chats of a Project start in the folder.

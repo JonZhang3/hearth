@@ -96,9 +96,9 @@ func ParseMigratedRelayRequest(data []byte) (Request, error) {
 			value.Params, _ = json.Marshal(input)
 		}
 	case "project.directory.resolve", "project.directory.list":
-		path, err := ParseProjectDirectoryInput(o.fields["params"])
+		input, err := ParseProjectDirectoryInput(o.fields["params"])
 		o.accept("params", err)
-		value.Params, _ = json.Marshal(map[string]string{"path": path})
+		value.Params, _ = json.Marshal(input)
 	case "project.create":
 		input, err := ParseProjectCreateInput(o.fields["params"])
 		o.accept("params", err)

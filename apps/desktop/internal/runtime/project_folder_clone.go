@@ -82,7 +82,7 @@ func (p *ProjectAdder) DiscardFolder(operation string) error {
 	if p.forgetFolderClone(operation) == nil {
 		return nil // It failed or was stopped, and cleaned up by itself.
 	}
-	if binding, err := p.storage.localFolderAt(clone.path); err != nil || binding != nil {
+	if projects, err := p.storage.projectsAt(clone.path); err != nil || len(projects) > 0 {
 		return err
 	}
 	return clearFolder(clone.path, clone.existed)

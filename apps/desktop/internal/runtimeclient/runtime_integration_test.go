@@ -809,9 +809,9 @@ func addTestFolder(t *testing.T, client *Client, path string, create bool) *c.Pr
 	if create {
 		input.Create = input.Paths
 	}
-	result, err := client.AddProjectFolders(t.Context(), input)
+	project, err := client.AddProjectFolders(t.Context(), input)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return result.Project
+	return project
 }

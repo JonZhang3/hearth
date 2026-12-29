@@ -36,8 +36,8 @@ func NewRemoteProjectBindings(storage *SQLiteStorage, hosts RemoteProjectHosts, 
 var errHostBound = sshPromptError("PROJECT_HOST_ALREADY_BOUND", "This Project already has a different repository on this SSH host.")
 
 // hostProject has the SSH host open, clone or create what is about to be bound, as a
-// Project of its own.
-func hostProject(ctx context.Context, relay *RemoteRPCClient, input c.ProjectHostBindInput) (*c.ProjectWithWorktrees, error) {
+// Project of its own that is none of except.
+func hostProject(ctx context.Context, relay *RemoteRPCClient, input c.ProjectHostBindInput, except []string) (*c.ProjectWithWorktrees, error) {
 	method, timeout := "project.add", 120*time.Second
 	var details any
 	switch input.Source.Kind {
@@ -46,7 +46,7 @@ func hostProject(ctx context.Context, relay *RemoteRPCClient, input c.ProjectHos
 	case "create":
 		method, details = "project.create", input.Source.Create
 	default:
-		add := c.ProjectAddInput{Path: input.Source.Path, Mode: "detect"}
+		add := c.ProjectAddInput{Path: input.Source.Path, Mode: "detect", Except: except}
 		if input.Source.Folder {
 			add.Mode = "folder"
 		}
@@ -100,7 +100,17 @@ func (s *RemoteProjectBindings) Bind(ctx context.Context, input c.ProjectHostBin
 		if err != nil {
 			return nil, err
 		}
-		remote, err := hostProject(ctx, relay, input)
+		// The folder can be in other Projects here, each with a Project of its own on the host.
+		others, err := s.storage.boundRemoteProjects(input.ConnectionProfileID, false)
+		if err != nil {
+			return nil, err
+		}
+		others = slices.DeleteFunc(others, func(remote string) bool {
+			return slices.ContainsFunc(bindings, func(own c.ProjectHostBinding) bool {
+				return own.RemoteProjectID != nil && *own.RemoteProjectID == remote
+			})
+		})
+		remote, err := hostProject(ctx, relay, input, others)
 		if err != nil {
 			return nil, err
 		}

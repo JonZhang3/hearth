@@ -165,7 +165,6 @@ type desktop struct {
 	projectAddOpen       bool
 	projectAdding        bool
 	projectAdd           *projectAddState
-	projectMerge         *projectMergeState
 	projectSource        *projectSourceForm
 	// failure is why the last Project could not be added.
 	failure  i18n.UserMessage
@@ -1386,7 +1385,6 @@ func (d *desktop) projectAddDialogs(ctx *n.Context) {
 	d.projectAddDialog(ctx)
 	d.projectSourceDialog(ctx)
 	d.projectRelinkDialog(ctx)
-	d.projectMergeDialog(ctx)
 }
 
 // applicationWorkPending protects Runtime ownership during shutdown and recovery.

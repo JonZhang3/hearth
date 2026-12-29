@@ -2,27 +2,21 @@ package runtime
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
-	"errors"
 
 	c "github.com/JonZhang3/hearth/internal/contracts"
 )
 
-// localFolderAt is the binding of the folder at path on this computer, of a
-// removed Project too, or nil.
-func (s *SQLiteStorage) localFolderAt(path string) (*c.ProjectHostBinding, error) {
+// projectsAt lists the Projects that have the folder at path on this computer, removed
+// ones too.
+func (s *SQLiteStorage) projectsAt(path string) ([]string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	var id string
-	err := s.conn.QueryRowContext(context.Background(), `SELECT id FROM project_host_bindings WHERE host_key='local' AND root_path=?`, path).Scan(&id)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, nil
-	}
+	rows, err := s.conn.QueryContext(context.Background(), `SELECT project_id FROM project_host_bindings WHERE host_key='local' AND root_path=?`, path)
 	if err != nil {
 		return nil, err
 	}
-	return s.getProjectHostBindingLocked(id)
+	return scanStrings(rows)
 }
 
 // newFolder is a folder about to join a Project.
@@ -31,9 +25,8 @@ type newFolder struct {
 	worktrees []c.Worktree
 }
 
-// addProjectFolders merges other Projects into project, which is new or stored,
-// and gives it more folders. Either all of it happens or nothing.
-func (s *SQLiteStorage) addProjectFolders(project c.Project, merged []string, added []newFolder) error {
+// addProjectFolders gives folders to project, which is new or stored: all of them or none.
+func (s *SQLiteStorage) addProjectFolders(project c.Project, added []newFolder) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	ctx := context.Background()
@@ -54,11 +47,6 @@ func (s *SQLiteStorage) addProjectFolders(project c.Project, merged []string, ad
 		}
 		if err := s.nameScriptFoldersLocked(ctx, project.ID); err != nil {
 			return err
-		}
-		for _, id := range merged {
-			if err := s.mergeProjectLocked(ctx, id, project.ID); err != nil {
-				return err
-			}
 		}
 		for _, folder := range added {
 			if _, err := s.saveProjectHostBindingLocked(folder.binding); err != nil {
@@ -83,43 +71,16 @@ func (s *SQLiteStorage) nameScriptFoldersLocked(ctx context.Context, project str
 	return err
 }
 
-// mergeProjectLocked moves the folders of one Project behind those of another,
-// with their Worktrees, Chats and commands, under the identities they have.
-// What was set for the merged Project alone, such as its default accounts, goes
-// with it.
-func (s *SQLiteStorage) mergeProjectLocked(ctx context.Context, from, to string) error {
-	if err := s.nameScriptFoldersLocked(ctx, from); err != nil {
-		return err
-	}
-	if err := s.moveFoldersLocked(ctx, `SELECT id FROM project_host_bindings WHERE project_id=?1`, from, to); err != nil {
-		return err
-	}
-	// Chats and commands that name no folder left behind, such as those of a
-	// Worktree long gone, come too.
+// moveFolderLocked gives a folder to the new Project to, with its Worktrees, Chats and
+// commands, under the identities they have.
+func (s *SQLiteStorage) moveFolderLocked(ctx context.Context, folder, to string) error {
 	for _, statement := range []string{
-		`UPDATE chats SET project_id=?2 WHERE project_id=?1`,
-		`UPDATE project_scripts SET project_id=?2 WHERE project_id=?1`,
+		`UPDATE chats SET project_id=?2 WHERE worktree_id IN (SELECT id FROM worktrees WHERE binding_id=?1)`,
+		`UPDATE worktrees SET project_id=?2 WHERE binding_id=?1`,
+		`UPDATE project_scripts SET project_id=?2 WHERE binding_id=?1`,
+		`UPDATE project_host_bindings SET project_id=?2, snapshot_json=json_set(snapshot_json,'$.projectId',?2) WHERE id=?1`,
 	} {
-		if _, err := s.conn.ExecContext(ctx, statement, from, to); err != nil {
-			return err
-		}
-	}
-	_, err := s.conn.ExecContext(ctx, `DELETE FROM projects WHERE id=?`, from)
-	return err
-}
-
-// moveFoldersLocked gives the folders that selected finds, by a query of its
-// first parameter, to the Project to, behind the ones that it has.
-func (s *SQLiteStorage) moveFoldersLocked(ctx context.Context, selected, parameter, to string) error {
-	for _, statement := range []string{
-		`UPDATE chats SET project_id=?2 WHERE worktree_id IN (SELECT id FROM worktrees WHERE binding_id IN (` + selected + `))`,
-		`UPDATE worktrees SET project_id=?2 WHERE binding_id IN (` + selected + `)`,
-		`UPDATE project_scripts SET project_id=?2 WHERE binding_id IN (` + selected + `)`,
-		// Last, as the folders may be found by the Project they belong to.
-		`UPDATE project_host_bindings SET project_id=?2, snapshot_json=json_set(snapshot_json,'$.projectId',?2),
-			position=position+1+(SELECT coalesce(MAX(position),-1) FROM project_host_bindings WHERE project_id=?2) WHERE id IN (` + selected + `)`,
-	} {
-		if _, err := s.conn.ExecContext(ctx, statement, parameter, to); err != nil {
+		if _, err := s.conn.ExecContext(ctx, statement, folder, to); err != nil {
 			return err
 		}
 	}
@@ -187,7 +148,7 @@ func (s *SQLiteStorage) takeFolderOut(folder c.ProjectHostBinding, alone *c.Proj
 				alone.ID, alone.Name, folder.RootPath, folder.VCS, string(icon), alone.CreatedAt, alone.UpdatedAt); err != nil {
 				return err
 			}
-			if err := s.moveFoldersLocked(ctx, `?1`, folder.ID, alone.ID); err != nil {
+			if err := s.moveFolderLocked(ctx, folder.ID, alone.ID); err != nil {
 				return err
 			}
 			if err := s.settleFirstFolderLocked(ctx, alone.ID); err != nil {

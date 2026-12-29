@@ -74,7 +74,7 @@ func antigravitySessionLog(config c.ProviderInstanceConfig, env map[string]strin
 }
 
 // antigravityLaunchFingerprint covers what an Antigravity process reads at launch.
-func (service *ChatService) antigravityLaunchFingerprint(config c.ProviderInstanceConfig, cwd string, env map[string]string, home string) string {
+func (service *ChatService) antigravityLaunchFingerprint(config c.ProviderInstanceConfig, worktree, cwd string, env map[string]string, home string) string {
 	files := []string{filepath.Join(antigravityDirectory(env, home), "settings.json"), filepath.Join(antigravityConfigDirectory(config, env, home), antigravityServersFile)}
 	for _, dir := range antigravityProjectDirs(cwd) {
 		files = append(files, filepath.Join(dir, ".agents", antigravityServersFile))
@@ -85,12 +85,12 @@ func (service *ChatService) antigravityLaunchFingerprint(config c.ProviderInstan
 		active, _ := service.accounts.ActiveAccountID(config.InstanceID)
 		account = rotationKey(active)
 	}
-	return service.providerLaunchFingerprint(config, cwd, env, files...) + ":" + service.skills.disabledRevision() + ":" + account + ":" + service.foldersRevision(cwd)
+	return service.providerLaunchFingerprint(config, cwd, env, files...) + ":" + service.skills.disabledRevision() + ":" + account + ":" + service.foldersRevision(worktree, cwd)
 }
 
 // startAntigravityProcess launches Antigravity and opens a session, if given one.
 func (service *ChatService) startAntigravityProcess(ctx context.Context, thread c.ChatThread, config c.ProviderInstanceConfig, cwd string, env map[string]string, session string) (*antigravityProcess, error) {
-	folders, err := service.writableFolders(cwd)
+	folders, err := service.writableFolders(thread.WorktreeID, cwd)
 	if err != nil {
 		return nil, err
 	}
@@ -198,7 +198,7 @@ func (service *ChatService) prewarmAntigravity(thread c.ChatThread, target *chat
 	if native := target.native; native != nil && native.ResumeCursor != nil {
 		session = native.ResumeCursor.ThreadID
 	}
-	fingerprint := service.antigravityLaunchFingerprint(target.config, cwd, target.env, target.home)
+	fingerprint := service.antigravityLaunchFingerprint(target.config, thread.WorktreeID, cwd, target.env, target.home)
 	service.prewarmProvider(thread, target, fingerprint, func(ctx context.Context) (providerProcess, string, error) {
 		process, err := service.startAntigravityProcess(ctx, thread, target.config, cwd, target.env, session)
 		if err != nil {

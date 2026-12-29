@@ -23,8 +23,8 @@ func NewProjectFolders(projects *ProjectAdder, removal *ProjectRemoval) *Project
 	return &ProjectFolders{projects: projects, removal: removal}
 }
 
-// projectFoldersKey orders the changes of Projects' folders. Only these hold
-// several Projects at a time, so none can wait for another that waits for it.
+// projectFoldersKey orders the changes of Projects' folders, so that two requests can't
+// both make a Project of the same ones.
 const projectFoldersKey = "project-folders"
 
 func (s *ProjectFolders) Handle(ctx context.Context, request c.Request) (any, error) {
@@ -161,12 +161,12 @@ func (s *ProjectFolders) name(folders []localFolder) string {
 	return filepath.Base(folders[0].root)
 }
 
-// add gives the folders to one Project. A folder that is another Project brings
-// that Project in; if it has something in it, the person is asked first.
-func (s *ProjectFolders) add(ctx context.Context, input c.ProjectFoldersInput) (result *c.ProjectFoldersResult, err error) {
+// add gives the folders to a stored Project, or to a new one unless a Project has exactly
+// these. Other Projects that have some of them stay as they are.
+func (s *ProjectFolders) add(ctx context.Context, input c.ProjectFoldersInput) (saved *c.ProjectWithWorktrees, err error) {
 	made := map[string]bool{}
 	defer func() {
-		if err != nil || result.Status == "merge-required" {
+		if err != nil {
 			for path, existed := range made {
 				_ = clearFolder(path, existed)
 			}
@@ -189,26 +189,13 @@ func (s *ProjectFolders) add(ctx context.Context, input c.ProjectFoldersInput) (
 		return nil, err
 	}
 	storage := s.projects.storage
-	if input.ProjectID == "" && len(folders) == 1 {
-		// A folder that is a Project already is not merged into a new one.
-		if occupant, err := storage.projectOccupantAt(folders[0].root, ""); err != nil {
-			return nil, err
-		} else if occupant != nil {
-			mode := "detect"
-			if folders[0].vcs == "none" {
-				mode = "folder"
-			}
-			there, err := s.projects.Add(ctx, c.ProjectAddInput{Path: input.Paths[0], Mode: mode})
-			if err != nil {
-				return nil, err
-			}
-			return &c.ProjectFoldersResult{Status: "saved", Project: there.Project}, nil
-		}
-	}
 	var project c.Project
-	// present are the folders that the Project has or gets from another one.
-	var own, present []c.ProjectHostBinding
 	if input.ProjectID == "" {
+		if !input.Partial {
+			if there, err := s.reopen(folders, input.Paths); err != nil || there != nil {
+				return there, err
+			}
+		}
 		name := input.Name
 		if name == "" {
 			name = s.name(folders)
@@ -224,102 +211,57 @@ func (s *ProjectFolders) add(ctx context.Context, input c.ProjectFoldersInput) (
 			return nil, sshPromptError("PROJECT_NOT_FOUND", "The Project does not exist.")
 		}
 		project = *stored
-		if own, err = storage.ListProjectHostBindings(project.ID); err != nil {
-			return nil, err
-		}
-		present = own
-	}
-	// Each other Project comes with all its folders, some of which can be among
-	// the ones named.
-	var merged []string
-	var ask []c.ProjectReference
-	var added []localFolder
-	for _, folder := range folders {
-		here := func(binding c.ProjectHostBinding) bool {
-			return binding.Host.Kind == "local" && binding.RootPath == folder.root
-		}
-		if slices.ContainsFunc(own, here) {
-			return nil, &c.RuntimeError{Code: "PROJECT_FOLDER_ADDED", Message: folder.root + " is already in this Project.", Details: map[string]any{"path": folder.root}}
-		}
-		if slices.ContainsFunc(present, here) {
-			continue
-		}
-		occupant, err := storage.projectOccupantAt(folder.root, "")
+		own, err := storage.ListProjectHostBindings(project.ID)
 		if err != nil {
 			return nil, err
 		}
-		if occupant == nil {
-			added = append(added, folder)
-			continue
-		}
-		if occupant.used && !slices.Contains(input.Merge, occupant.id) {
-			ask = append(ask, c.ProjectReference{ID: occupant.id, Name: occupant.name})
-		}
-		merged = append(merged, occupant.id)
-		theirs, err := storage.ListProjectHostBindings(occupant.id)
-		if err != nil {
-			return nil, err
-		}
-		present = append(present, theirs...)
-	}
-	for _, folder := range added {
-		for _, binding := range present {
-			if binding.Host.Kind == "local" {
-				if err := apart(binding.RootPath, folder.root); err != nil {
-					return nil, err
-				}
+		for _, folder := range folders {
+			if err := fits(own, "", folder.root); err != nil {
+				return nil, err
 			}
 		}
 	}
-	for i, binding := range present {
-		for _, other := range present[:i] {
-			if binding.Host.Kind != "local" && executionHostKey(binding.Host) == executionHostKey(other.Host) {
-				return nil, errHostBound
-			}
-			if binding.Host.Kind == "local" && other.Host.Kind == "local" {
-				if err := apart(other.RootPath, binding.RootPath); err != nil {
-					return nil, err
-				}
-			}
-		}
-	}
-	if len(ask) > 0 {
-		return &c.ProjectFoldersResult{Status: "merge-required", Merge: ask}, nil
-	}
-	if err := s.save(project, merged, added); err != nil {
-		return nil, err
-	}
-	if input.ProjectID == "" && s.projects.captureIcon != nil {
-		_ = s.projects.captureIcon(ctx, project)
-	}
-	saved, err := s.projects.projectWithWorktrees(project.ID)
-	if err != nil {
-		return nil, err
-	}
-	return &c.ProjectFoldersResult{Status: "saved", Project: saved}, nil
-}
-
-// save stores what add decided, holding every Project it changes.
-func (s *ProjectFolders) save(project c.Project, merged []string, added []localFolder) error {
-	store := func() (any, error) {
-		joining := make([]newFolder, 0, len(added))
-		for _, folder := range added {
+	_, err = s.removal.queue.Run(project.ID, func() (any, error) {
+		added := make([]newFolder, 0, len(folders))
+		for _, folder := range folders {
 			worktrees, err := s.projects.checkouts(project.ID, folder)
 			if err != nil {
 				return nil, err
 			}
 			value := project
 			value.RootPath, value.VCS, value.CreatedAt, value.UpdatedAt = folder.root, folder.vcs, chatNow(), chatNow()
-			joining = append(joining, newFolder{binding: newLocalFolder("local:"+uuid.NewString(), value), worktrees: worktrees})
+			added = append(added, newFolder{binding: newLocalFolder("local:"+uuid.NewString(), value), worktrees: worktrees})
 		}
-		return nil, s.projects.storage.addProjectFolders(project, merged, joining)
+		return nil, storage.addProjectFolders(project, added)
+	})
+	if err != nil {
+		return nil, err
 	}
-	for _, id := range append(slices.Clone(merged), project.ID) {
-		next := store
-		store = func() (any, error) { return s.removal.queue.Run(id, next) }
+	if input.ProjectID == "" && s.projects.captureIcon != nil {
+		_ = s.projects.captureIcon(ctx, project)
 	}
-	_, err := store()
-	return err
+	return s.projects.projectWithWorktrees(project.ID)
+}
+
+// reopen shows the stored Project that the folders lead to, as the person chose them at
+// paths, or returns nil if there is none; see projectOf.
+func (s *ProjectFolders) reopen(folders []localFolder, paths []string) (*c.ProjectWithWorktrees, error) {
+	selected := make([]string, len(paths))
+	for i, path := range paths {
+		var err error
+		if selected[i], err = s.projects.directory(path); err != nil {
+			return nil, err
+		}
+	}
+	id, err := s.projects.projectOf(folders, selected, nil)
+	if err != nil || id == "" {
+		return nil, err
+	}
+	project, err := s.removal.queue.Run(id, func() (any, error) { return s.projects.reopen(id, folders, selected) })
+	if err != nil {
+		return nil, err
+	}
+	return project.(*c.ProjectWithWorktrees), nil
 }
 
 // putFirst makes new Chats of a Project start in the folder. That has to be a

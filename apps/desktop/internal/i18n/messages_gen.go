@@ -4306,26 +4306,14 @@ func (t Translator) ProjectFoldersChooseAgain() string {
 func (t Translator) ProjectFoldersCount(count int) string {
 	return catalog.Format(t.Locale, "projectFolders.count", map[string]any{"count": count})
 }
+func (t Translator) ProjectFoldersExisting(name string) string {
+	return catalog.Format(t.Locale, "projectFolders.existing", map[string]any{"name": name})
+}
 func (t Translator) ProjectFoldersLeaveOut(name string) string {
 	return catalog.Format(t.Locale, "projectFolders.leaveOut", map[string]any{"name": name})
 }
 func (t Translator) ProjectFoldersMakePrimary() string {
 	return catalog.Format(t.Locale, "projectFolders.makePrimary", map[string]any{})
-}
-func (t Translator) ProjectFoldersMerge() string {
-	return catalog.Format(t.Locale, "projectFolders.merge", map[string]any{})
-}
-func (t Translator) ProjectFoldersMergeDescription(name string, target string) string {
-	return catalog.Format(t.Locale, "projectFolders.mergeDescription", map[string]any{"name": name, "target": target})
-}
-func (t Translator) ProjectFoldersMergeManyDescription(target string) string {
-	return catalog.Format(t.Locale, "projectFolders.mergeManyDescription", map[string]any{"target": target})
-}
-func (t Translator) ProjectFoldersMergeManyTitle(count int, target string) string {
-	return catalog.Format(t.Locale, "projectFolders.mergeManyTitle", map[string]any{"count": count, "target": target})
-}
-func (t Translator) ProjectFoldersMergeTitle(name string, target string) string {
-	return catalog.Format(t.Locale, "projectFolders.mergeTitle", map[string]any{"name": name, "target": target})
 }
 func (t Translator) ProjectFoldersMissing(path string) string {
 	return catalog.Format(t.Locale, "projectFolders.missing", map[string]any{"path": path})
@@ -9500,12 +9488,6 @@ func (t Translator) UserErrorsProjectOverlap(path string) string {
 }
 func (t Translator) UserErrorsProjectOverlapUnnamed() string {
 	return catalog.Format(t.Locale, "userErrors.projectOverlapUnnamed", map[string]any{})
-}
-func (t Translator) UserErrorsProjectPathInUse(name string) string {
-	return catalog.Format(t.Locale, "userErrors.projectPathInUse", map[string]any{"name": name})
-}
-func (t Translator) UserErrorsProjectPathInUseRemoved(name string) string {
-	return catalog.Format(t.Locale, "userErrors.projectPathInUseRemoved", map[string]any{"name": name})
 }
 func (t Translator) UserErrorsProjectRelinkBusy() string {
 	return catalog.Format(t.Locale, "userErrors.projectRelinkBusy", map[string]any{})

@@ -22,42 +22,23 @@ func movedPath(path, old, next string) string {
 	return path
 }
 
-// projectOccupant is the Project that holds a folder another one moves to.
-type projectOccupant struct {
-	id, name string
-	removed  bool
-	// used tells that it has something of the person's: a conversation, a text
-	// not sent yet, a command, or other folders.
-	used bool
-}
-
-// refusal tells that its folder can't be taken for something else.
-func (o *projectOccupant) refusal() error {
-	code := "PROJECT_PATH_IN_USE"
-	if o.removed {
-		code = "PROJECT_PATH_IN_USE_REMOVED"
-	}
-	return &c.RuntimeError{Code: code, Message: "This folder is already the Project " + o.name + ".", Details: map[string]any{"name": o.name}}
-}
-
-// projectOccupantAt is the Project that has the folder root, unless that is the
-// binding named, or nil.
-func (s *SQLiteStorage) projectOccupantAt(root, except string) (*projectOccupant, error) {
+// unusedProjectAt finds the Project that has only the folder at root and nothing of the
+// person's: no conversation, no text not sent yet and no command. It is empty if there is
+// none.
+func (s *SQLiteStorage) unusedProjectAt(root string) (id string, err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	var found projectOccupant
-	err := s.conn.QueryRowContext(context.Background(), `SELECT p.id,p.name,p.removed_at IS NOT NULL,
-		EXISTS(SELECT 1 FROM project_scripts WHERE project_id=p.id)
-		OR EXISTS(SELECT 1 FROM project_host_bindings other WHERE other.project_id=p.id AND other.id!=b.id)
-		OR EXISTS(SELECT 1 FROM chats WHERE project_id=p.id AND kind='terminal')
-		OR EXISTS(SELECT 1 FROM chats JOIN chat_threads t ON t.chat_id=chats.id WHERE chats.project_id=p.id
-			AND (coalesce(json_extract(t.snapshot_json,'$.draft'),'')<>'' OR EXISTS(SELECT 1 FROM chat_messages WHERE thread_id=t.thread_id)))
-		FROM projects p JOIN project_host_bindings b ON b.project_id=p.id
-		WHERE b.host_key='local' AND b.root_path=? AND b.id!=?`, root, except).Scan(&found.id, &found.name, &found.removed, &found.used)
+	err = s.conn.QueryRowContext(context.Background(), `SELECT p.id FROM projects p JOIN project_host_bindings b ON b.project_id=p.id
+		WHERE b.host_key='local' AND b.root_path=? AND p.id<>?
+		AND NOT EXISTS(SELECT 1 FROM project_host_bindings other WHERE other.project_id=p.id AND other.id!=b.id)
+		AND NOT EXISTS(SELECT 1 FROM project_scripts WHERE project_id=p.id)
+		AND NOT EXISTS(SELECT 1 FROM chats WHERE project_id=p.id AND kind='terminal')
+		AND NOT EXISTS(SELECT 1 FROM chats JOIN chat_threads t ON t.chat_id=chats.id WHERE chats.project_id=p.id
+			AND (coalesce(json_extract(t.snapshot_json,'$.draft'),'')<>'' OR EXISTS(SELECT 1 FROM chat_messages WHERE thread_id=t.thread_id)))`, root, c.StandaloneProjectID).Scan(&id)
 	if errors.Is(err, sql.ErrNoRows) {
-		return nil, nil
+		return "", nil
 	}
-	return &found, err
+	return id, err
 }
 
 // RelinkLocalProject moves a Project's folder to root and its Worktrees to

@@ -791,7 +791,7 @@ func (service *ChatService) runTurn(ctx context.Context, execution *chatExecutio
 	// Every Chat of an account runs in that account's shared app-server; the
 	// thread loaded there carries the Chat's Worktree and settings.
 	launch := codexHostLaunch{config: *config, usageConfig: usageConfig, usageAccount: usageAccount, env: env, home: home}
-	folders, err := service.writableFolders(worktree.Path)
+	folders, err := service.writableFolders(worktree.ID, worktree.Path)
 	if err != nil {
 		finish(err)
 		return

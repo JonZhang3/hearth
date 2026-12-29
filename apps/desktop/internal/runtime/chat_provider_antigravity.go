@@ -61,7 +61,7 @@ func (p *chatProviderTurn) runAntigravity(parent context.Context) (result error)
 	}
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
-	fingerprint := p.service.antigravityLaunchFingerprint(p.config, p.worktree, p.env, p.home)
+	fingerprint := p.service.antigravityLaunchFingerprint(p.config, p.thread.WorktreeID, p.worktree, p.env, p.home)
 	process, _ := p.service.providerProcesses.checkout(ctx, p.thread.ID, fingerprint).(*antigravityProcess)
 	if process != nil && (process.session != p.resume || process.side != p.thread.IsSideChat()) {
 		go process.close()

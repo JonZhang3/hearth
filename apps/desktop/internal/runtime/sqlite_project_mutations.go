@@ -10,6 +10,8 @@ import (
 	"time"
 )
 
+// FindLocalProjectByPath finds a Project in the Sidebar that has the folder at path,
+// alone or among others.
 func (s *SQLiteStorage) FindLocalProjectByPath(path string) (*c.Project, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -24,30 +26,57 @@ func (s *SQLiteStorage) FindLocalProjectByPath(path string) (*c.Project, error) 
 	return s.getProjectLocked(id)
 }
 
-// RestoreRemovedLocalProject revives a Project removed from this directory,
-// so its Worktrees keep their identities and its Chats return with it.
-func (s *SQLiteStorage) RestoreRemovedLocalProject(path string) (*c.Project, error) {
+// projectOfFolders finds the Project that has the folders at roots on this computer and
+// no other, one in the Sidebar before a removed one. It is empty if there is none. The
+// Projects in except do not count.
+func (s *SQLiteStorage) projectOfFolders(roots, except []string) (id string, err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	var id string
-	err := s.conn.QueryRowContext(context.Background(), `SELECT p.id FROM projects p JOIN project_host_bindings b ON b.project_id=p.id WHERE b.host_key='local' AND b.root_path=? AND p.removed_at IS NOT NULL`, path).Scan(&id)
+	err = s.conn.QueryRowContext(context.Background(), `SELECT p.id FROM projects p JOIN project_host_bindings b ON b.project_id=p.id
+		WHERE p.id<>?1 AND p.id NOT IN (SELECT value FROM json_each(?2)) GROUP BY p.id
+		HAVING count(*)=json_array_length(?3) AND count(*)=sum(b.host_key='local' AND b.root_path IN (SELECT value FROM json_each(?3)))
+		ORDER BY p.removed_at IS NOT NULL, p.rowid LIMIT 1`, c.StandaloneProjectID, jsonStrings(except), jsonStrings(roots)).Scan(&id)
 	if errors.Is(err, sql.ErrNoRows) {
-		return nil, nil
+		return "", nil
 	}
-	if err != nil {
-		return nil, err
+	return id, err
+}
+
+// projectOfHiddenCheckout finds the Project in the Sidebar that hides its checkout at
+// path. It is empty if there is none. The Projects in except do not count.
+func (s *SQLiteStorage) projectOfHiddenCheckout(path string, except []string) (id string, err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	err = s.conn.QueryRowContext(context.Background(), `SELECT p.id FROM worktrees w JOIN project_host_bindings b ON b.id=w.binding_id JOIN projects p ON p.id=w.project_id
+		WHERE b.host_key='local' AND w.path=? AND w.availability='detached' AND p.removed_at IS NULL AND p.id NOT IN (SELECT value FROM json_each(?)) ORDER BY p.rowid LIMIT 1`, path, jsonStrings(except)).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
 	}
-	err = s.transaction(func() error {
-		if _, err := s.conn.ExecContext(context.Background(), `UPDATE projects SET removed_at=NULL WHERE id=?`, id); err != nil {
+	return id, err
+}
+
+// jsonStrings is a list of texts as a statement takes it for json_each.
+func jsonStrings(values []string) string {
+	raw, _ := json.Marshal(append([]string{}, values...))
+	return string(raw)
+}
+
+// restoreProject shows a removed Project in the Sidebar again, so its Worktrees
+// keep their identities and its Chats return with it.
+func (s *SQLiteStorage) restoreProject(id string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.transaction(func() error {
+		result, err := s.conn.ExecContext(context.Background(), `UPDATE projects SET removed_at=NULL WHERE id=? AND removed_at IS NOT NULL`, id)
+		if err != nil {
 			return err
 		}
-		_, err := s.conn.ExecContext(context.Background(), `INSERT OR IGNORE INTO sidebar_project_order(id, position) VALUES (?, (SELECT COALESCE(MAX(position), 0) + 1 FROM sidebar_project_order))`, id)
+		if restored, err := result.RowsAffected(); err != nil || restored == 0 {
+			return err
+		}
+		_, err = s.conn.ExecContext(context.Background(), `INSERT OR IGNORE INTO sidebar_project_order(id, position) VALUES (?, (SELECT COALESCE(MAX(position), 0) + 1 FROM sidebar_project_order))`, id)
 		return err
 	})
-	if err != nil {
-		return nil, err
-	}
-	return s.getProjectLocked(id)
 }
 
 // SaveLocalProjectMetadata preserves user-owned presentation on repository
@@ -134,13 +163,14 @@ func newLocalFolder(id string, value c.Project) c.ProjectHostBinding {
 	return binding
 }
 
-// FindLocalWorktreeByPath finds the Project Worktree at path. A Chat's own
-// folder, or the home directory, is no Project and may still be added as one.
-func (s *SQLiteStorage) FindLocalWorktreeByPath(path string) (*c.Worktree, error) {
+// FindLocalWorktreeByPath finds the Worktree at path of a Project that is not in
+// except. A Chat's own folder, or the home directory, is no Project and may still be
+// added as one.
+func (s *SQLiteStorage) FindLocalWorktreeByPath(path string, except ...string) (*c.Worktree, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var id string
-	err := s.conn.QueryRowContext(context.Background(), `SELECT w.id FROM worktrees w JOIN project_host_bindings b ON b.id=w.binding_id WHERE b.host_key='local' AND w.path=? AND w.availability!='removed' AND w.project_id!=?`, path, c.StandaloneProjectID).Scan(&id)
+	err := s.conn.QueryRowContext(context.Background(), `SELECT w.id FROM worktrees w JOIN project_host_bindings b ON b.id=w.binding_id WHERE b.host_key='local' AND w.path=? AND w.availability!='removed' AND w.project_id!=? AND w.project_id NOT IN (SELECT value FROM json_each(?))`, path, c.StandaloneProjectID, jsonStrings(except)).Scan(&id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -182,25 +212,36 @@ func (s *SQLiteStorage) IsLocalWorktreeDetached(project, path string) (bool, err
 	return err == nil, err
 }
 
-// ReviveLocalWorktree shows a hidden checkout again under its own identity, so
+// ownsWorktreeRoot tells whether another Project in the Sidebar makes its Worktrees in
+// the directory name of the work root.
+func (s *SQLiteStorage) ownsWorktreeRoot(project, name string) (owned bool, err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	err = s.conn.QueryRowContext(context.Background(), `SELECT EXISTS(SELECT 1 FROM projects WHERE work_root_name=? COLLATE NOCASE AND id<>? AND removed_at IS NULL)`, name, project).Scan(&owned)
+	return owned, err
+}
+
+// ReviveLocalWorktree shows a hidden checkout of the Project again under its own identity, so
 // the Chats that ran there run again. The next discovery sets its availability.
-func (s *SQLiteStorage) ReviveLocalWorktree(path string) error {
-	return s.settleDetachedLocalWorktree(path, "unavailable")
+func (s *SQLiteStorage) ReviveLocalWorktree(project, path string) error {
+	return s.settleDetachedLocalWorktree(project, path, "unavailable")
 }
 
 // RetireLocalWorktree ends a hidden checkout's identity before a new one is
 // created at its path: the old one is gone, and its Chats stay read-only.
 func (s *SQLiteStorage) RetireLocalWorktree(path string) error {
-	return s.settleDetachedLocalWorktree(path, "removed")
+	return s.settleDetachedLocalWorktree("", path, "removed")
 }
 
-func (s *SQLiteStorage) settleDetachedLocalWorktree(path, availability string) error {
+// settleDetachedLocalWorktree changes the hidden checkout at path of one Project, or of
+// any if project is empty.
+func (s *SQLiteStorage) settleDetachedLocalWorktree(project, path, availability string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	// All repositories of a Worktree were hidden together.
 	_, err := s.conn.ExecContext(context.Background(), `UPDATE worktrees SET availability=? WHERE availability='detached' AND coalesce(owner_worktree_id,id) IN (
 		SELECT coalesce(w.owner_worktree_id,w.id) FROM worktrees w JOIN project_host_bindings b ON b.id=w.binding_id
-		WHERE w.path=? AND w.availability='detached' AND b.host_key='local')`, availability, path)
+		WHERE w.path=? AND ? IN ('',w.project_id) AND w.availability='detached' AND b.host_key='local')`, availability, path, project)
 	return err
 }
 

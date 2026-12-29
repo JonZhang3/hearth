@@ -210,7 +210,7 @@ func (p *ProjectAdder) linkFolders(ctx context.Context, worktree c.Worktree) err
 	return err
 }
 
-// dropStaleLinks removes the links whose folder is gone or in another Project now. Any
+// dropStaleLinks removes the links whose folder is gone, or in other Projects only. Any
 // other link that is not Hearth's stays.
 func (p *ProjectAdder) dropStaleLinks(folder, project string) error {
 	links, err := folderLinks(folder)
@@ -219,11 +219,11 @@ func (p *ProjectAdder) dropStaleLinks(folder, project string) error {
 	}
 	for target, path := range links {
 		if !folderGone(target) {
-			occupant, err := p.storage.projectOccupantAt(target, "")
+			projects, err := p.storage.projectsAt(target)
 			if err != nil {
 				return err
 			}
-			if occupant == nil || occupant.id == project {
+			if len(projects) == 0 || slices.Contains(projects, project) {
 				continue
 			}
 		}

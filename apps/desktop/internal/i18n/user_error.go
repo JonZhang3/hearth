@@ -73,8 +73,6 @@ var userErrorRules = []userErrorRule{
 	{pattern: regexp.MustCompile(`\b(?:PROJECT_PATH_OVERLAPS_WORK_ROOT)\b`), key: "userErrors.projectOverlapUnnamed"},
 	{pattern: regexp.MustCompile(`\b(?:PROJECT_NOT_FOUND|PROJECT_HOST_NOT_FOUND)\b`), key: "userErrors.projectMissing"},
 	{pattern: regexp.MustCompile(`\bPROJECT_FOLDER_EXISTS\b`), key: "userErrors.projectFolderExists"},
-	{pattern: regexp.MustCompile(`\bPROJECT_PATH_IN_USE\b`), key: "userErrors.projectPathInUse", detail: "name"},
-	{pattern: regexp.MustCompile(`\bPROJECT_PATH_IN_USE_REMOVED\b`), key: "userErrors.projectPathInUseRemoved", detail: "name"},
 	{pattern: regexp.MustCompile(`\bPROJECT_RELINK_BUSY\b`), key: "userErrors.projectRelinkBusy"},
 	{pattern: regexp.MustCompile(`\bPROJECT_FOLDER_NESTED\b`), key: "userErrors.projectFolderNested", detail: "path"},
 	{pattern: regexp.MustCompile(`\bPROJECT_FOLDER_ADDED\b`), key: "userErrors.projectFolderAdded", detail: "path"},

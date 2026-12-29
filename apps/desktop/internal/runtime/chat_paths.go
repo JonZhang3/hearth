@@ -74,7 +74,7 @@ func (service *ChatService) searchedFolders(worktree c.Worktree) ([]agentFolder,
 	if err != nil || binding == nil || binding.Host.Kind != "local" {
 		return nil, err
 	}
-	places, err := service.storage.agentPlaces(worktree.Path)
+	places, err := service.storage.agentPlaces(worktree.ID, worktree.Path)
 	return places.folders, err
 }
 

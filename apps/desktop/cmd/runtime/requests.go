@@ -304,7 +304,7 @@ func (rpc *runtimeRequests) handle(ctx context.Context, request c.Request) (any,
 		if err := json.Unmarshal(request.Params, &host); err != nil || host.ConnectionProfileID == "" {
 			return nil, &c.RuntimeError{Code: "INVALID_PARAMS", Message: "An SSH host is required."}
 		}
-		path, err := c.ParseProjectDirectoryInput(request.Params)
+		folder, err := c.ParseProjectDirectoryInput(request.Params)
 		if err != nil {
 			return nil, err
 		}
@@ -312,7 +312,7 @@ func (rpc *runtimeRequests) handle(ctx context.Context, request c.Request) (any,
 		if err != nil {
 			return nil, err
 		}
-		params, _ := json.Marshal(map[string]string{"path": path})
+		params, _ := json.Marshal(folder)
 		return client.Request(ctx, "project.directory.list", params, r.RemoteRPCOptions{})
 	case "project.host.add":
 		input, err := c.ParseRemoteProjectAddInput(request.Params)

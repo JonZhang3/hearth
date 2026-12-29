@@ -1268,7 +1268,7 @@ func TestEveryProviderLearnsTheProjectFolders(t *testing.T) {
 				t.Fatal(err)
 			}
 			binding.ID, binding.RootPath, binding.VCS = name, path, "none"
-			if err := f.storage.addProjectFolders(c.Project{ID: worktree.ProjectID}, nil, []newFolder{{binding: *binding}}); err != nil {
+			if err := f.storage.addProjectFolders(c.Project{ID: worktree.ProjectID}, []newFolder{{binding: *binding}}); err != nil {
 				t.Fatal(err)
 			}
 			// Agents find it in the message as JSON.
@@ -1627,7 +1627,7 @@ func TestChatChangesTheRepositoriesOfItsWorktree(t *testing.T) {
 	added, err := NewProjectFolders(adder, NewProjectRemoval(f.storage, sqliteChatViews(t, f.storage), f.service.resources, &KeyedOperationQueue{})).
 		Handle(t.Context(), c.Request{Method: "project.folders.add", Params: params})
 	check(err)
-	project := added.(*c.ProjectFoldersResult).Project
+	project := added.(*c.ProjectWithWorktrees)
 	bindings := map[string]string{}
 	for _, binding := range *project.HostBindings {
 		bindings[filepath.Base(binding.RootPath)] = binding.ID

@@ -10,7 +10,8 @@ import (
 const maxProjectFolders = 100
 
 // ProjectFoldersInput names folders to look at, or to add to one Project: the
-// one with ProjectID, or a new one.
+// one with ProjectID, or a new one. If a Project has exactly the folders of a new one, it
+// opens instead.
 type ProjectFoldersInput struct {
 	ProjectID string `json:"projectId,omitempty"`
 	// Name is what a new Project is called. Without it, its folders decide.
@@ -20,9 +21,9 @@ type ProjectFoldersInput struct {
 	Create []string `json:"create,omitempty"`
 	// Initialize names those of Paths that become repositories where they are.
 	Initialize []string `json:"initialize,omitempty"`
-	// Merge lists the Projects that the person agreed to merge into this one,
-	// as they have one of the folders.
-	Merge []string `json:"merge,omitempty"`
+	// Partial tells that a new Project gets folders on SSH hosts after these, so one that
+	// has exactly these is another.
+	Partial bool `json:"partial,omitempty"`
 }
 
 func ParseProjectFoldersInput(raw []byte) (*ProjectFoldersInput, error) {
@@ -62,37 +63,6 @@ type ProjectFoldersInspection struct {
 	Folders []ProjectFolder `json:"folders"`
 	// Relink is the Project whose missing folder the only one of Folders seems to be.
 	Relink *ProjectRelinkCandidate `json:"relink,omitempty"`
-}
-
-// ProjectReference names a Project.
-type ProjectReference struct {
-	ID   string `json:"id"`
-	Name string `json:"name"`
-}
-
-// ProjectFoldersResult is "saved", or "merge-required" when folders belong to other
-// Projects and nothing changed. The Project of a new one's only folder can have been there.
-type ProjectFoldersResult struct {
-	Status  string                `json:"status"`
-	Project *ProjectWithWorktrees `json:"project,omitempty"`
-	Merge   []ProjectReference    `json:"merge,omitempty"`
-}
-
-func ParseProjectFoldersResult(raw []byte) (*ProjectFoldersResult, error) {
-	var fields struct{ Project json.RawMessage }
-	var v ProjectFoldersResult
-	if err := errors.Join(json.Unmarshal(raw, &v), json.Unmarshal(raw, &fields)); err != nil {
-		return nil, err
-	}
-	switch {
-	case v.Status == "merge-required" && len(v.Merge) > 0:
-		return &v, nil
-	case v.Status == "saved" && v.Project != nil:
-		var err error
-		v.Project, err = ParseProjectWithWorktrees(fields.Project)
-		return &v, err
-	}
-	return nil, errors.New("invalid Project folders result")
 }
 
 // ProjectFolderInput names one folder of a Project.

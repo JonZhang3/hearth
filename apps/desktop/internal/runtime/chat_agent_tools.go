@@ -269,7 +269,7 @@ func (s *ChatService) prepareNamedAgentLaunch(ctx context.Context, cfg c.Provide
 		}
 	case "pi":
 		var places agentPlaces
-		if places, err = s.storage.agentPlaces(cwd); err != nil {
+		if places, err = s.storage.agentPlaces(thread.WorktreeID, cwd); err != nil {
 			break
 		}
 		dir, err = os.MkdirTemp("", "hearth-chat-agents-*")

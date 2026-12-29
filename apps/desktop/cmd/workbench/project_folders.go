@@ -6,7 +6,6 @@ import (
 	"path/filepath"
 	"slices"
 
-	"github.com/JonZhang3/hearth/apps/desktop/internal/i18n"
 	"github.com/JonZhang3/hearth/apps/desktop/internal/icons"
 	u "github.com/JonZhang3/hearth/apps/desktop/internal/ui"
 	c "github.com/JonZhang3/hearth/internal/contracts"
@@ -14,22 +13,10 @@ import (
 	n "github.com/egoist/mygo/ui"
 )
 
-// projectMergeState asks whether Projects that have a folder being added may become
-// part of the one that gets it.
-type projectMergeState struct {
-	open       bool
-	submission *projectSubmission
-	projects   []c.ProjectReference
-	failure    i18n.UserMessage
-	dialog     u.DialogState
-}
-
 // foldersFailed says why folders were not added, where the person is looking.
 func (d *desktop) foldersFailed(err error) {
 	message := d.tr.ExplainError(err, "userErrors.project")
 	switch {
-	case d.projectMerge != nil && d.projectMerge.open:
-		d.projectMerge.failure = message
 	case d.projectSource != nil && d.projectSource.open:
 		d.projectSource.failure = message
 	case d.projectAddOpen:
@@ -50,20 +37,19 @@ func (d *desktop) rereadAfterFolders(ctx context.Context) *projectReading {
 }
 
 // foldersAdded closes what asked for the folders. A new Project opens, which says enough
-// unless a part of it failed.
+// unless a part of it failed or it was there before.
 func (d *desktop) foldersAdded(s *projectSubmission, result projectSubmissionResult) {
 	d.closeProjectAdd()
 	if d.projectSource != nil {
 		d.projectSource.open = false
-	}
-	if d.projectMerge != nil {
-		d.projectMerge.open = false
 	}
 	switch {
 	case result.failed != nil:
 		d.toastError(d.tr.ErrorTitlesAddSource(result.failed.name()), result.err, "userErrors.ssh")
 	case result.err != nil:
 		d.toastError(d.tr.ErrorTitlesNameProject(), result.err, "userErrors.project")
+	case result.existing:
+		d.toasts.Show(u.ToastInfo, d.tr.ProjectFoldersExisting(result.project.Project.Name), u.ToastOptions{})
 	case s.project != nil:
 		d.toasts.Show(u.ToastSuccess, d.tr.ProjectFoldersAdded(s.name), u.ToastOptions{})
 	}
@@ -108,45 +94,6 @@ func (d *desktop) changeFolder(folder c.ProjectHostBinding, remove bool) {
 				return slices.ContainsFunc(localFolders(project), func(other c.ProjectHostBinding) bool { return other.ID == folder.ID })
 			}) {
 				d.toasts.Show(u.ToastInfo, d.tr.ProjectFoldersApart(filepath.Base(folder.RootPath)), u.ToastOptions{})
-			}
-		})
-	})
-}
-
-// projectMergeDialog asks before other Projects become part of the one that gets their
-// folders.
-func (d *desktop) projectMergeDialog(ctx *n.Context) {
-	s := d.projectMerge
-	if s == nil {
-		return
-	}
-	t, tr, target := d.theme, d.tr, s.submission.name
-	title, description := tr.ProjectFoldersMergeManyTitle(len(s.projects), target), tr.ProjectFoldersMergeManyDescription(target)
-	if len(s.projects) == 1 {
-		title, description = tr.ProjectFoldersMergeTitle(s.projects[0].Name, target), tr.ProjectFoldersMergeDescription(s.projects[0].Name, target)
-	}
-	busy := d.projectAdding
-	options := u.AlertDialogOptions{Title: title, Description: description, AllowDismiss: func(u.DialogDismissReason) bool { return !busy }}
-	t.AlertDialogContent(ctx, &s.dialog, &s.open, options, func(n.Element) {
-		t.AlertDialogHeader(ctx, options, nil, func() { t.AlertDialogTitle(ctx, title); t.AlertDialogDescription(ctx, description) })
-		if len(s.projects) > 1 {
-			rows := make([]runningRow, len(s.projects))
-			for i, project := range s.projects {
-				rows[i] = runningRow{icon: "Folder01Icon", name: project.Name}
-			}
-			d.runningList(ctx, rows)
-		}
-		if s.failure.Text != "" {
-			d.failureNotice(ctx, "", s.failure)
-		}
-		t.AlertDialogFooter(ctx, options).Children(func() {
-			t.AlertDialogCancel(ctx, &s.open, options, u.ButtonOptions{Label: tr.CommonCancel(), Disabled: busy})
-			if t.AlertDialogAction(ctx, &s.open, options, u.ButtonOptions{Label: tr.ProjectFoldersMerge(), Disabled: busy}, true).Clicked() {
-				s.submission.merge = nil
-				for _, project := range s.projects {
-					s.submission.merge = append(s.submission.merge, project.ID)
-				}
-				d.submitSources(s.submission)
 			}
 		})
 	})

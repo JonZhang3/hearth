@@ -563,38 +563,32 @@ func (d *desktop) submitFormSource(s *projectSourceForm, source *projectSource) 
 	d.submitSources(&projectSubmission{project: s.project, name: s.project.Project.Name, sources: []*projectSource{source}})
 }
 
-// projectSubmission is one request to give folders to a Project. It goes on after the
-// person agreed to merge others into it.
+// projectSubmission is one request to give folders to a Project.
 type projectSubmission struct {
 	// project gets the folders. Without it they become a new one.
 	project *c.ProjectWithWorktrees
 	name    string
 	icon    c.ProjectIconPreference
 	sources []*projectSource
-	merge   []string
 }
 
 // projectSubmissionResult is how far a submission got.
 type projectSubmissionResult struct {
 	project *c.ProjectWithWorktrees
-	// ask are the Projects that would be merged. Nothing changed yet.
-	ask []c.ProjectReference
+	// existing tells that the Project was there before, with exactly the folders.
+	existing bool
 	// failed is the source that err is about, if it is about one.
 	failed *projectSource
 	err    error
 }
 
-// submitSources gives folders to a Project, which opens if it is new. It first asks before
-// other Projects are merged into it.
+// submitSources gives folders to a Project, which opens if it is new.
 func (d *desktop) submitSources(s *projectSubmission) {
 	if d.projectAddBlocked() || d.runtimeRecovering {
 		return
 	}
 	d.projectAdding = true
 	d.failure = i18n.UserMessage{}
-	if d.projectMerge != nil {
-		d.projectMerge.failure = i18n.UserMessage{}
-	}
 	creating := s.project == nil
 	current := func() bool { return false }
 	if creating {
@@ -636,17 +630,14 @@ func (d *desktop) submitSources(s *projectSubmission) {
 			if creating {
 				d.finishProjectNavigation(current, data, result.project)
 			}
-			switch {
-			case len(result.ask) > 0:
-				d.projectMerge = &projectMergeState{open: true, submission: s, projects: result.ask}
-			case result.project == nil:
+			if result.project == nil {
 				d.foldersFailed(result.err)
-			default:
-				delete(d.projectIcons, result.project.Project.ID)
-				d.foldersAdded(s, result)
-				if opening != nil {
-					d.toastError(d.tr.ErrorTitlesOpenProject(), opening, "userErrors.project")
-				}
+				return
+			}
+			delete(d.projectIcons, result.project.Project.ID)
+			d.foldersAdded(s, result)
+			if opening != nil {
+				d.toastError(d.tr.ErrorTitlesOpenProject(), opening, "userErrors.project")
 			}
 		})
 	})
@@ -655,7 +646,7 @@ func (d *desktop) submitSources(s *projectSubmission) {
 // run adds the folders on this computer at once, then each one on a host. Without a
 // Project the first of these begins it. known are the Projects there were before.
 func (s *projectSubmission) run(ctx context.Context, client *runtimeclient.Client, known map[string]bool) (result projectSubmissionResult) {
-	input := c.ProjectFoldersInput{Merge: s.merge}
+	var input c.ProjectFoldersInput
 	id := ""
 	if s.project != nil {
 		id = s.project.Project.ID
@@ -677,17 +668,14 @@ func (s *projectSubmission) run(ctx context.Context, client *runtimeclient.Clien
 			input.Initialize = append(input.Initialize, source.path)
 		}
 	}
+	input.Partial = s.project == nil && len(remote) > 0
 	if len(input.Paths) > 0 {
 		added, err := client.AddProjectFolders(ctx, input)
 		if err != nil {
 			result.err = err
 			return result
 		}
-		if added.Project == nil {
-			result.ask = added.Merge
-			return result
-		}
-		result.project, id = added.Project, added.Project.Project.ID
+		result.project, id = added, added.Project.ID
 	}
 	for _, source := range remote {
 		if source.receipt == "" {
@@ -704,7 +692,8 @@ func (s *projectSubmission) run(ctx context.Context, client *runtimeclient.Clien
 		result.project, id = project, project.Project.ID
 	}
 	// A Project there was keeps its name and icon.
-	if s.project == nil && result.project != nil && !known[id] {
+	result.existing = s.project == nil && known[id]
+	if s.project == nil && result.project != nil && !result.existing {
 		update := c.ProjectUpdateInput{ProjectID: id, Name: s.name}
 		if s.icon.Kind != "automatic" {
 			update.IconPreference = &s.icon

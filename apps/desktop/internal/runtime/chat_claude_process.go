@@ -139,13 +139,13 @@ func claudeResumeArgs(fork *chatEditBoundary, resume, rewind string) []string {
 }
 
 // claudeLaunchFingerprint covers what a Claude process reads at launch.
-func (service *ChatService) claudeLaunchFingerprint(config c.ProviderInstanceConfig, cwd string, env map[string]string, home string) string {
+func (service *ChatService) claudeLaunchFingerprint(config c.ProviderInstanceConfig, worktree, cwd string, env map[string]string, home string) string {
 	dir := claudeConfigDir(env, home, cwd)
 	return service.providerLaunchFingerprint(config, cwd, env,
 		filepath.Join(dir, "settings.json"), filepath.Join(dir, ".credentials.json"),
 		filepath.Join(cwd, ".mcp.json"),
 		filepath.Join(cwd, ".claude", "settings.json"),
-		filepath.Join(cwd, ".claude", "settings.local.json")) + ":" + service.skills.disabledRevision() + ":" + service.foldersRevision(cwd)
+		filepath.Join(cwd, ".claude", "settings.local.json")) + ":" + service.skills.disabledRevision() + ":" + service.foldersRevision(worktree, cwd)
 }
 
 func (service *ChatService) prewarmClaude(thread c.ChatThread, target *chatLaunchTarget) {
@@ -166,7 +166,7 @@ func (service *ChatService) prewarmClaude(thread c.ChatThread, target *chatLaunc
 			return
 		}
 	}
-	fingerprint := service.claudeLaunchFingerprint(target.config, cwd, target.env, target.home)
+	fingerprint := service.claudeLaunchFingerprint(target.config, thread.WorktreeID, cwd, target.env, target.home)
 	service.prewarmProvider(thread, target, fingerprint, func(ctx context.Context) (providerProcess, string, error) {
 		process, err := service.startClaudeProcess(ctx, thread, target.config, cwd, target.env, target.selection, mode, claudeResumeArgs(nil, resume, ""), service.claudeSuggests(thread, target.config.InstanceID))
 		if err != nil {
@@ -205,7 +205,7 @@ func (service *ChatService) startClaudeProcess(ctx context.Context, thread c.Cha
 	}
 	args := append([]string{}, launch.arguments...)
 	if !thread.IsSideChat() {
-		folders, err := service.writableFolders(cwd)
+		folders, err := service.writableFolders(thread.WorktreeID, cwd)
 		if err != nil {
 			launch.cleanup()
 			return nil, err
@@ -213,7 +213,7 @@ func (service *ChatService) startClaudeProcess(ctx context.Context, thread c.Cha
 		for _, folder := range folders {
 			args = append(args, "--add-dir", folder)
 		}
-		readable, err := service.readableFolders(cwd)
+		readable, err := service.readableFolders(thread.WorktreeID, cwd)
 		if err != nil {
 			launch.cleanup()
 			return nil, err
@@ -263,7 +263,7 @@ func (service *ChatService) startClaudeProcess(ctx context.Context, thread c.Cha
 		initialize["promptSuggestions"] = true
 		p.suggestion = newClaudeSuggestion()
 	}
-	if readable, err := service.readableFolders(cwd); err != nil {
+	if readable, err := service.readableFolders(thread.WorktreeID, cwd); err != nil {
 		p.close()
 		return nil, err
 	} else if !thread.IsSideChat() && len(readable) > 0 {

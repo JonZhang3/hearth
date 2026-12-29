@@ -24,7 +24,7 @@ func (p *chatProviderTurn) runClaude(parent context.Context) error {
 	}
 	claudeLaunchEnvironment(p.env)
 	suggests := p.service.claudeSuggests(p.thread, p.config.InstanceID)
-	fingerprint := p.service.claudeLaunchFingerprint(p.config, p.worktree, p.env, p.home)
+	fingerprint := p.service.claudeLaunchFingerprint(p.config, p.thread.WorktreeID, p.worktree, p.env, p.home)
 	// A fork starts from its own launch arguments; otherwise a kept process of
 	// this session serves the turn after switching its model settings and permission mode.
 	var process *claudeProcess

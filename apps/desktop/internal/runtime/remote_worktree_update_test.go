@@ -160,11 +160,11 @@ func TestRemoteProjectAddRetainsIdentityAndScansOnOwningHost(t *testing.T) {
 	server, err := NewRemoteRelayServer(hello, receipts, func(ctx context.Context, request c.Request) (any, error) {
 		switch request.Method {
 		case "project.directory.resolve":
-			path, err := c.ParseProjectDirectoryInput(request.Params)
+			input, err := c.ParseProjectDirectoryInput(request.Params)
 			if err != nil {
 				return nil, err
 			}
-			return adder.ResolveDirectory(ctx, path)
+			return adder.ResolveDirectory(ctx, input.Path, input.Except)
 		case "project.add":
 			input, err := c.ParseProjectAddInput(request.Params)
 			if err != nil {
@@ -310,6 +310,40 @@ func TestRemoteProjectAddRetainsIdentityAndScansOnOwningHost(t *testing.T) {
 		opened.Project.Project.ID != registered.Project.Project.ID {
 		t.Fatal("opening by path did not reuse the Relay's checkout", opened)
 	}
+
+	// A folder of the host can be in several Projects, each with one of its own there.
+	mixed := func(path string) *c.ProjectWithWorktrees {
+		t.Helper()
+		project := newProject("mixed")
+		here := project
+		here.RootPath, here.VCS = t.TempDir(), "none"
+		if err := desktop.addProjectFolders(here, []newFolder{{binding: newLocalFolder("local:"+here.ID, here)}}); err != nil {
+			t.Fatal(err)
+		}
+		bound, err := bindings.Bind(t.Context(), c.ProjectHostBindInput{ProjectID: here.ID, ConnectionProfileID: target.ID, OperationID: uuid.NewString(), Source: c.ProjectHostSource{Kind: "existing", Path: path}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return bound
+	}
+	if both := mixed(repo); len(*both.HostBindings) != 2 || *(*both.HostBindings)[1].RemoteProjectID == *(*registered.Project.HostBindings)[0].RemoteProjectID {
+		t.Fatalf("two Projects share one on the host: %+v", both.HostBindings)
+	}
+	if again := add(repo, "detect", uuid.NewString()); again.Project.Project.ID != registered.Project.Project.ID {
+		t.Fatal("adding the folder again did not lead to its Project", again.Project)
+	}
+	lone := t.TempDir()
+	git("init", "-b", "main", lone)
+	git("-C", lone, "-c", "user.name=Test", "-c", "user.email=test@example.test", "commit", "--allow-empty", "-m", "fixture")
+	among := mixed(lone)
+	alone := add(lone, "detect", uuid.NewString())
+	if alone.Project.Project.ID == among.Project.ID || len(*alone.Project.HostBindings) != 1 {
+		t.Fatal("a folder of a Project is no Project by itself", alone.Project)
+	}
+	if again := add(lone, "detect", uuid.NewString()); again.Project.Project.ID != alone.Project.Project.ID {
+		t.Fatal("adding the folder again did not lead to its Project", again.Project)
+	}
+
 	create := c.WorktreeCreateInput{
 		OperationID: uuid.NewString(), ProjectID: registered.Project.Project.ID, BindingID: *linkedWorktree.BindingID,
 		Name: "from-remote", BranchName: "from-remote", BaseRef: "refs/heads/main",

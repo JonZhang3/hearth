@@ -279,7 +279,7 @@ func (s *ChatService) allowCodexEdit(ctx context.Context, execution *chatExecuti
 	execution.projectionMu.Lock()
 	paths := execution.changedPathsLocked(request.ItemID)
 	execution.projectionMu.Unlock()
-	places, err := s.storage.agentPlaces(execution.turnRoot)
+	places, err := s.storage.agentPlaces(thread.WorktreeID, execution.turnRoot)
 	if err != nil || places.root == "" || slices.ContainsFunc(paths, func(path string) bool { return !pathContains(places.root, path) }) {
 		return false, err
 	}

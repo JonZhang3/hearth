@@ -245,10 +245,18 @@ func ParseRemoteProjectAddInput(raw []byte) (*RemoteProjectAddInput, error) {
 	return result, o.err
 }
 
-func ParseProjectDirectoryInput(raw []byte) (string, error) {
+// ProjectDirectoryInput names a folder to resolve or list.
+type ProjectDirectoryInput struct {
+	Path string `json:"path"`
+	// Except lists the Projects not to name as the one that has the folder; see
+	// ProjectAddInput.
+	Except []string `json:"except,omitempty"`
+}
+
+func ParseProjectDirectoryInput(raw []byte) (*ProjectDirectoryInput, error) {
 	o := readSchemaObject(raw)
-	path := o.text("path", 1, 4096)
-	return path, o.err
+	v := &ProjectDirectoryInput{Path: o.text("path", 1, 4096), Except: parseProjectExcept(o)}
+	return v, o.err
 }
 
 // RemoteProjectDirectory identifies a canonical path and any Project already

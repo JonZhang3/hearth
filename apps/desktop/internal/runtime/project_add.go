@@ -58,48 +58,21 @@ func (p *ProjectAdder) Add(ctx context.Context, input c.ProjectAddInput) (*c.Pro
 	var records []projectWorktree
 	if parsed.Mode == "detect" {
 		records = p.inspect(ctx, selected)
-		for _, record := range records[min(1, len(records)):] {
-			absolute, _ := filepath.Abs(record.path)
-			if absolute != selected {
-				continue
-			}
-			root, err := p.directory(records[0].path)
-			if err != nil {
-				return nil, err
-			}
-			existing, err := p.storage.FindLocalProjectByPath(root)
-			if err != nil {
-				return nil, err
-			}
-			if existing != nil {
-				detached, err := p.storage.IsLocalWorktreeDetached(existing.ID, selected)
-				if err != nil {
-					return nil, err
-				}
-				if detached {
-					if err = p.outsideWorkRoot(root); err != nil {
-						return nil, err
-					}
-					if err = p.storage.ReviveLocalWorktree(selected); err != nil {
-						return nil, err
-					}
-					return p.save(ctx, records[0].path, "git", records)
-				}
-			}
+	}
+	if len(records) == 0 {
+		if err = p.outsideWorkRoot(selected); err != nil {
+			return nil, err
 		}
 	}
-	if err = p.outsideWorkRoot(selected); err != nil {
-		return nil, err
-	}
 	if parsed.Mode == "folder" {
-		return p.save(ctx, selected, "none", nil)
+		return p.save(ctx, selected, nil, parsed.Except)
 	}
 	if parsed.Mode == "initialize-git" {
 		check, cancel := context.WithTimeout(ctx, 5*time.Second)
 		_, probeErr := projectGit(check, 64*1024, false, "--version")
 		cancel()
 		if errors.Is(probeErr, exec.ErrNotFound) || errors.Is(probeErr, os.ErrNotExist) {
-			return p.save(ctx, selected, "none", nil)
+			return p.save(ctx, selected, nil, parsed.Except)
 		}
 		if err = p.initialize(ctx, selected); err != nil {
 			return nil, err
@@ -108,15 +81,12 @@ func (p *ProjectAdder) Add(ctx context.Context, input c.ProjectAddInput) (*c.Pro
 		if len(records) == 0 {
 			return nil, sshPromptError("NOT_GIT_REPOSITORY", "The Project directory is not a Git repository.")
 		}
-		return p.save(ctx, records[0].path, "git", records)
+		return p.save(ctx, selected, records, parsed.Except)
 	}
 	if len(records) == 0 {
 		return &c.ProjectAddResult{Status: "confirmation-required", Path: selected}, nil
 	}
-	if err = p.storage.ReviveLocalWorktree(selected); err != nil {
-		return nil, err
-	}
-	return p.save(ctx, records[0].path, "git", records)
+	return p.save(ctx, selected, records, parsed.Except)
 }
 
 // initialize makes a folder a repository, with the files it has.
@@ -173,13 +143,14 @@ func (p *ProjectAdder) relinkCandidate(ctx context.Context, root string) (*c.Pro
 	return p.movedHere(ctx, root)
 }
 
-// ResolveDirectory resolves and validates a directory on this Runtime host.
-func (p *ProjectAdder) ResolveDirectory(ctx context.Context, path string) (*c.RemoteProjectDirectory, error) {
+// ResolveDirectory resolves and validates a directory on this Runtime host. The Projects
+// in except are not named as the one that has it.
+func (p *ProjectAdder) ResolveDirectory(ctx context.Context, path string, except []string) (*c.RemoteProjectDirectory, error) {
 	resolved, err := p.directory(path)
 	if err != nil {
 		return nil, err
 	}
-	worktree, err := p.storage.FindLocalWorktreeByPath(resolved)
+	worktree, err := p.storage.FindLocalWorktreeByPath(resolved, except...)
 	if err != nil {
 		return nil, err
 	}
@@ -307,55 +278,97 @@ type localFolder struct {
 	records   []projectWorktree
 }
 
-// save adds the folder at path as a Project, or refreshes it in the one that
-// has it already.
-func (p *ProjectAdder) save(ctx context.Context, path, vcs string, records []projectWorktree) (*c.ProjectAddResult, error) {
-	root, err := p.directory(path)
-	if err != nil {
-		return nil, err
-	}
-	if err = p.outsideWorkRoot(root); err != nil {
-		return nil, err
-	}
-	existing, err := p.storage.FindLocalProjectByPath(root)
-	if err != nil {
-		return nil, err
-	}
-	if existing == nil {
-		if existing, err = p.storage.RestoreRemovedLocalProject(root); err != nil {
-			return nil, err
-		}
-	}
-	folder := localFolder{root: root, vcs: vcs, records: records}
-	var project c.Project
-	if existing == nil {
-		project = newProject(filepath.Base(root))
-		project.RootPath, project.VCS = root, vcs
-		worktrees, err := p.checkouts(project.ID, folder)
+// save adds the folder of selected as a Project, or opens the one that has only this
+// folder already. Of a repository, selected can be any checkout and records are all of
+// them; the Projects in except do not count.
+func (p *ProjectAdder) save(ctx context.Context, selected string, records []projectWorktree, except []string) (*c.ProjectAddResult, error) {
+	folder := localFolder{root: selected, vcs: "none", records: records}
+	if len(records) > 0 {
+		root, err := p.directory(records[0].path)
 		if err != nil {
 			return nil, err
 		}
-		if err := p.storage.SaveLocalProject(project, false, worktrees); err != nil {
-			return nil, err
-		}
-		if p.captureIcon != nil {
-			_ = p.captureIcon(ctx, project)
-		}
-	} else {
-		project = *existing
-		binding, err := p.storage.localFolderAt(root)
+		folder.root, folder.vcs = root, "git"
+	}
+	if err := p.outsideWorkRoot(folder.root); err != nil {
+		return nil, err
+	}
+	existing, err := p.projectOf([]localFolder{folder}, []string{selected}, except)
+	if err != nil {
+		return nil, err
+	}
+	if existing != "" {
+		project, err := p.reopen(existing, []localFolder{folder}, []string{selected})
 		if err != nil {
 			return nil, err
 		}
-		if err := p.saveFolder(project, binding, folder); err != nil {
-			return nil, err
-		}
+		return &c.ProjectAddResult{Status: "added", Project: project}, nil
+	}
+	project := newProject(filepath.Base(folder.root))
+	project.RootPath, project.VCS = folder.root, folder.vcs
+	worktrees, err := p.checkouts(project.ID, folder)
+	if err != nil {
+		return nil, err
+	}
+	if err := p.storage.SaveLocalProject(project, false, worktrees); err != nil {
+		return nil, err
+	}
+	if p.captureIcon != nil {
+		_ = p.captureIcon(ctx, project)
 	}
 	added, err := p.projectWithWorktrees(project.ID)
 	if err != nil {
 		return nil, err
 	}
 	return &c.ProjectAddResult{Status: "added", Project: added}, nil
+}
+
+// projectOf finds the stored Project that adding the folders leads to: the one that has
+// exactly these, or for a hidden checkout at the only one of selected, its own. It is empty
+// if there is none, but a checkout in the work root is then refused.
+func (p *ProjectAdder) projectOf(folders []localFolder, selected, except []string) (string, error) {
+	if len(selected) == 1 {
+		if id, err := p.storage.projectOfHiddenCheckout(selected[0], except); err != nil || id != "" {
+			return id, err
+		}
+	}
+	roots := make([]string, len(folders))
+	for i, folder := range folders {
+		roots[i] = folder.root
+	}
+	for _, path := range selected {
+		if err := p.outsideWorkRoot(path); err != nil {
+			return "", err
+		}
+	}
+	return p.storage.projectOfFolders(roots, except)
+}
+
+// reopen records what the folders of a stored Project hold now. If it was removed, the
+// Sidebar shows it again, and so it does its hidden checkouts at selected.
+func (p *ProjectAdder) reopen(id string, folders []localFolder, selected []string) (*c.ProjectWithWorktrees, error) {
+	if err := p.storage.restoreProject(id); err != nil {
+		return nil, err
+	}
+	for _, path := range selected {
+		if err := p.storage.ReviveLocalWorktree(id, path); err != nil {
+			return nil, err
+		}
+	}
+	project, bindings, err := p.localFolders(id)
+	if err != nil {
+		return nil, err
+	}
+	for _, folder := range folders {
+		at := slices.IndexFunc(bindings, func(binding c.ProjectHostBinding) bool { return binding.RootPath == folder.root })
+		if at < 0 {
+			return nil, sshPromptError("PROJECT_FOLDER_NOT_FOUND", "The Project no longer has this folder.")
+		}
+		if err := p.saveFolder(*project, &bindings[at], folder); err != nil {
+			return nil, err
+		}
+	}
+	return p.projectWithWorktrees(id)
 }
 
 // newProject is a Project that is not stored yet and has no folder.
@@ -417,6 +430,18 @@ func (p *ProjectAdder) checkouts(project string, folder localFolder) ([]c.Worktr
 			id = known.ID
 		} else if known != nil && index != 0 {
 			continue
+		} else if index != 0 {
+			// Hearth made it for another Project, which may not have recorded it yet.
+			inside, err := filepath.Rel(canonicalProjectPath(p.workRoot), path)
+			if err != nil {
+				inside = ".."
+			}
+			name, _, _ := strings.Cut(inside, string(filepath.Separator))
+			if owned, err := p.storage.ownsWorktreeRoot(project, name); err != nil {
+				return nil, err
+			} else if owned {
+				continue
+			}
 		}
 		worktree := c.Worktree{ID: id, ProjectID: project, Path: path, Branch: record.branch, IsMainWorktree: index == 0, Availability: availability}
 		if record.head != "" {

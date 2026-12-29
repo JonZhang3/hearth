@@ -69,21 +69,27 @@ func (s *ProjectRelink) relink(ctx context.Context, input c.ProjectRelinkInput) 
 			return &c.ProjectRelinkResult{Status: "confirmation-required"}, nil
 		}
 	}
-	occupant, err := storage.projectOccupantAt(root, binding.ID)
+	folders, err := storage.ListProjectHostBindings(project.ID)
 	if err != nil {
 		return nil, err
 	}
+	if err := fits(folders, binding.ID, root); err != nil {
+		return nil, err
+	}
+	// The folder may have been added at its new place meanwhile. This Project would be the
+	// same as that one, so it gives way if nothing was done in it.
 	replaced := ""
-	if occupant != nil {
-		if !occupant.used {
-			if occupant.used, err = s.unsavedFiles(occupant.id); err != nil {
+	if len(folders) == 1 {
+		if replaced, err = storage.unusedProjectAt(root); err != nil {
+			return nil, err
+		}
+		if replaced != "" {
+			if unsaved, err := s.unsavedFiles(replaced); err != nil {
 				return nil, err
+			} else if unsaved {
+				replaced = ""
 			}
 		}
-		if occupant.used {
-			return nil, occupant.refusal()
-		}
-		replaced = occupant.id
 	}
 	worktrees, _, err := s.settle(ctx, project.ID, binding.ID)
 	if err != nil {
@@ -132,6 +138,23 @@ func (s *ProjectRelink) relink(ctx context.Context, input c.ProjectRelinkInput) 
 		return nil, err
 	}
 	return &c.ProjectRelinkResult{Status: "relinked", Project: synced, Others: others}, nil
+}
+
+// fits refuses a folder at root for a Project with folders, one of which it can replace,
+// if the Project has it already or one inside the other.
+func fits(folders []c.ProjectHostBinding, replaces, root string) error {
+	for _, folder := range folders {
+		if folder.Host.Kind != "local" || folder.ID == replaces {
+			continue
+		}
+		if folder.RootPath == root {
+			return &c.RuntimeError{Code: "PROJECT_FOLDER_ADDED", Message: root + " is already in this Project.", Details: map[string]any{"path": root}}
+		}
+		if err := apart(folder.RootPath, root); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // unsavedFiles tells whether a Project holds file changes not saved to disk.
@@ -267,7 +290,7 @@ func (s *ProjectRelink) movedAlong(ctx context.Context, old, next string) ([]c.P
 		if known, err := s.projects.knowsRepository(ctx, folder.ProjectHostBinding, root); folder.VCS == "git" && (err != nil || !known) {
 			continue
 		}
-		if occupant, err := s.projects.storage.projectOccupantAt(root, folder.ID); err != nil || occupant != nil && occupant.used {
+		if folders, err := s.projects.storage.ListProjectHostBindings(folder.ProjectID); err != nil || fits(folders, folder.ID, root) != nil {
 			continue
 		}
 		found = append(found, folder.movedTo(root))

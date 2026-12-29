@@ -47,7 +47,8 @@ func migrateWorktreeFolders(ctx context.Context, s *SQLiteStorage) error {
 	return err
 }
 
-// migrateProjectFolders lets a Project have several folders on this computer.
+// migrateProjectFolders lets a Project have several folders on this computer, and
+// several Projects have the same one.
 // Each one is a binding; the first is where new Chats start. A saved command
 // can name the folder it runs in; without one it runs in any. What a turn changed
 // names the checkout of each file, as two of them can hold the same path. It is empty
@@ -61,7 +62,7 @@ func migrateProjectFolders(ctx context.Context, s *SQLiteStorage) error {
   root_path TEXT NOT NULL,
   snapshot_json TEXT NOT NULL,
   position INTEGER NOT NULL DEFAULT 0,
-  UNIQUE(host_key, root_path)
+  UNIQUE(project_id, host_key, root_path)
 );
 INSERT INTO project_host_bindings_new(id, project_id, host_key, ssh_target_id, root_path, snapshot_json)
   SELECT id, project_id, host_key, ssh_target_id, root_path, snapshot_json FROM project_host_bindings ORDER BY rowid;

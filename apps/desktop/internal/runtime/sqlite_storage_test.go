@@ -4732,7 +4732,7 @@ func TestProjectCloneAndSyncPreserveCheckoutOwnership(t *testing.T) {
 		t.Fatal(err)
 	}
 	added, err := folders.add(t.Context(), c.ProjectFoldersInput{ProjectID: cloned.Project.ID, Paths: []string{folder.Path}})
-	if err != nil || len(*added.Project.HostBindings) != 2 {
+	if err != nil || len(*added.HostBindings) != 2 {
 		t.Fatal("the clone is no folder of the Project", added, err)
 	}
 	if err := adder.DiscardFolder(alone.OperationID); err != nil {
@@ -4741,8 +4741,7 @@ func TestProjectCloneAndSyncPreserveCheckoutOwnership(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(folder.Path, ".git")); err != nil {
 		t.Fatal("a folder of a Project was discarded", err)
 	}
-	both := added.Project
-	second := (*both.HostBindings)[1]
+	second := (*added.HostBindings)[1]
 	if err := folders.remove(t.Context(), second); err != nil {
 		t.Fatal(err)
 	}
@@ -4968,8 +4967,8 @@ func TestMovedProjectIsRelinked(t *testing.T) {
 		t.Fatalf("another repository was taken for the Project's: %+v %v", result, err)
 	}
 	seedSQLiteThread(t, storage, second.Project.Worktrees[0].ID, "kept", map[string]any{"draft": "not sent"})
-	if _, err := relink(project, moved, false); !refusedWith(err, "PROJECT_PATH_IN_USE") {
-		t.Fatal("relinking replaced a Project that is in use", err)
+	if unused, err := storage.unusedProjectAt(moved); err != nil || unused != "" {
+		t.Fatalf("relinking would replace a Project that is in use: %s %v", unused, err)
 	}
 	sqliteExec(t, storage, `DELETE FROM chat_threads WHERE thread_id='kept'`)
 	if _, err := relink(project, moved, false); !refusedWith(err, "PROJECT_RELINK_BUSY") {
@@ -5000,8 +4999,9 @@ func TestMovedProjectIsRelinked(t *testing.T) {
 	}
 }
 
-// A Project can have several folders. Each keeps its Chats and Worktrees when it
-// joins, moves or leaves, and what fails in one leaves the others as they are.
+// A Project can have several folders, and a folder can be in several Projects, which stay
+// apart. It keeps its Chats and Worktrees when it moves or leaves, and what fails in one
+// leaves the others as they are.
 func TestProjectHasSeveralFolders(t *testing.T) {
 	t.Parallel()
 	storage, _, adder, _ := sqliteGitProject(t)
@@ -5024,7 +5024,7 @@ func TestProjectHasSeveralFolders(t *testing.T) {
 	if found, err := folders.inspect(t.Context(), c.ProjectFoldersInput{Paths: []string{base}}); err != nil || !slices.Equal(found.Folders[0].Repositories, []string{api, site, web}) {
 		t.Fatalf("repositories not found: %+v, %v", found, err)
 	}
-	add := func(input c.ProjectFoldersInput) (*c.ProjectFoldersResult, error) {
+	add := func(input c.ProjectFoldersInput) (*c.ProjectWithWorktrees, error) {
 		t.Helper()
 		params, err := json.Marshal(input)
 		if err != nil {
@@ -5034,7 +5034,7 @@ func TestProjectHasSeveralFolders(t *testing.T) {
 		if err != nil {
 			return nil, err
 		}
-		return result.(*c.ProjectFoldersResult), nil
+		return result.(*c.ProjectWithWorktrees), nil
 	}
 	// folder is the Project's folder at path, with the Worktree of its main checkout.
 	folder := func(project *c.ProjectWithWorktrees, path string) (c.ProjectHostBinding, c.Worktree) {
@@ -5074,37 +5074,52 @@ func TestProjectHasSeveralFolders(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Worktrees need a repository, so new Chats start in the first one.
-	if project := created.Project.Project; project.Name != "shop" || project.RootPath != web || project.VCS != "git" || len(created.Project.Worktrees) != 3 {
-		t.Fatalf("%+v", created.Project)
+	if project := created.Project; project.Name != "shop" || project.RootPath != web || project.VCS != "git" || len(created.Worktrees) != 3 {
+		t.Fatalf("%+v", created)
 	}
-	shop := created.Project.Project.ID
+	shop := created.Project.ID
 
-	// A Project joins with its Chats and commands once the person agrees.
-	alone, err := adder.Add(t.Context(), c.ProjectAddInput{Path: site, Mode: "detect"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	other := alone.Project.Project.ID
-	seedSQLiteThread(t, storage, alone.Project.Worktrees[0].ID, "site-chat", map[string]any{"draft": "not sent"})
-	if _, err := storage.CreateScript(c.ScriptCreateInput{ProjectID: other, Name: "Test", Command: "make test"}); err != nil {
-		t.Fatal(err)
-	}
-	if same, err := add(c.ProjectFoldersInput{Name: "Again", Paths: []string{site}}); err != nil || same.Project == nil || same.Project.Project.ID != other || same.Project.Project.Name != "site" {
+	// Exactly the same folders lead to the Project that has them, some of them to a new one.
+	if same, err := add(c.ProjectFoldersInput{Name: "Again", Paths: []string{api, docs, web}}); err != nil || same.Project.ID != shop || same.Project.Name != "shop" {
 		t.Fatalf("adding a Project again did not lead to it: %+v %v", same, err)
 	}
-	asked, err := add(c.ProjectFoldersInput{ProjectID: shop, Paths: []string{site}})
-	if err != nil || asked.Status != "merge-required" || len(asked.Merge) != 1 || asked.Merge[0].ID != other {
-		t.Fatalf("a Project in use was merged without asking: %+v %v", asked, err)
+	alone, err := add(c.ProjectFoldersInput{Paths: []string{web}})
+	if err != nil || alone.Project.ID == shop || len(*alone.HostBindings) != 1 || len(alone.Worktrees) != 1 {
+		t.Fatalf("a folder of a Project is no Project by itself: %+v %v", alone, err)
 	}
-	merged, err := add(c.ProjectFoldersInput{ProjectID: shop, Paths: []string{site}, Merge: []string{other}})
-	if err != nil || merged.Status != "saved" {
-		t.Fatal(merged, err)
+	other := alone.Project.ID
+	if same, err := adder.Add(t.Context(), c.ProjectAddInput{Path: web, Mode: "detect"}); err != nil || same.Project.Project.ID != other {
+		t.Fatalf("adding a Project again did not lead to it: %+v %v", same, err)
 	}
-	if _, main := folder(merged.Project, site); main.ID != alone.Project.Worktrees[0].ID {
-		t.Fatal("the merged checkout lost its identity")
+	if more, err := add(c.ProjectFoldersInput{Paths: []string{web}, Partial: true}); err != nil || more.Project.ID == other {
+		t.Fatalf("a Project of a folder and an SSH host's took the place of the folder's own: %+v %v", more, err)
+	} else if _, err := storage.DeleteProject(more.Project.ID); err != nil {
+		t.Fatal(err)
 	}
-	if gone, err := storage.GetProject(other); err != nil || gone != nil {
-		t.Fatalf("the merged Project is still there: %+v %v", gone, err)
+	// Each tells its agents about its own folders.
+	for project, count := range map[*c.ProjectWithWorktrees]int{created: 3, alone: 1} {
+		_, main := folder(project, web)
+		if places, err := storage.agentPlaces(main.ID, web); err != nil || len(places.folders) != count {
+			t.Fatalf("an agent is told of %+v, want %d folders: %v", places.folders, count, err)
+		}
+	}
+	// A removed Project comes back with its folders.
+	if _, err := storage.DeleteProject(other); err != nil {
+		t.Fatal(err)
+	}
+	if back, err := add(c.ProjectFoldersInput{Paths: []string{web}}); err != nil || back.Project.ID != other {
+		t.Fatalf("the removed Project did not come back: %+v %v", back, err)
+	}
+
+	// A folder joins a Project, and the one that it is stays with what it has.
+	if alone, err = add(c.ProjectFoldersInput{Paths: []string{site}}); err != nil {
+		t.Fatal(err)
+	}
+	other = alone.Project.ID
+	seedSQLiteThread(t, storage, alone.Worktrees[0].ID, "other-chat", map[string]any{"draft": "not sent"})
+	joined, err := add(c.ProjectFoldersInput{ProjectID: shop, Paths: []string{site}})
+	if err != nil || joined.Project.ID != shop || len(*joined.HostBindings) != 4 {
+		t.Fatal(joined, err)
 	}
 	owner := func(chat string) (project string) {
 		t.Helper()
@@ -5113,11 +5128,19 @@ func TestProjectHasSeveralFolders(t *testing.T) {
 		}
 		return project
 	}
-	scripts, err := storage.ListScripts(shop)
-	if err != nil || len(scripts) != 1 || owner("site-chat") != shop {
-		t.Fatalf("the merged Project's Chats or commands stayed behind: %+v %v", scripts, err)
+	if kept, err := storage.GetProject(other); err != nil || kept == nil || owner("other-chat") != other {
+		t.Fatalf("the folder's own Project lost something: %+v %v", kept, err)
 	}
-	_, start := folder(merged.Project, web)
+	place, main := folder(joined, site)
+	seedSQLiteThread(t, storage, main.ID, "site-chat", map[string]any{"draft": "not sent"})
+	if _, err := storage.CreateScript(c.ScriptCreateInput{ProjectID: shop, Name: "Test", Command: "make test", BindingID: place.ID}); err != nil {
+		t.Fatal(err)
+	}
+	scripts, err := storage.ListScripts(shop)
+	if err != nil || len(scripts) != 1 {
+		t.Fatal(scripts, err)
+	}
+	_, start := folder(joined, web)
 	if root, err := (&ScriptService{storage: storage}).scriptRoot(start, scripts[0].BindingID); err != nil || root != site {
 		t.Fatalf("a command runs in %s instead of its own folder: %v", root, err)
 	}
@@ -5178,7 +5201,7 @@ func TestProjectHasSeveralFolders(t *testing.T) {
 	}
 
 	// A Worktree belongs to one of the repositories, for its whole life.
-	second, _ := folder(merged.Project, api)
+	second, _ := folder(joined, api)
 	tree, err := adder.CreateWorktree(t.Context(), c.WorktreeCreateInput{ProjectID: shop, BindingID: second.ID, Name: "orders"})
 	if err != nil {
 		t.Fatal(err)
@@ -5186,6 +5209,15 @@ func TestProjectHasSeveralFolders(t *testing.T) {
 	if tree.Worktree.BindingID == nil || *tree.Worktree.BindingID != second.ID || len(adder.inspect(t.Context(), api)) != 2 || len(adder.inspect(t.Context(), web)) != 1 {
 		t.Fatalf("the Worktree is not of the repository chosen: %+v", tree.Worktree)
 	}
+	// It is in no other Project of the repository, even before it is recorded in its own.
+	early := filepath.Join(filepath.Dir(filepath.Dir(tree.Worktree.Path)), "early")
+	mustProjectGit(t, "-C", api, "worktree", "add", early)
+	if apart, err := add(c.ProjectFoldersInput{Paths: []string{api}}); err != nil || len(apart.Worktrees) != 1 {
+		t.Fatalf("a Worktree is in two Projects: %+v %v", apart, err)
+	} else if _, err := storage.DeleteProject(apart.Project.ID); err != nil {
+		t.Fatal(err)
+	}
+	mustProjectGit(t, "-C", api, "worktree", "remove", early)
 
 	// One folder moves away: the others stay in use, and it can be relinked.
 	moved := filepath.Join(filepath.Dir(base), "api")
@@ -5225,8 +5257,8 @@ func TestProjectHasSeveralFolders(t *testing.T) {
 		t.Fatalf("new Chats still start in %s, %s", projects[at].Project.RootPath, projects[at].Worktrees[0].Path)
 	}
 	projects = change("project.folder.remove", shop, first.ID)
-	at := slices.IndexFunc(projects, func(p c.ProjectWithWorktrees) bool { return p.Project.RootPath == site })
-	if at < 0 || projects[at].Project.ID == shop || owner("site-chat") != projects[at].Project.ID {
+	at := slices.IndexFunc(projects, func(p c.ProjectWithWorktrees) bool { return p.Project.ID == owner("site-chat") })
+	if at < 0 || projects[at].Project.ID == shop || projects[at].Project.RootPath != site {
 		t.Fatalf("the folder's Chats are lost: %+v", projects)
 	}
 	if scripts, err := storage.ListScripts(projects[at].Project.ID); err != nil || len(scripts) != 1 {
@@ -5289,15 +5321,15 @@ func TestWorktreeHoldsTheFoldersOfItsProject(t *testing.T) {
 		}
 		return result
 	}
-	added := request(folders.Handle, "project.folders.add", c.ProjectFoldersInput{Paths: []string{web, api, other, docs}}).(*c.ProjectFoldersResult)
-	project := added.Project.Project.ID
+	added := request(folders.Handle, "project.folders.add", c.ProjectFoldersInput{Paths: []string{web, api, other, docs}}).(*c.ProjectWithWorktrees)
+	project := added.Project.ID
 	bindings := map[string]string{}
 	bind := func(project *c.ProjectWithWorktrees) {
 		for _, binding := range *project.HostBindings {
 			bindings[binding.RootPath] = binding.ID
 		}
 	}
-	bind(added.Project)
+	bind(added)
 	// A branch of the Worktree's name is in use in one repository already.
 	mustProjectGit(t, "-C", other, "branch", "orders")
 	created, err := adder.CreateWorktree(t.Context(), c.WorktreeCreateInput{ProjectID: project, Name: "orders", Also: []c.WorktreeRepository{{BindingID: bindings[other]}}})
@@ -5327,7 +5359,7 @@ func TestWorktreeHoldsTheFoldersOfItsProject(t *testing.T) {
 	if got, want := layout(), map[string]string{"web": own("web"), "api": own("api"), "api-2": api, "docs": docs}; !maps.Equal(got, want) {
 		t.Fatalf("the Worktree has %v, want %v", got, want)
 	}
-	if places, err := storage.agentPlaces(worktree.Path); err != nil || places.root != place || len(places.folders) != 4 ||
+	if places, err := storage.agentPlaces(worktree.ID, worktree.Path); err != nil || places.root != place || len(places.folders) != 4 ||
 		places.folders[1] != (agentFolder{Name: "api", Path: own("api-2"), Git: true, Original: true}) || places.folders[2].Path != own("api") || places.folders[2].Original {
 		t.Fatalf("an agent is told %+v, %v", places, err)
 	}
@@ -5364,7 +5396,7 @@ func TestWorktreeHoldsTheFoldersOfItsProject(t *testing.T) {
 	}
 
 	// A folder that joins gets its place, and a repository without a commit stays as it is.
-	bind(request(folders.Handle, "project.folders.add", c.ProjectFoldersInput{ProjectID: project, Paths: []string{empty}}).(*c.ProjectFoldersResult).Project)
+	bind(request(folders.Handle, "project.folders.add", c.ProjectFoldersInput{ProjectID: project, Paths: []string{empty}}).(*c.ProjectWithWorktrees))
 	if err := adder.linkFolders(t.Context(), worktree); err != nil {
 		t.Fatal(err)
 	}

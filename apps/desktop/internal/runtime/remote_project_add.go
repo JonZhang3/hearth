@@ -29,13 +29,22 @@ func (s *RemoteProjectBindings) Add(ctx context.Context, input c.RemoteProjectAd
 		method := "project." + input.Source.Kind
 		selectedPath := ""
 		var remoteProjectID *string
+		source := input.Source.Input
 		if input.Source.Kind == "existing" {
 			method = "project.add"
 			add, err := c.ParseProjectAddInput(input.Source.Input)
 			if err != nil {
 				return nil, err
 			}
-			params, _ := json.Marshal(map[string]string{"path": add.Path})
+			// A folder in a Project with others can be a Project by itself too. The host has a
+			// Project of its own for each.
+			if add.Except, err = s.storage.boundRemoteProjects(input.ConnectionProfileID, true); err != nil {
+				return nil, err
+			}
+			params, err := json.Marshal(c.ProjectDirectoryInput{Path: add.Path, Except: add.Except})
+			if err != nil {
+				return nil, err
+			}
 			value, err := relay.Request(ctx, "project.directory.resolve", params, RemoteRPCOptions{})
 			if err != nil {
 				return nil, err
@@ -46,14 +55,16 @@ func (s *RemoteProjectBindings) Add(ctx context.Context, input c.RemoteProjectAd
 			if err != nil {
 				return nil, err
 			}
-			if add.Mode == "detect" {
+			if existing != nil {
+				remoteProjectID = existing.RemoteProjectID
+			} else if add.Mode == "detect" {
 				remoteProjectID = dir.ProjectID
 			}
-			if remoteProjectID == nil && existing != nil {
-				remoteProjectID = existing.RemoteProjectID
+			if source, err = json.Marshal(add); err != nil {
+				return nil, err
 			}
 		}
-		params := input.Source.Input
+		params := source
 		if remoteProjectID != nil {
 			method = "project.sync"
 			params, _ = json.Marshal(map[string]string{"projectId": *remoteProjectID})
@@ -109,6 +120,22 @@ func (s *RemoteProjectBindings) Add(ctx context.Context, input c.RemoteProjectAd
 	})
 }
 
+// boundRemoteProjects lists the Projects of an SSH host that Projects here have a folder
+// of. With shared it is only those whose Project here has other folders.
+func (s *SQLiteStorage) boundRemoteProjects(profile string, shared bool) ([]string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	rows, err := s.conn.QueryContext(context.Background(), `SELECT DISTINCT json_extract(b.snapshot_json,'$.remoteProjectId') AS remote FROM project_host_bindings b
+		WHERE b.ssh_target_id=?1 AND remote IS NOT NULL
+		AND (NOT ?2 OR EXISTS(SELECT 1 FROM project_host_bindings other WHERE other.project_id=b.project_id AND other.id!=b.id)) ORDER BY remote`, profile, shared)
+	if err != nil {
+		return nil, err
+	}
+	return scanStrings(rows)
+}
+
+// findRemoteProjectAtCheckout finds the Project's only folder that has a checkout at path
+// on an SSH host, or nil.
 func (s *SQLiteStorage) findRemoteProjectAtCheckout(profile, path string) (*c.ProjectHostBinding, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -117,7 +144,7 @@ func (s *SQLiteStorage) findRemoteProjectAtCheckout(profile, path string) (*c.Pr
 		SELECT b.id FROM project_host_bindings b
 		WHERE b.ssh_target_id=? AND (
 			EXISTS (SELECT 1 FROM worktrees w WHERE w.binding_id=b.id AND w.path=? AND w.availability!='removed')
-		)
+		) AND NOT EXISTS (SELECT 1 FROM project_host_bindings other WHERE other.project_id=b.project_id AND other.id!=b.id)
 		ORDER BY EXISTS (SELECT 1 FROM worktrees w WHERE w.binding_id=b.id AND w.path=? AND w.availability NOT IN ('removed','detached')) DESC, b.id
 		LIMIT 1`, profile, path, path).Scan(&id)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -136,7 +163,8 @@ func (s *SQLiteStorage) importRemoteProject(binding c.ProjectHostBinding, remote
 	err = s.transaction(func() error {
 		now := time.Now().UTC().Format(time.RFC3339Nano)
 		binding.UpdatedAt = now
-		err := s.conn.QueryRowContext(ctx, `SELECT id,project_id,json_extract(snapshot_json,'$.createdAt') FROM project_host_bindings WHERE root_path=? AND ssh_target_id=?`, binding.RootPath, *binding.Host.ConnectionProfileID).Scan(&binding.ID, &binding.ProjectID, &binding.CreatedAt)
+		err := s.conn.QueryRowContext(ctx, `SELECT id,project_id,json_extract(snapshot_json,'$.createdAt') FROM project_host_bindings b WHERE root_path=? AND ssh_target_id=?
+			AND NOT EXISTS (SELECT 1 FROM project_host_bindings other WHERE other.project_id=b.project_id AND other.id!=b.id)`, binding.RootPath, *binding.Host.ConnectionProfileID).Scan(&binding.ID, &binding.ProjectID, &binding.CreatedAt)
 		if errors.Is(err, sql.ErrNoRows) {
 			binding.ID, binding.ProjectID, binding.CreatedAt = uuid.NewString(), uuid.NewString(), now
 			icon, _ := json.Marshal(remote.Project.IconPreference)

@@ -37,15 +37,15 @@ type agentPlaces struct {
 	roots []string
 }
 
-// agentPlaces lists the folders of the Project whose checkout is at cwd, with what a
+// agentPlaces lists the folders of the Project of worktree whose checkout is at cwd, with what a
 // Worktree has of its own in the place of the user's. Folders that are not there now are
 // left out, as an agent may refuse to start with one. A path that is no checkout of a
 // local Project has none.
-func (s *SQLiteStorage) agentPlaces(cwd string) (places agentPlaces, err error) {
+func (s *SQLiteStorage) agentPlaces(worktree, cwd string) (places agentPlaces, err error) {
 	s.mu.Lock()
 	var id string
 	err = s.conn.QueryRowContext(context.Background(), `SELECT w.id FROM worktrees w JOIN project_host_bindings b ON b.id=w.binding_id AND b.host_key='local'
-		WHERE w.path=? AND w.availability='available'`, cwd).Scan(&id)
+		WHERE w.path=? AND w.availability='available' AND w.project_id=(SELECT project_id FROM worktrees WHERE id=?)`, cwd, worktree).Scan(&id)
 	var own *c.Worktree
 	if err == nil {
 		own, err = s.getWorktreeLocked(id)
@@ -95,8 +95,8 @@ func (s *SQLiteStorage) agentPlaces(cwd string) (places agentPlaces, err error) 
 // one: a write through a link in it still ends in the original, which is none. Folders
 // without version control can't be kept apart, so they stay open. Chats of an older
 // Worktree ask first.
-func (service *ChatService) writableFolders(cwd string) ([]string, error) {
-	places, err := service.storage.agentPlaces(cwd)
+func (service *ChatService) writableFolders(worktree, cwd string) ([]string, error) {
+	places, err := service.storage.agentPlaces(worktree, cwd)
 	if err != nil || places.linked && places.root == "" {
 		return nil, err
 	}
@@ -114,8 +114,8 @@ func (service *ChatService) writableFolders(cwd string) ([]string, error) {
 
 // readableFolders are the user's own repositories that the links in a Worktree's folder
 // lead to, or will if a checkout goes, which Chats there only read.
-func (service *ChatService) readableFolders(cwd string) ([]string, error) {
-	places, err := service.storage.agentPlaces(cwd)
+func (service *ChatService) readableFolders(worktree, cwd string) ([]string, error) {
+	places, err := service.storage.agentPlaces(worktree, cwd)
 	if err != nil || places.root == "" {
 		return nil, err
 	}
@@ -130,9 +130,9 @@ func (service *ChatService) readableFolders(cwd string) ([]string, error) {
 
 // foldersRevision changes with the folders beside the checkout at cwd, which some agents take only when
 // their process starts. A failed read shows when the process does.
-func (service *ChatService) foldersRevision(cwd string) string {
-	writable, _ := service.writableFolders(cwd)
-	readable, _ := service.readableFolders(cwd)
+func (service *ChatService) foldersRevision(worktree, cwd string) string {
+	writable, _ := service.writableFolders(worktree, cwd)
+	readable, _ := service.readableFolders(worktree, cwd)
 	return strings.Join(writable, "\x00") + "\x00\x00" + strings.Join(readable, "\x00")
 }
 
@@ -145,12 +145,12 @@ var readingActions = []c.ChatToolAction{"read", "listFiles", "find", "search"}
 // behind a link its checkout first; an error tells that it could not, so that the call
 // would change the user's own.
 func (p *chatProviderTurn) mayReach(ctx context.Context, reads bool, paths ...string) (bool, error) {
-	folders, err := p.service.writableFolders(p.worktree)
+	folders, err := p.service.writableFolders(p.thread.WorktreeID, p.worktree)
 	if err != nil {
 		return false, err
 	}
 	if reads {
-		readable, err := p.service.readableFolders(p.worktree)
+		readable, err := p.service.readableFolders(p.thread.WorktreeID, p.worktree)
 		if err != nil {
 			return false, err
 		}
@@ -188,7 +188,7 @@ func (p *chatProviderTurn) mayEnter(ctx context.Context, permission string, dire
 // empty. Settings can allow all of them, as 2.x does by default, and mayEnter would not
 // learn of an edit through a link then.
 func (p *chatProviderTurn) worktreeAsks() (string, error) {
-	places, err := p.service.storage.agentPlaces(p.worktree)
+	places, err := p.service.storage.agentPlaces(p.thread.WorktreeID, p.worktree)
 	if err != nil || places.root == "" {
 		return "", err
 	}
@@ -212,7 +212,7 @@ func (service *ChatService) folderNote(ctx context.Context, thread c.ChatThread,
 	if thread.IsSideChat() || thread.ProviderInstanceID == nil {
 		return "", "", nil
 	}
-	places, err := service.storage.agentPlaces(cwd)
+	places, err := service.storage.agentPlaces(thread.WorktreeID, cwd)
 	if err != nil {
 		return "", "", err
 	}
