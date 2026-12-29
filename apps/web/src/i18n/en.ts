@@ -8,10 +8,7 @@ const en = {
   description:
     "Write documents, do research, sort files or build a website: hand it to AI. Hearth brings Codex, Claude Code and other AI into one window, where they work on several things at once. Free, for macOS, Windows and Linux.",
   header: {
-    workspace: "Workspace",
-    parallel: "Parallel tasks",
-    workflow: "Workflow",
-    faq: "FAQ",
+    home: "Home",
     docs: "Docs",
     download: "Download",
     menu: "Navigation menu",

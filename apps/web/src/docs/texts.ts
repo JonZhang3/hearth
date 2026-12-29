@@ -2,7 +2,6 @@
 export const texts = {
   en: {
     title: "Docs",
-    home: "Home",
     contents: "Contents",
     onThisPage: "On this page",
     search: "Search docs",
@@ -27,7 +26,6 @@ export const texts = {
   },
   "zh-CN": {
     title: "文档",
-    home: "首页",
     contents: "目录",
     onThisPage: "本页内容",
     search: "搜索文档",

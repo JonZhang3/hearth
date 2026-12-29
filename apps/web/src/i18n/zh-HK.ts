@@ -5,10 +5,7 @@ export default {
   description:
     "寫文件、找資料、整理檔案、做網站，都可以交給 AI。Hearth 把 Codex、Claude Code 等 AI 放在同一個視窗裡，幾件事可以同時進行。免費，支援 macOS、Windows 和 Linux。",
   header: {
-    workspace: "工作台",
-    parallel: "並行任務",
-    workflow: "工作流程",
-    faq: "常見問題",
+    home: "主頁",
     docs: "文件",
     download: "下載",
     menu: "導覽選單",
