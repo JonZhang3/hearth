@@ -65,13 +65,15 @@ type chatExecution struct {
 	providerInstanceID string
 	providerAccountID  string
 	turnRoot           string
+	turnCheckouts      []turnCheckout // The others that the turn may change.
 	toolPhase          *c.ChatToolPhase
 	nativeTurnID       string
 	codexEnd           *codexTurnEnd // Protected by mu.
 	turnHasDiff        bool
-	turnEdited         map[string]*turnFile
-	claudeSuggestion   *claudeSuggestion // Set by a Claude process that reports suggestions.
-	suggestionDeclined bool              // The user no longer waits for one. Guarded by ChatService.mu.
+	turnEdited         map[turnPlace]*turnFile
+	turnNet            []storedTurnEvidence // The latest net diff, if turnHasDiff.
+	claudeSuggestion   *claudeSuggestion    // Set by a Claude process that reports suggestions.
+	suggestionDeclined bool                 // The user no longer waits for one. Guarded by ChatService.mu.
 
 	// resending is set once the prompt goes on to another account, which then
 	// owns the browser route.
@@ -762,6 +764,10 @@ func (service *ChatService) runTurn(ctx context.Context, execution *chatExecutio
 		}
 	}
 	execution.turnRoot = worktree.Path
+	if execution.turnCheckouts, err = service.storage.otherCheckouts(ctx, worktree.ID); err != nil {
+		finish(err)
+		return
+	}
 	execution.timing.mark("access")
 	if config.Kind != "codex" {
 		failure := service.runOtherChatProvider(ctx, execution, thread, *config, selection, worktree.Path, env, home)

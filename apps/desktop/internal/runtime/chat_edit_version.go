@@ -459,7 +459,7 @@ func (service *ChatService) commitReplyFork(ctx context.Context, source c.ChatTh
 			if item.IsTurnDiff() && item.LogicalTurnID != "" {
 				// The fork owns a reference to the same immutable evidence.
 				if _, e = s.conn.ExecContext(ctx, `INSERT INTO chat_turn_evidence
-					SELECT ?,turn_id,path,hash,summary FROM chat_turn_evidence
+					SELECT ?,turn_id,checkout,path,hash,summary FROM chat_turn_evidence
 					WHERE thread_id=? AND turn_id=? ON CONFLICT DO NOTHING`, child.ID, source.ID, item.LogicalTurnID); e != nil {
 					return e
 				}

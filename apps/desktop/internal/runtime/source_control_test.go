@@ -852,9 +852,12 @@ func assertReportedTurnPath(t *testing.T, db *SQLiteStorage, turn, path string) 
 	}
 }
 
+// The net diff of an agent covers the Chat's own checkout and may leave out the other
+// folders of the Project, whose files can have the same paths.
 func TestTurnNetDiffSupersedesAcknowledgedEdits(t *testing.T) {
 	t.Parallel()
-	e := &chatExecution{turnRoot: t.TempDir(), logicalTurn: "turn", activities: map[string]*c.ChatActivity{}}
+	other := t.TempDir()
+	e := &chatExecution{turnRoot: t.TempDir(), turnCheckouts: []turnCheckout{{"other", other}}, logicalTurn: "turn", activities: map[string]*c.ChatActivity{}}
 	thread := &c.ChatThread{ID: "chat"}
 	edit := func(files ...fileEdit) *chatWrite {
 		t.Helper()
@@ -894,6 +897,19 @@ func TestTurnNetDiffSupersedesAcknowledgedEdits(t *testing.T) {
 	if w = edit(fileEdit{Path: "after"}); w.EvidenceTurnID != "" {
 		t.Fatal("late acknowledgment restored a reverted edit")
 	}
+	places := func(w *chatWrite, want ...turnPlace) {
+		t.Helper()
+		got := map[turnPlace]bool{}
+		for _, item := range w.Evidence {
+			got[turnPlace{item.checkout, item.path}] = true
+		}
+		if len(got) != len(want) || len(w.Evidence) != len(want) || slices.ContainsFunc(want, func(place turnPlace) bool { return !got[place] }) {
+			t.Fatalf("wrong places: %v, want %v", got, want)
+		}
+	}
+	places(edit(fileEdit{Path: filepath.Join(other, "net")}), turnPlace{"other", "net"})
+	places(aggregate(c.SourceControlDiff{Path: "net", State: "missing"}), turnPlace{"", "net"}, turnPlace{"other", "net"})
+	places(aggregate(c.SourceControlDiff{Path: "net", Checkout: "other", State: "missing"}), turnPlace{"other", "net"})
 }
 
 // A tool call and a file too large to be stored whole are shown by a patch, so it must be
@@ -928,7 +944,7 @@ func TestUnifiedDiffHoldsOnlyTheChangedParts(t *testing.T) {
 	}
 	large := strings.Repeat("unchanged\n", sourceDiffLimit/len("unchanged\n"))
 	file := turnFile{before: new(large + "old\n"), after: new(large + "new\n")}
-	if got := file.diff("a"); len(got) != 1 || got[0].State != "patch" || got[0].Original != "" || len(got[0].Patch) > 100 || *got[0].Additions != 1 || *got[0].Deletions != 1 {
+	if got := file.diff(turnPlace{path: "a"}); len(got) != 1 || got[0].State != "patch" || got[0].Original != "" || len(got[0].Patch) > 100 || *got[0].Additions != 1 || *got[0].Deletions != 1 {
 		t.Fatal("a large file is not stored as a patch")
 	}
 }

@@ -40,7 +40,9 @@ var sqliteMigrations = []sqliteMigration{
 
 // migrateProjectFolders lets a Project have several folders on this computer.
 // Each one is a binding; the first is where new Chats start. A saved command
-// can name the folder it runs in; without one it runs in any.
+// can name the folder it runs in; without one it runs in any. What a turn changed
+// names the checkout of each file, as two of them can hold the same path. It is empty
+// for the Chat's own, which the Chat may leave for another.
 func migrateProjectFolders(ctx context.Context, s *SQLiteStorage) error {
 	_, err := s.conn.ExecContext(ctx, `CREATE TABLE project_host_bindings_new (
   id TEXT PRIMARY KEY,
@@ -58,7 +60,26 @@ DROP TABLE project_host_bindings;
 ALTER TABLE project_host_bindings_new RENAME TO project_host_bindings;
 CREATE INDEX project_host_bindings_project ON project_host_bindings(project_id, position);
 CREATE UNIQUE INDEX project_host_bindings_ssh ON project_host_bindings(project_id, host_key) WHERE host_key != 'local';
-ALTER TABLE project_scripts ADD COLUMN binding_id TEXT REFERENCES project_host_bindings(id) ON DELETE SET NULL;`)
+ALTER TABLE project_scripts ADD COLUMN binding_id TEXT REFERENCES project_host_bindings(id) ON DELETE SET NULL;
+DROP TRIGGER chat_turn_evidence_collect;
+CREATE TABLE chat_turn_evidence_new (
+  thread_id TEXT NOT NULL REFERENCES chat_threads(thread_id) ON DELETE CASCADE,
+  turn_id TEXT NOT NULL,
+  checkout TEXT NOT NULL,
+  path TEXT NOT NULL,
+  hash TEXT NOT NULL REFERENCES chat_turn_evidence_blobs(hash),
+  summary TEXT NOT NULL,
+  PRIMARY KEY (thread_id, turn_id, checkout, path)
+);
+INSERT INTO chat_turn_evidence_new SELECT thread_id, turn_id, '', path, hash, summary FROM chat_turn_evidence;
+DROP TABLE chat_turn_evidence;
+ALTER TABLE chat_turn_evidence_new RENAME TO chat_turn_evidence;
+CREATE INDEX chat_turn_evidence_hash ON chat_turn_evidence(hash);
+CREATE TRIGGER chat_turn_evidence_collect AFTER DELETE ON chat_turn_evidence
+WHEN NOT EXISTS (SELECT 1 FROM chat_turn_evidence WHERE hash = OLD.hash)
+BEGIN
+  DELETE FROM chat_turn_evidence_blobs WHERE hash = OLD.hash;
+END;`)
 	return err
 }
 

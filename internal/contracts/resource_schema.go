@@ -173,6 +173,9 @@ func ParseGitDiffTab(data []byte) (*GitDiffTab, error) {
 		t.Source.Commit = s.text("commit", 1, 1024)
 	case "chat-activity":
 		t.Source.ThreadID, t.Source.ActivityID, t.Source.TurnID = s.text("threadId", 1, -1), s.text("activityId", 1, -1), s.optionalText("turnId", 1, -1)
+		if checkout := s.optionalText("checkout", 1, -1); checkout != nil {
+			t.Source.Checkout = *checkout
+		}
 	}
 	o.accept("source", s.err)
 	if o.err != nil {

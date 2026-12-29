@@ -117,12 +117,15 @@ type SourceControlDiff struct {
 	ChangeType   string `json:"changeType,omitempty"`
 	PreviousPath string `json:"previousPath,omitempty"`
 	Path         string `json:"path"`
-	State        string `json:"state"`
-	Original     string `json:"original,omitempty"`
-	Modified     string `json:"modified,omitempty"`
-	Patch        string `json:"patch,omitempty"`
-	Additions    *int   `json:"additions,omitempty"`
-	Deletions    *int   `json:"deletions,omitempty"`
+	// Checkout is the Worktree that Path starts in, if not the Chat's own. Only the files
+	// of a past turn have one.
+	Checkout  string `json:"checkout,omitempty"`
+	State     string `json:"state"`
+	Original  string `json:"original,omitempty"`
+	Modified  string `json:"modified,omitempty"`
+	Patch     string `json:"patch,omitempty"`
+	Additions *int   `json:"additions,omitempty"`
+	Deletions *int   `json:"deletions,omitempty"`
 	// Old and New describe the two file versions. A side that does not exist is
 	// nil, as both are for a past turn, which is stored with its Chat.
 	Old *SourceControlDiffSide `json:"old,omitempty"`

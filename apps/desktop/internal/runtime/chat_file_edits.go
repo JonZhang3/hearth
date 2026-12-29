@@ -49,8 +49,8 @@ type turnFile struct {
 	evidence      []storedTurnEvidence // Of the file as it is now; none if nothing changed.
 }
 
-// record adds an edit of the file at a path in root.
-func (f *turnFile) record(root, path string, edit fileEdit) {
+// record adds an edit of the file, which read returns as it is now.
+func (f *turnFile) record(read func() *string, edit fileEdit) {
 	if len(edit.Parts) == 0 {
 		if !f.settled && f.before == nil {
 			f.before = withLineFeeds(edit.Before)
@@ -58,7 +58,7 @@ func (f *turnFile) record(root, path string, edit fileEdit) {
 		f.after, f.settled, f.parts = withLineFeeds(edit.After), true, nil
 		return
 	}
-	f.after = readEditedFile(root, path)
+	f.after = read()
 	if f.settled {
 		return
 	}
@@ -74,8 +74,8 @@ func (f *turnFile) record(root, path string, edit fileEdit) {
 }
 
 // diff is the net change of the file, or none if the turn undid its own edits.
-func (f *turnFile) diff(path string) []c.SourceControlDiff {
-	diff := c.SourceControlDiff{Path: path, PreviousPath: f.previous, State: "missing"}
+func (f *turnFile) diff(place turnPlace) []c.SourceControlDiff {
+	diff := c.SourceControlDiff{Path: place.path, Checkout: place.checkout, PreviousPath: f.previous, State: "missing"}
 	if f.before == nil || f.after == nil {
 		return []c.SourceControlDiff{diff}
 	}

@@ -170,14 +170,14 @@ func (s *SourceControlService) readTurnDiff(ctx context.Context, in c.SourceCont
 			return file, nil
 		}
 	}
-	return c.SourceControlDiff{Path: src.Path, State: "missing"}, nil
+	return c.SourceControlDiff{Path: src.Path, Checkout: src.Checkout, State: "missing"}, nil
 }
 
 func sourceTurnEntries(src c.GitDiffSource, files []c.SourceControlDiff) []c.SourceControlDiffEntry {
 	entries := make([]c.SourceControlDiffEntry, 0, len(files))
 	for _, file := range files {
 		entry := src
-		entry.Path = file.Path
+		entry.Path, entry.Checkout = file.Path, file.Checkout
 		if file.PreviousPath != "" {
 			entry.PreviousPath = &file.PreviousPath
 		} else {

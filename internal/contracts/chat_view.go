@@ -87,6 +87,9 @@ type GitDiffSource struct {
 	TurnID       *string `json:"turnId,omitempty"`
 	Path         string  `json:"path"`
 	PreviousPath *string `json:"previousPath,omitempty"`
+	// Checkout is the Worktree that holds the file, if a past turn changed it outside
+	// its Chat's own. Path starts there.
+	Checkout string `json:"checkout,omitempty"`
 }
 type GitDiffTab struct {
 	ViewTabBase

@@ -69,6 +69,13 @@ func (service *ChatService) writableFolders(cwd string) ([]string, error) {
 	return paths, nil
 }
 
+// foldersRevision changes with the writable folders, which some agents take only when
+// their process starts. A failed read shows when the process does.
+func (service *ChatService) foldersRevision(cwd string) string {
+	folders, _ := service.writableFolders(cwd)
+	return strings.Join(folders, "\x00")
+}
+
 // mayEnter tells whether an OpenCode request to leave the worktree only reaches folders
 // that its Chat may change. OpenCode names the directories it wants, each followed by a
 // wildcard. It asks for this apart from what it wants to do there.

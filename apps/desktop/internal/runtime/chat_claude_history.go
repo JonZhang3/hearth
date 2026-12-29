@@ -306,7 +306,7 @@ func (t *historyTranscript) recordHistoryEdits(diffRows *map[string]int, turn, s
 		if t.editedBytes > historyEditLimit {
 			edit.Before, edit.After = nil, nil
 		}
-		files[path].record("", path, edit)
+		files[path].record(nil, edit) // Without parts, it reads nothing.
 		a := &t.activities[(*diffRows)[turn]]
 		a.Payload["fileCount"] = len(files)
 		a.Payload["firstPath"] = min(chatProviderString(a.Payload, "firstPath"), path)

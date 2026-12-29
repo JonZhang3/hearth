@@ -645,7 +645,7 @@ func (t *grokTurn) tool(update map[string]any) error {
 		if grokDeletes(call) {
 			// Grok does not tell what a deleted file held. This comes too late if the
 			// file is gone already.
-			call["deletedText"] = readEditedFile(t.execution.turnRoot, turnFilePath(t.execution.turnRoot, grokDeletedPath(call)))
+			call["deletedText"] = t.execution.readEdited(t.execution.place(grokDeletedPath(call)))
 		}
 		return t.emit("item/started", map[string]any{"item": item}, "")
 	}
