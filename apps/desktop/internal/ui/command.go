@@ -365,12 +365,16 @@ func (t *Theme) Command(ctx *n.Context, state *CommandState, query *string, item
 					groupView(row.Context.Key(r.group), r.group)
 					return
 				}
-				top := float32(0)
+				// The ends of the list keep the inset of a mounted group. A heading
+				// brings its own at the top.
+				var top, bottom float32
 				if row.Index == 0 {
-					// Without a heading, the first option keeps the inset above it.
 					top = inset
 				}
-				n.Box(row.Context).FillWidth().Padding(top, inset, 0, inset).Children(func() {
+				if row.Index == len(rows)-1 {
+					bottom = inset
+				}
+				n.Box(row.Context).FillWidth().Padding(top, inset, bottom, inset).Children(func() {
 					option(row.Context, *r.item)
 				})
 			})
