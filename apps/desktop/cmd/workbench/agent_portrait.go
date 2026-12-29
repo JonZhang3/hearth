@@ -278,7 +278,7 @@ func (d *desktop) agentAvatarPicker(ctx *n.Context, row *agentModelSetting, kind
 		s.avatarOpen = !s.avatarOpen
 	}
 	// The popover's own border is part of its width.
-	const columns, gap, padding, border = 6, 10, 16, 1
+	const columns, gap, padding, border = 7, 10, 16, 1
 	t.MorphPopover(ctx, &s.avatarPopover, button, &s.avatarOpen, columns*choice+(columns-1)*gap+2*(padding+border), label, func() {
 		n.Row(ctx).FillWidth().Wrap().Gap(gap).Padding(padding).Children(func() {
 			for i, id := range assets.AgentAvatars {

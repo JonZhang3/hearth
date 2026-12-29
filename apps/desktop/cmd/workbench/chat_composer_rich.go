@@ -272,7 +272,6 @@ func (d *desktop) composerPill(title, detail string, mark n.ImageSource, surface
 		p.Fill(pill, surface, radius)
 		box := n.Rect{X: pill.X + padX, Y: center - size/2, W: size, H: size}
 		if portrait, ok := mark.(portraitMark); ok {
-			box = n.Rect{X: box.X - 2, Y: box.Y - 2, W: box.W + 4, H: box.H + 4}
 			p.Clip(box, box.W/2, func() { p.Image(portrait.ImageSource, box, n.Cover) })
 		} else if svg, ok := mark.(*n.SVG); ok && icon != n.Transparent {
 			p.Icon(svg, box, icon)
