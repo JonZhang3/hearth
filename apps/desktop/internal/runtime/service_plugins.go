@@ -243,11 +243,11 @@ func (p *ServicePlugins) describe(plugin, account string, agent c.ProviderInstan
 
 // serviceAccountAlias is the part of a server's alias that stands for the
 // account. It is short, as models limit a tool's whole name to 64 characters,
-// and the longest one of Notion takes 39 of them.
+// and "hearth_notion_" with Notion's longest one takes 57 of them.
 func serviceAccountAlias(name string) string {
 	words := strings.FieldsFunc(strings.ToLower(name), func(r rune) bool { return (r < 'a' || r > 'z') && (r < '0' || r > '9') })
 	alias := strings.Join(words, "_")
-	return strings.TrimRight(alias[:min(len(alias), 10)], "_")
+	return strings.TrimRight(alias[:min(len(alias), 7)], "_")
 }
 
 // Handle answers the "plugins." requests.
