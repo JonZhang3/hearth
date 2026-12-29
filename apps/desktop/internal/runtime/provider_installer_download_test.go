@@ -8,8 +8,10 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 )
@@ -135,5 +137,37 @@ func TestInstallerStartsOnlyAfterCompleteDownload(t *testing.T) {
 	}
 	if _, err = os.Stat(marker); !os.IsNotExist(err) {
 		t.Fatal("interpreter started before download validation", err)
+	}
+}
+
+// A PowerShell installer must run as a whole, and one that failed must never
+// count as an installation: scripts only end with an exit code when run as a file.
+func TestPowerShellInstallerReportsItsFailure(t *testing.T) {
+	t.Parallel()
+	command := providerInstallScriptCommand("grok", "windows")
+	if _, err := exec.LookPath(command.Command); err != nil {
+		t.Skip("PowerShell is not installed")
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte("param([string]$Version = '')\n\nfunction Get-Text {\n\n    'installed'\n}\n\nGet-Text\n"))
+		if r.URL.Path == "/failing.ps1" {
+			_, _ = w.Write([]byte("[Console]::Error.WriteLine('no build')\nif ($PSCommandPath) { exit 1 }\n"))
+		}
+	}))
+	defer server.Close()
+	config, err := c.ParseProviderInstanceConfig([]byte(`{"instanceId":"p","kind":"grok","displayName":"P","enabled":true,"binaryPath":"grok"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	url := server.URL + "/install.ps1"
+	command.ScriptURL = &url
+	output, err := runProviderInstaller(server.Client(), command, *config)
+	if err != nil || strings.TrimSpace(output.Stdout) != "installed" {
+		t.Fatal("complete script did not run", output, err)
+	}
+	url = server.URL + "/failing.ps1"
+	output, err = runProviderInstaller(server.Client(), command, *config)
+	if err == nil || strings.TrimSpace(output.Stderr) != "no build" {
+		t.Fatal("failed installer counted as done", output, err)
 	}
 }
