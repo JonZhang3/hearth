@@ -29,9 +29,23 @@ type CommandState struct {
 // commandListKey keys the results by CommandOptions.ListKey.
 type commandListKey struct{ value string }
 
+// commandPointer is where the pointer was last seen to move, in window
+// coordinates. It is known once the results have been laid out.
 type commandPointer struct {
-	x, y float32
-	over bool
+	x, y  float32
+	known bool
+}
+
+// movedTo records the pointer's position and reports whether it moved there.
+// Converting coordinates while a panel is scaled changes them slightly.
+func (p *commandPointer) movedTo(x, y float32) bool {
+	const tolerance = .1
+	if p.known && max(x-p.x, p.x-x, y-p.y, p.y-y) < tolerance {
+		return false
+	}
+	moved := p.known
+	*p = commandPointer{x, y, true}
+	return moved
 }
 
 type CommandOptions struct {
@@ -275,13 +289,15 @@ func (t *Theme) Command(ctx *n.Context, state *CommandState, query *string, item
 			list.PaddingEnd(gutter)
 		}
 		input.Controls(list)
-		pointer := n.Local(list, "pointer", func() commandPointer { return commandPointer{} })
-		x, y, over := list.PointerPosition()
-		x, y = list.LocalToWindow(x, y)
-		current := commandPointer{x, y, over}
-		// Arrow navigation stays active until the pointer actually moves.
-		pointerMoved := over && current != *pointer
-		*pointer = current
+		// The first option and arrow navigation stay active until the pointer
+		// actually moves. The position belongs to the root, as another ListKey
+		// puts a new list under a resting pointer.
+		pointer := n.Local(root, "pointer", func() commandPointer { return commandPointer{} })
+		pointerMoved := false
+		if root.LayoutBounds().W > 0 {
+			x, y, _ := root.PointerPosition()
+			pointerMoved = pointer.movedTo(root.LocalToWindow(x, y))
+		}
 		groupView := o.GroupView
 		if groupView == nil {
 			groupView = t.CommandGroup
