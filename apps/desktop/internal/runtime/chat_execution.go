@@ -823,7 +823,7 @@ func (service *ChatService) runTurn(ctx context.Context, execution *chatExecutio
 		finish(err)
 		return
 	}
-	notes, err := service.chatNotes(ctx, thread, native, worktree.Path)
+	notes, err := service.chatNotes(ctx, config.Kind, thread, native, worktree.Path)
 	if err != nil {
 		finish(err)
 		return

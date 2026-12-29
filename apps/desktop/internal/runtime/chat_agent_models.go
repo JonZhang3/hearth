@@ -35,13 +35,14 @@ const (
 	projectFoldersNote = "project-folders"
 )
 
-// chatNotes collects what the session, nil for a new one, has yet to learn.
-func (service *ChatService) chatNotes(ctx context.Context, thread c.ChatThread, native *chatNativeSession, cwd string) (notes chatNotes, err error) {
+// chatNotes collects what the session, nil for a new one, of a Provider of this kind has
+// yet to learn.
+func (service *ChatService) chatNotes(ctx context.Context, kind string, thread c.ChatThread, native *chatNativeSession, cwd string) (notes chatNotes, err error) {
 	models, identity, err := service.agentModelNote(ctx, thread, native)
 	if err != nil {
 		return notes, err
 	}
-	folders, listed, err := service.folderNote(ctx, thread, native, cwd)
+	folders, listed, err := service.folderNote(ctx, kind, thread, native, cwd)
 	if err != nil {
 		return notes, err
 	}

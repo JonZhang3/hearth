@@ -120,6 +120,7 @@ session = argument('--resume')
 if session and not os.path.exists(os.path.join(projects, session + '.jsonl')):
     print('No conversation found with session ID: ' + session, file=sys.stderr); sys.exit(1)
 session = session or str(uuid.uuid4())
+open(os.path.join(root, 'folder'), 'w').write(argument('--add-dir'))
 def say(**event): out(session_id=session, **event)
 for line in sys.stdin:
     event = json.loads(line)
@@ -725,6 +726,28 @@ func (f *switchFixture) prompts(of switchStandIn) []switchPrompt {
 	return prompts
 }
 
+// addFolder adds a new folder to the Project of the Chat, and returns its path.
+func (f *switchFixture) addFolder(name string) string {
+	f.t.Helper()
+	worktree, err := f.storage.GetWorktree("ws")
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	path := filepath.Join(f.root, name)
+	if err := os.Mkdir(path, 0o700); err != nil {
+		f.t.Fatal(err)
+	}
+	binding, err := f.storage.GetProjectHostBinding(*worktree.BindingID)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	binding.ID, binding.RootPath, binding.VCS = name, path, "none"
+	if err := f.storage.addProjectFolders(c.Project{ID: worktree.ProjectID}, []newFolder{{binding: *binding}}); err != nil {
+		f.t.Fatal(err)
+	}
+	return path
+}
+
 // mark creates one of the files a stand-in obeys, and returns how to remove it.
 func (f *switchFixture) mark(of switchStandIn, name string) func() {
 	f.t.Helper()
@@ -1257,26 +1280,10 @@ func TestEveryProviderLearnsTheProjectFolders(t *testing.T) {
 				t.Fatalf("Codex should have read the folders outside the message:\n%s", prompt.Text)
 			}
 		}
-		worktree, err := f.storage.GetWorktree("ws")
-		if err != nil {
-			t.Fatal(err)
-		}
 		add := func(name string) string {
 			t.Helper()
-			path := filepath.Join(f.root, name)
-			if err := os.Mkdir(path, 0o700); err != nil {
-				t.Fatal(err)
-			}
-			binding, err := f.storage.GetProjectHostBinding(*worktree.BindingID)
-			if err != nil {
-				t.Fatal(err)
-			}
-			binding.ID, binding.RootPath, binding.VCS = name, path, "none"
-			if err := f.storage.addProjectFolders(c.Project{ID: worktree.ProjectID}, []newFolder{{binding: *binding}}); err != nil {
-				t.Fatal(err)
-			}
 			// Agents find it in the message as JSON.
-			raw, _ := json.Marshal(path)
+			raw, _ := json.Marshal(f.addFolder(name))
 			return string(raw)
 		}
 		told(from, "alpha", "")
@@ -1293,6 +1300,24 @@ func TestEveryProviderLearnsTheProjectFolders(t *testing.T) {
 		told(from, "golf", "no longer applies")
 		told(from, "hotel", "")
 	})
+}
+
+// Claude Code itself tells its model about added folders, so a Chat in the user's own
+// checkout must not repeat them beside the message.
+func TestClaudeLearnsTheFoldersOfTheMainCheckoutByItself(t *testing.T) {
+	t.Parallel()
+	claude := switchStandIns[slices.IndexFunc(switchStandIns, func(s switchStandIn) bool { return s.kind == "claude" })]
+	f := newSwitchFixture(t, claude)
+	sqliteExec(t, f.storage, "UPDATE worktrees SET is_main_worktree=1 WHERE id='ws'")
+	docs := f.addFolder("docs")
+	_, prompt := f.ask(claude, "alpha")
+	started, err := os.ReadFile(filepath.Join(f.root, claude.name, "folder"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(started) != docs || strings.Contains(prompt.Text, projectFoldersNote) {
+		t.Fatalf("Claude started with the folder %q and read:\n%s", started, prompt.Text)
+	}
 }
 
 // An agent can give work to any other agent. The child runs with a permission

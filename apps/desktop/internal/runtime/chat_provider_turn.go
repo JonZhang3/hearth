@@ -351,7 +351,7 @@ func (p *chatProviderTurn) tellNotes(ctx context.Context, native *chatNativeSess
 	if p.command != "" || p.execution.notes.text != "" {
 		return nil
 	}
-	notes, err := p.service.chatNotes(ctx, p.thread, native, p.worktree)
+	notes, err := p.service.chatNotes(ctx, p.config.Kind, p.thread, native, p.worktree)
 	if err != nil || notes.text == "" {
 		return err
 	}

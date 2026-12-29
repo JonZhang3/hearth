@@ -208,13 +208,19 @@ func (e *chatExecution) toolAction(call string) c.ChatToolAction {
 // folderNote is what a message tells its Provider about the folders of the Project,
 // as agentModelNote does about models. A Project with one folder has nothing to tell,
 // unless the session knows of more.
-func (service *ChatService) folderNote(ctx context.Context, thread c.ChatThread, native *chatNativeSession, cwd string) (note, identity string, err error) {
+func (service *ChatService) folderNote(ctx context.Context, kind string, thread c.ChatThread, native *chatNativeSession, cwd string) (note, identity string, err error) {
 	if thread.IsSideChat() || thread.ProviderInstanceID == nil {
 		return "", "", nil
 	}
 	places, err := service.storage.agentPlaces(thread.WorktreeID, cwd)
 	if err != nil {
 		return "", "", err
+	}
+	if kind == "claude" && !places.linked {
+		// Claude Code tells its model about the folders it is started with, about each that
+		// comes or goes later, and what their CLAUDE.md says. It can't know which are the
+		// user's originals, so a Worktree still needs the note.
+		return "", "", nil
 	}
 	folders := places.folders
 	payload := struct {
