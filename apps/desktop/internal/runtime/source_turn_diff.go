@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -13,7 +14,8 @@ import (
 )
 
 // turnPatchFiles indexes only Provider-owned evidence. It never opens paths
-// supplied by the provider or reconstructs a past turn from the worktree.
+// supplied by the provider or reconstructs a past turn from the worktree. A file
+// outside the worktree has its full path.
 func turnPatchFiles(patch string) []c.SourceControlDiff {
 	files := []c.SourceControlDiff{}
 
@@ -47,11 +49,12 @@ func turnPatchFiles(patch string) []c.SourceControlDiff {
 				path = turnPatchPath(heading[i+1:], "b/")
 			}
 		}
-		if !sourcePath(path) {
+		named := func(path string) bool { return sourcePath(path) || filepath.IsAbs(path) }
+		if !named(path) {
 			continue
 		}
 		previous := ""
-		if sourcePath(oldPath) && oldPath != path {
+		if named(oldPath) && oldPath != path {
 			previous = oldPath
 		}
 		if len(section) > sourceDiffLimit {
@@ -149,7 +152,7 @@ func (s *SourceControlService) readTurnDiff(ctx context.Context, in c.SourceCont
 			patch, _ = params["diff"].(string)
 		}
 	}
-	files := turnPatchFiles(patch)
+	files := slices.DeleteFunc(turnPatchFiles(patch), func(file c.SourceControlDiff) bool { return !sourcePath(file.Path) })
 	if list {
 		if count, _ := activity.Payload["fileCount"].(float64); count > 0 && len(files) == 0 {
 			return nil, errors.New("Stored turn evidence is unavailable")

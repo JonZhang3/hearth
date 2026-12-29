@@ -35,6 +35,8 @@ type textEdit struct {
 	Line int    `json:"line"`
 	Old  string `json:"old"`
 	New  string `json:"new"`
+	// Trimmed tells that both texts lack the indentation that all their lines share.
+	Trimmed bool `json:"trimmed,omitempty"`
 }
 
 func (e fileEdit) pathOnly() bool { return e.Before == nil && e.After == nil && len(e.Parts) == 0 }
@@ -142,12 +144,44 @@ func undoTextEdits(text string, edits []textEdit) (string, bool) {
 			at += next + 1
 		}
 		was, is := strings.ReplaceAll(edit.Old, "\r\n", "\n"), strings.ReplaceAll(edit.New, "\r\n", "\n")
+		if edit.Trimmed {
+			indent := missingIndent(text[at:], is)
+			was, is = indentLines(was, indent), indentLines(is, indent)
+		}
 		if !strings.HasPrefix(text[at:], is) {
 			return "", false
 		}
 		text = text[:at] + was + text[at+len(is):]
 	}
 	return text, true
+}
+
+// missingIndent is the indentation that the first line of a trimmed text with something in
+// it has in the file, where the text begins.
+func missingIndent(file, trimmed string) string {
+	for line := range strings.Lines(trimmed) {
+		in, rest, _ := strings.Cut(file, "\n")
+		if line = strings.TrimSuffix(line, "\n"); strings.TrimSpace(line) != "" {
+			if indent, ok := strings.CutSuffix(in, line); ok && strings.TrimSpace(indent) == "" {
+				return indent
+			}
+			return ""
+		}
+		file = rest
+	}
+	return ""
+}
+
+// indentLines puts an indentation before each line that has something in it.
+func indentLines(text, indent string) string {
+	var indented strings.Builder
+	for line := range strings.Lines(text) {
+		if strings.TrimSpace(line) != "" {
+			indented.WriteString(indent)
+		}
+		indented.WriteString(line)
+	}
+	return indented.String()
 }
 
 var patchHunk = regexp.MustCompile(`^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@`)
