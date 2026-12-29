@@ -9,6 +9,7 @@ export default {
     parallel: "并行任务",
     workflow: "工作流",
     faq: "常见问题",
+    docs: "文档",
     download: "下载",
     menu: "导航菜单",
     language: "语言",

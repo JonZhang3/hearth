@@ -14,6 +14,7 @@ import { Route as LocaleRouteImport } from './routes/$locale'
 import { Route as LocaleIndexRouteImport } from './routes/$locale.index'
 import { Route as LocalePrivacyRouteImport } from './routes/$locale.privacy'
 import { Route as LocaleSignedInRouteImport } from './routes/$locale.signed-in'
+import { Route as LocaleDocsSplatRouteImport } from './routes/$locale.docs.$'
 import { Route as OauthDesktopCallbackRouteImport } from './routes/oauth.desktop.callback'
 
 const IndexRoute = IndexRouteImport.update({
@@ -41,6 +42,11 @@ const LocaleSignedInRoute = LocaleSignedInRouteImport.update({
   path: '/signed-in',
   getParentRoute: () => LocaleRoute,
 } as any)
+const LocaleDocsSplatRoute = LocaleDocsSplatRouteImport.update({
+  id: '/docs/$',
+  path: '/docs/$',
+  getParentRoute: () => LocaleRoute,
+} as any)
 const OauthDesktopCallbackRoute = OauthDesktopCallbackRouteImport.update({
   id: '/oauth/desktop/callback',
   path: '/oauth/desktop/callback',
@@ -53,6 +59,7 @@ export interface FileRoutesByFullPath {
   '/$locale/privacy': typeof LocalePrivacyRoute
   '/$locale/signed-in': typeof LocaleSignedInRoute
   '/$locale/': typeof LocaleIndexRoute
+  '/$locale/docs/$': typeof LocaleDocsSplatRoute
   '/oauth/desktop/callback': typeof OauthDesktopCallbackRoute
 }
 export interface FileRoutesByTo {
@@ -60,6 +67,7 @@ export interface FileRoutesByTo {
   '/$locale/privacy': typeof LocalePrivacyRoute
   '/$locale/signed-in': typeof LocaleSignedInRoute
   '/$locale': typeof LocaleIndexRoute
+  '/$locale/docs/$': typeof LocaleDocsSplatRoute
   '/oauth/desktop/callback': typeof OauthDesktopCallbackRoute
 }
 export interface FileRoutesById {
@@ -69,6 +77,7 @@ export interface FileRoutesById {
   '/$locale/privacy': typeof LocalePrivacyRoute
   '/$locale/signed-in': typeof LocaleSignedInRoute
   '/$locale/': typeof LocaleIndexRoute
+  '/$locale/docs/$': typeof LocaleDocsSplatRoute
   '/oauth/desktop/callback': typeof OauthDesktopCallbackRoute
 }
 export interface FileRouteTypes {
@@ -79,6 +88,7 @@ export interface FileRouteTypes {
     | '/$locale/privacy'
     | '/$locale/signed-in'
     | '/$locale/'
+    | '/$locale/docs/$'
     | '/oauth/desktop/callback'
   fileRoutesByTo: FileRoutesByTo
   to:
@@ -86,6 +96,7 @@ export interface FileRouteTypes {
     | '/$locale/privacy'
     | '/$locale/signed-in'
     | '/$locale'
+    | '/$locale/docs/$'
     | '/oauth/desktop/callback'
   id:
     | '__root__'
@@ -94,6 +105,7 @@ export interface FileRouteTypes {
     | '/$locale/privacy'
     | '/$locale/signed-in'
     | '/$locale/'
+    | '/$locale/docs/$'
     | '/oauth/desktop/callback'
   fileRoutesById: FileRoutesById
 }
@@ -140,6 +152,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof LocaleSignedInRouteImport
       parentRoute: typeof LocaleRoute
     }
+    '/$locale/docs/$': {
+      id: '/$locale/docs/$'
+      path: '/docs/$'
+      fullPath: '/$locale/docs/$'
+      preLoaderRoute: typeof LocaleDocsSplatRouteImport
+      parentRoute: typeof LocaleRoute
+    }
     '/oauth/desktop/callback': {
       id: '/oauth/desktop/callback'
       path: '/oauth/desktop/callback'
@@ -154,12 +173,14 @@ interface LocaleRouteChildren {
   LocalePrivacyRoute: typeof LocalePrivacyRoute
   LocaleSignedInRoute: typeof LocaleSignedInRoute
   LocaleIndexRoute: typeof LocaleIndexRoute
+  LocaleDocsSplatRoute: typeof LocaleDocsSplatRoute
 }
 
 const LocaleRouteChildren: LocaleRouteChildren = {
   LocalePrivacyRoute: LocalePrivacyRoute,
   LocaleSignedInRoute: LocaleSignedInRoute,
   LocaleIndexRoute: LocaleIndexRoute,
+  LocaleDocsSplatRoute: LocaleDocsSplatRoute,
 }
 
 const LocaleRouteWithChildren =
