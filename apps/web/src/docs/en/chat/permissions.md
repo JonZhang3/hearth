@@ -1,12 +1,12 @@
 ---
 title: Plans and permissions
-description: Decide when an agent has to ask you, and whether you see a plan first.
+description: What an agent may do by itself, and when it asks you first.
 ---
 ## Choose permissions {#modes}
 
-Permissions decide whether an agent asks you before it changes files, runs commands or uses the internet. Choose them below the message box. Each chat can have its own.
+Should the agent ask you before it changes files, runs commands or uses the internet? Choose below the message box. Each chat can have its own setting.
 
-They come from the agents themselves, so their names and scope differ.
+The options differ between agents:
 
 | Agent | Permission | Meaning |
 | --- | --- | --- |
@@ -29,7 +29,7 @@ They come from the agents themselves, so their names and scope differ.
 | Pi | Read-only tools | Can only read and search files |
 | | Full tool access | Can use all tools without approval |
 
-> If you're not sure, start with an option that asks you. Use **Full access**, **Bypass permissions** and **Always approve** in folders where you can live with the consequences, such as a Git project with everything committed.
+> If you're not sure, start with an option that asks you. **Full access**, **Bypass permissions** and **Always approve** don't ask again, so use them where a mistake can be undone, such as a Git project with everything committed.
 
 ## Answer a request {#approvals}
 

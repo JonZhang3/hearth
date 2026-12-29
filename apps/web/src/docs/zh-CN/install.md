@@ -20,7 +20,7 @@ curl -fsSL https://github.com/JonZhang3/hearth/releases/latest/download/install.
 irm https://github.com/JonZhang3/hearth/releases/latest/download/install.ps1 | iex
 ```
 
-安装程序暂时没有签名，Windows 可能会发出警告。请依次选择**更多信息**和**仍要运行**。如果开启了“智能应用控制”，它可能会直接阻止安装。
+安装程序还没有签名，Windows 可能会弹出警告，依次选择**更多信息**和**仍要运行**即可。如果开着“智能应用控制”，安装可能会被直接拦下。
 
 ## Linux {#linux}
 
@@ -34,17 +34,17 @@ irm https://github.com/JonZhang3/hearth/releases/latest/download/install.ps1 | i
 curl -fsSL https://github.com/JonZhang3/hearth/releases/latest/download/install.sh | sh
 ```
 
-> 在 Ubuntu 上请优先使用 DEB。内置浏览器可能需要它附带的 AppArmor 配置。
+> 在 Ubuntu 上最好用 DEB，内置浏览器可能需要它附带的 AppArmor 配置。
 
-如果安装后提示缺少 WebKitGTK，请运行提示中给出的命令。
+安装后如果提示缺少 WebKitGTK，运行提示里的命令。
 
 ## 更新 {#update}
 
-Hearth 会自动检查新版本。有新版本时，左下角的“设置”旁会出现更新按钮，点击后下载，完成后再点击一次重启更新。也可以在**设置 → 通用**中操作。
+有新版本时，左下角的“设置”旁会出现更新按钮。点一次下载，下载完再点一次，重启后就是新版本。在**设置 → 通用**中也可以更新。
 
-在 Linux 上，Hearth 会提示有新版本并打开下载页面，由你安装新的版本。
+在 Linux 上，Hearth 会打开下载页面，需要自己安装新版本。
 
-> 更新可能会升级本地数据的格式。升级后，旧版本的 Hearth 无法再打开这些数据。
+> 更新后，本地数据的格式可能会变，旧版本的 Hearth 就打不开了。
 
 ## 卸载 {#uninstall}
 
@@ -56,4 +56,4 @@ Hearth 会自动检查新版本。有新版本时，左下角的“设置”旁�
 curl -fsSL https://github.com/JonZhang3/hearth/releases/latest/download/install.sh | sh -s -- --uninstall
 ```
 
-卸载不会删除设置和聊天记录，它们保存在用户目录的 `.hearth` 文件夹里。重新安装后可以继续使用。
+设置和聊天记录不会被删除，它们在用户目录的 `.hearth` 文件夹里，重新安装后还能接着用。

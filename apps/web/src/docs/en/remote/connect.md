@@ -1,6 +1,6 @@
 ---
 title: Connect a host
-description: Connect to a remote host over SSH and open projects on it.
+description: Work with files on a server or another computer over SSH.
 ---
 ## Add a host {#add}
 

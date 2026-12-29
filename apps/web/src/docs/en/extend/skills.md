@@ -1,10 +1,10 @@
 ---
 title: Skills
-description: See, turn on, update and remove your agents' Skills.
+description: Teach agents a kind of work, such as making slides or weekly reports.
 ---
 ## What Skills are {#about}
 
-A Skill is a set of instructions that teaches an agent a kind of work, such as making slides or writing a weekly report in your team's format. The agent uses it when it fits.
+Some work is done the same way every time, such as making slides or writing a weekly report in your team's format. Write it down as a Skill, and agents follow it whenever such work comes up. You don't have to explain it again.
 
 ## Use {#use}
 

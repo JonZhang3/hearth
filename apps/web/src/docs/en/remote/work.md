@@ -1,6 +1,6 @@
 ---
 title: Work on a host
-description: Remote projects work much like local ones. This page covers what is different.
+description: It is much like working on your own computer. This page covers what is different.
 ---
 ## Agents {#agents}
 

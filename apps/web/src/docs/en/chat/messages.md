@@ -1,12 +1,12 @@
 ---
 title: Send messages
-description: Attach files, refer to files and chats, use commands, and add to a request while the agent is working.
+description: Attach files, use commands, and add to a request while the agent is working.
 ---
 ## Send and add more {#send}
 
 Press <kbd>↵</kbd> to send your message and <kbd>⇧</kbd> <kbd>↵</kbd> for a new line. Inside a list, quote or code block, <kbd>↵</kbd> continues on the next line.
 
-You can also send messages while the agent is working. It sees them during the current turn, which is useful for adding a requirement or correcting its course. To stop it right away, press <kbd>Esc</kbd>.
+You can also send messages while the agent is working, and it sees them as it goes. If you forgot something or it is heading the wrong way, just say so. To stop it right away, press <kbd>Esc</kbd>.
 
 When the message box is empty, press <kbd>↑</kbd> to bring back messages you sent before. After a reply, a gray suggestion may appear in the box. Press <kbd>Tab</kbd> to use it.
 
@@ -53,8 +53,8 @@ Type `/` or click `+` to see the commands, Skills and plugins the current agent 
 | Compact | Summarizes the conversation so far to free up context |
 | Clear chat | Starts over in a new chat and keeps the current one |
 
-## Compact the context {#compact}
+## When a chat gets too long {#compact}
 
-A model can only see so much at a time. This is called its context. In a long chat, use **Compact** to turn the earlier part into a summary and continue from there. The full conversation stays in the chat, and you can scroll back to it at any time.
+A model can only see so much at a time. This is called its context. When a chat gets too long, use **Compact** to turn the earlier part into a summary and continue from there. The full conversation stays in the chat, and you can scroll back to it at any time.
 
 **Compact** works with Codex, Claude Code, OpenCode and Pi while the agent is idle. If you are moving on to something else, a new chat is the better choice.

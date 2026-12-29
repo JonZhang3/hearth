@@ -1,6 +1,6 @@
 ---
 title: Subagents
-description: Let the current agent hand parts of the work to others and bring the results together in one chat.
+description: Let several agents share the work and bring the results together in one chat.
 ---
 ## Hand work to another agent {#delegate}
 

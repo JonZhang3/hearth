@@ -1,6 +1,6 @@
 ---
 title: Tabs and the side panel
-description: Open files, terminals and web pages next to a chat, and find what you need quickly.
+description: Files, terminals and web pages are next to your chat, in the same window.
 ---
 ## Side panel {#panel}
 

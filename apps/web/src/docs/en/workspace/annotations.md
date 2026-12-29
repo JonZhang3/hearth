@@ -1,10 +1,10 @@
 ---
 title: Annotations
-description: Point at what should change on a web page and send it to the agent with a screenshot.
+description: Show the agent what to change, right on the web page.
 ---
 ## Mark a place {#select}
 
-It can be hard to describe a place on a page in words. Pointing at it is more precise.
+“That button on the right” can mean several buttons. Click the one you mean instead.
 
 1. Open the page in a browser tab and click **Add annotation**, or press <kbd>⌘</kbd> <kbd>⇧</kbd> <kbd>.</kbd> (<kbd>Ctrl</kbd> <kbd>⇧</kbd> <kbd>.</kbd> on Windows and Linux).
 2. Click the element that should change. Hold <kbd>⇧</kbd> and click to select several.

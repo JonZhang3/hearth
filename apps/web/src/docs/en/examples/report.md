@@ -1,13 +1,13 @@
 ---
 title: Turn material into a report
-description: Start with a folder full of material and end with a report you can hand in.
+description: Turn interviews, a spreadsheet and PDFs into a report you can hand in.
 ---
-This example needs no code. You have some interview notes, a spreadsheet and a few PDFs, and want to turn them into a report.
+You have some interview notes, a spreadsheet and a few PDFs, and need a report. You won't have to write any code.
 
-## Prepare the folder {#prepare}
+## Gather the material {#prepare}
 
 1. Put all the material in one folder.
-2. Add it to Hearth with **Local Folder**. When told it isn't a Git repository, select **Open as Folder**.
+2. Click **Add project** in Hearth and select **Local Folder**. When told it isn't a Git repository, select **Open as Folder**.
 
 > Work on a copy, so that the originals stay as they are.
 

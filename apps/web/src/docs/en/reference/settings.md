@@ -1,6 +1,6 @@
 ---
 title: Settings
-description: What each page of the settings contains and where to find it.
+description: Which page to open for what you want to change.
 ---
 ## Open the settings {#open}
 

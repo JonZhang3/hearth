@@ -1,6 +1,6 @@
 ---
 title: Browser
-description: Preview web pages in Hearth, and let the agent open them to check its work.
+description: Look at web pages next to your chat, and let the agent check them itself.
 ---
 ## Open a page {#open}
 

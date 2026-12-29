@@ -1,6 +1,6 @@
 ---
 title: Accounts and usage
-description: Add several accounts, choose one for a chat or project, and see how much you have left.
+description: Keep work and personal accounts apart, and see how much you have left.
 ---
 ## Add an account {#add}
 

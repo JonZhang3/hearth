@@ -47,6 +47,7 @@ A page is a Markdown file in `src/docs/<language>`, and its path there is its ad
 - A quote is a note. `<kbd>` is a key.
 - Link to another page with `/docs/<page>#<id>`. The build stops at a page, heading or picture that does not exist.
 - A PNG in a paragraph of its own becomes a figure. It needs twice the size it is shown at. An MP4 written the same way plays silently in a loop while it is in view.
+- Write the way a person would explain it to a friend. Begin with what the reader wants to do, not with how Hearth works or what a feature is, and explain a mechanism only where the reader needs it. In Chinese, avoid the tone of a translation or a manual.
 - Name buttons and menus as the app's catalogs do, and check in `apps/desktop/cmd/workbench` that they are in use. Pictures show demo data only.
 
 To add a language, add its texts to `src/docs/texts.ts`, its search file next to the others in `src/docs/search`, and its folder of pages. `docsLocaleFor` picks what readers of the other languages get.
