@@ -193,14 +193,25 @@ func (s *ChatService) isolateEdited(ctx context.Context, id string, paths ...str
 }
 
 // requestedEdits are the files that a tool call would change which the Provider asks to
-// allow, as far as it names them.
+// allow, as far as it names them. A Provider can ask with the path that a link leads to,
+// so the one in the call counts as well.
 func (e *chatExecution) requestedEdits(request map[string]any) []string {
-	if path := chatProviderString(request, "path"); path != "" {
-		return strings.Split(path, "\n")
-	}
 	e.projectionMu.Lock()
 	defer e.projectionMu.Unlock()
-	return e.changedPathsLocked(chatProviderString(request, "itemId"))
+	item := chatProviderString(request, "itemId")
+	paths := e.changedPathsLocked(item)
+	if activity := e.activities[item]; activity != nil && activity.Tool != nil {
+		if slices.Contains(readingActions, activity.Tool.Action) {
+			return nil
+		}
+		if target := chatProviderString(activity.Payload, "target"); activity.Tool.Action == "edit" && target != "" {
+			paths = append(paths, target)
+		}
+	}
+	if path := chatProviderString(request, "path"); path != "" {
+		paths = append(paths, strings.Split(path, "\n")...)
+	}
+	return paths
 }
 
 // changedPathsLocked are the files that a file change of Codex names.

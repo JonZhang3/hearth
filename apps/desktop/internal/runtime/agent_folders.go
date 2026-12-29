@@ -136,25 +136,19 @@ func (service *ChatService) foldersRevision(cwd string) string {
 	return strings.Join(writable, "\x00") + "\x00\x00" + strings.Join(readable, "\x00")
 }
 
-// openCodeReaders are OpenCode's tools that change no file. Its shell is none of them, as
-// a command does not tell what it changes.
-var openCodeReaders = []string{"read", "glob", "grep", "list", "lsp"}
+// readingActions are the actions of tool calls that change no file. A command is none of
+// them, as it does not tell what it changes.
+var readingActions = []c.ChatToolAction{"read", "listFiles", "find", "search"}
 
-// mayEnter tells whether an OpenCode request to leave the worktree only reaches folders
-// that its Chat may use for what the tool call does. OpenCode names the directories it
-// wants, each followed by a wildcard. It asks for this apart from what it wants to do
-// there, and not again for an edit, so a repository behind a link gets its checkout now.
-// An error tells that it could not, so that the call would change the user's own.
-func (p *chatProviderTurn) mayEnter(ctx context.Context, permission string, directories any, call string) (bool, error) {
-	patterns, _ := directories.([]any)
-	if permission != "external_directory" || len(patterns) == 0 {
-		return false, nil
-	}
+// mayReach tells whether a tool call that reads or changes files at paths only reaches
+// folders that the Chat may use for that without a question. A change gives a repository
+// behind a link its checkout first; an error tells that it could not, so that the call
+// would change the user's own.
+func (p *chatProviderTurn) mayReach(ctx context.Context, reads bool, paths ...string) (bool, error) {
 	folders, err := p.service.writableFolders(p.worktree)
 	if err != nil {
 		return false, err
 	}
-	reads := slices.Contains(openCodeReaders, p.execution.toolName(call))
 	if reads {
 		readable, err := p.service.readableFolders(p.worktree)
 		if err != nil {
@@ -162,22 +156,32 @@ func (p *chatProviderTurn) mayEnter(ctx context.Context, permission string, dire
 		}
 		folders = append(folders, readable...)
 	}
-	var paths []string
-	for _, pattern := range patterns {
+	if len(paths) == 0 || slices.ContainsFunc(paths, func(path string) bool {
+		return !filepath.IsAbs(path) || !slices.ContainsFunc(folders, func(folder string) bool { return pathContains(folder, path) })
+	}) {
+		return false, nil
+	}
+	if !reads {
+		_, err = p.service.isolateEdited(ctx, p.thread.ID, paths...)
+	}
+	return err == nil, err
+}
+
+// mayEnter answers an OpenCode request to leave the worktree. OpenCode names the
+// directories it wants, each followed by a wildcard. It asks for this apart from what it
+// wants to do there, and not again for an edit.
+func (p *chatProviderTurn) mayEnter(ctx context.Context, permission string, directories any, call string) (bool, error) {
+	if permission != "external_directory" {
+		return false, nil
+	}
+	patterns, _ := directories.([]any)
+	paths := make([]string, len(patterns))
+	for i, pattern := range patterns {
 		text, _ := pattern.(string)
-		directory := filepath.FromSlash(strings.TrimRight(strings.TrimSuffix(text, "*"), `/\`))
-		if !filepath.IsAbs(directory) || !slices.ContainsFunc(folders, func(folder string) bool { return pathContains(folder, directory) }) {
-			return false, nil
-		}
-		paths = append(paths, directory)
+		paths[i] = filepath.FromSlash(strings.TrimRight(strings.TrimSuffix(text, "*"), `/\`))
 	}
-	if reads || p.thread.InteractionMode == "plan" {
-		return true, nil
-	}
-	if _, err := p.service.isolateEdited(ctx, p.thread.ID, paths...); err != nil {
-		return false, err
-	}
-	return true, nil
+	// Nothing changes while the Chat plans, whatever the tool.
+	return p.mayReach(ctx, p.thread.InteractionMode == "plan" || slices.Contains(readingActions, p.execution.toolAction(call)), paths...)
 }
 
 // worktreeAsks is the pattern of directories for which an OpenCode session must ask, or
@@ -191,12 +195,12 @@ func (p *chatProviderTurn) worktreeAsks() (string, error) {
 	return filepath.ToSlash(places.root) + "/*", nil
 }
 
-// toolName is the tool of a call that the Provider reported in this turn, or empty.
-func (e *chatExecution) toolName(call string) string {
+// toolAction is what a call does that the Provider reported in this turn, or empty.
+func (e *chatExecution) toolAction(call string) c.ChatToolAction {
 	e.projectionMu.Lock()
 	defer e.projectionMu.Unlock()
-	if activity := e.activities[call]; activity != nil {
-		return chatProviderString(activity.Payload, "toolName", "command")
+	if activity := e.activities[call]; activity != nil && activity.Tool != nil {
+		return activity.Tool.Action
 	}
 	return ""
 }

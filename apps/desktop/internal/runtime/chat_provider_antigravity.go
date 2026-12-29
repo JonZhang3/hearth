@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"maps"
 	"path/filepath"
 	"regexp"
@@ -14,6 +15,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	c "github.com/JonZhang3/hearth/internal/contracts"
 	"github.com/JonZhang3/hearth/internal/core"
 )
 
@@ -300,7 +302,7 @@ func (t *antigravityTurn) exchange(ctx context.Context, content []map[string]str
 			}
 			message.Error = t.process.named(message.Error)
 			if message.Method != "" {
-				replying, err := t.report(message, last, accept)
+				replying, err := t.report(ctx, message, last, accept)
 				if err != nil {
 					return "", err
 				}
@@ -377,7 +379,7 @@ func (t *antigravityTurn) exchange(ctx context.Context, content []map[string]str
 
 // report handles a notification or a request of Antigravity's. replying tells
 // whether it is part of the answer to the message.
-func (t *antigravityTurn) report(message acpMessage, shown bool, accept func() error) (replying bool, err error) {
+func (t *antigravityTurn) report(ctx context.Context, message acpMessage, shown bool, accept func() error) (replying bool, err error) {
 	var params struct {
 		SessionID string         `json:"sessionId"`
 		Update    map[string]any `json:"update"`
@@ -424,6 +426,20 @@ func (t *antigravityTurn) report(message acpMessage, shown bool, accept func() e
 		if server != "" && choices["accept"] != "" && choices["acceptForSession"] == "" {
 			choices["acceptForSession"] = choices["accept"]
 			decisions = slices.Insert(decisions, 1, any("acceptForSession"))
+		}
+		// It also asks for what is outside its folders once a link is followed.
+		asked, written := antigravityToolPath(params.ToolCall), chatProviderString(args, "Path")
+		action := c.ChatToolAction(providerToolActions["antigravity"][tool])
+		reads, edits := slices.Contains(readingActions, action), action == "edit" && t.thread.InteractionMode != "plan" && runtimeModeLevels[t.thread.RuntimeMode] > 1
+		if choices["accept"] != "" && (reads || edits) {
+			if !reads {
+				asked = written
+			}
+			if reach, err := t.mayReach(ctx, reads, asked); err != nil {
+				log.Printf("Folders for Antigravity in Chat %s: %v", t.thread.ID, err)
+			} else if reach {
+				return true, t.process.respond(message.ID, respond("accept"))
+			}
 		}
 		payload := map[string]any{"itemId": params.ToolCall["toolCallId"], "availableDecisions": decisions}
 		if server != "" {
