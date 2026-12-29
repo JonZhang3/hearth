@@ -25,6 +25,18 @@ type inlineMathParser struct{}
 
 func (inlineMathParser) Trigger() []byte { return []byte{'$'} }
 
+// SingleDollarsAreMath tells a formula between single dollar signs from amounts
+// and variables, such as "$80 make $3,840" or "$HOME and $PATH". The closing sign
+// of a formula has no digit after it, and no space before it unless the opening
+// sign has one after it too. content is the text between the signs, after what
+// follows them.
+func SingleDollarsAreMath(content, after string) bool {
+	if after != "" && after[0] >= '0' && after[0] <= '9' {
+		return false
+	}
+	return strings.TrimRight(content, " \t\r\n") == content || strings.TrimLeft(content, " \t\r\n") != content
+}
+
 type dollarRun struct {
 	line    int
 	segment text.Segment
@@ -73,11 +85,15 @@ func (inlineMathParser) Parse(parent ast.Node, r text.Reader, ctx parser.Context
 	}
 	candidates := runs.byLength[size]
 	index := sort.Search(len(candidates), func(i int) bool { return candidates[i].segment.Start > opening.Start })
-	if index == len(candidates) {
-		// Consume the entire unmatched run as text. Starting in the middle would
-		// turn a shorter, unrelated run into its closing delimiter.
+	// Consume an entire run without a partner as text. Starting in the middle
+	// would turn a shorter, unrelated run into its closing delimiter.
+	plain := func() ast.Node {
+		r.SetPosition(line, opening)
 		r.Advance(size)
 		return ast.NewText(text.NewSingleLineValueFromSegment(opening.WithStop(opening.Start+size), r.Decoder()))
+	}
+	if index == len(candidates) {
+		return plain()
 	}
 	closing := candidates[index]
 	var value string
@@ -95,13 +111,17 @@ func (inlineMathParser) Parse(parent ast.Node, r text.Reader, ctx parser.Context
 		content.Write(last.WithStop(closing.segment.Start).Bytes(r.Source()))
 		value = content.String()
 	}
+	// One byte is enough: a line may hold many signs, and copying its rest for each is costly.
+	after := closing.segment.Start + size
+	if size == 1 && !SingleDollarsAreMath(value, string(r.Source()[after:min(after+1, closing.segment.Stop)])) {
+		return plain()
+	}
 	value = normalizeNewlines(value)
 	if len(value) >= 2 && mathSpace(value[0]) && mathSpace(value[len(value)-1]) && strings.Trim(value, " \n") != "" {
 		value = value[1 : len(value)-1]
 	}
-	end := closing.segment.Start + size
-	r.SetPosition(closing.line, closing.segment.WithStart(end))
-	n := &inlineMath{value: value, end: end}
+	r.SetPosition(closing.line, closing.segment.WithStart(after))
+	n := &inlineMath{value: value, end: after}
 	n.Init(n)
 	n.SetPos(opening.Start)
 	return n

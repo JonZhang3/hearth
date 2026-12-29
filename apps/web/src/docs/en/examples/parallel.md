@@ -1,8 +1,8 @@
 ---
 title: Work on two features at once
-description: Use two chats and two worktrees side by side, then bring the results together.
+description: One chat adds a feature, another fixes a problem, and you merge both.
 ---
-This example uses a Git repository. You want to add a contact form to a site and fix a problem with its navigation at the same time.
+You want to add a contact form to a site, and its navigation has a problem too. You can do both at once. The site's code needs to be a Git repository.
 
 ## Start the first task {#first}
 

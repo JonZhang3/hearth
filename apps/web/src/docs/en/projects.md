@@ -1,12 +1,12 @@
 ---
 title: Add and manage projects
-description: Add folders to Hearth, set their names, icons and commands, and remove projects you no longer need.
+description: Add a folder when an agent should work with your files.
 ---
 ## Add a project {#add}
 
 Click **Add project** next to “Projects” on the left, or press <kbd>⌘</kbd> <kbd>O</kbd> (<kbd>Ctrl</kbd> <kbd>O</kbd> on Windows and Linux). Then choose where it comes from:
 
-- **Local Folder**: use a folder that is already on your computer.
+- **Local Folder**: the files are already on your computer.
 - **Git URL**: clone a remote repository.
 - **Create New Project**: make a new folder with a Git repository in it.
 

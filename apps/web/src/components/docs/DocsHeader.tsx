@@ -21,7 +21,7 @@ export function DocsHeader({ locale }: { locale: DocsLocale }) {
         </div>
         <DocsSearch locale={locale} />
         <nav>
-          <a href={`/${locale}`}>{texts[locale].home}</a>
+          <a href={`/${locale}`}>{header.home}</a>
           <a href={repository} target="_blank" rel="noopener">
             GitHub <Icon name="external" />
           </a>

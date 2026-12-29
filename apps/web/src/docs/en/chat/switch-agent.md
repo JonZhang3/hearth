@@ -1,6 +1,6 @@
 ---
 title: Switch agents
-description: Change to another agent in the same chat and carry on from where you are.
+description: Change agents in the middle of a chat without explaining everything again.
 ---
 ## When to switch {#when}
 
@@ -20,9 +20,9 @@ If you only want to hand over part of the work, [subagents](/docs/chat/subagents
 
 Another model of the same agent needs no confirmation. Your next message will use it.
 
-## What is handed over {#handover}
+## What the new agent knows {#handover}
 
-The new agent gets the conversation, the latest commands and the files that were changed, so you don't have to explain everything again.
+It knows what was said, which commands ran last and which files were changed. You don't have to explain it again.
 
 - In a long chat, the most recent part comes first. The rest stays in the chat, and the new agent can read it when needed.
 - If you switch back later, the first agent resumes its own session and gets what was added in the meantime.

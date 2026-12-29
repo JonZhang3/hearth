@@ -5,6 +5,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	md "github.com/JonZhang3/hearth/apps/desktop/internal/markdown"
 	rt "github.com/egoist/mygo/ui/richtext"
 )
 
@@ -62,6 +63,9 @@ func protectComposerMath(text rt.Text, marker string) (rt.Text, []string) {
 			}
 			close := dollars[next[i]]
 			stop := close.at + close.width
+			if open.width == 1 && !md.SingleDollarsAreMath(strings.ReplaceAll(run.Text[open.at+1:close.at], composerLineBreak, "\n"), run.Text[stop:]) {
+				continue
+			}
 			// An escaped opening dollar cannot start a formula, but a dollar
 			// in TeX content ends it according to the message grammar.
 			position += utf8.RuneCountInString(run.Text[previous:open.at])

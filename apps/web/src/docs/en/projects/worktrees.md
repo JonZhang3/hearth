@@ -4,9 +4,9 @@ description: Let several chats change the same project without getting in each o
 ---
 ## When you need them {#when}
 
-By default, the chats of a project share its folder. If several will change files at the same time, give some of them their own worktree. Each worktree is another copy of the files of the same repository, with a branch of its own.
+Say one chat is adding a form while another fixes the navigation. By default they share the project's folder and can get in each other's way. Give one of them a new worktree, and it has its own copy of the files and its own branch until you merge.
 
-You don't need one if you are only reading, or doing one thing at a time.
+If you do one thing at a time, or only read, you don't need one.
 
 > Worktrees are a feature of Git. Plain folders can't have them.
 

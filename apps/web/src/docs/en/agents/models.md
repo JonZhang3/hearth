@@ -1,6 +1,6 @@
 ---
 title: Models and custom providers
-description: Set default models, tidy up the model list, and connect your own service to Pi and OpenCode.
+description: Pick a default model, hide the ones you don't use, or connect your own service.
 ---
 ## Set default models {#default}
 

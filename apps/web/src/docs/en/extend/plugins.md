@@ -1,10 +1,10 @@
 ---
 title: Use plugins
-description: Connect the online services you use, so that every agent can read and work with what is in them.
+description: Connect GitHub, Notion and other services, and agents can work with what is in them.
 ---
 ## Connect a service {#connect}
 
-Plugins let agents use what you have in other services, such as issues on GitHub or pages in Notion. Connect once, and all agents on this computer can use it.
+Once connected, agents can read your issues on GitHub or edit your pages in Notion. Connect once, and all agents on this computer can use the service.
 
 1. Open **Settings → Plugins** and choose a plugin.
 2. Click **Connect**, sign in in the browser and give your consent.

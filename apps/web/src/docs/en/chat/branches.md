@@ -1,6 +1,6 @@
 ---
 title: Rewind, branch and side chats
-description: Start again from an earlier message, branch off a new chat, or ask a question on the side.
+description: Take back a message, try another way, or ask something on the side.
 ---
 ## Which one to use {#choose}
 
@@ -29,7 +29,7 @@ Both still use the same folder. To try two approaches at the same time, let them
 
 ## Side chats {#side}
 
-A side chat knows what is in the main chat, but its questions and answers don't go back there. You can use it while the agent is working.
+Use a side chat to ask something without interrupting the main one. It knows what was said there, but nothing you ask goes back. It works while the agent is busy, too.
 
 1. Press <kbd>⌘</kbd> <kbd>;</kbd> (<kbd>Ctrl</kbd> <kbd>;</kbd> on Windows and Linux), or type `/btw` and your question in the message box.
 2. The side chat opens next to the main one, where you can keep asking.

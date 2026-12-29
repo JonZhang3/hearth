@@ -1,10 +1,10 @@
 ---
 title: Supported agents
-description: The six agents Hearth can use, how to install and sign in to them, and how they differ.
+description: How to install and sign in to the six agents, and how they differ.
 ---
 ## The agents {#list}
 
-Hearth uses the agents installed on your computer with your own accounts. One is enough, or use different agents in different chats.
+One is enough to start, or use a different agent in each chat. You sign in with your own accounts.
 
 | Agent | Version needed | Sign in |
 | --- | --- | --- |

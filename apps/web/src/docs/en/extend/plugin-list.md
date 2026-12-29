@@ -1,6 +1,6 @@
 ---
 title: Available plugins
-description: The services you can connect today, and what to know about each.
+description: Which services you can connect, and what to know about each.
 ---
 ## GitHub {#github}
 
