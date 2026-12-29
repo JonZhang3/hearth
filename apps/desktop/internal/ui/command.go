@@ -265,6 +265,13 @@ func (t *Theme) Command(ctx *n.Context, state *CommandState, query *string, item
 		withInset(o.BeforeList)
 		// Above this size the results already fill the picker's viewport.
 		virtual := o.Virtualize && len(visible) > 32
+		// An unnamed group has no heading row.
+		headings := 0
+		for _, group := range groups {
+			if group != "" {
+				headings++
+			}
+		}
 		var scroll *n.ListState
 		var list n.Element
 		listCtx := ctx.Key(commandListKey{o.ListKey})
@@ -272,7 +279,7 @@ func (t *Theme) Command(ctx *n.Context, state *CommandState, query *string, item
 			viewport := n.Column(listCtx.Key("virtual-results")).FillWidth()
 			scroll = n.Local(viewport, "scroll", func() n.ListState { return n.ListState{} })
 			viewport.Children(func() {
-				list = n.List(ctx, scroll, len(visible)+len(groups)).
+				list = n.List(ctx, scroll, len(visible)+headings).
 					FillWidth().Height(o.MaxHeight).Role(n.RoleListBox).Label(o.Label)
 			})
 		} else {
@@ -328,13 +335,15 @@ func (t *Theme) Command(ctx *n.Context, state *CommandState, query *string, item
 				group string
 				item  *CommandItem
 			}
-			rows := make([]listRow, 0, len(visible)+len(groups))
+			rows := make([]listRow, 0, len(visible)+headings)
 			type headingKey struct{ Group string }
 			keys := make([]any, 0, cap(rows))
 			selectedIndex := 0
 			for _, group := range groups {
-				rows = append(rows, listRow{group: group})
-				keys = append(keys, headingKey{group})
+				if group != "" {
+					rows = append(rows, listRow{group: group})
+					keys = append(keys, headingKey{group})
+				}
 				for _, item := range byGroup[group] {
 					if item.ID == state.Selected {
 						selectedIndex = len(rows)
@@ -352,16 +361,16 @@ func (t *Theme) Command(ctx *n.Context, state *CommandState, query *string, item
 			}
 			list.Rows(func(row n.ListRow) {
 				r := rows[row.Index]
-				if r.item == nil && r.group == "" {
-					// Without a heading, only the inset above the first option remains.
-					n.Box(row.Context).FillWidth().Height(inset)
-					return
-				}
 				if r.item == nil {
 					groupView(row.Context.Key(r.group), r.group)
 					return
 				}
-				n.Box(row.Context).FillWidth().PaddingX(4).Children(func() {
+				top := float32(0)
+				if row.Index == 0 {
+					// Without a heading, the first option keeps the inset above it.
+					top = inset
+				}
+				n.Box(row.Context).FillWidth().Padding(top, inset, 0, inset).Children(func() {
 					option(row.Context, *r.item)
 				})
 			})
