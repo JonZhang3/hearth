@@ -148,6 +148,74 @@
       }
     },
     {
+      "id": "notion",
+      "name": "Notion",
+      "category": "productivity",
+      "developer": "Notion",
+      "tagline": "Connect your AI assistant to Notion with MCP to manage projects and tasks, work with meeting notes, and create documents with your team.",
+      "icon": {
+        "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"currentColor\"><path d=\"M4.459 4.208c.746.606 1.026.56 2.428.466l13.215-.793c.28 0 .047-.28-.046-.326L17.86 1.968c-.42-.326-.981-.7-2.055-.607L3.01 2.295c-.466.046-.56.28-.374.466zm.793 3.08v13.904c0 .747.373 1.027 1.214.98l14.523-.84c.841-.046.935-.56.935-1.167V6.354c0-.606-.233-.933-.748-.887l-15.177.887c-.56.047-.747.327-.747.933zm14.337.745c.093.42 0 .84-.42.888l-.7.14v10.264c-.608.327-1.168.514-1.635.514-.748 0-.935-.234-1.495-.933l-4.577-7.186v6.952L12.21 19s0 .84-1.168.84l-3.222.186c-.093-.186 0-.653.327-.746l.84-.233V9.854L7.822 9.76c-.094-.42.14-1.026.793-1.073l3.456-.233 4.764 7.279v-6.44l-1.215-.139c-.093-.514.28-.887.747-.933zM1.936 1.035l13.31-.98c1.634-.14 2.055-.047 3.082.7l4.249 2.986c.7.513.934.653.934 1.213v16.378c0 1.026-.373 1.634-1.68 1.726l-15.458.934c-.98.047-1.448-.093-1.962-.747l-3.129-4.06c-.56-.747-.793-1.306-.793-1.96V2.667c0-.839.374-1.54 1.447-1.632z\"/></svg>"
+      },
+      "minAppVersion": "0.12.0",
+      "about": "Notion MCP lets your AI assistant search your workspace, create and edit pages, and manage databases. Describe what you need, and your AI assistant can find the relevant pages in Notion.",
+      "examples": [
+        "Search Notion for our latest launch decisions and meeting notes.",
+        "Find our project notes in Notion and create a project update with progress, decisions, blockers, and next steps.",
+        "Create a content calendar in Notion for the campaign we discussed."
+      ],
+      "source": {
+        "repository": "https://github.com/makenotion/claude-code-notion-plugin",
+        "skills": "skills/notion",
+        "manifest": ".claude-plugin/plugin.json"
+      },
+      "endpoint": "https://mcp.notion.com/mcp",
+      "accountTool": "notion-get-self",
+      "programs": [
+        "notion-mcp-server"
+      ],
+      "codexApps": [
+        "asdk_app_69c18c28f1188191bf5b8445c4ab0a2e"
+      ],
+      "translations": {
+        "ja": {
+          "tagline": "MCP で AI アシスタントを Notion に接続し、プロジェクトやタスクの管理、議事録の活用、チームでのドキュメント作成を行います。",
+          "about": "Notion MCP を使うと、AI アシスタントがワークスペースを検索し、ページを作成・編集し、データベースを管理できます。必要なことを伝えれば、AI アシスタントが Notion から関連するページを見つけます。",
+          "examples": [
+            "Notion で最新のローンチに関する決定事項と議事録を検索して",
+            "Notion からプロジェクトのメモを探し、進捗、決定事項、障害、次のステップをまとめたプロジェクト報告を作成して",
+            "先ほど話したキャンペーンのコンテンツカレンダーを Notion に作成して"
+          ]
+        },
+        "zh-CN": {
+          "tagline": "通过 MCP 将 AI 助手连接到 Notion，管理项目和任务、处理会议记录，并与团队一起创建文档。",
+          "about": "Notion MCP 让 AI 助手能够搜索你的工作区、创建和编辑页面，以及管理数据库。描述你的需求，AI 助手就能在 Notion 中找到相关页面。",
+          "examples": [
+            "在 Notion 中搜索我们最近的发布决策和会议记录",
+            "在 Notion 中找到我们的项目笔记，创建一份包含进展、决策、阻碍和后续步骤的项目更新",
+            "在 Notion 中为我们讨论过的营销活动创建内容日历"
+          ]
+        },
+        "zh-HK": {
+          "tagline": "透過 MCP 將 AI 助手連接到 Notion，管理專案和任務、處理會議記錄，並與團隊一起建立文件。",
+          "about": "Notion MCP 讓 AI 助手能夠搜尋你的工作區、建立和編輯頁面，以及管理資料庫。描述你的需要，AI 助手就能在 Notion 中找到相關頁面。",
+          "examples": [
+            "在 Notion 中搜尋我們最近的發佈決策和會議記錄",
+            "在 Notion 中找出我們的專案筆記，建立一份包含進展、決策、阻礙和後續步驟的專案更新",
+            "在 Notion 中為我們討論過的宣傳活動建立內容日曆"
+          ]
+        },
+        "zh-TW": {
+          "tagline": "透過 MCP 將 AI 助理連接到 Notion，管理專案和任務、處理會議記錄，並與團隊一起建立文件。",
+          "about": "Notion MCP 讓 AI 助理能夠搜尋你的工作區、建立和編輯頁面，以及管理資料庫。描述你的需求，AI 助理就能在 Notion 中找到相關頁面。",
+          "examples": [
+            "在 Notion 中搜尋我們最近的發布決策和會議記錄",
+            "在 Notion 中找出我們的專案筆記，建立一份包含進展、決策、阻礙和後續步驟的專案更新",
+            "在 Notion 中為我們討論過的行銷活動建立內容行事曆"
+          ]
+        }
+      }
+    },
+    {
       "id": "supabase",
       "name": "Supabase",
       "category": "cloud",

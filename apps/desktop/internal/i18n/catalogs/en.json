@@ -3238,6 +3238,7 @@
   "errorTitles.git": "The Git action failed",
   "errorTitles.exportPatch": "Couldn’t copy the patch command",
   "settings.plugins.categories.other": "Other",
+  "settings.plugins.categories.productivity": "Productivity",
   "settings.plugins.serverUnreachable": "Can’t reach the plugin service ({address}). Showing the saved content.",
   "settings.plugins.serverUntrusted": "Some content from the plugin service ({address}) has an invalid signature and wasn’t used.",
   "settings.plugins.skillsFailed": "Couldn’t read the Skills.",

@@ -204,7 +204,7 @@ func openServiceSession(ctx context.Context, service plugins.Service, readOnly b
 		}
 		return response, err
 	})}
-	session, err := mcp.NewClient(&mcp.Implementation{Name: "hearth", Version: "1"}, nil).Connect(ctx,
+	session, err := mcp.NewClient(&mcp.Implementation{Name: mcpClientName, Version: "1"}, nil).Connect(ctx,
 		&mcp.StreamableClientTransport{Endpoint: endpoint, HTTPClient: client, MaxRetries: -1, DisableStandaloneSSE: true}, nil)
 	if err != nil {
 		base.CloseIdleConnections()

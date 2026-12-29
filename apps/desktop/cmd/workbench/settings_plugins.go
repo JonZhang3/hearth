@@ -269,6 +269,8 @@ func (d *desktop) pluginCategoryLabel(category string) string {
 		return d.tr.SettingsPluginsCategoriesCode()
 	case "cloud":
 		return d.tr.SettingsPluginsCategoriesCloud()
+	case "productivity":
+		return d.tr.SettingsPluginsCategoriesProductivity()
 	}
 	return d.tr.SettingsPluginsCategoriesOther()
 }

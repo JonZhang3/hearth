@@ -3238,6 +3238,7 @@
   "errorTitles.git": "Git 操作失敗",
   "errorTitles.exportPatch": "未能複製 patch 指令",
   "settings.plugins.categories.other": "其他",
+  "settings.plugins.categories.productivity": "生產力工具",
   "settings.plugins.serverUnreachable": "無法連線到外掛程式服務（{address}），目前顯示已儲存的內容。",
   "settings.plugins.serverUntrusted": "外掛程式服務（{address}）的部分內容簽章無效，未使用。",
   "settings.plugins.skillsFailed": "無法讀取 Skills。",
