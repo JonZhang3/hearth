@@ -155,6 +155,7 @@ func scanHistoryFile(ctx context.Context, path, cwd string, config c.ProviderIns
 	claudeChildren := map[string]string{}
 	claudeSummaryParents := map[string]string{}
 	claudeCompactions := map[string]bool{}
+	claudeMessages := map[string]bool{} // The rows of what was said, by UUID.
 	claudeForked := false
 	var visible, model, id, title, created string
 	timestamp := info.ModTime().UTC().Format("2006-01-02T15:04:05.000Z")
@@ -204,6 +205,7 @@ func scanHistoryFile(ctx context.Context, path, cwd string, config c.ProviderIns
 						claudeCompactions[uuid] = true
 					}
 					claudeParents[uuid] = parent
+					claudeMessages[uuid] = kind == "user" || kind == "assistant"
 					// Keep summary UUIDs traversable when another row references
 					// them, but count forks between the surrounding history rows.
 					if ancestor, ok := claudeSummaryParents[parent]; ok {
@@ -342,6 +344,19 @@ func scanHistoryFile(ctx context.Context, path, cwd string, config c.ProviderIns
 	}
 	models := historyTurnModels{}
 	assistantIDs := map[string]bool{}
+	// said is the last message up to a row of Claude's, which also records things
+	// such as a snapshot of its prompt between two messages. It is empty before
+	// the first message.
+	said := func(uuid string) string {
+		for range claudeParents {
+			parent, known := claudeParents[uuid]
+			if !known || claudeMessages[uuid] || claudeCompactions[uuid] {
+				break
+			}
+			uuid = parent
+		}
+		return uuid
+	}
 	turn := ""
 	for i, row := range records {
 		kind := chatProviderString(row, "type")
@@ -447,9 +462,9 @@ func scanHistoryFile(ctx context.Context, path, cwd string, config c.ProviderIns
 						assistantIDs[id] = true
 						result.lastAssistant = id
 					}
-				} else if parent := chatProviderString(row, "parentUuid"); assistantIDs[parent] {
+				} else if parent := said(chatProviderString(row, "parentUuid")); assistantIDs[parent] {
 					result.setEditBoundary(before, "claude", "through-message", parent)
-				} else if i == 0 && row["parentUuid"] == nil {
+				} else if i == 0 && parent == "" {
 					result.setEditBoundary(before, "claude", "empty", "")
 				}
 			}

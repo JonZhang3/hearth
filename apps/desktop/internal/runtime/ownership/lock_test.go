@@ -9,6 +9,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -105,4 +107,51 @@ func TestProcessDeathReleasesOwnership(t *testing.T) {
 		t.Fatal("crash left permanent ownership", err)
 	}
 	defer func() { _ = next.Close() }()
+}
+
+// Removing a lock on Close must never let two owners in: one that opened the
+// file just before it was unlinked, and one that created its replacement.
+func TestTemporaryLockStaysExclusiveWhileRemoved(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "session")
+	var owners, acquired atomic.Int32
+	var group sync.WaitGroup
+	for range 8 {
+		group.Go(func() {
+			for range 500 {
+				lock, err := AcquireTemporary(path)
+				if errors.Is(err, ErrInUse) {
+					continue
+				}
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				acquired.Add(1)
+				if owners.Add(1) != 1 {
+					t.Error("two owners at once")
+				}
+				// Long enough for a second owner to show up.
+				time.Sleep(50 * time.Microsecond)
+				owners.Add(-1)
+				if err := lock.Close(); err != nil {
+					t.Error(err)
+				}
+			}
+		})
+	}
+	group.Wait()
+	if acquired.Load() == 0 {
+		t.Fatal("no owner got the lock")
+	}
+	// A last owner clears what a crash or a contended Close left.
+	lock, err := AcquireTemporary(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := lock.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatal("closed lock was kept", err)
+	}
 }

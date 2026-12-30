@@ -124,6 +124,7 @@ func runRuntime(ctx context.Context, options runtimeOptions) (err error) {
 	resources := r.NewWorktreeResources()
 	// End Provider servers a previous Runtime kept and could not close.
 	go r.ReapKeptServers()
+	go r.RemoveStaleChatWriters()
 	resourceMonitor := r.NewResourceMonitor(ctx, events.Watermark().RuntimeInstanceID, options.desktopPID, storage, resources)
 	defer resourceMonitor.Close()
 	webServers := r.NewWebServerMonitor(options.desktopPID, storage, resources)

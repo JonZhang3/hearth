@@ -3,6 +3,7 @@ package runtime
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -15,6 +16,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/JonZhang3/hearth/apps/desktop/internal/runtime/ownership"
@@ -41,8 +43,10 @@ func acquireChatWriter(session chatNativeSession, config c.ProviderInstanceConfi
 	return acquireChatCursorWriter(session.ResumeCursor.ThreadID, config)
 }
 
+// acquireChatCursorWriter locks one Provider session by its cursor. Closing the
+// lock removes it from chatWriterDir.
 func acquireChatCursorWriter(cursor string, config c.ProviderInstanceConfig) (*ownership.Lock, error) {
-	root, err := os.UserConfigDir()
+	root, err := chatWriterDir()
 	if err != nil {
 		return nil, err
 	}
@@ -51,16 +55,53 @@ func acquireChatCursorWriter(cursor string, config c.ProviderInstanceConfig) (*o
 		endpoint = strings.TrimRight(*config.ServerURL, "/")
 	}
 	key := sha256.Sum256([]byte(config.Kind + "\x00" + endpoint + "\x00" + cursor))
-	path := filepath.Join(root, "Hearth", "chat-writers", fmt.Sprintf("%x", key))
-	lease, err := ownership.Acquire(path)
-	// Concurrent first opens on macOS can transiently observe a missing lock file.
-	if errors.Is(err, os.ErrNotExist) {
-		lease, err = ownership.Acquire(path)
-	}
+	path := filepath.Join(root, fmt.Sprintf("%x", key))
+	chatWriterSweep.Lock()
+	defer chatWriterSweep.Unlock()
+	lease, err := ownership.AcquireTemporary(path)
 	if errors.Is(err, ownership.ErrInUse) {
 		return nil, sshPromptError("PROVIDER_SESSION_OCCUPIED", "The Provider session has another writer.")
 	}
 	return lease, err
+}
+
+// chatWriterDir holds a directory with a lock file for each session in use. All
+// Runtimes of the user share it, whatever their data root; tests point it elsewhere.
+var chatWriterDir = func() (string, error) {
+	root, err := os.UserConfigDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(root, "Hearth", "chat-writers"), nil
+}
+
+// chatWriterSweep keeps a Turn from finding its session occupied because
+// RemoveStaleChatWriters is just looking at that lock.
+var chatWriterSweep sync.Mutex
+
+// RemoveStaleChatWriters removes the locks no Runtime holds: those of a Runtime
+// that crashed, and those of versions that never removed any.
+func RemoveStaleChatWriters() {
+	root, err := chatWriterDir()
+	if err != nil {
+		return
+	}
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return
+	}
+	for _, entry := range entries {
+		// Locks are named by a hash. Leave anything else alone.
+		if !entry.IsDir() || len(entry.Name()) != hex.EncodedLen(sha256.Size) {
+			continue
+		}
+		chatWriterSweep.Lock()
+		// Only a lock nobody holds can be taken, and closing it removes it.
+		if lease, err := ownership.AcquireTemporary(filepath.Join(root, entry.Name())); err == nil {
+			_ = lease.Close()
+		}
+		chatWriterSweep.Unlock()
+	}
 }
 
 func (s *ChatService) retryChatWriter(ctx context.Context, id string) (*c.ChatThreadSnapshot, error) {
