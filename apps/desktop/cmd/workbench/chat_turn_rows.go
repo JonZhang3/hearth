@@ -360,6 +360,7 @@ func projectChatTurnRows(snapshot *c.ChatThreadSnapshot, entries []chatTimelineE
 
 	folds := map[int]chatTurnRow{}
 	hidden := map[int]bool{}
+	foldedAgents := map[string]bool{} // the Turns whose header hides an Agent's row
 	first := map[string]int{}
 	work := map[string][]int{}
 	awaiting := map[string]bool{}
@@ -466,6 +467,9 @@ func projectChatTurnRows(snapshot *c.ChatThreadSnapshot, entries []chatTimelineE
 		for _, member := range work[turn] {
 			fold.members = append(fold.members, grouped[member])
 			hidden[member] = true
+			if a := grouped[member].entry.activity; a != nil && a.EventType == "chat.agent.execution" {
+				foldedAgents[turn] = true
+			}
 		}
 		if stopped[turn] {
 			if len(fold.members) == 0 {
@@ -525,6 +529,10 @@ func projectChatTurnRows(snapshot *c.ChatThreadSnapshot, entries []chatTimelineE
 		}
 		if fold, exists := folds[i]; exists {
 			result = append(result, fold)
+		}
+		// An Agent's row in view shows its pictures itself.
+		if row.entry.agentSummary() && !foldedAgents[row.entry.turnID()] {
+			continue
 		}
 		if !hidden[i] {
 			result = append(result, row)
@@ -1090,12 +1098,13 @@ func (d *desktop) chatProcessDisclosure(ctx *n.Context, view *chatView, id, labe
 				tone = t.Tokens.Color("faint-foreground")
 			}
 			if expandable {
-				spoken := label
+				names := []string{label}
 				for _, a := range agents {
-					_, name, _ := d.agentWho(view, a)
-					spoken = joinAgentMeta(spoken, name)
+					if _, name, _ := d.agentWho(view, a); !slices.Contains(names, name) {
+						names = append(names, name)
+					}
 				}
-				trigger := t.Button(ctx, u.ButtonOptions{Label: spoken, Variant: u.ButtonGhost, Size: "sm", Children: func() {
+				trigger := t.Button(ctx, u.ButtonOptions{Label: joinAgentMeta(names...), Variant: u.ButtonGhost, Size: "sm", Children: func() {
 					drawLabel()
 					// Who worked behind the header; unfolded, their rows tell it.
 					if !open && len(agents) > 0 {

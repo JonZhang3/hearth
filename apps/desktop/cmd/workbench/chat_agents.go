@@ -1219,7 +1219,8 @@ func (d *desktop) chatAgentActivity(ctx *n.Context, view *chatView, activity c.C
 	})
 }
 
-// agentSummary lists the Agents of a finished Turn's summary as the Turn left them.
+// agentSummary lists the Agents of a finished Turn's summary whose rows its header
+// hides, as the Turn left them. Failed ones stay in view.
 func agentSummary(activity c.ChatActivity) []c.ChatAgent {
 	var summary struct{ Executions []agentRecord }
 	raw, _ := json.Marshal(activity.Payload)
@@ -1228,7 +1229,7 @@ func agentSummary(activity c.ChatActivity) []c.ChatAgent {
 	}
 	var agents []c.ChatAgent
 	for _, record := range summary.Executions {
-		if record.Agent.ID != "" {
+		if record.Agent.ID != "" && agentGroupKey(record.Agent.Status) != "failed" {
 			agents = append(agents, record.Agent)
 		}
 	}

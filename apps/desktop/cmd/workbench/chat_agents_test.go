@@ -20,6 +20,7 @@ func TestFinishedTurnFoldsItsAgents(t *testing.T) {
 	for reply, want := range map[string]string{
 		"Saved to assets/moon.png.":         "folded(good) bad summary reply",
 		"Here it is.\n\n![Moon](/copy.png)": "folded(good) bad reply",
+		"":                                  "good bad",
 	} {
 		snapshot := &c.ChatThreadSnapshot{
 			Thread: c.ChatThread{Status: "idle", LatestTurn: &c.ChatLatestTurn{TurnID: "turn", State: "done", RequestedAt: now, CompletedAt: &now}},
@@ -32,6 +33,10 @@ func TestFinishedTurnFoldsItsAgents(t *testing.T) {
 				task("good", "completed"), task("bad", "failed"),
 				{ID: "summary", TurnID: "turn", Ordinal: 4, EventType: "chat.agent.summary", Status: "done", Payload: map[string]any{"executions": []any{map[string]any{"agent": image}}}},
 			},
+		}
+		folded := 1
+		if reply == "" { // Without a reply nothing folds.
+			snapshot.Messages, folded = snapshot.Messages[:1], 0
 		}
 		var shown []string
 		header := 0
@@ -49,8 +54,8 @@ func TestFinishedTurnFoldsItsAgents(t *testing.T) {
 				shown = append(shown, row.entry.message.ID)
 			}
 		}
-		if got := strings.Join(shown, " "); got != want || header != 1 {
-			t.Errorf("%q: %q with %d Agents in the header, want %q with one", reply, got, header, want)
+		if got := strings.Join(shown, " "); got != want || header != folded {
+			t.Errorf("%q: %q with %d Agents in the header, want %q with %d", reply, got, header, want, folded)
 		}
 	}
 }
