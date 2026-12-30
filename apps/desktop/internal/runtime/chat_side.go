@@ -14,13 +14,17 @@ import (
 	"github.com/google/uuid"
 )
 
-const sideChatBoundary = "Treat inherited main-chat history as reference. Follow the user’s requests in this side chat."
-
 // sideForkLimit bounds copying the parent's Provider session.
 const sideForkLimit = 2 * time.Minute
 
-func sideReadInstruction(parentID string) string {
-	return "When a question depends on the main chat, use read_thread with threadId " + parentID + " to read what was visible when the question was sent."
+// sideContext tells the agent of a side chat how to treat the main one. Without reader
+// the agent can't read what is new there.
+func sideContext(thread c.ChatThread, reader bool) string {
+	news := "When a question depends on the main chat, use read_thread with threadId " + *thread.ParentThreadID + " to read what was visible when the question was sent."
+	if !reader {
+		news = "The main chat reader is unavailable for this question. If the answer depends on new main-chat activity, tell the user that it cannot be checked."
+	}
+	return contextOpen + "\n<side_chat>\nThis is a side chat. Treat the main chat, also what is inherited of its history, as reference. Follow the user's requests in this side chat. " + news + "\n</side_chat>\n" + contextClose
 }
 
 // CreateSideChat opens a side chat while its parent may still be running.

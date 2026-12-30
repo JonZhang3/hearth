@@ -15,8 +15,10 @@ import (
 )
 
 // What an agent is told besides the messages goes through its Provider's own entry for
-// system instructions, as XML. There are three parts: how a role works (roleInstructions),
-// the context below, and how to use the browser. The context can change during a Chat:
+// system instructions, as XML, if it holds for the whole session: how a role works
+// (roleInstructions) and the context below, which tells a side chat what it is for. What
+// only some work needs is in the description of the tool for it, and what belongs to one
+// message goes with that. The context can change during a Chat:
 //
 //   - OpenCode takes the instructions with each message, and Pi and Antigravity whenever a
 //     process opens the session, so they always have the current one.
@@ -54,15 +56,6 @@ func xmlTag(name string, attributes ...string) string {
 	return tag.String() + ">"
 }
 
-// chatInstructions puts together the parts of the system instructions of a Chat that
-// say something.
-func chatInstructions(role, context, browser string) string {
-	if browser != "" {
-		browser = "<hearth_browser>\n" + browser + "\n</hearth_browser>"
-	}
-	return joinInstructions(role, context, browser)
-}
-
 // roleInstructions is what a Chat that works as one of the user's roles adds to
 // its Provider's system instructions. It is empty for any other Chat, and for a
 // role without instructions of its own. A side chat only asks about its parent.
@@ -77,10 +70,13 @@ func roleInstructions(thread c.ChatThread) string {
 }
 
 // agentContext is what the agent of a Chat, of a Provider of this kind, is told about
-// the Project's folders and the models for certain work. It is empty if there is
-// nothing to tell.
+// the Project's folders and the models for certain work, or in a side chat about the main
+// one. It is empty if there is nothing to tell.
 func (service *ChatService) agentContext(kind string, thread c.ChatThread, cwd string) (string, error) {
-	if thread.IsSideChat() || thread.ProviderInstanceID == nil {
+	if thread.IsSideChat() {
+		return sideContext(thread, true), nil
+	}
+	if thread.ProviderInstanceID == nil {
 		return "", nil
 	}
 	folders, err := service.folderContext(kind, thread, cwd)
@@ -113,7 +109,7 @@ func (service *ChatService) folderContext(kind string, thread c.ChatThread, cwd 
 	case places.root != "":
 		// Which of them have a worktree by now stays out: it changes as the chat works, and
 		// new instructions cost the Provider's cache of the whole conversation.
-		note += " This chat works in Git worktrees of its own. Before you first change something in another repository, call " + prepareRepositoryTool + " with its path, which then holds a worktree of it; read the files again before you edit them. " +
+		note += " This chat works in Git worktrees of its own. Before you first change something in another repository, call " + prepareRepositoryTool + " with its path. " +
 			"Until then the path leads to the user's own checkout, which you may read but must not change, neither through that path nor directly."
 	case places.linked:
 		note += " This chat works in a Git worktree of its own. The other folders are the user's originals: read them freely, but change them only if the user asks for that."

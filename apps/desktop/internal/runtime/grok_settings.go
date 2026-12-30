@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -157,7 +156,7 @@ func (s *SkillCatalog) setGrokSkills(ctx context.Context, cwd string, env map[st
 	for _, root := range grokSkillRoots(env, s.home, cwd, true) {
 		for _, skill := range scanSkillRoot(ctx, root) {
 			if off(skill.path) {
-				disabled = append(disabled, fmt.Sprintf("- %s (%s)", skill.name, skill.path))
+				disabled = append(disabled, xmlTag("skill", "name", skill.name, "path", skill.path)+"</skill>")
 			} else {
 				enabled[strings.ToLower(skill.name)] = true
 			}
@@ -166,15 +165,15 @@ func (s *SkillCatalog) setGrokSkills(ctx context.Context, cwd string, env map[st
 	for _, set := range s.services.launchSkills(ctx) {
 		for _, skill := range set.skills {
 			if !enabled[strings.ToLower(skill.name)] { // The user's own Skill of the same name comes first.
-				added = append(added, fmt.Sprintf("- %s: %s (%s)", skill.name, skill.description, skill.path))
+				added = append(added, xmlTag("skill", "name", skill.name, "path", skill.path)+xmlText.Replace(skill.description)+"</skill>")
 			}
 		}
 	}
 	if len(added) > 0 {
-		launch.rules = append(launch.rules, "These skills are available as well. When a task matches one, read its file first and follow it:\n"+strings.Join(added, "\n"))
+		launch.rules = append(launch.rules, "<hearth_skills>\n<instructions>These skills are available as well. When a task matches one, read its file first and follow it.</instructions>\n"+strings.Join(added, "\n")+"\n</hearth_skills>")
 	}
 	if len(disabled) > 0 {
-		launch.rules = append(launch.rules, "The user turned off these skills. Do not read, use or suggest them:\n"+strings.Join(disabled, "\n"))
+		launch.rules = append(launch.rules, "<hearth_disabled_skills>\n<instructions>The user turned off these skills. Do not read, use or suggest them.</instructions>\n"+strings.Join(disabled, "\n")+"\n</hearth_disabled_skills>")
 	}
 	return ctx.Err()
 }

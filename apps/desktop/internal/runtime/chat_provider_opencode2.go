@@ -401,19 +401,10 @@ func (p *chatProviderTurn) runOpenCode2(parent context.Context, conn openCodeCon
 		p.sharedBrowser.bindSession(t.session)
 		p.execution.browserSource = browserToolSource{server: p.sharedBrowser.name, tools: p.sharedBrowser.browserTools}
 	}
-	policy := p.service.browserPolicy(p.thread)
-	if policy != "" && !browser {
-		policy = browserUnavailableInstruction
-	}
-	instructions := []string{chatInstructions(roleInstructions(p.thread), p.context, policy)}
 	if p.thread.IsSideChat() {
-		reference := sideReadInstruction(*p.thread.ParentThreadID)
-		if !reader {
-			reference = sideReaderUnavailable
-		}
-		instructions = append(instructions, sideChatBoundary, reference)
+		p.context = sideContext(p.thread, reader)
 	}
-	if err := t.instruct(ctx, joinInstructions(instructions...)); err != nil {
+	if err := t.instruct(ctx, joinInstructions(roleInstructions(p.thread), p.context)); err != nil {
 		return err
 	}
 	path, payload, err := t.dispatch(ctx)

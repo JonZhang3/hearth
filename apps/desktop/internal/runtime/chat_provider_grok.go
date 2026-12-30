@@ -203,9 +203,6 @@ func (p *chatProviderTurn) runGrok(parent context.Context) error {
 		return err
 	}
 	content := []map[string]string{{"type": "text", "text": p.text()}}
-	if p.thread.IsSideChat() {
-		content = append(content, map[string]string{"type": "text", "text": sideChatBoundary + "\n\n" + sideReadInstruction(*p.thread.ParentThreadID)})
-	}
 	started := time.Now()
 	reason, err := t.exchange(ctx, append(content, images...))
 	if err != nil && ctx.Err() != nil && p.execution.stopped() && reason == "cancelled" {

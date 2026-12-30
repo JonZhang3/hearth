@@ -937,7 +937,7 @@ func checkInstalledCodexBrowserBindings(t *testing.T, binary string, occupied []
 	env := map[string]string{"HOME": home, "PATH": os.Getenv("PATH")}
 	env["CODEX_HOME"] = home
 	if len(occupied) > 0 {
-		upstream := httptest.NewServer(chatToolMCPHandler("user-server", "", []agentTool{{
+		upstream := httptest.NewServer(chatToolMCPHandler("user-server", []agentTool{{
 			Name: "user_tool", Description: "List user resources", Schema: map[string]any{"type": "object"},
 		}}, nil, nil))
 		defer upstream.Close()

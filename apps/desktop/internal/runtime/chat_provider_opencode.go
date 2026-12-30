@@ -374,8 +374,6 @@ func openCodeEvents(ctx context.Context, initial *http.Response, request openCod
 	}
 }
 
-const sideReaderUnavailable = "The main chat reader is unavailable for this question. If the answer depends on new main-chat activity, tell the user that it cannot be checked."
-
 func (p *chatProviderTurn) runOpenCode(parent context.Context) (turnErr error) {
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
@@ -532,23 +530,11 @@ func (p *chatProviderTurn) runOpenCode(parent context.Context) (turnErr error) {
 		p.sharedBrowser.bind(request, session, outboundID)
 		p.execution.browserSource = browserToolSource{server: p.sharedBrowser.name, tools: p.sharedBrowser.browserTools}
 	}
-	policy := p.service.browserPolicy(p.thread)
-	if policy != "" && !browserConnected {
-		policy = browserUnavailableInstruction
-	}
-	if system := chatInstructions(roleInstructions(p.thread), p.context, policy); system != "" {
-		payload["system"] = system
-	}
-	reference := ""
 	if p.thread.IsSideChat() {
-		reference = sideReadInstruction(*p.thread.ParentThreadID)
-		if !readerConnected {
-			reference = sideReaderUnavailable
-		}
-		reference = sideChatBoundary + "\n\n" + reference
-		if p.command == "" {
-			payload["parts"] = append(parts, map[string]string{"type": "text", "text": reference})
-		}
+		p.context = sideContext(p.thread, readerConnected)
+	}
+	if system := joinInstructions(roleInstructions(p.thread), p.context); system != "" {
+		payload["system"] = system
 	}
 	if agent != "" {
 		payload["agent"] = agent
@@ -589,8 +575,8 @@ func (p *chatProviderTurn) runOpenCode(parent context.Context) (turnErr error) {
 			}
 			commandText = original
 		}
-		if reference != "" {
-			files = append(files, openCodeTextFile("main-chat-reference.txt", reference))
+		if p.thread.IsSideChat() { // The command endpoint takes no system instructions.
+			files = append(files, openCodeTextFile("main-chat-reference.txt", p.context))
 		}
 		payload["parts"] = files
 		payload["command"] = command

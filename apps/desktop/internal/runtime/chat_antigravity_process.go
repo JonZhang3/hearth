@@ -117,10 +117,7 @@ func (service *ChatService) startAntigravityProcess(ctx context.Context, thread 
 func (p *antigravityProcess) open(ctx context.Context, cwd, session string) error {
 	method, params := "session/new", p.sessionParams(cwd)
 	launch := p.launch
-	if launch.browserPolicy != browserRoutingInstruction {
-		launch.browserPolicy = ""
-	}
-	if session != "" && launch.context == "" && !p.side {
+	if session != "" && launch.context == "" {
 		// It may have begun with a context.
 		launch.context = contextGone
 	}

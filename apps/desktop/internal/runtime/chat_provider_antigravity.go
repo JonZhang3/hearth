@@ -133,10 +133,6 @@ func (p *chatProviderTurn) runAntigravity(parent context.Context) (result error)
 		content := []map[string]string{{"type": "text", "text": text}}
 		last := i == len(prompts)-1
 		if last {
-			if p.thread.IsSideChat() {
-				reference := sideChatBoundary + "\n\n" + sideReadInstruction(*p.thread.ParentThreadID)
-				content = append(content, map[string]string{"type": "text", "text": reference})
-			}
 			content = append(content, images...)
 		}
 		partial = !last || partial
