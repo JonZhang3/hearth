@@ -121,7 +121,8 @@ func (s *agentModelsSettings) show(list []c.AgentModel, saving bool) {
 		return
 	}
 	s.saved = string(raw)
-	if s.shown == s.saved {
+	// An edit made while the one before it was saved is newer than this list.
+	if saving || s.shown == s.saved {
 		return
 	}
 	saved, blank := []*agentModelSetting{}, []*agentModelSetting{}

@@ -157,6 +157,13 @@ func TestRefusedRoleStaysAsEdited(t *testing.T) {
 	if s.rows[0].Instructions == "" || s.shown == string(edited) {
 		t.Fatalf("a refused save should keep the text and be tried again: %+v", s.rows[0])
 	}
+	// A second edit waits while the first is saved.
+	first := s.list()
+	s.rows[0].UseFor = "reviewing code"
+	s.show(first, true)
+	if s.rows[0].UseFor == "" {
+		t.Fatal("the save before it took back a newer edit")
+	}
 	s.show([]c.AgentModel{{Name: "Editor", Model: saved[0].Model}}, false)
 	if len(s.rows) != 1 || s.rows[0].Name != "Editor" {
 		t.Fatalf("the settings file changed: %+v", s.rows[0])
