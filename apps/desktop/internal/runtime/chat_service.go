@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -84,6 +86,8 @@ type ChatService struct {
 	codexImageReads chan struct{}
 	codexHosts      codexHosts
 	openCodeHosts   openCodeHosts
+	// sessionMoves brings each Chat's moved session along once.
+	sessionMoves KeyedOperationQueue
 	// hooks gives the OpenCode servers of Chats the plugin that names the
 	// session of what their commands start.
 	hooks *AgentHooks
@@ -100,9 +104,48 @@ func NewChatService(storage *SQLiteStorage, sessions *ChatViewStore, events *Run
 	resources.mu.Lock()
 	resources.releaseChats = func(ids []string) {
 		service.providerProcesses.discard(func(p *pooledProcess) bool { return slices.Contains(ids, p.worktreeID) })
+		service.unloadCodexThreads(ids)
 	}
 	resources.mu.Unlock()
 	return service
+}
+
+// unloadCodexThreads lets the shared app-servers go of the idle threads of the
+// Chats in Worktrees, which are loaded for the folder they were in.
+func (service *ChatService) unloadCodexThreads(worktrees []string) {
+	raw, _ := json.Marshal(worktrees)
+	threads, err := service.storage.codexThreadsIn(string(raw))
+	if err != nil {
+		log.Printf("Listing the Codex threads of %v: %v", worktrees, err)
+		return
+	}
+	service.codexHosts.mu.Lock()
+	hosts := slices.Collect(maps.Values(service.codexHosts.hosts))
+	service.codexHosts.mu.Unlock()
+	for _, host := range hosts {
+		for _, thread := range threads {
+			host.mu.Lock()
+			loaded := host.loaded[thread] != nil
+			host.mu.Unlock()
+			if loaded && !host.host.Owned(thread) {
+				host.unload(thread)
+			}
+		}
+	}
+}
+
+// codexThreadsIn lists the Codex threads the Chats of Worktrees go on with. The
+// Worktrees come as a JSON array.
+func (s *SQLiteStorage) codexThreadsIn(worktrees string) ([]string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	rows, err := s.conn.QueryContext(context.Background(), `SELECT json_extract(s.snapshot_json,'$.resumeCursor.threadId') FROM provider_sessions s JOIN chat_threads t ON t.thread_id=s.thread_id
+		WHERE json_extract(s.snapshot_json,'$.provider')='codex' AND json_extract(s.snapshot_json,'$.resumeCursor.threadId') IS NOT NULL
+		AND `+chatSQL(chatThreadWorktreeID, "t")+` IN (SELECT value FROM json_each(?))`, worktrees)
+	if err != nil {
+		return nil, err
+	}
+	return scanStrings(rows)
 }
 
 // AttachSkills connects the desktop's shared Skill catalog before serving RPC.

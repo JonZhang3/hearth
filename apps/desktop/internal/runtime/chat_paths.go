@@ -4,9 +4,14 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
+	"log"
+	"os"
 	"path"
+	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	c "github.com/JonZhang3/hearth/internal/contracts"
@@ -45,6 +50,13 @@ func (service *ChatService) searchWorktreePaths(ctx context.Context, requestID, 
 	if worktree == nil || worktree.Availability != "available" {
 		return nil, sshPromptError("WORKTREE_NOT_AVAILABLE", "The selected Worktree is unavailable.")
 	}
+	folders, err := service.searchedFolders(*worktree)
+	if err != nil {
+		return nil, err
+	}
+	if len(folders) > 1 {
+		return searchChatFolders(ctx, folders, query)
+	}
 	params, err := json.Marshal(map[string]string{"worktreeId": worktreeID, "query": query})
 	if err != nil {
 		return nil, err
@@ -52,18 +64,90 @@ func (service *ChatService) searchWorktreePaths(ctx context.Context, requestID, 
 	return service.pathSearch.Handle(ctx, c.Request{ID: requestID, Method: "files.searchChatPaths", Params: params})
 }
 
-func searchChatPaths(ctx context.Context, worktreePath, query string) ([]c.ChatPathMatch, error) {
-	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+// searchedFolders lists the folders whose files a Chat in the Worktree can name, which
+// for one on this computer are all of its Project.
+func (service *ChatService) searchedFolders(worktree c.Worktree) ([]agentFolder, error) {
+	if worktree.BindingID == nil {
+		return nil, nil
+	}
+	binding, err := service.storage.GetProjectHostBinding(*worktree.BindingID)
+	if err != nil || binding == nil || binding.Host.Kind != "local" {
+		return nil, err
+	}
+	places, err := service.storage.agentPlaces(worktree.ID, worktree.Path)
+	return places.folders, err
+}
+
+// searchChatFolders searches the folders of a Project together. One that can't be read
+// leaves out only its own files.
+func searchChatFolders(ctx context.Context, folders []agentFolder, query string) ([]c.ChatPathMatch, error) {
+	ctx, cancel := context.WithTimeout(ctx, chatPathTimeout)
 	defer cancel()
-	out, err := projectGit(ctx, 16*1024*1024, true, "-C", worktreePath, "ls-files", "-c", "-o", "--exclude-standard", "-z")
+	listed, failures := make([][]c.ChatPathMatch, len(folders)), make([]error, len(folders))
+	var lists sync.WaitGroup
+	for i, folder := range folders {
+		lists.Go(func() {
+			paths, err := listChatPaths(ctx, folder.Path)
+			failures[i] = err
+			for at := range paths {
+				paths[at].Folder = folder.Name
+				if !folder.Current {
+					paths[at].Target = filepath.Join(folder.Path, filepath.FromSlash(paths[at].Path))
+				}
+			}
+			listed[i] = paths
+		})
+	}
+	lists.Wait()
+	// The folders themselves come first, and of what matches as well, the Chat's own.
+	var all, own, others []c.ChatPathMatch
+	for i, folder := range folders {
+		if failures[i] != nil {
+			log.Printf("files of %s: %v", folder.Path, failures[i])
+		}
+		all = append(all, c.ChatPathMatch{Kind: "directory", Folder: folder.Name, Target: folder.Path})
+		if folder.Current {
+			own = listed[i]
+		} else {
+			others = append(others, listed[i]...)
+		}
+	}
+	return rankChatPaths(append(append(all, own...), others...), query), ctx.Err()
+}
+
+// chatPathTimeout bounds how long looking for a file can take.
+const chatPathTimeout = 10 * time.Second
+
+func searchChatPaths(ctx context.Context, worktreePath, query string) ([]c.ChatPathMatch, error) {
+	ctx, cancel := context.WithTimeout(ctx, chatPathTimeout)
+	defer cancel()
+	paths, err := listChatPaths(ctx, worktreePath)
 	if err != nil {
 		return nil, err
 	}
-	return rankChatPaths(out, query), nil
+	return rankChatPaths(paths, query), nil
 }
 
-func rankChatPaths(output, query string) []c.ChatPathMatch {
-	const limit = 30
+// listChatPaths lists the files of a folder, without those that Git ignores, and the
+// directories they are in.
+func listChatPaths(ctx context.Context, folder string) ([]c.ChatPathMatch, error) {
+	var names []string
+	out, err := projectGit(ctx, 16*1024*1024, true, "-C", folder, "ls-files", "-c", "-o", "--exclude-standard", "-z")
+	if err == nil {
+		names = strings.Split(out, "\x00")
+	} else if _, gone := errors.AsType[*projectGitFailure](err); !gone || ctx.Err() != nil {
+		return nil, err
+	} else {
+		// A plain folder.
+		root, err := os.OpenRoot(folder)
+		if err != nil {
+			return nil, err
+		}
+		defer func() { _ = root.Close() }()
+		if names, _, err = walkFiles(ctx, root); err != nil {
+			return nil, err
+		}
+	}
 	kinds := make(map[string]string)
 	entries := make([]c.ChatPathMatch, 0)
 	add := func(name, kind string) {
@@ -72,7 +156,7 @@ func rankChatPaths(output, query string) []c.ChatPathMatch {
 		}
 		kinds[name] = kind
 	}
-	for name := range strings.SplitSeq(output, "\x00") {
+	for _, name := range names {
 		if name == "" {
 			continue
 		}
@@ -88,13 +172,21 @@ func rankChatPaths(output, query string) []c.ChatPathMatch {
 	}
 	order := collate.New(language.Und)
 	slices.SortStableFunc(entries, func(a, b c.ChatPathMatch) int { return order.CompareString(a.Path, b.Path) })
+	return entries, nil
+}
+
+// rankChatPaths picks the entries that match the query best. The name of a folder is
+// part of the path of what is in it.
+func rankChatPaths(entries []c.ChatPathMatch, query string) []c.ChatPathMatch {
+	const limit = 30
+	full := func(entry c.ChatPathMatch) string { return path.Join(entry.Folder, entry.Path) }
 	tokens := core.QuickSearchTokens(query)
 	if len(tokens) == 0 {
 		return entries[:min(limit, len(entries))]
 	}
 	if !slices.ContainsFunc(tokens, func(token string) bool { return strings.Contains(token, "/") }) {
 		return core.RankQuickSearch(entries, query, limit, func(entry c.ChatPathMatch) (string, string) {
-			return path.Base(entry.Path), entry.Path
+			return path.Base(full(entry)), full(entry)
 		})
 	}
 	type ranked struct {
@@ -105,7 +197,7 @@ func rankChatPaths(output, query string) []c.ChatPathMatch {
 	}
 	matches := make([]ranked, 0, limit+1)
 	for i, entry := range entries {
-		full := strings.ToLower(entry.Path)
+		full := strings.ToLower(full(entry))
 		base := path.Base(full)
 		score := 0.0
 		for _, token := range tokens {
@@ -119,7 +211,7 @@ func rankChatPaths(output, query string) []c.ChatPathMatch {
 		if score < 0 {
 			continue
 		}
-		value := ranked{entry, score, core.UTF16Length(entry.Path), i}
+		value := ranked{entry, score, core.UTF16Length(full), i}
 		at, _ := slices.BinarySearchFunc(matches, value, func(a, b ranked) int {
 			if n := cmp.Compare(b.score, a.score); n != 0 {
 				return n

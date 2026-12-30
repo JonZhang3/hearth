@@ -3,6 +3,7 @@ package ui
 import (
 	"embed"
 	"encoding/json"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -57,14 +58,83 @@ var emojiCatalogs = func() map[string]emojiCatalog {
 	return result
 }()
 
+const emojiColumns = 10
+
+// emojiCategories are the categories of the catalogs in the order of the picker. The
+// place of each is also the name of its icon.
+var emojiCategories = []string{"smileys_people", "animals_nature", "food_drink", "travel_places", "activities", "objects", "symbols", "flags"}
+
+// emojiRow is a row of the picker: the heading of a category, or up to emojiColumns
+// emojis of it.
+type emojiRow struct {
+	category string
+	emojis   []emojiEntry
+}
+
+// emojiRows lays out the emojis with a name that contains query.
+func emojiRows(catalog emojiCatalog, query string) []emojiRow {
+	var rows []emojiRow
+	query = strings.ToLower(strings.TrimSpace(query))
+	for _, category := range emojiCategories {
+		var found []emojiEntry
+		for _, e := range catalog.Emojis[category] {
+			if slices.ContainsFunc(e.Names, func(name string) bool { return strings.Contains(strings.ToLower(name), query) }) {
+				found = append(found, e)
+			}
+		}
+		if len(found) == 0 {
+			continue
+		}
+		rows = append(rows, emojiRow{category: category})
+		for emojis := range slices.Chunk(found, emojiColumns) {
+			rows = append(rows, emojiRow{category: category, emojis: emojis})
+		}
+	}
+	return rows
+}
+
+// emojiPlace is a row of the picker and a column in it.
+type emojiPlace struct{ row, column int }
+
+// emojiNextTo is the place reached from one by a key: along the emojis in order, or up
+// and down in the same column. It is the place itself where there is no other.
+func emojiNextTo(rows []emojiRow, from emojiPlace, key n.Key) emojiPlace {
+	step := 1
+	if key == n.KeyLeft || key == n.KeyUp {
+		step = -1
+	}
+	if key == n.KeyLeft || key == n.KeyRight {
+		if to := from.column + step; to >= 0 && to < len(rows[from.row].emojis) {
+			return emojiPlace{from.row, to}
+		}
+	}
+	for row := from.row + step; row >= 0 && row < len(rows); row += step {
+		last := len(rows[row].emojis) - 1
+		switch {
+		case last < 0: // A heading.
+		case key == n.KeyLeft:
+			return emojiPlace{row, last}
+		case key == n.KeyRight:
+			return emojiPlace{row, 0}
+		default:
+			return emojiPlace{row, min(from.column, last)}
+		}
+	}
+	return from
+}
+
 // ProjectIconPickerState owns uncommitted picker state. The surrounding form
 // remains responsible for saving its preference; dismissing this popup never writes.
 type ProjectIconPickerState struct {
 	Open              bool
 	popover           MorphPopoverState
 	tab, query, color string
-	category          string
-	scroll            n.ScrollState
+	list              n.ListState
+	// rows are the emojis found for rowsQuery in rowsLocale.
+	rows                  []emojiRow
+	rowsLocale, rowsQuery string
+	// focus is the emoji to focus once its row is built, as only rows in view are.
+	focus *emojiPlace
 }
 
 // ProjectIconPicker edits the source icon and emoji catalogs without a WebView.
@@ -83,7 +153,7 @@ func (t *Theme) ProjectIconPicker(ctx *n.Context, s *ProjectIconPickerState, val
 	}
 	t.MorphPopover(ctx, &s.popover, trigger, &s.Open, 390, tr.NavigationProjectIconChoose(), func() {
 		selectValue := func(v c.ProjectIconPreference) { *value = v; s.Open = false; trigger.Focus() }
-		n.Column(ctx).FillWidth().Padding(4).Gap(8).Children(func() {
+		n.Column(ctx).FillWidth().Shrink(1).MinHeight(0).Padding(4).Gap(8).Children(func() {
 			n.Row(ctx).FillWidth().Gap(4).Role(n.RoleTabList).Label(tr.NavigationProjectIconChoose()).Children(func() {
 				for _, tab := range []struct{ id, label string }{{"emoji", tr.NavigationProjectIconEmoji()}, {"icons", tr.NavigationProjectIconIcons()}} {
 					variant := ButtonGhost
@@ -139,113 +209,102 @@ func (t *Theme) ProjectIconPicker(ctx *n.Context, s *ProjectIconPickerState, val
 					})
 				})
 			} else {
-				search := t.Input(ctx.Key("emoji-search"), &s.query, FieldOptions{Label: tr.NavigationProjectIconSearchEmoji(), Placeholder: tr.NavigationProjectIconSearchEmoji()}).AutoFocus()
-				const columns = 10
-				var choices []n.Element
-				var rowStarts []int
-				targetRow, targetColumn := -1, 0
-				next := -1
-				if !search.Composing() && search.Shortcut(0, n.KeyDown) {
-					next = 0
-				}
-				locale := ""
-				if tr.Locale == "ja" {
-					locale = "-ja"
-				} else if tr.Locale == "zh-TW" || tr.Locale == "zh-HK" {
-					locale = "-zh-hant"
-				} else if strings.HasPrefix(tr.Locale, "zh") {
-					locale = "-zh"
-				}
-				catalog := emojiCatalogs[locale]
-				categories := []string{"smileys_people", "animals_nature", "food_drink", "travel_places", "activities", "objects", "symbols", "flags"}
-				n.Row(ctx).FillWidth().Justify(n.SpaceBetween).Children(func() {
-					for i, category := range categories {
-						icon := emojiNavigation[strconv.Itoa(i)]
-						b := t.ButtonBase(ctx, !s.Open).Label(catalog.Categories[category].Name).Size(24, 24).Center()
-						b.Children(func() { n.Icon(ctx, icon).Size(16, 16) })
-						if b.Clicked() {
-							s.category = category
-						}
-					}
-				})
-				n.Scroll(ctx).FillWidth().Height(330).TrackScroll(&s.scroll).Children(func() {
-					n.Column(ctx).FillWidth().Children(func() {
-						for _, category := range categories {
-							entries := []emojiEntry{}
-							query := strings.ToLower(strings.TrimSpace(s.query))
-							for _, e := range catalog.Emojis[category] {
-								for _, name := range e.Names {
-									if strings.Contains(strings.ToLower(name), query) {
-										entries = append(entries, e)
-										break
-									}
-								}
-							}
-							if len(entries) == 0 {
-								continue
-							}
-							heading := n.Text(ctx, catalog.Categories[category].Name).Padding(8, 4).FillWidth()
-							if s.category == category {
-								heading.ScrollIntoView()
-								s.category = ""
-							}
-							n.Grid(ctx).FillWidth().Columns(columns).Children(func() {
-								for i, entry := range entries {
-									column := i % columns
-									if column == 0 {
-										rowStarts = append(rowStarts, len(choices))
-									}
-									label := entry.Code
-									if len(entry.Names) > 0 {
-										label = entry.Names[len(entry.Names)-1]
-									}
-									glyph := emojiGlyph(entry.Code)
-									b := t.ButtonBase(ctx, !s.Open).Key(entry.Code).Label(label).Height(36).Radius(RadiusMD).Center()
-									if b.Hovered() || b.Focused() {
-										b.Background(t.Tokens.Color("state-hover"))
-									}
-									t.focus(b, true)
-									if b.Focused() {
-										index := len(choices)
-										switch {
-										case b.Shortcut(0, n.KeyLeft):
-											next = max(0, index-1)
-										case b.Shortcut(0, n.KeyRight):
-											next = index + 1
-										case b.Shortcut(0, n.KeyUp):
-											if len(rowStarts) == 1 {
-												search.Focus()
-											} else {
-												targetRow, targetColumn = len(rowStarts)-2, column
-											}
-										case b.Shortcut(0, n.KeyDown):
-											targetRow, targetColumn = len(rowStarts), column
-										}
-									}
-									choices = append(choices, b)
-									b.Children(func() { n.Text(ctx, glyph).FontSize(20) })
-									if b.Clicked() {
-										selectValue(c.ProjectIconPreference{Kind: "emoji", Value: glyph})
-									}
-								}
-							})
-						}
-					})
-				})
-				if targetRow >= 0 && targetRow < len(rowStarts) {
-					end := len(choices)
-					if targetRow+1 < len(rowStarts) {
-						end = rowStarts[targetRow+1]
-					}
-					next = min(rowStarts[targetRow]+targetColumn, end-1)
-				}
-				if next >= 0 && len(choices) > 0 {
-					choices[min(next, len(choices)-1)].Focus().ScrollIntoView()
-				}
+				t.emojiPicker(ctx, s, tr, func(glyph string) { selectValue(c.ProjectIconPreference{Kind: "emoji", Value: glyph}) })
 			}
 		})
 	}, MorphPopoverOptions{Radius: RadiusXL, CollisionPadding: 12, TrapFocus: true})
 }
+
+// emojiPicker searches and lists the emojis. Only the rows in view are built, as all of
+// the emojis take longer than a frame.
+func (t *Theme) emojiPicker(ctx *n.Context, s *ProjectIconPickerState, tr i18n.Translator, choose func(glyph string)) {
+	search := t.Input(ctx.Key("emoji-search"), &s.query, FieldOptions{Label: tr.NavigationProjectIconSearchEmoji(), Placeholder: tr.NavigationProjectIconSearchEmoji()}).AutoFocus()
+	locale := ""
+	if tr.Locale == "ja" {
+		locale = "-ja"
+	} else if tr.Locale == "zh-TW" || tr.Locale == "zh-HK" {
+		locale = "-zh-hant"
+	} else if strings.HasPrefix(tr.Locale, "zh") {
+		locale = "-zh"
+	}
+	catalog := emojiCatalogs[locale]
+	if s.rows == nil || s.rowsLocale != locale || s.rowsQuery != s.query {
+		s.rows, s.rowsLocale, s.rowsQuery = emojiRows(catalog, s.query), locale, s.query
+		s.list, s.focus = n.ListState{}, nil
+	}
+	// focus brings an emoji into view, so that the next frame builds and focuses it.
+	focus := func(place emojiPlace) {
+		s.focus = &place
+		s.list.ScrollIntoView(place.row)
+		ctx.AnimationFrame()
+	}
+	if len(s.rows) > 0 && !search.Composing() && search.Shortcut(0, n.KeyDown) {
+		focus(emojiPlace{row: 1})
+	}
+	// The category at the top of the list is the current one.
+	current := ""
+	if top, _, _ := s.list.ScrollAnchor(); top < len(s.rows) {
+		current = s.rows[top].category
+	}
+	n.Row(ctx).FillWidth().Justify(n.SpaceBetween).Children(func() {
+		for i, category := range emojiCategories {
+			row := slices.IndexFunc(s.rows, func(row emojiRow) bool { return row.category == category })
+			b := t.ButtonBase(ctx, !s.Open || row < 0).Label(catalog.Categories[category].Name).Size(36, 32).Radius(RadiusMD).Center().AccessSelected(category == current)
+			if category == current {
+				b.Background(t.Tokens.Color("state-selected"))
+			} else if b.Hovered() {
+				b.Background(t.Tokens.Color("state-hover"))
+			}
+			t.focus(b, true)
+			b.Children(func() { n.Icon(ctx, emojiNavigation[strconv.Itoa(i)]).Size(20, 20) })
+			if b.Clicked() {
+				s.list.ScrollTo(row, n.Start)
+			}
+		}
+	})
+	n.List(ctx, &s.list, len(s.rows)).FillWidth().Height(330).Shrink(1).MinHeight(0).Rows(func(item n.ListRow) {
+		ctx, row := item.Context, s.rows[item.Index]
+		if row.emojis == nil {
+			n.Text(ctx, catalog.Categories[row.category].Name).Padding(8, 4).FillWidth()
+			return
+		}
+		n.Grid(ctx).FillWidth().Columns(emojiColumns).Children(func() {
+			for column, entry := range row.emojis {
+				label := entry.Code
+				if len(entry.Names) > 0 {
+					label = entry.Names[len(entry.Names)-1]
+				}
+				place, glyph := emojiPlace{item.Index, column}, emojiGlyph(entry.Code)
+				b := t.ButtonBase(ctx, !s.Open).Key(entry.Code).Label(label).Height(36).Radius(RadiusMD).Center()
+				if s.focus != nil && *s.focus == place {
+					s.focus = nil
+					b.Focus()
+				}
+				if b.Hovered() || b.Focused() {
+					b.Background(t.Tokens.Color("state-hover"))
+				}
+				t.focus(b, true)
+				if b.Focused() {
+					for _, key := range []n.Key{n.KeyLeft, n.KeyRight, n.KeyUp, n.KeyDown} {
+						if !b.Shortcut(0, key) {
+							continue
+						}
+						if next := emojiNextTo(s.rows, place, key); next != place {
+							focus(next)
+						} else if key == n.KeyUp {
+							search.Focus()
+						}
+					}
+				}
+				b.Children(func() { n.Text(ctx, glyph).FontSize(20) })
+				if b.Clicked() {
+					choose(glyph)
+				}
+			}
+		})
+	})
+}
+
 func emojiGlyph(code string) string {
 	var b strings.Builder
 	for _, part := range strings.Split(code, "-") {

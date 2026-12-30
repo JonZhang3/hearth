@@ -85,7 +85,8 @@ func (p *composerWorktreePicker) shown() composerPlace {
 	return composerPlace{}
 }
 
-// composerPlaces lists this computer first, then the Project's SSH hosts.
+// composerPlaces lists this computer first, once for all of the Project's folders on it,
+// then the Project's SSH hosts.
 func (d *desktop) composerPlaces(project c.ProjectWithWorktrees) []composerPlace {
 	if project.HostBindings == nil || len(*project.HostBindings) == 0 {
 		return []composerPlace{{label: d.tr.SshLocal()}}
@@ -93,24 +94,32 @@ func (d *desktop) composerPlaces(project c.ProjectWithWorktrees) []composerPlace
 	var local, remote []composerPlace
 	for _, binding := range *project.HostBindings {
 		if binding.Host.Kind != "ssh" || binding.Host.ConnectionProfileID == nil {
-			local = append(local, composerPlace{id: binding.ID, label: d.tr.SshLocal()})
+			if len(local) == 0 {
+				local = append(local, composerPlace{id: binding.ID, label: d.tr.SshLocal()})
+			}
 			continue
 		}
 		host := *binding.Host.ConnectionProfileID
-		place := composerPlace{id: binding.ID, label: host, host: host, status: d.sshAuth.connections[host].Status}
-		if target, ok := d.sshAuth.targets[host]; ok && target.Label != "" {
-			place.label = target.Label
-		} else if binding.Label != nil && *binding.Label != "" {
-			place.label = *binding.Label
-		}
-		remote = append(remote, place)
+		remote = append(remote, composerPlace{id: binding.ID, label: d.sshHostLabel(binding), host: host, status: d.sshAuth.connections[host].Status})
 	}
 	return append(local, remote...)
 }
 
+// sshHostLabel names the SSH host of a binding.
+func (d *desktop) sshHostLabel(binding c.ProjectHostBinding) string {
+	host := *binding.Host.ConnectionProfileID
+	if target, ok := d.sshAuth.targets[host]; ok && target.Label != "" {
+		return target.Label
+	}
+	if binding.Label != nil && *binding.Label != "" {
+		return *binding.Label
+	}
+	return host
+}
+
 // composerPlaceOf names the place a Worktree is on.
 func composerPlaceOf(project c.ProjectWithWorktrees, w c.Worktree, places []composerPlace) string {
-	if binding := worktreeBinding(project, w); binding != nil {
+	if binding := worktreeBinding(project, w); binding != nil && binding.Host.Kind == "ssh" {
 		return binding.ID
 	}
 	if i := slices.IndexFunc(places, func(p composerPlace) bool { return p.host == "" }); i >= 0 {
@@ -140,7 +149,7 @@ func composerLocalBranch(ref string) string {
 // and changes all three in one popup until the first message is sent.
 func (d *desktop) chatWorktreePicker(ctx *n.Context, view *chatView, project c.ProjectWithWorktrees, worktree c.Worktree, editable bool, textWidth float32) {
 	tr := d.tr
-	git := project.Project.VCS == "git"
+	git := worktreeInGit(project, worktree)
 	places := d.composerPlaces(project)
 	plan := view.plannedCheckout()
 	text, branch, host := composerWorktreeName(project, worktree), "", ""
@@ -156,6 +165,14 @@ func (d *desktop) chatWorktreePicker(ctx *n.Context, view *chatView, project c.P
 		}
 	default:
 		branch = composerLocalBranch(plan.Ref)
+	}
+	tooltip := ""
+	if folders := d.foldersFrom(worktree.ID); folders != nil && plan == nil && (worktree.IsMainWorktree || worktree.Shared()) {
+		// The Chat works in all folders, so the name and branch of one would mislead.
+		if worktree.IsMainWorktree {
+			text = tr.ProjectFoldersCount(len(folders))
+		}
+		branch, tooltip = "", d.folderBranches(folders)
 	}
 	icon := func() { drawWorktreeIcon(ctx, git) }
 	if view.checkout.preparing {
@@ -173,7 +190,7 @@ func (d *desktop) chatWorktreePicker(ctx *n.Context, view *chatView, project c.P
 	// What was picked; the popup reports only that something was.
 	target, checkout := worktree.ID, (*c.ChatCheckout)(nil)
 	d.chatContextPicker(ctx, view, editable, chatContextPickerOptions{
-		key: "worktree", label: tr.ChatChooseWorktree(), host: host, text: text, branch: branch, textWidth: textWidth, icon: icon,
+		key: "worktree", label: tr.ChatChooseWorktree(), host: host, text: text, branch: branch, tooltip: tooltip, textWidth: textWidth, icon: icon,
 		fitWidth: func(state *composerContextPicker) u.MorphPopoverFitWidth {
 			d.presentComposerWorktrees(&state.worktree, view, project, worktree, places)
 			return d.composerWorktreeWidth(ctx, &state.worktree)
@@ -195,6 +212,20 @@ func (d *desktop) chatWorktreePicker(ctx *n.Context, view *chatView, project c.P
 		}
 		return chosen
 	})
+}
+
+// folderBranches lists folders with their branches, a line for each.
+func (d *desktop) folderBranches(folders []panelFolder) string {
+	lines := make([]string, len(folders))
+	for i, folder := range folders {
+		lines[i] = folder.name
+		if folder.worktree == "" {
+			lines[i] += " · " + d.tr.PanelFolderOriginal()
+		} else if _, w := d.worktreeByID(folder.worktree); folder.git && w != nil && w.Branch != nil {
+			lines[i] += " · " + *w.Branch
+		}
+	}
+	return strings.Join(lines, "\n")
 }
 
 // composerWorktreeMenu has one row for each thing that can be chosen, with
@@ -297,8 +328,11 @@ func (d *desktop) composerWorktreeMenu(ctx *n.Context, view *chatView, state *co
 				t.FlyoutRow(ctx, &p.flyout, "custom-worktree", row, false, false)
 				if row.Clicked() && state.open {
 					state.open = false
-					choose, base := view.context.choose, p.base
-					d.openWorktreeCreateFor(project, p.place, nil, func(worktree string) { choose(worktree, nil) })
+					choose, base, binding := view.context.choose, p.base, p.repository.binding
+					if binding == "" {
+						binding = p.place
+					}
+					d.openWorktreeCreateFor(project, binding, nil, func(worktree string) { choose(worktree, nil) })
 					if base != "" {
 						d.startWorktreeCreateFrom(d.worktreeCreate, base)
 					}
@@ -326,7 +360,7 @@ func (d *desktop) composerBranchValue(p *composerWorktreePicker) string {
 		if p.target != "" {
 			branch = composerLocalBranch(p.target)
 		}
-		if len(p.worktrees) > 1 && option.name != branch {
+		if len(p.worktrees) > 1 && branch != "" && option.name != branch {
 			return option.name + " / " + branch
 		}
 		return branch
@@ -400,7 +434,7 @@ func (d *desktop) composerPlaceList(ctx *n.Context, view *chatView, state *compo
 	if !p.git {
 		// Without branches the place is all there is to choose.
 		for _, w := range project.Worktrees {
-			if w.Availability == "available" && composerPlaceOf(project, w, p.places) == id {
+			if w.Availability == "available" && !w.Beside() && composerPlaceOf(project, w, p.places) == id {
 				return "worktree:" + w.ID
 			}
 		}
@@ -483,10 +517,16 @@ func (d *desktop) composerBranchItems(ctx *n.Context, p *composerWorktreePicker,
 			group = option.worktree.ID
 			headings[group] = option.name
 		}
-		listed[option.branch] = true
-		add("worktree:"+option.worktree.ID, group, option.branch, "", p.bound && option.worktree.ID != p.worktreeID, option.name, option.path)
+		if composerRepositoryFor(project, option.worktree) == p.repository {
+			listed[option.branch] = true
+		}
+		title := option.branch
+		if title == "" { // A plain folder beside the repositories.
+			title = option.name
+		}
+		add("worktree:"+option.worktree.ID, group, title, "", p.bound && option.worktree.ID != p.worktreeID, option.name, option.path)
 	}
-	// A branch that a Worktree here has checked out is listed above.
+	// A branch that a Worktree of the repository has checked out is listed above.
 	eachSwitchableBranch(rows, func(ref c.SourceControlBranch) {
 		if ref.Kind == "local" && listed[ref.Name] {
 			return
@@ -671,7 +711,7 @@ func (d *desktop) presentComposerWorktrees(p *composerWorktreePicker, view *chat
 		plan = &c.ChatCheckout{}
 	}
 	p.places, p.worktreeID, p.current = places, current.ID, composerPlaceOf(project, current, places)
-	p.git, p.bound = project.Project.VCS == "git", view.presentedDraft().worktreeBound
+	p.git, p.bound = worktreeInGit(project, current), view.presentedDraft().worktreeBound
 	if !p.ready {
 		p.ready, p.place = true, p.current
 	}
@@ -690,7 +730,7 @@ func (d *desktop) presentComposerWorktrees(p *composerWorktreePicker, view *chat
 	}
 	p.worktrees, p.anchor = p.worktrees[:0], nil
 	for _, w := range project.Worktrees {
-		if w.Availability != "available" || composerPlaceOf(project, w, places) != p.place {
+		if w.Availability != "available" || w.Beside() || composerPlaceOf(project, w, places) != p.place {
 			continue
 		}
 		option := composerWorktreeOption{worktree: w, name: composerWorktreeName(project, w), path: worktreeDisplayPath(project, w)}
@@ -699,13 +739,9 @@ func (d *desktop) presentComposerWorktrees(p *composerWorktreePicker, view *chat
 		} else if p.git && w.Head != nil && *w.Head != "" {
 			option.branch = d.tr.SourceControlDetachedHead()
 		}
-		if w.IsMainWorktree {
-			// Where a new Chat usually goes, so Return picks it.
-			p.worktrees = slices.Insert(p.worktrees, 0, option)
-		} else {
-			p.worktrees = append(p.worktrees, option)
-		}
-		if p.anchor == nil || w.IsMainWorktree {
+		// The first is where a new Chat usually goes, so Return picks it.
+		p.worktrees = append(p.worktrees, option)
+		if p.anchor == nil {
 			p.anchor = &w
 		}
 	}
@@ -726,7 +762,7 @@ func (d *desktop) presentComposerWorktrees(p *composerWorktreePicker, view *chat
 		}
 		if p.fresh && p.defaultAsked != key {
 			p.defaultAsked = key
-			d.loadComposerBase(key, project.Project.ID, p.place)
+			d.loadComposerBase(key)
 		}
 	}
 	p.branches, p.defaultBase, p.defaultLoading = d.chat.composerBranches[key], "", false

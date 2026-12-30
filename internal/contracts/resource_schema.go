@@ -129,6 +129,14 @@ func (o *schemaObject) diskBaseline() *FileDiskBaseline {
 	return b
 }
 
+// checkout reads the Worktree that a Tab or file names beside that of its view.
+func (o *schemaObject) checkout() string {
+	if id := o.optionalText("checkout", 1, -1); id != nil {
+		return *id
+	}
+	return ""
+}
+
 var absoluteFilesystemPath = regexp.MustCompile(`^(?:/|[A-Za-z]:[\\/]|\\\\)`)
 
 // ParseFileTab ports FileTabSchema. External identities are read-only and must
@@ -136,6 +144,7 @@ var absoluteFilesystemPath = regexp.MustCompile(`^(?:/|[A-Za-z]:[\\/]|\\\\)`)
 func ParseFileTab(data []byte) (*FileTab, error) {
 	o := readSchemaObject(data)
 	t := &FileTab{ViewTabBase: o.tabBase("file", true), WorktreeID: o.text("worktreeId", 1, -1), RelativePath: o.text("relativePath", 1, 4096), ExternalPath: o.optionalText("externalPath", 1, 32768), ViewMode: o.oneOf("viewMode", "source", "preview", "split"), DirtyDraftContent: o.optionalText("dirtyDraftContent", 0, -1), DiskBaseline: o.diskBaseline()}
+	t.Checkout = o.checkout()
 	if t.ExternalPath != nil && (strings.ContainsRune(*t.ExternalPath, 0) || !absoluteFilesystemPath.MatchString(*t.ExternalPath)) {
 		o.fail("externalPath", "expected absolute filesystem identity without NUL")
 	}
@@ -160,6 +169,7 @@ func ParseGitDiffTab(data []byte) (*GitDiffTab, error) {
 		}
 		t.ExpandAll = &v
 	}
+	t.Checkout = o.checkout()
 	s := o.child("source")
 	t.Source = GitDiffSource{Kind: s.oneOf("kind", "status", "committed", "commit", "chat-activity"), Path: s.text("path", 1, 4096), PreviousPath: s.optionalText("previousPath", 1, 4096)}
 	switch t.Source.Kind {
@@ -173,6 +183,7 @@ func ParseGitDiffTab(data []byte) (*GitDiffTab, error) {
 		t.Source.Commit = s.text("commit", 1, 1024)
 	case "chat-activity":
 		t.Source.ThreadID, t.Source.ActivityID, t.Source.TurnID = s.text("threadId", 1, -1), s.text("activityId", 1, -1), s.optionalText("turnId", 1, -1)
+		t.Source.Checkout = s.checkout()
 	}
 	o.accept("source", s.err)
 	if o.err != nil {

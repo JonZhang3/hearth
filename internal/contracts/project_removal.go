@@ -26,6 +26,8 @@ type WorktreeRemoveInspection struct {
 	DefaultBaseRef *string  `json:"defaultBaseRef"`
 	MergeStatus    string   `json:"mergeStatus"`
 	Blockers       []string `json:"blockers"`
+	// DirtyCheckouts are the checkouts in the Worktree that have uncommitted changes.
+	DirtyCheckouts []string `json:"dirtyCheckouts,omitempty"`
 }
 
 type WorktreeRemoveInput struct {

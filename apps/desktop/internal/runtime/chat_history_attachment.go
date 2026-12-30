@@ -241,7 +241,7 @@ func (s *ChatService) historyFiles(ctx context.Context, in c.HistoryFileRequest,
 		matches := 0
 		best := 0
 		_, e = visitCodexRollout(ctx, codexHome(env, home), binding.id, func(r io.Reader) ([]byte, error) {
-			return scanCodexFiles(ctx, r, binding.id, worktree.Path, func(f historyFile) error {
+			return scanCodexFiles(ctx, r, binding.id, func(f historyFile) error {
 				if list {
 					refs = append(refs, f.ref)
 				} else if rank := f.codexMatch(in); rank > 0 && rank >= best {
@@ -316,7 +316,7 @@ func (f historyFile) codexMatch(in c.HistoryFileRequest) int {
 
 // Pair each response with its completion. The same file can be embedded in
 // one representation and referenced only by path in the other.
-func scanCodexFiles(ctx context.Context, r io.Reader, session, cwd string, emit func(historyFile) error) ([]byte, error) {
+func scanCodexFiles(ctx context.Context, r io.Reader, session string, emit func(historyFile) error) ([]byte, error) {
 	scan := bufio.NewScanner(r)
 	scan.Buffer(make([]byte, 64<<10), c.MaxRPCFrameBytes)
 	owner := false
@@ -394,11 +394,11 @@ func scanCodexFiles(ctx context.Context, r io.Reader, session, cwd string, emit 
 		var ev struct {
 			Type    string
 			Payload struct {
-				ID, Cwd, Type, Role string
-				Turn                string `json:"turn_id"`
-				Thread              string `json:"thread_id"`
-				Content             []codexRolloutPart
-				Item                struct {
+				ID, Type, Role string
+				Turn           string `json:"turn_id"`
+				Thread         string `json:"thread_id"`
+				Content        []codexRolloutPart
+				Item           struct {
 					Type, ID string
 					Content  []codexRolloutPart
 				}
@@ -415,7 +415,7 @@ func scanCodexFiles(ctx context.Context, r io.Reader, session, cwd string, emit 
 					return nil, err
 				}
 			}
-			owner = p.ID == session && sameHistoryPath(p.Cwd, cwd)
+			owner = p.ID == session
 			turn = ""
 		case !owner:
 			continue

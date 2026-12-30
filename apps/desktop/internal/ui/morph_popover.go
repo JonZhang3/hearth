@@ -120,7 +120,7 @@ func (t *Theme) MorphPopover(c *native.Context, s *MorphPopoverState, anchor nat
 		}
 		// A popover's own panel takes the focus order of its anchor, so Tab
 		// would find nothing in a panel that is modal itself.
-		body := native.Column(c).FillWidth().MinWidth(0)
+		body := native.Column(c).FillWidth().MinWidth(0).Shrink(1).MinHeight(0)
 		if *open {
 			t.Modal(body)
 		}

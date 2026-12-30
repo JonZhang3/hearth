@@ -45,8 +45,8 @@ type mcpLaunch struct {
 	// agentServer names Hearth's own chat tools for a CLI whose approval
 	// requests carry only that name.
 	agentServer   string
-	browserPolicy string
 	role          string // What roleInstructions gives for the Chat.
+	context       string // What agentContext gives for the Chat.
 	browserSource browserToolSource
 	skills        string // The disabledRevision it applies.
 	openCode2     bool   // The CLI to launch is OpenCode 2.
@@ -67,10 +67,9 @@ type mcpLaunch struct {
 	rules []string
 }
 
-// instructions are what the model is told besides the messages: how the Chat's
-// role works, and how to use the browser.
+// instructions are what the model is told besides the messages; see chat_agent_context.go.
 func (launch mcpLaunch) instructions() string {
-	return joinInstructions(launch.role, launch.browserPolicy)
+	return joinInstructions(launch.role, launch.context)
 }
 
 // joinInstructions puts the parts that say something into one text.

@@ -62,6 +62,8 @@ type runtimeRequests struct {
 	sidebar               *r.SidebarService
 	scripts               *r.ScriptService
 	removal               *r.ProjectRemoval
+	relink                *r.ProjectRelink
+	folders               *r.ProjectFolders
 	events                *r.RuntimeEventBus
 	sessions              *r.SessionService
 }
@@ -201,6 +203,12 @@ func (rpc *runtimeRequests) handle(ctx context.Context, request c.Request) (any,
 		return rpc.navigation.Snapshot()
 	case "worktree.createOptions", "worktree.references.search", "worktree.create":
 		return rpc.bindings.HandleWorktreeCreation(ctx, request, rpc.projects)
+	case "worktree.repository.add":
+		var input c.WorktreeRepositoryInput
+		if err := json.Unmarshal(request.Params, &input); err != nil {
+			return nil, err
+		}
+		return rpc.chats.AddRepository(ctx, input)
 	case "worktree.detach.inspect", "worktree.detach":
 		var input c.WorktreeRemoveInput
 		if err := json.Unmarshal(request.Params, &input); err != nil {
@@ -224,9 +232,15 @@ func (rpc *runtimeRequests) handle(ctx context.Context, request c.Request) (any,
 			return nil, &c.RuntimeError{Code: "WORKTREE_NOT_FOUND", Message: "The Worktree does not exist."}
 		}
 		return rpc.queue.Run(w.ProjectID, func() (any, error) {
+			checkouts, err := rpc.storage.WorktreeCheckouts(w.ID)
+			if err != nil {
+				return nil, err
+			}
 			result, err := rpc.projects.RemoveWorktree(ctx, input, rpc.snapshots, rpc.resources)
 			if err == nil {
-				rpc.navigation.ForgetWorktree(input.WorktreeID)
+				for _, checkout := range checkouts {
+					rpc.navigation.ForgetWorktree(checkout.ID)
+				}
 			}
 			return result, err
 		})
@@ -291,7 +305,7 @@ func (rpc *runtimeRequests) handle(ctx context.Context, request c.Request) (any,
 		if err := json.Unmarshal(request.Params, &host); err != nil || host.ConnectionProfileID == "" {
 			return nil, &c.RuntimeError{Code: "INVALID_PARAMS", Message: "An SSH host is required."}
 		}
-		path, err := c.ParseProjectDirectoryInput(request.Params)
+		folder, err := c.ParseProjectDirectoryInput(request.Params)
 		if err != nil {
 			return nil, err
 		}
@@ -299,7 +313,7 @@ func (rpc *runtimeRequests) handle(ctx context.Context, request c.Request) (any,
 		if err != nil {
 			return nil, err
 		}
-		params, _ := json.Marshal(map[string]string{"path": path})
+		params, _ := json.Marshal(folder)
 		return client.Request(ctx, "project.directory.list", params, r.RemoteRPCOptions{})
 	case "project.host.add":
 		input, err := c.ParseRemoteProjectAddInput(request.Params)
@@ -406,6 +420,12 @@ func (rpc *runtimeRequests) handle(ctx context.Context, request c.Request) (any,
 		return rpc.scripts.Handle(ctx, request)
 	case "project.remove.inspect", "project.remove":
 		return rpc.removal.Handle(ctx, request)
+	case "project.relink":
+		return rpc.relink.Handle(ctx, request)
+	case "project.folders.inspect", "project.folders.add", "project.folder.remove", "project.folder.first":
+		return rpc.folders.Handle(ctx, request)
+	case "project.add":
+		return rpc.projects.HandleLocalProjectMutation(ctx, request, nil)
 	case "project.icon.read":
 		var input struct {
 			ProjectID string `json:"projectId"`
@@ -432,7 +452,23 @@ func (rpc *runtimeRequests) handle(ctx context.Context, request c.Request) (any,
 		return rpc.queue.Run(id, func() (any, error) {
 			return rpc.projects.RefreshLocal(ctx, id)
 		})
-	case "project.create", "project.add", "project.clone":
+	case "project.folder.resolve":
+		var host struct {
+			ConnectionProfileID string `json:"connectionProfileId"`
+		}
+		if err := json.Unmarshal(request.Params, &host); err != nil || host.ConnectionProfileID == "" {
+			return nil, &c.RuntimeError{Code: "INVALID_PARAMS", Message: "An SSH host is required."}
+		}
+		request.Method = "project.directory.resolve"
+		return rpc.bindings.HandleFolder(ctx, host.ConnectionProfileID, request)
+	case "project.folder.clone", "project.folder.discard":
+		input, err := c.ParseProjectFolderDiscardInput(request.Params)
+		if err != nil {
+			return nil, err
+		}
+		if input.ConnectionProfileID != "" {
+			return rpc.bindings.HandleFolder(ctx, input.ConnectionProfileID, request)
+		}
 		return rpc.projects.HandleLocalProjectMutation(ctx, request, func(event c.RuntimeEvent) {
 			if _, err := rpc.events.Publish(event); err != nil {
 				log.Printf("clone progress: %v", err)

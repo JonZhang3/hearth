@@ -377,15 +377,22 @@ func (d *desktop) layoutRightSidebar(row n.Element, widths app.ShellWidths) righ
 	f.start = max(0, rowWidth-f.shown)
 	d.rightSidebar.filling, d.rightSidebar.fills = f.fill, f.expanded
 	if f.open {
-		f.view = d.explorerView()
+		f.view = d.panelExplorerView()
 		// Opening reveals the panel at its saved width. Beyond it, the panel
 		// follows the clip, so expanding keeps the header's end in view and
 		// restoring leaves no gap.
 		d.rightSidebar.panelWidth = max(widths.Tools, f.shown)
 	} else {
 		d.rightSidebar.resizing = false
-		if f.shown > 0 && d.data.Session != nil && d.explorer.activeWorktree == d.data.Session.WorktreeID {
-			f.view = d.explorer.views[d.explorer.activeWorktree]
+		if f.shown > 0 && d.data.Session != nil {
+			// The closing panel keeps its tree, but none is made for it.
+			worktree := d.data.Session.WorktreeID
+			if folder, ok := d.panelFolder(false); ok && folder.worktree != "" {
+				worktree = folder.worktree
+			}
+			if slices.Contains(d.explorer.activeWorktrees, worktree) {
+				f.view = d.explorer.views[worktree]
+			}
 		}
 	}
 	return f
@@ -465,9 +472,21 @@ func (d *desktop) rightSidebarTools(ctx *n.Context, v *explorerView, startInset 
 		}
 		switch *sidebar.ActiveTool {
 		case "file-explorer":
+			if folder, ok := d.panelFolder(false); ok && folder.worktree == "" {
+				d.panelFolderMissing(ctx.Key("file-explorer"), folder, false)
+				return
+			}
 			d.renderFileExplorer(ctx.Key("file-explorer"), v)
 		case "source-control":
-			d.sourcePanel(ctx.Key("source-control"), v.worktree)
+			folder, ok := d.panelFolder(true)
+			if !ok {
+				folder.worktree = worktree
+			}
+			if folder.worktree == "" {
+				d.panelFolderMissing(ctx.Key("source-control"), folder, true)
+				return
+			}
+			d.sourcePanel(ctx.Key("source-control"), folder.worktree)
 		}
 	}
 	d.theme.MorphingTabs(ctx, d.rightSidebar.tools, u.MorphingTabsOptions{Items: items, Value: active, AriaLabel: d.tr.ViewTools(), StartContent: headerStartSpace(startInset), PanelOverlay: renderActiveTool, Callbacks: u.MorphingTabsCallbacks{OnValueChange: func(id string) {

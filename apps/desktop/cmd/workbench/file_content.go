@@ -67,15 +67,20 @@ func (d *desktop) openExplorerFile(v *explorerView, p string) {
 // right Sidebar, beside what asked for it. Outside the Sidebar, a file that is
 // already open shows where it is.
 func (d *desktop) openExplorerFileAt(v *explorerView, p string, line, column int, sidebar bool) {
-	if v == nil || d.worktreeBusy(v.worktree) || d.data.Session == nil || d.data.Session.WorktreeID != v.worktree {
+	if v == nil || d.worktreeBusy(v.worktree) || !d.viewShows(v.worktree) {
 		return
 	}
+	worktree := d.data.Session.WorktreeID
+	shows := func(tab c.ViewTab) (*c.FileTab, bool) {
+		file, ok := tab.(*c.FileTab)
+		return file, ok && file.RelativePath == p && file.ExternalPath == nil && file.In() == v.worktree
+	}
 	for _, tab := range d.data.Session.Tabs {
-		if file, ok := tab.(*c.FileTab); ok && file.RelativePath == p && file.ExternalPath == nil && !d.fileCloseQueued(file) {
+		if file, ok := shows(tab); ok && !d.fileCloseQueued(file) {
 			show := func() { d.activateChatTab(file.ID) }
 			if sidebar && !containsTool(d.data.Session.Sidebar.TabIDs, file.ID) {
 				show = func() {
-					d.changeChatView(v.worktree, func(current *c.ChatView) (*c.ChatView, error) {
+					d.changeChatView(worktree, func(current *c.ChatView) (*c.ChatView, error) {
 						return core.OpenViewSidebarTab(current, file)
 					})
 				}
@@ -95,17 +100,21 @@ func (d *desktop) openExplorerFileAt(v *explorerView, p string, line, column int
 	}
 	// Every Chat's view names this file's Tab the same way, so they share its
 	// editor and unsaved draft.
-	tab := &c.FileTab{ViewTabBase: c.ViewTabBase{ID: core.FileTabID(v.worktree, p), Kind: "file", Title: path.Base(p), CreatedAt: time.Now().UTC().Format(time.RFC3339Nano), Status: "ready"}, WorktreeID: v.worktree, RelativePath: p, ViewMode: "preview"}
+	checkout, identity := d.checkoutBeside(v.worktree), p
+	if checkout != "" {
+		identity = checkout + "\x00" + p
+	}
+	tab := &c.FileTab{ViewTabBase: c.ViewTabBase{ID: core.FileTabID(worktree, identity), Kind: "file", Title: path.Base(p), CreatedAt: time.Now().UTC().Format(time.RFC3339Nano), Status: "ready"}, WorktreeID: worktree, Checkout: checkout, RelativePath: p, ViewMode: "preview"}
 	if line > 0 {
 		tab.ViewMode = "source"
 	}
 	// Resolve the path again in the queue so two opens share one file tab.
 	var opened *c.FileTab
 	d.worktreeWrites = append(d.worktreeWrites, viewWrite{
-		worktreeID: v.worktree,
+		worktreeID: worktree,
 		transform: func(current *c.ChatView) (*c.ChatView, error) {
 			for _, item := range current.Tabs {
-				if file, ok := item.(*c.FileTab); ok && file.RelativePath == p && file.ExternalPath == nil {
+				if file, ok := shows(item); ok {
 					opened = file
 					if sidebar {
 						return core.OpenViewSidebarTab(current, file)
@@ -127,7 +136,7 @@ func (d *desktop) openExplorerFileAt(v *explorerView, p string, line, column int
 			if opened == nil {
 				return
 			}
-			d.revealOpenedTab(v.worktree, opened.ID)
+			d.revealOpenedTab(worktree, opened.ID)
 			if line > 0 {
 				view := d.fileView(opened)
 				view.location = &editor.Pos{Line: line - 1, Col: max(0, column-1)}
@@ -187,7 +196,7 @@ func (d *desktop) fileView(tab *c.FileTab) *fileView {
 			err = d.client.Request(ctx, "terminal.link.read", terminalFileRequest(tab), &external)
 			result = &external
 		} else {
-			result, err = d.client.ReadEditorFile(context.Background(), tab.WorktreeID, tab.RelativePath, recoverText)
+			result, err = d.client.ReadEditorFile(context.Background(), tab.In(), tab.RelativePath, recoverText)
 		}
 		mygo.RunOnMain(func() {
 			if d.explorer.files[tab.ID] != v {
@@ -325,24 +334,24 @@ func (d *desktop) saveEncodedFile(tab *c.FileTab, v *fileView) bool {
 }
 
 func (d *desktop) writeFile(tab *c.FileTab, v *fileView, baseline c.FileDiskBaseline) bool {
-	if d.resourceRestartActive() || tab.ExternalPath != nil || d.fileCloseQueued(tab) || v.saving || v.loading || v.result == nil || (v.result.Kind != "text" && tab.DirtyDraftContent == nil) || d.fileClose.pending && d.fileClose.application || d.explorerMutationLocked(tab.WorktreeID, tab.RelativePath) {
+	if d.resourceRestartActive() || tab.ExternalPath != nil || d.fileCloseQueued(tab) || v.saving || v.loading || v.result == nil || (v.result.Kind != "text" && tab.DirtyDraftContent == nil) || d.fileClose.pending && d.fileClose.application || d.explorerMutationLocked(tab.In(), tab.RelativePath) {
 		return false
 	}
 	v.saving = true
 	v.diskRead++
 	v.autoSavePending = false
 	v.saveDone = make(chan struct{})
-	v.saveWorktree, v.savePath = tab.WorktreeID, tab.RelativePath
+	v.saveWorktree, v.savePath = tab.In(), tab.RelativePath
 	v.saveFailure = ""
 	content := v.content
-	id, relative := tab.WorktreeID, tab.RelativePath
+	id, checkout, relative := tab.WorktreeID, tab.In(), tab.RelativePath
 	d.runCloseWork(func() {
 		var response struct {
 			Status   string              `json:"status"`
 			Result   *c.FileReadResult   `json:"result"`
 			Baseline *c.FileDiskBaseline `json:"baseline"`
 		}
-		err := d.client.Request(context.Background(), "files.writeTextConditional", c.FileRequest{WorktreeID: id, RelativePath: relative, Content: content, Baseline: &baseline}, &response)
+		err := d.client.Request(context.Background(), "files.writeTextConditional", c.FileRequest{WorktreeID: checkout, RelativePath: relative, Content: content, Baseline: &baseline}, &response)
 		mygo.RunOnMain(func() {
 			done := v.saveDone
 			defer close(done)
@@ -435,7 +444,7 @@ func (d *desktop) fileWithoutPreview(ctx *n.Context, tab *c.FileTab, explain boo
 			return
 		}
 		if d.theme.Button(ctx, u.ButtonOptions{Label: d.tr.FileExplorerOpenContainingFolder(), Variant: u.ButtonGhost}).Clicked() {
-			d.explorerAction(d.explorerView(), &c.DirectoryEntry{Name: tab.Title, RelativePath: tab.RelativePath, Kind: "file"}, "reveal")
+			d.explorerAction(d.explorerViewOf(tab.In()), &c.DirectoryEntry{Name: tab.Title, RelativePath: tab.RelativePath, Kind: "file"}, "reveal")
 		}
 	})
 }
@@ -447,7 +456,7 @@ func (d *desktop) externalFileSystemButton(ctx *n.Context, tab *c.FileTab) {
 }
 
 func (d *desktop) refreshWatchedFiles(v *explorerView, changes []app.ExplorerWatchChange) {
-	if d.data.Session == nil || d.data.Session.WorktreeID != v.worktree {
+	if d.data.Session == nil {
 		return
 	}
 	changed := make(app.ExplorerSubtrees, len(changes))
@@ -456,7 +465,7 @@ func (d *desktop) refreshWatchedFiles(v *explorerView, changes []app.ExplorerWat
 	}
 	for _, tab := range d.data.Session.Tabs {
 		file, ok := tab.(*c.FileTab)
-		if !ok || file.ExternalPath != nil {
+		if !ok || file.ExternalPath != nil || file.In() != v.worktree {
 			continue
 		}
 		view := d.explorer.files[file.ID]

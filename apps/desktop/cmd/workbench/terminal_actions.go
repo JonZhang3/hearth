@@ -57,6 +57,7 @@ func (d *desktop) openTerminalWorktreeTarget(target c.TerminalLink) {
 			}
 			v.dirty = true
 		}
+		d.showPanelCheckout(target.WorktreeID)
 		d.openViewTool(target.WorktreeID, "file-explorer")
 	}
 }

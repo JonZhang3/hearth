@@ -219,7 +219,7 @@ func (d *desktop) worktreeRemovalDialog(ctx *n.Context) {
 			if s.worktree.Path != "" {
 				path := s.worktree.Path
 				if s.remoteHost == "" {
-					path = homeRelativePath(path)
+					path = homeRelativePath(worktreeFolder(s.worktree))
 				}
 				n.Text(ctx, path).Font(t.CodeFont).FontSize(t.UIFontSize).MaxWidthPercent(100).
 					Wrap().Selectable().Background(t.Tokens.Color("muted")).
@@ -264,7 +264,14 @@ func (d *desktop) worktreeRemovalDialog(ctx *n.Context) {
 				if s.remoteHost != "" {
 					t.FieldError(ctx, tr.NavigationDetachWorktreeBlocked())
 				} else {
-					d.removalBlockers(ctx, blockers)
+					var dirty []string
+					// Only a Project with several folders has to tell which one it is.
+					if project, _ := d.worktreeByID(s.worktree.ID); project != nil && len(localFolders(*project)) > 1 {
+						for _, checkout := range s.inspection.DirtyCheckouts {
+							dirty = append(dirty, d.checkoutName(checkout))
+						}
+					}
+					d.removalBlockers(ctx, blockers, dirty)
 				}
 			}
 			if locked {
@@ -353,8 +360,9 @@ func (d *desktop) commitSidebarWorktreeRemoval(s *sidebarWorktreeRemoval) {
 }
 
 // removalBlockers lists what stops a Worktree or Project from being removed,
-// one readable line per Runtime blocker code.
-func (d *desktop) removalBlockers(ctx *n.Context, blockers []string) {
+// one readable line per Runtime blocker code. dirty names the repositories with uncommitted
+// changes where that is not clear from the place.
+func (d *desktop) removalBlockers(ctx *n.Context, blockers, dirty []string) {
 	t, tr := d.theme, d.tr
 	n.Column(ctx).FillWidth().Gap(2).Role(n.RoleAlert).Children(func() {
 		t.FieldError(ctx, tr.NavigationRemovalBlockedTitle()).Role(n.RoleNone)
@@ -365,6 +373,9 @@ func (d *desktop) removalBlockers(ctx *n.Context, blockers []string) {
 				text = tr.NavigationBlockerMainWorktree()
 			case "dirty-files":
 				text = tr.NavigationBlockerDirtyFiles()
+				if len(dirty) > 0 {
+					text = tr.NavigationBlockerDirtyRepositories(strings.Join(dirty, ", "))
+				}
 			case "dirty-draft":
 				text = tr.NavigationBlockerDirtyDraft()
 			case "running-terminal":

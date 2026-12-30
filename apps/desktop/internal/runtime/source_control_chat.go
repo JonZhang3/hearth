@@ -142,13 +142,24 @@ type chatsHeld struct {
 
 func (e *chatsHeld) Unwrap() error { return e.error }
 
-// holdChats keeps every Chat of a Worktree from starting until release. It
-// fails when one other than except, side chats included, works there.
+// holdChats keeps every Chat that can change a Worktree from starting until release:
+// its own ones and, for a folder of a Project, those in the Project's other folders. It
+// fails when one other than except, side chats included, is at work.
 func (s *SQLiteStorage) holdChats(ctx context.Context, worktree, except string) (release func(), err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.held[worktree] != nil {
-		return nil, sshPromptError("GIT_SWITCH_RUNNING", "The branch of this Worktree is being switched.")
+	places, err := s.sharedCheckoutsLocked(ctx, worktree)
+	if err != nil {
+		return nil, err
+	}
+	for _, place := range places {
+		if s.held[place] != nil {
+			return nil, sshPromptError("GIT_SWITCH_RUNNING", "The branch of this Worktree is being switched.")
+		}
+	}
+	shared, err := json.Marshal(places)
+	if err != nil {
+		return nil, err
 	}
 	resending, err := json.Marshal(slices.AppendSeq([]string{}, maps.Keys(s.resending)))
 	if err != nil {
@@ -156,24 +167,54 @@ func (s *SQLiteStorage) holdChats(ctx context.Context, worktree, except string) 
 	}
 	var running bool
 	if err := s.conn.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM chat_threads t WHERE t.thread_id<>? AND
-		(json_extract(t.snapshot_json,'$.status')='running' OR t.thread_id IN (SELECT value FROM json_each(?))) AND `+chatSQL(chatThreadInWorktree, "t")+`)`,
-		except, string(resending), worktree).Scan(&running); err != nil {
+		(json_extract(t.snapshot_json,'$.status')='running' OR t.thread_id IN (SELECT value FROM json_each(?)))
+		AND `+chatSQL(chatThreadWorktreeID, "t")+` IN (SELECT value FROM json_each(?)))`,
+		except, string(resending), string(shared)).Scan(&running); err != nil {
 		return nil, err
 	}
 	if running {
-		return nil, sshPromptError("GIT_SWITCH_CHAT_RUNNING", "Another Chat is working in this Worktree.")
+		return nil, sshPromptError("GIT_SWITCH_CHAT_RUNNING", "Another Chat that can change this Worktree is working.")
 	}
 	done := make(chan struct{})
 	if s.held == nil {
 		s.held = map[string]chan struct{}{}
 	}
-	s.held[worktree] = done
+	for _, place := range places {
+		s.held[place] = done
+	}
 	return func() {
 		s.mu.Lock()
 		defer s.mu.Unlock()
-		delete(s.held, worktree)
+		for _, place := range places {
+			delete(s.held, place)
+		}
 		close(done)
 	}, nil
+}
+
+// sharedCheckoutsLocked lists a checkout with those whose Chats may change it as freely
+// as its own: the main checkouts of one Project do so with each other, and so do the
+// repositories in one Worktree.
+func (s *SQLiteStorage) sharedCheckoutsLocked(ctx context.Context, worktree string) ([]string, error) {
+	rows, err := s.conn.QueryContext(ctx, `SELECT o.id FROM worktrees w
+		JOIN project_host_bindings b ON b.id=w.binding_id AND b.host_key='local'
+		JOIN project_host_bindings ob ON ob.project_id=b.project_id AND ob.host_key='local'
+		JOIN worktrees o ON o.binding_id=ob.id AND o.is_main_worktree
+		WHERE w.id=?1 AND w.is_main_worktree AND o.id<>w.id
+		UNION ALL SELECT o.id FROM worktrees w JOIN worktrees o ON o.owner_worktree_id=w.owner_worktree_id WHERE w.id=?1 AND o.id<>w.id`, worktree)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	places := []string{worktree}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		places = append(places, id)
+	}
+	return places, rows.Err()
 }
 
 // startUnheld has work that starts on its own, which no one would send again,

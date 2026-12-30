@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/url"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	c "github.com/JonZhang3/hearth/internal/contracts"
@@ -146,23 +147,45 @@ func openCodeEditedParts(part map[string]any) []fileEdit {
 	if state["status"] != "completed" {
 		return nil
 	}
-	switch part["tool"] {
-	case "edit", "write":
-		if path := chatProviderString(chatProviderObject(state, "input"), "filePath", "path"); path != "" {
-			files = append(files, fileEdit{Path: path})
+	input, metadata := chatProviderObject(state, "input"), chatProviderObject(state, "metadata")
+	tool, _ := part["tool"].(string)
+	if !slices.Contains([]string{"edit", "write", "apply_patch", "patch"}, tool) {
+		return nil
+	}
+	// The changes matter for files outside the project, which OpenCode's own summary of
+	// the turn leaves out.
+	for _, v := range historyRows(metadata["files"]) {
+		f := accountObject(v)
+		file := fileEdit{Path: chatProviderString(f, "filePath", "relativePath", "file"), Parts: openCodePatchEdits(f, "patch")}
+		if dst := chatProviderString(f, "movePath"); dst != "" {
+			file.PreviousPath, file.Path = file.Path, dst
 		}
-	case "apply_patch", "patch":
-		for _, v := range historyRows(chatProviderObject(state, "metadata")["files"]) {
-			f := accountObject(v)
-			path := chatProviderString(f, "filePath", "relativePath", "file")
-			file := fileEdit{Path: path}
-			if dst := chatProviderString(f, "movePath"); dst != "" {
-				file.PreviousPath, file.Path = path, dst
-			}
-			files = append(files, file)
+		if kind := chatProviderString(f, "type", "status"); (kind == "delete" || kind == "deleted") && len(file.Parts) == 1 {
+			file.Before, file.After, file.Parts = &file.Parts[0].Old, new(""), nil
 		}
+		files = append(files, file)
+	}
+	// OpenCode 1 names the file of these tools only in what they were given.
+	if path := chatProviderString(input, "filePath", "path"); path != "" && len(files) == 0 && (tool == "edit" || tool == "write") {
+		file := fileEdit{Path: path}
+		if content, ok := input["content"].(string); !ok {
+			file.Parts = openCodePatchEdits(metadata, "diff")
+		} else if file.After = &content; metadata["exists"] == false {
+			file.Before = new("")
+		}
+		files = append(files, file)
 	}
 	return files
+}
+
+// openCodePatchEdits reads a patch, from which OpenCode 1 removes the indentation that all
+// lines share.
+func openCodePatchEdits(object map[string]any, key string) []textEdit {
+	edits := patchTextEdits(chatProviderString(object, key))
+	for i := range edits {
+		edits[i].Trimmed = true
+	}
+	return edits
 }
 
 func openCodeTodos(state map[string]any) any {

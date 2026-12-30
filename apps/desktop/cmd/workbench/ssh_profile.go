@@ -296,9 +296,6 @@ func (d *desktop) saveSSHProfile(s *sshProfileForm, onSaved func(c.SSHTarget)) {
 				s.original = *saved
 				s.id = saved.ID
 				d.settings.ssh.loaded = false
-				if state := d.projectAdd; state != nil && &state.remote.profile == s {
-					d.loadProjectAddHosts(state)
-				}
 				finish := func() { s.open = false; onSaved(*saved) }
 				enabled := false
 				for _, key := range d.sshAuth.keys[s.id] {

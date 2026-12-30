@@ -221,15 +221,14 @@ func TestAntigravityMcpTools(t *testing.T) {
 		Servers []struct{ Name string } `json:"mcpServers"`
 		Meta    struct {
 			Antigravity struct {
-				Eager        []string                `json:"eagerMcpServers"`
-				SystemPrompt struct{ Append string } `json:"systemPrompt"`
+				Eager []string `json:"eagerMcpServers"`
 			}
 		} `json:"_meta"`
 	}
 	if err := json.Unmarshal(raw, &opened); err != nil {
 		t.Fatal(err)
 	}
-	if len(opened.Servers) != 2 || opened.Servers[1].Name != "hearth_browser_2" || !slices.Equal(opened.Meta.Antigravity.Eager, []string{"hearth_agents", "hearth_browser_2"}) || opened.Meta.Antigravity.SystemPrompt.Append != browserRoutingInstruction {
+	if len(opened.Servers) != 2 || opened.Servers[1].Name != "hearth_browser_2" || !slices.Equal(opened.Meta.Antigravity.Eager, []string{"hearth_agents", "hearth_browser_2"}) {
 		t.Fatalf("the session opened with %s", raw)
 	}
 }
@@ -357,7 +356,7 @@ func testCopiesAndImports(t *testing.T, kind, transcript, log string) {
 	f.replies = append(f.replies, kind+":delta")
 	settledReplies(t, f.service, f.storage, f.replies...)
 	question := ask(side.Thread.ID, "echo")
-	if got := texts(question.Session); question.Session == alpha.Session || len(got) != len(whole)+4 || !strings.HasPrefix(question.Text, "echo") || !strings.Contains(question.Text, sideReadInstruction("chat")) {
+	if got := texts(question.Session); question.Session == alpha.Session || len(got) != len(whole)+4 || !strings.HasPrefix(question.Text, "echo") || !strings.Contains(question.System+question.Text, "read_thread with threadId chat ") {
 		t.Fatalf("the side chat sent %q in %q", question.Text, got)
 	}
 	if got := texts(alpha.Session); len(got) != len(whole)+2 {

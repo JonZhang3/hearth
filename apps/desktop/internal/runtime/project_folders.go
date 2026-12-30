@@ -1,0 +1,303 @@
+package runtime
+
+import (
+	"context"
+	"errors"
+	"path/filepath"
+	"slices"
+
+	c "github.com/JonZhang3/hearth/internal/contracts"
+	"github.com/google/uuid"
+)
+
+// ProjectFolders changes which folders on this computer a Project has.
+type ProjectFolders struct {
+	projects *ProjectAdder
+	removal  *ProjectRemoval
+}
+
+func NewProjectFolders(projects *ProjectAdder, removal *ProjectRemoval) *ProjectFolders {
+	if projects == nil || removal == nil {
+		panic("project folders require Projects and their live owners")
+	}
+	return &ProjectFolders{projects: projects, removal: removal}
+}
+
+// projectFoldersKey orders the changes of Projects' folders, so that two requests can't
+// both make a Project of the same ones.
+const projectFoldersKey = "project-folders"
+
+func (s *ProjectFolders) Handle(ctx context.Context, request c.Request) (any, error) {
+	switch request.Method {
+	case "project.folders.inspect", "project.folders.add":
+		input, err := c.ParseProjectFoldersInput(request.Params)
+		if err != nil {
+			return nil, err
+		}
+		if request.Method == "project.folders.inspect" {
+			return s.inspect(ctx, *input)
+		}
+		return s.removal.queue.Run(projectFoldersKey, func() (any, error) { return s.add(ctx, *input) })
+	case "project.folder.remove", "project.folder.first":
+		input, err := c.ParseProjectFolderInput(request.Params)
+		if err != nil {
+			return nil, err
+		}
+		return s.removal.queue.Run(projectFoldersKey, func() (any, error) {
+			return s.removal.queue.Run(input.ProjectID, func() (any, error) {
+				folder, err := s.folder(*input)
+				if err != nil {
+					return nil, err
+				}
+				if request.Method == "project.folder.first" {
+					err = s.putFirst(*folder)
+				} else {
+					err = s.remove(ctx, *folder)
+				}
+				if err != nil {
+					return nil, err
+				}
+				return s.projects.storage.ListProjects()
+			})
+		})
+	}
+	return nil, errors.New("unsupported Project folder method")
+}
+
+// folder finds a local folder of a Project that has others too.
+func (s *ProjectFolders) folder(input c.ProjectFolderInput) (*c.ProjectHostBinding, error) {
+	_, folders, err := s.projects.localFolders(input.ProjectID)
+	if err != nil {
+		return nil, err
+	}
+	at := slices.IndexFunc(folders, func(folder c.ProjectHostBinding) bool { return folder.ID == input.BindingID })
+	if at < 0 {
+		return nil, sshPromptError("PROJECT_FOLDER_NOT_FOUND", "The Project no longer has this folder.")
+	}
+	if len(folders) == 1 {
+		return nil, sshPromptError("PROJECT_FOLDER_LAST", "This is the only folder of the Project.")
+	}
+	return &folders[at], nil
+}
+
+// find resolves the folders at paths, each once. Those inside one another can't
+// be in one Project, as one file would then belong to two of its folders.
+func (s *ProjectFolders) find(ctx context.Context, paths []string) ([]localFolder, error) {
+	var found []localFolder
+	for _, path := range paths {
+		root, err := s.projects.directory(path)
+		if err != nil {
+			return nil, &c.RuntimeError{Code: "PROJECT_PATH_UNAVAILABLE", Message: "The folder can't be opened.", Details: map[string]any{"path": path}}
+		}
+		folder := localFolder{root: root, vcs: "none", records: s.projects.inspect(ctx, root)}
+		if len(folder.records) > 0 {
+			folder.vcs = "git"
+			if folder.root, err = s.projects.directory(folder.records[0].path); err != nil {
+				return nil, err
+			}
+		}
+		if err := s.projects.outsideWorkRoot(folder.root); err != nil {
+			return nil, err
+		}
+		if slices.ContainsFunc(found, func(other localFolder) bool { return other.root == folder.root }) {
+			continue
+		}
+		for _, other := range found {
+			if err := apart(other.root, folder.root); err != nil {
+				return nil, err
+			}
+		}
+		found = append(found, folder)
+	}
+	return found, ctx.Err()
+}
+
+// apart refuses two folders one of which holds the other.
+func apart(a, b string) error {
+	if pathContains(b, a) {
+		a, b = b, a
+	}
+	if !pathContains(a, b) {
+		return nil
+	}
+	return &c.RuntimeError{Code: "PROJECT_FOLDER_NESTED", Message: b + " is inside " + a + ".", Details: map[string]any{"path": b, "folder": a}}
+}
+
+// inspect tells what a new Project of the folders would be.
+func (s *ProjectFolders) inspect(ctx context.Context, input c.ProjectFoldersInput) (*c.ProjectFoldersInspection, error) {
+	folders, err := s.find(ctx, input.Paths)
+	if err != nil {
+		return nil, err
+	}
+	result := &c.ProjectFoldersInspection{}
+	for _, folder := range folders {
+		result.Folders = append(result.Folders, c.ProjectFolder{Path: folder.root, VCS: folder.vcs})
+	}
+	if only := folders[0]; len(folders) > 1 {
+		return result, nil
+	} else if only.vcs == "none" {
+		result.Folders[0].Repositories = s.projects.repositoriesIn(ctx, only.root)
+	} else if result.Relink, err = s.projects.relinkCandidate(ctx, only.root); err != nil {
+		return nil, err
+	}
+	return result, nil
+}
+
+// add gives the folders to a stored Project, or to a new one unless a Project has exactly
+// these. Other Projects that have some of them stay as they are.
+func (s *ProjectFolders) add(ctx context.Context, input c.ProjectFoldersInput) (saved *c.ProjectWithWorktrees, err error) {
+	made := map[string]bool{}
+	defer func() {
+		if err != nil {
+			for path, existed := range made {
+				_ = clearFolder(path, existed)
+			}
+		}
+	}()
+	for _, path := range input.Create {
+		target, existed, err := s.projects.createRepository(ctx, c.ProjectCreateInput{Name: filepath.Base(path), ParentPath: filepath.Dir(path)})
+		if err != nil {
+			return nil, err
+		}
+		made[target] = existed
+	}
+	for _, path := range input.Initialize {
+		if err := s.projects.initialize(ctx, path); err != nil {
+			return nil, err
+		}
+	}
+	folders, err := s.find(ctx, input.Paths)
+	if err != nil {
+		return nil, err
+	}
+	storage := s.projects.storage
+	var project c.Project
+	if input.ProjectID == "" {
+		if !input.Partial {
+			if there, err := s.reopen(folders, input.Paths); err != nil || there != nil {
+				return there, err
+			}
+		}
+		name := input.Name
+		if name == "" {
+			name = filepath.Base(folders[0].root)
+		}
+		project = newProject(name)
+		project.RootPath = folders[0].root
+	} else {
+		stored, _, err := s.projects.localFolders(input.ProjectID)
+		if err != nil {
+			return nil, err
+		}
+		if stored.ID == c.StandaloneProjectID {
+			return nil, sshPromptError("PROJECT_NOT_FOUND", "The Project does not exist.")
+		}
+		project = *stored
+		own, err := storage.ListProjectHostBindings(project.ID)
+		if err != nil {
+			return nil, err
+		}
+		for _, folder := range folders {
+			if err := fits(own, "", folder.root); err != nil {
+				return nil, err
+			}
+		}
+	}
+	_, err = s.removal.queue.Run(project.ID, func() (any, error) {
+		added := make([]newFolder, 0, len(folders))
+		for _, folder := range folders {
+			worktrees, err := s.projects.checkouts(project.ID, folder)
+			if err != nil {
+				return nil, err
+			}
+			value := project
+			value.RootPath, value.VCS, value.CreatedAt, value.UpdatedAt = folder.root, folder.vcs, chatNow(), chatNow()
+			added = append(added, newFolder{binding: newLocalFolder("local:"+uuid.NewString(), value), worktrees: worktrees})
+		}
+		return nil, storage.addProjectFolders(project, added)
+	})
+	if err != nil {
+		return nil, err
+	}
+	if input.ProjectID == "" && s.projects.captureIcon != nil {
+		_ = s.projects.captureIcon(ctx, project)
+	}
+	return s.projects.projectWithWorktrees(project.ID)
+}
+
+// reopen shows the stored Project that the folders lead to, as the person chose them at
+// paths, or returns nil if there is none; see projectOf.
+func (s *ProjectFolders) reopen(folders []localFolder, paths []string) (*c.ProjectWithWorktrees, error) {
+	selected := make([]string, len(paths))
+	for i, path := range paths {
+		var err error
+		if selected[i], err = s.projects.directory(path); err != nil {
+			return nil, err
+		}
+	}
+	id, err := s.projects.projectOf(folders, selected, nil)
+	if err != nil || id == "" {
+		return nil, err
+	}
+	project, err := s.removal.queue.Run(id, func() (any, error) { return s.projects.reopen(id, folders, selected) })
+	if err != nil {
+		return nil, err
+	}
+	return project.(*c.ProjectWithWorktrees), nil
+}
+
+// putFirst makes new Chats of a Project start in the folder. That has to be a
+// repository if the Project has one.
+func (s *ProjectFolders) putFirst(folder c.ProjectHostBinding) error {
+	_, folders, err := s.projects.localFolders(folder.ProjectID)
+	if err != nil {
+		return err
+	}
+	if folder.VCS != "git" && slices.ContainsFunc(folders, func(other c.ProjectHostBinding) bool { return other.VCS == "git" }) {
+		return sshPromptError("PROJECT_FOLDER_FIRST_GIT", "Choose a Git repository.")
+	}
+	return s.projects.storage.putFolderFirst(folder)
+}
+
+// remove takes a folder out of its Project. With Chats, commands or Worktrees of
+// its own, or anything open in it, it is a Project by itself again.
+func (s *ProjectFolders) remove(ctx context.Context, folder c.ProjectHostBinding) error {
+	storage := s.projects.storage
+	used, err := storage.folderUsed(folder.ID)
+	if err != nil {
+		return err
+	}
+	worktrees, err := storage.projectWorktrees(folder.ProjectID)
+	if err != nil {
+		return err
+	}
+	var ids []string
+	for _, worktree := range worktrees {
+		if worktree.BindingID != nil && *worktree.BindingID == folder.ID {
+			ids = append(ids, worktree.ID)
+		}
+	}
+	if !used {
+		blockers, err := s.removal.owners.Blockers(ctx, ids)
+		if err != nil {
+			return err
+		}
+		drafts, err := s.removal.sessions.ListDirtyDrafts()
+		if err != nil {
+			return err
+		}
+		used = len(blockers) > 0 || slices.ContainsFunc(drafts, func(draft c.FileDraftRef) bool { return slices.Contains(ids, draft.WorktreeID) })
+	}
+	if used {
+		alone := newProject(filepath.Base(folder.RootPath))
+		return storage.takeFolderOut(folder, &alone)
+	}
+	if err := s.removal.owners.CloseWorktreeFiles(ctx, ids); err != nil {
+		return err
+	}
+	if err := storage.takeFolderOut(folder, nil); err != nil {
+		return err
+	}
+	s.removal.owners.ForgetNavigation(ids)
+	return s.removal.sessions.ForgetWorktrees(ids, nil)
+}

@@ -11,6 +11,7 @@ import (
 	"log"
 	"net/url"
 	"os"
+	"path/filepath"
 	"reflect"
 	"regexp"
 	"slices"
@@ -38,7 +39,7 @@ type chatExecution struct {
 	browserRoute       c.BrowserAgentHost
 	browserSource      browserToolSource
 	managedChild       bool
-	agentModels        string // The list of models this message brings; see agentModelNote.
+	context            string // The identity of the context that the session learns with this message, or empty.
 	providerAgents     map[string]bool
 	piTerminalAt       map[string]time.Time
 	actionQuestions    bool // A standalone Composer action routes its dialogs through the owning Chat.
@@ -65,13 +66,15 @@ type chatExecution struct {
 	providerInstanceID string
 	providerAccountID  string
 	turnRoot           string
+	turnCheckouts      []turnCheckout // The others that the turn may change.
 	toolPhase          *c.ChatToolPhase
 	nativeTurnID       string
 	codexEnd           *codexTurnEnd // Protected by mu.
 	turnHasDiff        bool
-	turnEdited         map[string]*turnFile
-	claudeSuggestion   *claudeSuggestion // Set by a Claude process that reports suggestions.
-	suggestionDeclined bool              // The user no longer waits for one. Guarded by ChatService.mu.
+	turnEdited         map[turnPlace]*turnFile
+	turnNet            []storedTurnEvidence // The latest net diff, if turnHasDiff.
+	claudeSuggestion   *claudeSuggestion    // Set by a Claude process that reports suggestions.
+	suggestionDeclined bool                 // The user no longer waits for one. Guarded by ChatService.mu.
 
 	// resending is set once the prompt goes on to another account, which then
 	// owns the browser route.
@@ -152,7 +155,10 @@ type chatNativeSession struct {
 	HandoffAdded   bool `json:"handoffAdded,omitempty"`
 	// Diverged marks a past session that holds messages the Chat has taken back,
 	// so the Chat can't go on with it.
-	Diverged     bool   `json:"diverged,omitempty"`
+	Diverged bool `json:"diverged,omitempty"`
+	// Moved is set when the Worktree's folder moved and the Provider still has
+	// the session at the old place, until bringMovedSession brings it along.
+	Moved        bool   `json:"moved,omitempty"`
 	ActiveTurnID string `json:"activeTurnId,omitempty"`
 	CreatedAt    string `json:"createdAt"`
 	UpdatedAt    string `json:"updatedAt"`
@@ -646,6 +652,9 @@ func (service *ChatService) resolveChatLaunch(thread c.ChatThread) (*chatLaunchT
 		}
 		target.accountID = rotationKey(target.usageAccount)
 	}
+	if err := service.bringMovedSession(context.Background(), thread.ID); err != nil {
+		return nil, err
+	}
 	if target.native, err = service.storage.readChatNativeSession(thread.ID); err != nil {
 		return nil, err
 	}
@@ -780,7 +789,17 @@ func (service *ChatService) runTurn(ctx context.Context, execution *chatExecutio
 			defer func() { _ = lease.Close() }()
 		}
 	}
+	if service.worktrees != nil {
+		if err := service.worktrees.projects.linkFolders(ctx, *worktree); err != nil {
+			// The Chat's own checkout works without its neighbours.
+			log.Printf("Links in the Worktree %s: %v", worktree.Path, err)
+		}
+	}
 	execution.turnRoot = worktree.Path
+	if execution.turnCheckouts, err = service.storage.otherCheckouts(ctx, worktree.ID); err != nil {
+		finish(err)
+		return
+	}
 	execution.timing.mark("access")
 	if config.Kind != "codex" {
 		failure := service.runOtherChatProvider(ctx, execution, thread, *config, selection, worktree.Path, env, home)
@@ -797,6 +816,11 @@ func (service *ChatService) runTurn(ctx context.Context, execution *chatExecutio
 	// Every Chat of an account runs in that account's shared app-server; the
 	// thread loaded there carries the Chat's Worktree and settings.
 	launch := codexHostLaunch{config: *config, usageConfig: usageConfig, usageAccount: usageAccount, env: env, home: home}
+	folders, err := service.writableFolders(worktree.ID, worktree.Path)
+	if err != nil {
+		finish(err)
+		return
+	}
 	host, err := service.acquireCodexHost(ctx, launch)
 	if err != nil {
 		finish(err)
@@ -824,10 +848,17 @@ func (service *ChatService) runTurn(ctx context.Context, execution *chatExecutio
 		finish(err)
 		return
 	}
-	agentModels, identity, err := service.agentModelNote(ctx, thread, native)
+	learned, err := service.agentContext(config.Kind, thread, worktree.Path)
+	news := ""
+	if err == nil && resume != "" {
+		news, err = service.contextNews(ctx, thread.ID, config.InstanceID, learned)
+	}
 	if err != nil {
 		finish(err)
 		return
+	}
+	if news != "" || resume == "" && learned != "" {
+		execution.context = contextIdentity(learned)
 	}
 	if native == nil {
 		native = &chatNativeSession{ThreadID: thread.ID, ProviderInstanceID: config.InstanceID, Provider: "codex", ProviderAccountID: thread.ProviderAccountID, CWD: worktree.Path, RuntimeMode: thread.RuntimeMode, CreatedAt: chatNow()}
@@ -899,6 +930,12 @@ func (service *ChatService) runTurn(ctx context.Context, execution *chatExecutio
 			}
 			if event.Method == "item/tool/call" {
 				go service.answerCodexToolCall(ctx, session, thread.ID, event)
+				return nil
+			}
+			if handled, err := service.allowCodexEdit(ctx, execution, session, thread, event); err != nil {
+				// The user decides then, and learns why if it fails again.
+				log.Printf("Repository for an edit of Chat %s: %v", thread.ID, err)
+			} else if handled {
 				return nil
 			}
 			if failed.Load() {
@@ -1010,12 +1047,18 @@ func (service *ChatService) runTurn(ctx context.Context, execution *chatExecutio
 			turnInput = slices.Insert(turnInput, 0, codex.TurnInput{Type: "text", Text: handoff.text()})
 		}
 	}
-	if agentModels != "" {
-		// After the message, which Codex shows as the name of the session.
-		turnInput = append(turnInput, codex.TurnInput{Type: "text", Text: agentModels})
-		execution.agentModels = identity
+	if news != "" {
+		added, err := addCodexContext(ctx, client, opened.Thread.ID, news)
+		if err != nil {
+			giveUp(err)
+			return
+		}
+		if !added {
+			// After the message, which Codex shows as the name of the session.
+			turnInput = append(turnInput, codex.TurnInput{Type: "text", Text: news})
+		}
 	}
-	result, err := session.Start(ctx, codex.TurnOptions{ThreadID: opened.Thread.ID, RuntimeMode: thread.RuntimeMode, Selection: selection, InteractionMode: thread.InteractionMode, StandardTier: host.standardTier(opened.Thread.ID), Input: turnInput})
+	result, err := session.Start(ctx, codex.TurnOptions{ThreadID: opened.Thread.ID, RuntimeMode: thread.RuntimeMode, Selection: selection, InteractionMode: thread.InteractionMode, StandardTier: host.standardTier(opened.Thread.ID), Folders: folders, Input: turnInput})
 	if err != nil {
 		execution.reportStopFailure(err)
 		giveUp(err)
@@ -1037,7 +1080,7 @@ func (service *ChatService) runTurn(ctx context.Context, execution *chatExecutio
 		}
 		if message != nil && message.ThreadID == thread.ID {
 			service.storage.recordAcceptedChatConfigurationLocked(current, write, message, thread.ModelID, thread.ProviderAccountID)
-			message.AgentModels = execution.agentModels
+			message.AgentContext = execution.context
 			message.Status = "done"
 			if result.Turn.ID != "" && message.Source != "agent-notification" {
 				boundary := chatEditBoundary{Provider: "codex", SourceThreadID: thread.ID, SessionID: opened.Thread.ID, Kind: "before-turn", NativeID: result.Turn.ID}
@@ -1478,7 +1521,14 @@ func chatProviderPrompt(input c.ChatSendInput, plugins *ServicePlugins, agent c.
 		if reference.PathKind == "directory" {
 			prefix = "Directory: "
 		}
-		parts = append(parts, prefix+reference.Label)
+		name := reference.Label
+		if reference.Path != "" {
+			// In another folder of the Project, so relative to nothing the agent has.
+			if name = reference.Path; !filepath.IsAbs(name) || len(name) > 4096 || strings.ContainsAny(name, "\x00\r\n") {
+				return "", sshPromptError("CHAT_CONTEXT_NOT_READY", "This Chat context cannot be dispatched by the native adapter yet.")
+			}
+		}
+		parts = append(parts, prefix+name)
 	}
 	if len(chats) > 0 {
 		parts = append(parts, chatReferenceInstruction+"\n"+strings.Join(chats, "\n"))

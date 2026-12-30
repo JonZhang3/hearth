@@ -17,9 +17,9 @@ import (
 const maxTurnEvidenceBytes = 12_000_000
 
 type storedTurnEvidence struct {
-	path, hash, summary string
-	zip                 []byte
-	size                int
+	checkout, path, hash, summary string
+	zip                           []byte
+	size                          int
 }
 
 // Prepare the compressed evidence before entering the Chat write transaction.
@@ -28,7 +28,7 @@ func prepareTurnEvidence(files []c.SourceControlDiff) ([]storedTurnEvidence, err
 		return nil, nil
 	}
 	items := make([]storedTurnEvidence, 0, len(files))
-	paths := make(map[string]int, len(files))
+	paths := make(map[turnPlace]int, len(files))
 	for _, file := range files {
 		content := file
 		if file.State == c.SourceControlDiffExpired {
@@ -39,7 +39,7 @@ func prepareTurnEvidence(files []c.SourceControlDiff) ([]storedTurnEvidence, err
 			return nil, err
 		}
 		if len(raw) > maxTurnEvidenceBytes {
-			file = c.SourceControlDiff{Path: file.Path, State: "missing"}
+			file = c.SourceControlDiff{Path: file.Path, Checkout: file.Checkout, State: "missing"}
 			raw, _ = json.Marshal(file)
 		}
 		digest := sha256.Sum256(raw)
@@ -49,12 +49,13 @@ func prepareTurnEvidence(files []c.SourceControlDiff) ([]storedTurnEvidence, err
 		if err = errors.Join(err, writer.Close()); err != nil {
 			return nil, err
 		}
-		summary, _ := json.Marshal(c.SourceControlDiff{Path: file.Path, State: file.State, PreviousPath: file.PreviousPath, Additions: file.Additions, Deletions: file.Deletions})
-		item := storedTurnEvidence{file.Path, hex.EncodeToString(digest[:]), string(summary), zipped.Bytes(), len(raw)}
-		if index, exists := paths[file.Path]; exists {
+		summary, _ := json.Marshal(c.SourceControlDiff{Path: file.Path, Checkout: file.Checkout, State: file.State, PreviousPath: file.PreviousPath, Additions: file.Additions, Deletions: file.Deletions})
+		place := turnPlace{file.Checkout, file.Path}
+		item := storedTurnEvidence{file.Checkout, file.Path, hex.EncodeToString(digest[:]), string(summary), zipped.Bytes(), len(raw)}
+		if index, exists := paths[place]; exists {
 			items[index] = item
 		} else {
-			paths[file.Path] = len(items)
+			paths[place] = len(items)
 			items = append(items, item)
 		}
 	}
@@ -66,7 +67,7 @@ func prepareTurnEvidence(files []c.SourceControlDiff) ([]storedTurnEvidence, err
 func withoutDiffContent(files []c.SourceControlDiff) []c.SourceControlDiff {
 	for i, file := range files {
 		if file.State != "missing" {
-			files[i] = c.SourceControlDiff{Path: file.Path, State: c.SourceControlDiffExpired, PreviousPath: file.PreviousPath, Additions: file.Additions, Deletions: file.Deletions}
+			files[i] = c.SourceControlDiff{Path: file.Path, Checkout: file.Checkout, State: c.SourceControlDiffExpired, PreviousPath: file.PreviousPath, Additions: file.Additions, Deletions: file.Deletions}
 		}
 	}
 	return files
@@ -111,44 +112,45 @@ func (s *SQLiteStorage) expireTurnEvidenceLocked(thread, latest string) error {
 // replaceTurnEvidenceLocked shares the owning Chat transaction.
 func (s *SQLiteStorage) replaceTurnEvidenceLocked(thread, turn string, items []storedTurnEvidence) error {
 	ctx := context.Background()
-	rows, err := s.conn.QueryContext(ctx, `SELECT path,hash,summary FROM chat_turn_evidence WHERE thread_id=? AND turn_id=?`, thread, turn)
+	rows, err := s.conn.QueryContext(ctx, `SELECT checkout,path,hash,summary FROM chat_turn_evidence WHERE thread_id=? AND turn_id=?`, thread, turn)
 	if err != nil {
 		return err
 	}
 	type reference struct{ hash, summary string }
-	current := make(map[string]reference)
+	current := make(map[turnPlace]reference)
 	for rows.Next() {
-		var path string
+		var place turnPlace
 		var item reference
-		if err := rows.Scan(&path, &item.hash, &item.summary); err != nil {
+		if err := rows.Scan(&place.checkout, &place.path, &item.hash, &item.summary); err != nil {
 			_ = rows.Close()
 			return err
 		}
-		current[path] = item
+		current[place] = item
 	}
 	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
 		return err
 	}
 	var replaced []string
 	for _, item := range items {
-		previous := current[item.path]
-		delete(current, item.path)
+		place := turnPlace{item.checkout, item.path}
+		previous := current[place]
+		delete(current, place)
 		if previous == (reference{item.hash, item.summary}) {
 			continue
 		}
 		if _, err := s.conn.ExecContext(ctx, `INSERT INTO chat_turn_evidence_blobs VALUES(?,?,?) ON CONFLICT(hash) DO NOTHING`, item.hash, item.zip, item.size); err != nil {
 			return err
 		}
-		if _, err := s.conn.ExecContext(ctx, `INSERT INTO chat_turn_evidence VALUES(?,?,?,?,?)
-			ON CONFLICT(thread_id,turn_id,path) DO UPDATE SET hash=excluded.hash,summary=excluded.summary`, thread, turn, item.path, item.hash, item.summary); err != nil {
+		if _, err := s.conn.ExecContext(ctx, `INSERT INTO chat_turn_evidence VALUES(?,?,?,?,?,?)
+			ON CONFLICT(thread_id,turn_id,checkout,path) DO UPDATE SET hash=excluded.hash,summary=excluded.summary`, thread, turn, item.checkout, item.path, item.hash, item.summary); err != nil {
 			return err
 		}
 		if previous.hash != "" && previous.hash != item.hash {
 			replaced = append(replaced, previous.hash)
 		}
 	}
-	for path := range current {
-		if _, err := s.conn.ExecContext(ctx, `DELETE FROM chat_turn_evidence WHERE thread_id=? AND turn_id=? AND path=?`, thread, turn, path); err != nil {
+	for place := range current {
+		if _, err := s.conn.ExecContext(ctx, `DELETE FROM chat_turn_evidence WHERE thread_id=? AND turn_id=? AND checkout=? AND path=?`, thread, turn, place.checkout, place.path); err != nil {
 			return err
 		}
 	}
@@ -190,7 +192,7 @@ func (s *SQLiteStorage) readStoredTurnEvidence(ctx context.Context, worktree str
 	}
 	if list {
 		defer s.mu.Unlock()
-		rows, err := s.conn.QueryContext(ctx, `SELECT summary FROM chat_turn_evidence WHERE thread_id=? AND turn_id=? ORDER BY path`, src.ThreadID, *src.TurnID)
+		rows, err := s.conn.QueryContext(ctx, `SELECT summary FROM chat_turn_evidence WHERE thread_id=? AND turn_id=? ORDER BY checkout,path`, src.ThreadID, *src.TurnID)
 		if err != nil {
 			return nil, true, err
 		}
@@ -214,7 +216,7 @@ func (s *SQLiteStorage) readStoredTurnEvidence(ctx context.Context, worktree str
 	var zipped []byte
 	var hash string
 	var size int
-	err = s.conn.QueryRowContext(ctx, `SELECT b.bytes,b.hash,b.raw_size FROM chat_turn_evidence f JOIN chat_turn_evidence_blobs b ON b.hash=f.hash WHERE f.thread_id=? AND f.turn_id=? AND f.path=?`, src.ThreadID, *src.TurnID, src.Path).Scan(&zipped, &hash, &size)
+	err = s.conn.QueryRowContext(ctx, `SELECT b.bytes,b.hash,b.raw_size FROM chat_turn_evidence f JOIN chat_turn_evidence_blobs b ON b.hash=f.hash WHERE f.thread_id=? AND f.turn_id=? AND f.checkout=? AND f.path=?`, src.ThreadID, *src.TurnID, src.Checkout, src.Path).Scan(&zipped, &hash, &size)
 	// Scan copies the blob into zipped. Decoding it no longer needs the connection.
 	s.mu.Unlock()
 	if errors.Is(err, sql.ErrNoRows) {
@@ -244,9 +246,9 @@ func (s *SQLiteStorage) readStoredTurnEvidence(ctx context.Context, worktree str
 		return nil, true, err
 	}
 	if file.State == c.SourceControlDiffExpired {
-		file.Path = src.Path
+		file.Path, file.Checkout = src.Path, src.Checkout
 	}
-	if file.Path != src.Path || !sourcePath(file.Path) {
+	if file.Path != src.Path || file.Checkout != src.Checkout || !sourcePath(file.Path) {
 		return nil, true, errors.New("Turn evidence does not match the requested file")
 	}
 	return []c.SourceControlDiff{file}, true, nil

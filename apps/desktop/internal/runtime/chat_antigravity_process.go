@@ -16,7 +16,10 @@ import (
 )
 
 // antigravityProcess is an `agy acp` process that serves the session of one Chat.
-type antigravityProcess struct{ *acpProcess }
+type antigravityProcess struct {
+	*acpProcess
+	folders []string // What its sessions may change beside their own folder.
+}
 
 // antigravityDirectory is where Antigravity keeps its settings and sessions.
 func antigravityDirectory(env map[string]string, home string) string {
@@ -71,7 +74,7 @@ func antigravitySessionLog(config c.ProviderInstanceConfig, env map[string]strin
 }
 
 // antigravityLaunchFingerprint covers what an Antigravity process reads at launch.
-func (service *ChatService) antigravityLaunchFingerprint(config c.ProviderInstanceConfig, cwd string, env map[string]string, home string) string {
+func (service *ChatService) antigravityLaunchFingerprint(config c.ProviderInstanceConfig, worktree, cwd string, env map[string]string, home string) string {
 	files := []string{filepath.Join(antigravityDirectory(env, home), "settings.json"), filepath.Join(antigravityConfigDirectory(config, env, home), antigravityServersFile)}
 	for _, dir := range antigravityProjectDirs(cwd) {
 		files = append(files, filepath.Join(dir, ".agents", antigravityServersFile))
@@ -82,11 +85,15 @@ func (service *ChatService) antigravityLaunchFingerprint(config c.ProviderInstan
 		active, _ := service.accounts.ActiveAccountID(config.InstanceID)
 		account = rotationKey(active)
 	}
-	return service.providerLaunchFingerprint(config, cwd, env, files...) + ":" + service.skills.disabledRevision() + ":" + account
+	return service.providerLaunchFingerprint(config, cwd, env, files...) + ":" + service.skills.disabledRevision() + ":" + account + ":" + service.foldersRevision(worktree, cwd)
 }
 
 // startAntigravityProcess launches Antigravity and opens a session, if given one.
 func (service *ChatService) startAntigravityProcess(ctx context.Context, thread c.ChatThread, config c.ProviderInstanceConfig, cwd string, env map[string]string, session string) (*antigravityProcess, error) {
+	folders, err := service.writableFolders(thread.WorktreeID, cwd)
+	if err != nil {
+		return nil, err
+	}
 	launch, err := service.prepareAgentLaunch(ctx, config, cwd, env, config.LaunchArgs, thread)
 	if err != nil {
 		return nil, err
@@ -95,7 +102,7 @@ func (service *ChatService) startAntigravityProcess(ctx context.Context, thread 
 	if err != nil {
 		return nil, err
 	}
-	p := &antigravityProcess{&acpProcess{lineProcess: base, name: "Antigravity", side: thread.IsSideChat()}}
+	p := &antigravityProcess{acpProcess: &acpProcess{lineProcess: base, name: "Antigravity", side: thread.IsSideChat()}, folders: folders}
 	if err = p.initialize(ctx); err == nil && session != "" {
 		err = p.open(ctx, cwd, session)
 	}
@@ -109,13 +116,14 @@ func (service *ChatService) startAntigravityProcess(ctx context.Context, thread 
 // open resumes a session, or begins one if session is empty.
 func (p *antigravityProcess) open(ctx context.Context, cwd, session string) error {
 	method, params := "session/new", p.sessionParams(cwd)
-	instructions := p.launch.role
-	if p.launch.browserPolicy == browserRoutingInstruction {
-		instructions = p.launch.instructions()
+	launch := p.launch
+	if session != "" && launch.context == "" {
+		// It may have begun with a context.
+		launch.context = contextGone
 	}
-	if instructions != "" {
-		// A new session keeps this text. One from before this launch may not have
-		// it, so it is given again, which leaves nothing behind.
+	if instructions := launch.instructions(); instructions != "" {
+		// A session keeps the text it began with. The one given as it resumes comes
+		// after that and lasts until it is resumed again.
 		chatProviderObject(chatProviderObject(params, "_meta"), "antigravity")["systemPrompt"] = map[string]string{"append": instructions}
 	}
 	if session != "" {
@@ -174,14 +182,18 @@ func (p *antigravityProcess) fork(ctx context.Context, cwd, session, step string
 	return forked.SessionID, err
 }
 
-// sessionParams are what each way to open a session takes: its folder and the MCP
+// sessionParams are what each way to open a session takes: its folders and the MCP
 // servers Hearth adds. The model gets the tools of Hearth's own in full, as it
 // would otherwise have to read a file before it can call one.
 func (p *antigravityProcess) sessionParams(cwd string) map[string]any {
-	return map[string]any{
+	params := map[string]any{
 		"cwd": cwd, "mcpServers": append([]map[string]any{}, p.launch.acpServers...),
 		"_meta": map[string]any{"antigravity": map[string]any{"eagerMcpServers": append([]string{}, p.launch.acpOwn...)}},
 	}
+	if len(p.folders) > 0 {
+		params["additionalDirectories"] = p.folders
+	}
+	return params
 }
 
 // prewarmAntigravity starts Antigravity for a Chat whose user writes a message.
@@ -191,7 +203,7 @@ func (service *ChatService) prewarmAntigravity(thread c.ChatThread, target *chat
 	if native := target.native; native != nil && native.ResumeCursor != nil {
 		session = native.ResumeCursor.ThreadID
 	}
-	fingerprint := service.antigravityLaunchFingerprint(target.config, cwd, target.env, target.home)
+	fingerprint := service.antigravityLaunchFingerprint(target.config, thread.WorktreeID, cwd, target.env, target.home)
 	service.prewarmProvider(thread, target, fingerprint, func(ctx context.Context) (providerProcess, string, error) {
 		process, err := service.startAntigravityProcess(ctx, thread, target.config, cwd, target.env, session)
 		if err != nil {

@@ -358,7 +358,7 @@ func (s *SQLiteStorage) writeHistoryProjectionsLocked(ctx context.Context, bindi
 	for turn, edited := range history.editedFiles {
 		files := make([]c.SourceControlDiff, 0, len(edited))
 		for path, file := range edited {
-			files = append(files, file.diff(path)...)
+			files = append(files, file.diff(turnPlace{path: path})...)
 		}
 		if err = saveTurnFiles(turn, files); err != nil {
 			return err

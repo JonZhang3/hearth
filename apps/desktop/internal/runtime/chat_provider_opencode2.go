@@ -205,7 +205,8 @@ func (t *openCode2Turn) disconnect(binding *openCodeAgentBinding) {
 
 // scope keeps the session from calling the endpoints of other Chats in its
 // directory. 2.x replaces a session's rules as a whole, so the ones for
-// endpoints that are gone leave with it. It never grants this Chat's own.
+// endpoints that are gone leave with it. It never grants this Chat's own. In a Worktree
+// with links the session also asks before it leaves its checkout, see worktreeAsks.
 func (t *openCode2Turn) scope(ctx context.Context, current []openCodeRule) error {
 	ctx, stop := context.WithTimeout(ctx, 20*time.Second)
 	defer stop()
@@ -226,6 +227,13 @@ func (t *openCode2Turn) scope(ctx context.Context, current []openCodeRule) error
 		if isOpenCodeAgentEndpoint(name) && !own[name] {
 			rules = append(rules, openCodeRule{Action: name + "_*", Resource: "*", Effect: "deny"})
 		}
+	}
+	outside, err := t.p.worktreeAsks()
+	if err != nil {
+		return err
+	}
+	if ask := (openCodeRule{Action: "external_directory", Resource: outside, Effect: "ask"}); outside != "" && !slices.Contains(rules, ask) {
+		rules = append(rules, ask)
 	}
 	if slices.Equal(rules, current) {
 		return nil
@@ -393,19 +401,10 @@ func (p *chatProviderTurn) runOpenCode2(parent context.Context, conn openCodeCon
 		p.sharedBrowser.bindSession(t.session)
 		p.execution.browserSource = browserToolSource{server: p.sharedBrowser.name, tools: p.sharedBrowser.browserTools}
 	}
-	policy := p.service.browserPolicy(p.thread)
-	if policy != "" && !browser {
-		policy = browserUnavailableInstruction
-	}
-	instructions := []string{roleInstructions(p.thread), policy}
 	if p.thread.IsSideChat() {
-		reference := sideReadInstruction(*p.thread.ParentThreadID)
-		if !reader {
-			reference = sideReaderUnavailable
-		}
-		instructions = append(instructions, sideChatBoundary, reference)
+		p.context = sideContext(p.thread, reader)
 	}
-	if err := t.instruct(ctx, joinInstructions(instructions...)); err != nil {
+	if err := t.instruct(ctx, joinInstructions(roleInstructions(p.thread), p.context)); err != nil {
 		return err
 	}
 	path, payload, err := t.dispatch(ctx)

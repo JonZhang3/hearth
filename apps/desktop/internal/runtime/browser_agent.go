@@ -13,15 +13,12 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-const browserRoutingInstruction = "For requests to use Hearth Browser, use Hearth's browser tools. Use browser_tabs to find an already open page by title or URL, then browser_observe with its tab_id. Ask which page if several candidates match. Use browser_open with an explicit action: new creates a tab, navigate changes the specified tab. Use browser_act with refs from that page. If a tool is missing or fails, report its error. Use another browser or desktop automation only if the user asks for it."
-
-// A Terminal Agent has no Hearth system prompt, so its MCP server introduces
-// the browser before routing to it.
+// terminalBrowserInstruction is what the browser's MCP server tells a Terminal Agent. No
+// other text of Hearth's reaches one, so it says when to use the tools. How to use them
+// is in their descriptions, for Chats too.
 const terminalBrowserInstruction = "This terminal runs inside the Hearth app. " + browserToolsInstruction
 
-const browserToolsInstruction = "These tools control Hearth Browser, Hearth's in-app browser. When the user asks to open, view or use a web page, or mentions the in-app or built-in browser, use these tools instead of shell commands such as open or another browser. " + browserRoutingInstruction
-
-const browserUnavailableInstruction = "The Hearth Browser tools are unavailable in this Chat. If the user asks to use the in-app browser or the current Hearth browser tab, say it is unavailable. Use another browser or desktop automation only if the user asks for it."
+const browserToolsInstruction = "These tools control Hearth Browser, Hearth's in-app browser. When the user asks to open, view or use a web page, or mentions the in-app or built-in browser, use these tools instead of shell commands such as open or another browser. Start with browser_tabs."
 
 // Browser tool ownership comes from the active Provider binding, not its naming convention.
 type browserToolSource struct {
@@ -57,14 +54,9 @@ func (source browserToolSource) tool(provider string, item map[string]any) strin
 	return ""
 }
 
-func (s *ChatService) browserPolicy(thread c.ChatThread) string {
-	if thread.ID == "" || thread.IsSideChat() || thread.CreatedBy == "agent" {
-		return ""
-	}
-	if s.browserHost == nil && !s.remoteBrowserTools {
-		return browserUnavailableInstruction
-	}
-	return browserRoutingInstruction
+// offersBrowser tells whether a Chat gets the browser tools.
+func (s *ChatService) offersBrowser(thread c.ChatThread) bool {
+	return thread.ID != "" && !thread.IsSideChat() && thread.CreatedBy != "agent" && (s.browserHost != nil || s.remoteBrowserTools)
 }
 
 func browserAgentTools(localFiles bool) []agentTool {
@@ -89,7 +81,10 @@ func browserAgentTools(localFiles bool) []agentTool {
 		"text":      str, "ref": str, "timeout_ms": map[string]any{"type": "integer", "minimum": 1, "maximum": 20000, "default": 8000},
 	}}
 	tools := []agentTool{
-		makeTool("browser_tabs", "List accessible Hearth Browser tabs with ID, URL, title and selection state (default), or close a tab you opened with action close and its tab_id.", map[string]any{
+		makeTool("browser_tabs", "Start here for any request to use Hearth Browser, the in-app browser of the Hearth app. "+
+			"List accessible tabs with ID, URL, title and selection state (default), or close a tab you opened with action close and its tab_id. "+
+			"To work with an open page, find it here by title or URL, then pass its tab_id to browser_observe. Ask which page if several match. "+
+			"If a tool of Hearth Browser is missing or fails, report its error. Use another browser or desktop automation only if the user asks for it.", map[string]any{
 			"action": choice("list", "close"), "tab_id": str,
 		}),
 		makeTool("browser_open", "Call browser_tabs first and reuse an open page that matches by title or URL. Use new with a URL only when no open page fits, navigate with URL and tab_id, or back, forward or reload with tab_id.", map[string]any{
@@ -100,7 +95,7 @@ func browserAgentTools(localFiles bool) []agentTool {
 			"scope_ref": str, "mode": choice("compact", "full"), "since": str, "wait": condition,
 			"offset": map[string]any{"type": "integer", "minimum": 0},
 		}),
-		makeTool("browser_act", "Act on an element by ref. Hover moves the pointer over it. Press accepts key, such as Escape or Control+a, and sends it to the focused element of tab_id when ref is omitted. Scroll accepts a signed delta_x or delta_y, select accepts an exact option value. Dialog actions require tab_id.", map[string]any{
+		makeTool("browser_act", "Act on an element by its ref from browser_observe. Hover moves the pointer over it. Press accepts key, such as Escape or Control+a, and sends it to the focused element of tab_id when ref is omitted. Scroll accepts a signed delta_x or delta_y, select accepts an exact option value. Dialog actions require tab_id.", map[string]any{
 			"action": choice("click", "hover", "type", "fill", "press", "scroll", "check", "uncheck", "select", "accept_dialog", "cancel_dialog", "fill_dialog"),
 			"tab_id": str, "ref": str, "text": str, "key": str, "value": str, "delta_x": delta, "delta_y": delta, "expect": expect,
 		}, "action"),

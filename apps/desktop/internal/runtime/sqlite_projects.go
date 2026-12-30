@@ -64,8 +64,12 @@ func (s *SQLiteStorage) ListProjects() ([]c.ProjectWithWorktrees, error) {
 	}
 	return projects, nil
 }
+
+// listProjectWorktreesLocked lists a Project's Worktrees, the main checkouts first and
+// of those the one new Chats start in.
 func (s *SQLiteStorage) listProjectWorktreesLocked(projectID string) ([]c.Worktree, error) {
-	rows, err := s.conn.QueryContext(context.Background(), `SELECT id,project_id,binding_id,path,branch,head,is_main_worktree,`+presentedAvailability+`,display_name FROM worktrees WHERE project_id=? ORDER BY is_main_worktree DESC,path`, projectID)
+	rows, err := s.conn.QueryContext(context.Background(), `SELECT id,project_id,binding_id,path,branch,head,is_main_worktree,`+presentedAvailability+`,display_name,owner_worktree_id FROM worktrees WHERE project_id=? ORDER BY is_main_worktree DESC,
+		CASE WHEN is_main_worktree THEN (SELECT position FROM project_host_bindings b WHERE b.id=worktrees.binding_id) END,path`, projectID)
 	if err != nil {
 		return nil, err
 	}
@@ -73,12 +77,12 @@ func (s *SQLiteStorage) listProjectWorktreesLocked(projectID string) ([]c.Worktr
 	worktrees := []c.Worktree{}
 	for rows.Next() {
 		var id, project, path, availability string
-		var binding, branch, head, display any
+		var binding, branch, head, display, owner any
 		var main int
-		if err := rows.Scan(&id, &project, &binding, &path, &branch, &head, &main, &availability, &display); err != nil {
+		if err := rows.Scan(&id, &project, &binding, &path, &branch, &head, &main, &availability, &display, &owner); err != nil {
 			return nil, err
 		}
-		raw, err := json.Marshal(map[string]any{"id": id, "projectId": project, "bindingId": binding, "path": path, "branch": branch, "head": head, "isMainWorktree": main == 1, "availability": availability, "displayName": display})
+		raw, err := json.Marshal(map[string]any{"id": id, "projectId": project, "bindingId": binding, "path": path, "branch": branch, "head": head, "isMainWorktree": main == 1, "availability": availability, "displayName": display, "ownerWorktreeId": owner})
 		if err != nil {
 			return nil, err
 		}
@@ -91,7 +95,7 @@ func (s *SQLiteStorage) listProjectWorktreesLocked(projectID string) ([]c.Worktr
 	return worktrees, rows.Err()
 }
 func (s *SQLiteStorage) listProjectHostBindingsLocked(projectID string) ([]c.ProjectHostBinding, error) {
-	rows, err := s.conn.QueryContext(context.Background(), `SELECT snapshot_json FROM project_host_bindings WHERE project_id=? ORDER BY rowid`, projectID)
+	rows, err := s.conn.QueryContext(context.Background(), `SELECT snapshot_json FROM project_host_bindings WHERE project_id=? ORDER BY position, rowid`, projectID)
 	if err != nil {
 		return nil, err
 	}

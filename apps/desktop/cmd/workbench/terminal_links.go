@@ -188,7 +188,7 @@ func (d *desktop) openTerminalLinkTarget(view *desktopTerminal, in c.TerminalReq
 		mygo.Shell.ShowItemInFolder(target.Path)
 	case "file", "worktree", "directory":
 		if action != "openSystem" && target.Kind == "directory" && target.WorktreeID == "" {
-			d.add(target.Path, "detect")
+			d.offerFolders([]string{target.Path})
 		} else if action == "openSystem" {
 			if err := mygo.Shell.OpenPath(target.Path); err != nil {
 				d.toastError(d.tr.ErrorTitlesOpenFile(), err, "userErrors.files")

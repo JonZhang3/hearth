@@ -217,7 +217,7 @@ const (
 	// agentRequestElbow the middle of the request's first line.
 	agentRequestTop     float32 = 6
 	agentRequestElbow   float32 = agentRequestTop + 10
-	agentConnectorWidth float32 = 1.25
+	agentConnectorReach float32 = 14
 )
 
 // The pictures an Agent made are small in its row and above a reply that leaves
@@ -275,11 +275,12 @@ func (d *desktop) agentBranchWork(a c.ChatAgent) string {
 		return ""
 	}
 	commits, uncommitted := "", ""
-	if count := a.Run.Workspace.Commits; count > 0 {
+	count, files := a.Run.Workspace.Work()
+	if count > 0 {
 		commits = d.tr.ChatAgentsBranchCommits(count)
 	}
-	if count := a.Run.Workspace.Uncommitted; count > 0 {
-		uncommitted = d.tr.ChatAgentsBranchUncommitted(count)
+	if files > 0 {
+		uncommitted = d.tr.ChatAgentsBranchUncommitted(files)
 	}
 	return joinAgentMeta(commits, uncommitted)
 }
@@ -487,15 +488,15 @@ func firstLine(text string) string {
 	return line
 }
 
-// agentConnector draws the line from an Agent's avatar to something that belongs
-// to it. It comes down at x from top and turns to the text at elbow. With a
-// bottom below that, it also goes on to what follows.
-func (d *desktop) agentConnector(p *n.Painter, x, top, elbow, bottom float32) {
-	const bend, reach = 6, 14
+// connector draws the line from something, as an Agent's avatar, to what belongs
+// to it. It comes down at x from top and turns at elbow, to end at x+reach. With
+// a bottom below that, it also goes on to what follows.
+func (d *desktop) connector(p *n.Painter, x, top, elbow, reach, bottom float32) {
+	const bend = 6
 	color := d.theme.Tokens.Color("icon").Alpha(.6)
-	p.StrokePath(new(n.Path).MoveTo(x, top).LineTo(x, elbow-bend).QuadTo(x, elbow, x+bend, elbow).LineTo(x+reach, elbow), agentConnectorWidth, color)
+	p.StrokePath(new(n.Path).MoveTo(x, top).LineTo(x, elbow-bend).QuadTo(x, elbow, x+bend, elbow).LineTo(x+reach, elbow), 1.25, color)
 	if bottom > elbow {
-		p.StrokePath(new(n.Path).MoveTo(x, elbow-bend).LineTo(x, bottom), agentConnectorWidth, color)
+		p.StrokePath(new(n.Path).MoveTo(x, elbow-bend).LineTo(x, bottom), 1.25, color)
 	}
 }
 
@@ -527,7 +528,7 @@ func (d *desktop) agentRow(ctx *n.Context, view *chatView, a c.ChatAgent, o agen
 			if o.asks {
 				bottom = r.Y + r.H
 			}
-			d.agentConnector(p, x, top, r.Y+agentRowPadding+agentRowAvatar+agentRowDetail/2, bottom)
+			d.connector(p, x, top, r.Y+agentRowPadding+agentRowAvatar+agentRowDetail/2, agentConnectorReach, bottom)
 		})
 	}
 	if !o.readOnly && d.chatPressableRow(row, joinAgentMeta(name, toolText(a.Description, task))) {
@@ -1161,7 +1162,7 @@ func (d *desktop) agentRequest(ctx *n.Context, parent *chatView, a c.ChatAgent) 
 	activity, _ := pendingChatInteraction(view)
 	request := n.Column(ctx).FillWidth().Padding(agentRequestTop, 0, 8, agentRowAvatar+agentRowGap)
 	request.Draw(func(p *n.Painter, r n.Rect) {
-		d.agentConnector(p, r.X+agentRowAvatar/2, r.Y, r.Y+agentRequestElbow, 0)
+		d.connector(p, r.X+agentRowAvatar/2, r.Y, r.Y+agentRequestElbow, agentConnectorReach, 0)
 	})
 	request.Children(func() { d.chatInteraction(ctx, view, activity, a.Requests, true, false) })
 }

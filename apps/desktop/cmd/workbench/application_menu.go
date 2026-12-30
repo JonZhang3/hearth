@@ -402,7 +402,7 @@ func (d *desktop) updateFromMenu() {
 	}
 	d.revealMainWindow()
 	d.runInNextFrame(func(ctx *n.Context) {
-		if d.preferences == nil || d.palette || d.theme.ModalPresent() {
+		if d.preferences == nil || d.projectAddOpen || d.theme.ModalPresent() {
 			return
 		}
 		d.showSettings(ctx)
@@ -474,7 +474,7 @@ func (d *desktop) syncApplicationMenu() {
 		case shortcuts.ViewFiles:
 			enabled = view && d.worktreeBrowsable(session.WorktreeID)
 		case shortcuts.ViewSourceControl:
-			enabled = view && d.explorerGitEnabled(session.WorktreeID)
+			enabled = view && d.sourceControlEnabled(session.WorktreeID)
 		}
 		if item.Disabled == enabled {
 			item.SetEnabled(enabled)

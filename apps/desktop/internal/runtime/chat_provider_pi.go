@@ -38,7 +38,7 @@ func (p *chatProviderTurn) runPi(parent context.Context) (result error) {
 	} else {
 		process, _ = p.service.providerProcesses.checkout(ctx, p.thread.ID, fingerprint).(*piProcess)
 	}
-	if process != nil && (process.session != p.resume || process.side != p.thread.IsSideChat()) {
+	if process != nil && (process.session != p.resume || process.side != p.thread.IsSideChat() || !adopted && p.outdatedContext(process.launch)) {
 		go process.close()
 		process = nil
 	}
@@ -1020,13 +1020,20 @@ func (p *chatProviderTurn) handlePiQuestion(ctx context.Context, event map[strin
 	return err
 }
 
+const piForkMoved = "moved"
+
 // Ask Pi to fork before the exact user entry, then confirm the new session file before binding the Chat.
 // An empty operation publishes the copy `--fork` makes of the whole source,
 // which is the source's latest position even while another process appends to it.
-// An empty sessionID accepts the source's own session ID.
+// So does piForkMoved, for a source that belongs to another folder: the Chat's
+// own before that moved. An empty sessionID accepts the source's own session ID.
 func forkPiChat(ctx context.Context, cfg c.ProviderInstanceConfig, worktree string, env map[string]string, source, sessionID, entry, operation string, questions *chatProviderTurn) (string, string, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
+	moved := operation == piForkMoved
+	if moved {
+		operation = ""
+	}
 	f, err := os.Open(source)
 	if err != nil {
 		return "", "", err
@@ -1037,7 +1044,7 @@ func forkPiChat(ctx context.Context, cfg c.ProviderInstanceConfig, worktree stri
 	if readErr == nil && sessionID == "" && json.Unmarshal(line, &header) == nil {
 		sessionID = header.ID
 	}
-	if readErr != nil || json.Unmarshal(line, &header) != nil || header.Type != "session" || header.ID == "" || header.ID != sessionID || !sameHistoryPath(header.CWD, worktree) {
+	if readErr != nil || json.Unmarshal(line, &header) != nil || header.Type != "session" || header.ID == "" || header.ID != sessionID || !moved && !sameHistoryPath(header.CWD, worktree) {
 		return "", "", errors.New("Pi fork source changed")
 	}
 	// Opening the original with --session allows startup events to append to it.

@@ -96,9 +96,9 @@ func ParseMigratedRelayRequest(data []byte) (Request, error) {
 			value.Params, _ = json.Marshal(input)
 		}
 	case "project.directory.resolve", "project.directory.list":
-		path, err := ParseProjectDirectoryInput(o.fields["params"])
+		input, err := ParseProjectDirectoryInput(o.fields["params"])
 		o.accept("params", err)
-		value.Params, _ = json.Marshal(map[string]string{"path": path})
+		value.Params, _ = json.Marshal(input)
 	case "project.create":
 		input, err := ParseProjectCreateInput(o.fields["params"])
 		o.accept("params", err)
@@ -109,6 +109,18 @@ func ParseMigratedRelayRequest(data []byte) (Request, error) {
 		value.Params, _ = json.Marshal(map[string]string{"worktreeId": id})
 	case "project.clone":
 		input, err := ParseProjectCloneInput(o.fields["params"])
+		o.accept("params", err)
+		if err == nil {
+			value.Params, _ = json.Marshal(input)
+		}
+	case "project.folder.clone":
+		input, err := ParseProjectFolderCloneInput(o.fields["params"])
+		o.accept("params", err)
+		if err == nil {
+			value.Params, _ = json.Marshal(input)
+		}
+	case "project.folder.discard":
+		input, err := ParseProjectFolderDiscardInput(o.fields["params"])
 		o.accept("params", err)
 		if err == nil {
 			value.Params, _ = json.Marshal(input)
@@ -328,6 +340,10 @@ func ParseMigratedRelayResult(method string, data []byte) (any, error) {
 		var result ScriptDiscoverResult
 		err := json.Unmarshal(data, &result)
 		return &result, err
+	case "project.folder.clone":
+		return ParseProjectFolder(data)
+	case "project.folder.discard":
+		return nil, nil
 	case "project.clone", "project.create", "project.sync":
 		return ParseProjectWithWorktrees(data)
 	case "project.remove.inspect":

@@ -39,12 +39,15 @@ type sourceWorktree struct {
 	loading, refreshPending, busy bool
 	failure, statusFailure        i18n.UserMessage
 	// commitFailure shows in the commit dialog, while it is open.
-	commitFailure         i18n.UserMessage
-	hostUpdating          bool // The status waits for the host's service to update.
-	message               string
-	changes               sourceChangeList
-	changeStatus          *c.SourceControlStatus
-	changeDisclosure      *c.ViewSourceControlState
+	commitFailure    i18n.UserMessage
+	hostUpdating     bool // The status waits for the host's service to update.
+	message          string
+	changes          sourceChangeList
+	changeStatus     *c.SourceControlStatus
+	changeDisclosure *c.ViewSourceControlState
+	// beside holds the preferences about this repository while a view of another
+	// Worktree shows it; see sourcePanelPrefs.
+	beside                *c.ViewSourceControlState
 	amend, signoff        bool
 	rangeAnchor           string
 	commitDialog          u.DialogState
@@ -149,7 +152,7 @@ func (d *desktop) sourceChanged(worktree string, gitChanged bool) {
 		d.reloadSourceStatus(s)
 	}
 	for _, v := range d.sourceControl.diffs {
-		if v.tab.WorktreeID == worktree && (v.tab.Source.Kind == "status" || gitChanged && v.tab.Source.Kind == "committed") {
+		if v.tab.In() == worktree && (v.tab.Source.Kind == "status" || gitChanged && v.tab.Source.Kind == "committed") {
 			d.reloadSourceDiff(v)
 		}
 	}
@@ -313,13 +316,16 @@ func (d *desktop) sourceOpenDiff(worktree string, src c.GitDiffSource) {
 
 func (d *desktop) sourceOpenDiffWithExpansion(worktree string, src c.GitDiffSource, expandAll bool) {
 	session := d.data.Session
-	if session == nil || session.WorktreeID != worktree || d.worktreeBusy(worktree) {
+	if session == nil || !d.viewShows(worktree) || d.worktreeBusy(worktree) {
 		return
 	}
+	// The Tab is the view's, whichever checkout it shows.
+	checkout := d.checkoutBeside(worktree)
+	worktree = session.WorktreeID
 	// Every Diff shows the whole group that the file belongs to.
 	collection := map[string]string{"status": "uncommitted", "committed": "committed", "commit": "commit", "chat-activity": "turn"}[src.Kind]
 	focus := uuid.NewString()
-	opened := &c.GitDiffTab{ViewTabBase: c.ViewTabBase{ID: uuid.NewString(), Kind: "git-diff", Title: path.Base(src.Path), Status: "ready", CreatedAt: time.Now().UTC().Format(time.RFC3339Nano)}, WorktreeID: worktree, Collection: &collection, Source: src, FocusRequest: &focus}
+	opened := &c.GitDiffTab{ViewTabBase: c.ViewTabBase{ID: uuid.NewString(), Kind: "git-diff", Title: path.Base(src.Path), Status: "ready", CreatedAt: time.Now().UTC().Format(time.RFC3339Nano)}, WorktreeID: worktree, Checkout: checkout, Collection: &collection, Source: src, FocusRequest: &focus}
 	if expandAll {
 		opened.ExpandAll = &expandAll
 	}
@@ -411,6 +417,7 @@ func (d *desktop) sourcePanel(ctx *n.Context, worktree string) {
 	t, tr := d.theme, d.tr
 	n.Column(ctx).Fill().MinWidth(0).Background(t.Tokens.Color("background")).Children(func() {
 		if s.status == nil {
+			d.panelFolderRow(ctx, true)
 			if s.statusFailure.Text != "" {
 				n.Column(ctx).FillWidth().Padding(8).Gap(8).AlignItems(n.Start).Children(func() {
 					d.failureNotice(ctx, "", s.statusFailure)
@@ -581,7 +588,7 @@ func (d *desktop) sourceChanges(ctx *n.Context, s *sourceWorktree) {
 			case "diff":
 				d.sourceOpenDiff(s.id, src)
 			case "open":
-				if view := d.explorerView(); view != nil {
+				if view := d.explorerViewOf(s.id); view != nil {
 					d.openExplorerFile(view, e.Path)
 				}
 			case "copy":

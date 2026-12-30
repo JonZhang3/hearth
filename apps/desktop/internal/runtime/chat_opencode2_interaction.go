@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"net/http"
 	"slices"
 	"strconv"
@@ -26,13 +27,16 @@ func (t *openCode2Turn) interaction(ctx context.Context, kind string, props map[
 		return t.form(id, session, props)
 	}
 	path := "/api/session/" + session + "/permission/" + id + "/reply"
-	if t.p.thread.AutoAcceptPermissions || t.p.service.mcp.unprompted(chatProviderString(props, "action"), openCodeToolName) {
+	source := chatProviderObject(props, "source")
+	enter, err := t.p.mayEnter(ctx, chatProviderString(props, "action"), props["resources"], chatProviderString(source, "id"))
+	if err != nil {
+		log.Printf("Folders for OpenCode in Chat %s: %v", t.p.thread.ID, err)
+	} else if enter || t.p.thread.AutoAcceptPermissions || t.p.service.mcp.unprompted(chatProviderString(props, "action"), openCodeToolName) {
 		// Match the per-turn preference without granting future requests.
 		if _, err := t.conn.request(ctx, http.MethodPost, path, map[string]string{"decision": "once"}, nil); err == nil {
 			return nil
 		}
 	}
-	source := chatProviderObject(props, "source")
 	t.asked[id] = chatProviderString(source, "id")
 	payload := openCodeApprovalPayload(map[string]any{
 		"tool":       map[string]any{"callID": source["id"]},

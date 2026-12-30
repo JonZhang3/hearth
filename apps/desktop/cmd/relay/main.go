@@ -242,15 +242,15 @@ func run() (err error) {
 		case "project.list":
 			return storage.ListProjects()
 		case "project.directory.resolve", "project.directory.list":
-			path, err := c.ParseProjectDirectoryInput(request.Params)
+			input, err := c.ParseProjectDirectoryInput(request.Params)
 			if err != nil {
 				return nil, err
 			}
 			if request.Method == "project.directory.list" {
-				return projects.ListDirectories(ctx, path)
+				return projects.ListDirectories(ctx, input.Path)
 			}
-			return projects.ResolveDirectory(path)
-		case "project.create", "project.add", "project.clone":
+			return projects.ResolveDirectory(ctx, input.Path, input.Except)
+		case "project.create", "project.add", "project.clone", "project.folder.clone", "project.folder.discard":
 			return projects.HandleLocalProjectMutation(ctx, request, func(event c.RuntimeEvent) {
 				if _, err := server.Events.Publish(event); err != nil {
 					log.Printf("Project change was not announced: %v", err)

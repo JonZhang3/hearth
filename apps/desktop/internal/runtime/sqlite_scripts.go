@@ -8,6 +8,7 @@ import (
 	"fmt"
 	c "github.com/JonZhang3/hearth/internal/contracts"
 	"github.com/google/uuid"
+	"slices"
 	"strings"
 	"time"
 )
@@ -32,7 +33,7 @@ func (s *SQLiteStorage) requireScriptProjectLocked(id string) error {
 	return nil
 }
 func (s *SQLiteStorage) listScriptsLocked(projectID string) ([]c.ScriptDefinition, error) {
-	rows, err := s.conn.QueryContext(context.Background(), "SELECT id,project_id,name,command,working_directory,created_at,updated_at FROM project_scripts WHERE project_id=? ORDER BY created_at ASC,rowid ASC", projectID)
+	rows, err := s.conn.QueryContext(context.Background(), "SELECT id,project_id,name,command,working_directory,coalesce(binding_id,''),created_at,updated_at FROM project_scripts WHERE project_id=? ORDER BY created_at ASC,rowid ASC", projectID)
 	if err != nil {
 		return nil, err
 	}
@@ -40,7 +41,7 @@ func (s *SQLiteStorage) listScriptsLocked(projectID string) ([]c.ScriptDefinitio
 	result := []c.ScriptDefinition{}
 	for rows.Next() {
 		var value c.ScriptDefinition
-		if err := rows.Scan(&value.ID, &value.ProjectID, &value.Name, &value.Command, &value.WorkingDirectory, &value.CreatedAt, &value.UpdatedAt); err != nil {
+		if err := rows.Scan(&value.ID, &value.ProjectID, &value.Name, &value.Command, &value.WorkingDirectory, &value.BindingID, &value.CreatedAt, &value.UpdatedAt); err != nil {
 			return nil, err
 		}
 		result = append(result, value)
@@ -64,9 +65,32 @@ func normalizeScript(input c.ScriptCreateInput) (*c.ScriptCreateInput, error) {
 	}
 	return value, nil
 }
+
+// requireScriptFolderLocked refuses a command for a folder that its Project
+// doesn't have. In a Project with several, every command names its folder.
+func (s *SQLiteStorage) requireScriptFolderLocked(input *c.ScriptCreateInput) error {
+	folders, err := s.listProjectHostBindingsLocked(input.ProjectID)
+	if err != nil {
+		return err
+	}
+	if input.BindingID == "" {
+		local := slices.DeleteFunc(folders, func(folder c.ProjectHostBinding) bool { return folder.Host.Kind != "local" })
+		if len(local) > 1 {
+			input.BindingID = local[0].ID
+		}
+		return nil
+	}
+	if !slices.ContainsFunc(folders, func(folder c.ProjectHostBinding) bool { return folder.ID == input.BindingID }) {
+		return sshPromptError("PROJECT_FOLDER_NOT_FOUND", "The Project no longer has this folder.")
+	}
+	return nil
+}
 func (s *SQLiteStorage) insertScriptLocked(input c.ScriptCreateInput, now string) (c.ScriptDefinition, error) {
-	value := c.ScriptDefinition{ID: uuid.NewString(), ProjectID: input.ProjectID, Name: input.Name, Command: input.Command, WorkingDirectory: input.WorkingDirectory, CreatedAt: now, UpdatedAt: now}
-	_, err := s.conn.ExecContext(context.Background(), "INSERT INTO project_scripts(id,project_id,name,command,working_directory,created_at,updated_at) VALUES(?,?,?,?,?,?,?)", value.ID, value.ProjectID, value.Name, value.Command, value.WorkingDirectory, value.CreatedAt, value.UpdatedAt)
+	if err := s.requireScriptFolderLocked(&input); err != nil {
+		return c.ScriptDefinition{}, err
+	}
+	value := c.ScriptDefinition{ID: uuid.NewString(), ProjectID: input.ProjectID, Name: input.Name, Command: input.Command, WorkingDirectory: input.WorkingDirectory, BindingID: input.BindingID, CreatedAt: now, UpdatedAt: now}
+	_, err := s.conn.ExecContext(context.Background(), "INSERT INTO project_scripts(id,project_id,name,command,working_directory,binding_id,created_at,updated_at) VALUES(?,?,?,?,?,NULLIF(?,''),?,?)", value.ID, value.ProjectID, value.Name, value.Command, value.WorkingDirectory, value.BindingID, value.CreatedAt, value.UpdatedAt)
 	return value, err
 }
 
@@ -112,11 +136,11 @@ func (s *SQLiteStorage) CreateScripts(input c.ScriptCreateManyInput) (*c.ScriptC
 		}
 		keys := map[string]bool{}
 		for _, value := range previous {
-			keys[value.WorkingDirectory+"\x00"+value.Command] = true
+			keys[value.BindingID+"\x00"+value.WorkingDirectory+"\x00"+value.Command] = true
 		}
 		now := time.Now().UTC().Format("2006-01-02T15:04:05.000Z")
 		for _, value := range values {
-			key := value.WorkingDirectory + "\x00" + value.Command
+			key := value.BindingID + "\x00" + value.WorkingDirectory + "\x00" + value.Command
 			if keys[key] {
 				result.Skipped++
 				continue
@@ -146,8 +170,8 @@ func (s *SQLiteStorage) GetScript(id string) (*c.ScriptDefinition, error) {
 
 func (s *SQLiteStorage) getScriptLocked(id string) (*c.ScriptDefinition, error) {
 	var value c.ScriptDefinition
-	err := s.conn.QueryRowContext(context.Background(), "SELECT id,project_id,name,command,working_directory,created_at,updated_at FROM project_scripts WHERE id=?", id).
-		Scan(&value.ID, &value.ProjectID, &value.Name, &value.Command, &value.WorkingDirectory, &value.CreatedAt, &value.UpdatedAt)
+	err := s.conn.QueryRowContext(context.Background(), "SELECT id,project_id,name,command,working_directory,coalesce(binding_id,''),created_at,updated_at FROM project_scripts WHERE id=?", id).
+		Scan(&value.ID, &value.ProjectID, &value.Name, &value.Command, &value.WorkingDirectory, &value.BindingID, &value.CreatedAt, &value.UpdatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -171,9 +195,12 @@ func (s *SQLiteStorage) UpdateScript(id string, input c.ScriptCreateInput) (*c.S
 	if err != nil {
 		return nil, err
 	}
-	current.Name, current.Command, current.WorkingDirectory = value.Name, value.Command, value.WorkingDirectory
+	if err := s.requireScriptFolderLocked(value); err != nil {
+		return nil, err
+	}
+	current.Name, current.Command, current.WorkingDirectory, current.BindingID = value.Name, value.Command, value.WorkingDirectory, value.BindingID
 	current.UpdatedAt = time.Now().UTC().Format("2006-01-02T15:04:05.000Z")
-	_, err = s.conn.ExecContext(context.Background(), "UPDATE project_scripts SET name=?,command=?,working_directory=?,updated_at=? WHERE id=?", current.Name, current.Command, current.WorkingDirectory, current.UpdatedAt, id)
+	_, err = s.conn.ExecContext(context.Background(), "UPDATE project_scripts SET name=?,command=?,working_directory=?,binding_id=NULLIF(?,''),updated_at=? WHERE id=?", current.Name, current.Command, current.WorkingDirectory, current.BindingID, current.UpdatedAt, id)
 	return current, err
 }
 

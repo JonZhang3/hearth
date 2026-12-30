@@ -310,3 +310,23 @@ func decodeCodexHook(a *c.ChatActivity, item map[string]any) {
 	}
 	a.Hook = run
 }
+
+// codexFileEdit is a change of a file as Codex reports it once made. Its net diff of the
+// turn leaves out a file that it changed after a question.
+func codexFileEdit(change map[string]any) fileEdit {
+	path, diff := chatProviderString(change, "path"), chatProviderString(change, "diff")
+	edit := fileEdit{Path: path}
+	kind := chatProviderObject(change, "kind")
+	if move := chatProviderString(kind, "move_path", "movePath"); move != "" {
+		edit.Path, edit.PreviousPath = move, path
+	}
+	switch chatProviderString(kind, "type") {
+	case "add": // Of a new or a deleted file Codex gives the text.
+		edit.Before, edit.After = new(""), &diff
+	case "delete":
+		edit.Before, edit.After = &diff, new("")
+	case "update":
+		edit.Parts = patchTextEdits(diff)
+	}
+	return edit
+}

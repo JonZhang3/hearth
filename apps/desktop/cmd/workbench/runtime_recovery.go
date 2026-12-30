@@ -73,7 +73,7 @@ func (d *desktop) recoverRuntime() {
 			for _, view := range d.explorer.views {
 				d.stopExplorerView(view)
 			}
-			d.explorer.activeWorktree = ""
+			d.explorer.activeWorktrees = nil
 			for _, file := range d.explorer.files {
 				d.writeFileDraft(file)
 			}

@@ -198,7 +198,8 @@ func (service *ChatService) projectProviderTurn(execution *chatExecution, provid
 		}
 		clean := files[:0]
 		for _, file := range files {
-			file.Path = turnFilePath(execution.turnRoot, file.Path)
+			place := execution.place(file.Path)
+			file.Path, file.Checkout, file.PreviousPath = place.path, place.checkout, execution.beside(place, file.PreviousPath)
 			if file.Path != "" {
 				clean = append(clean, file)
 			}
@@ -775,14 +776,7 @@ func (service *ChatService) projectProviderTurn(execution *chatExecution, provid
 			if provider == "codex" && event.Method == "item/completed" && kind == "fileChange" && params.Item["status"] == "completed" {
 				var files []fileEdit
 				for _, raw := range historyRows(params.Item["changes"]) {
-					change := accountObject(raw)
-					path := chatProviderString(change, "path")
-					move := chatProviderString(chatProviderObject(change, "kind"), "move_path", "movePath")
-					file := fileEdit{Path: path}
-					if move != "" {
-						file.Path, file.PreviousPath = move, path
-					}
-					files = append(files, file)
+					files = append(files, codexFileEdit(accountObject(raw)))
 				}
 				evidence, changed, err := execution.recordEdits(files)
 				if changed {

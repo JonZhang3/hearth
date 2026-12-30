@@ -12,37 +12,72 @@ import (
 
 // InspectWorktreeRemoval checks repository safety and live ownership without
 // changing a checkout. The SSH unbind path uses the same inspection as deletion.
+// It covers every repository that has a checkout in the Worktree.
 func (p *ProjectAdder) InspectWorktreeRemoval(ctx context.Context, id string, sessions *ChatViewStore, resources *WorktreeResources) (*c.WorktreeRemoveInspection, error) {
-	worktree, err := p.storage.GetWorktree(id)
+	checkouts, err := p.storage.WorktreeCheckouts(id)
 	if err != nil {
 		return nil, err
 	}
-	if worktree == nil {
+	if len(checkouts) == 0 {
 		return nil, sshPromptError("WORKTREE_NOT_FOUND", "The Worktree does not exist.")
 	}
-	project, err := p.storage.GetProject(worktree.ProjectID)
+	var result *c.WorktreeRemoveInspection
+	ids := make([]string, 0, len(checkouts))
+	var dirty []string
+	for _, checkout := range checkouts {
+		one, err := p.inspectCheckoutRemoval(ctx, checkout)
+		if err != nil {
+			return nil, err
+		}
+		ids = append(ids, checkout.ID)
+		if slices.Contains(one.Blockers, "dirty-files") {
+			dirty = append(dirty, checkout.ID)
+		}
+		if result == nil {
+			result = one
+		} else if one.MergeStatus == "unmerged" || one.MergeStatus == "unknown" && result.MergeStatus == "merged" {
+			result.MergeStatus = one.MergeStatus
+		}
+		for _, blocker := range one.Blockers {
+			if !slices.Contains(result.Blockers, blocker) {
+				result.Blockers = append(result.Blockers, blocker)
+			}
+		}
+	}
+	result.DirtyCheckouts = dirty
+	blockers, err := resources.Blockers(ctx, ids)
 	if err != nil {
 		return nil, err
 	}
-	if project == nil {
-		return nil, sshPromptError("PROJECT_NOT_FOUND", "The Project does not exist.")
+	result.Blockers = append(result.Blockers, blockers...)
+	drafts, err := sessions.ListDirtyDrafts()
+	if err != nil {
+		return nil, err
 	}
-	if project.VCS != "git" {
-		return nil, sshPromptError("NOT_GIT_REPOSITORY", "Worktree removal requires a Git Project.")
+	if slices.ContainsFunc(drafts, func(draft c.FileDraftRef) bool { return slices.Contains(ids, draft.WorktreeID) }) {
+		result.Blockers = append(result.Blockers, "dirty-draft")
 	}
-	binding, err := p.storage.ResolveWorktreeBinding(id)
+	return result, nil
+}
+
+// inspectCheckoutRemoval looks at one repository's checkout alone.
+func (p *ProjectAdder) inspectCheckoutRemoval(ctx context.Context, worktree c.Worktree) (*c.WorktreeRemoveInspection, error) {
+	binding, err := p.storage.ResolveWorktreeBinding(worktree.ID)
 	if err != nil {
 		return nil, err
 	}
 	if binding == nil || binding.Host.Kind != "local" {
 		return nil, sshPromptError("REMOTE_EXECUTION_REQUIRED", "Inspect the Worktree on its owning host.")
 	}
-	result := &c.WorktreeRemoveInspection{WorktreeID: id, Path: worktree.Path, Branch: worktree.Branch, MergeStatus: "unknown", Blockers: []string{}}
+	if binding.VCS != "git" {
+		return nil, sshPromptError("NOT_GIT_REPOSITORY", "Worktree removal requires a Git Project.")
+	}
+	result := &c.WorktreeRemoveInspection{WorktreeID: worktree.ID, Path: worktree.Path, Branch: worktree.Branch, MergeStatus: "unknown", Blockers: []string{}}
 	if worktree.IsMainWorktree {
 		result.Blockers = append(result.Blockers, "main-worktree")
 	}
 	operation, cancel := context.WithTimeout(ctx, 30*time.Second)
-	records := p.inspect(operation, project.RootPath)
+	records := p.inspect(operation, binding.RootPath)
 	cancel()
 	index := slices.IndexFunc(records, func(record projectWorktree) bool {
 		return canonicalProjectPath(record.path) == canonicalProjectPath(worktree.Path)
@@ -67,7 +102,7 @@ func (p *ProjectAdder) InspectWorktreeRemoval(ctx context.Context, id string, se
 	optional := func(args ...string) *string {
 		operation, cancel := context.WithTimeout(ctx, 30*time.Second)
 		defer cancel()
-		output, err := projectGit(operation, 1024*1024, false, append([]string{"-C", project.RootPath}, args...)...)
+		output, err := projectGit(operation, 1024*1024, false, append([]string{"-C", binding.RootPath}, args...)...)
 		output = strings.TrimSpace(output)
 		if err != nil || output == "" {
 			return nil
@@ -93,28 +128,13 @@ func (p *ProjectAdder) InspectWorktreeRemoval(ctx context.Context, id string, se
 	}
 	if result.Branch != nil && result.DefaultBaseRef != nil {
 		operation, cancel := context.WithTimeout(ctx, 30*time.Second)
-		_, err := projectGit(operation, 64*1024, false, "-C", project.RootPath, "merge-base", "--is-ancestor", "refs/heads/"+*result.Branch, *result.DefaultBaseRef)
+		_, err := projectGit(operation, 64*1024, false, "-C", binding.RootPath, "merge-base", "--is-ancestor", "refs/heads/"+*result.Branch, *result.DefaultBaseRef)
 		cancel()
 		var exit *exec.ExitError
 		if err == nil {
 			result.MergeStatus = "merged"
 		} else if errors.As(err, &exit) && exit.ExitCode() == 1 {
 			result.MergeStatus = "unmerged"
-		}
-	}
-	blockers, err := resources.Blockers(ctx, []string{id})
-	if err != nil {
-		return nil, err
-	}
-	result.Blockers = append(result.Blockers, blockers...)
-	drafts, err := sessions.ListDirtyDrafts()
-	if err != nil {
-		return nil, err
-	}
-	for _, draft := range drafts {
-		if draft.WorktreeID == id {
-			result.Blockers = append(result.Blockers, "dirty-draft")
-			break
 		}
 	}
 	return result, nil

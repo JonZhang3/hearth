@@ -510,7 +510,9 @@ func pastedReferences(raw []byte, body, worktree string, chats bool) core.ChatDo
 			ref.Profile, ref.Avatar = profile, avatar
 		case sameWorktree && ref.Kind == "file" && c.ValidFileRelativePath(ref.Label) && core.UTF16Length(ref.Label) <= 512 &&
 			(ref.PathKind == "file" || ref.PathKind == "directory"):
+			target := ref.Path
 			ref = *composerFileReference(c.ChatPathMatch{Path: ref.Label, Kind: ref.PathKind})
+			ref.Path = target
 		default:
 			continue
 		}

@@ -378,6 +378,9 @@ const (
 	composerChatsBeforeTyping = 3
 )
 
+// composerFileID tells apart the files of all folders.
+func composerFileID(match c.ChatPathMatch) string { return "file:" + cmp.Or(match.Target, match.Path) }
+
 // composerReferenceActions lists what @ can reference: roles, agents, plugins, files, then
 // Chats. Agents and plugins are few and match only by the start of a name, so they
 // come first and hardly ever keep Return from picking a file.
@@ -418,14 +421,14 @@ func (d *desktop) composerReferenceActions(view *chatView) []chatComposerAction 
 		})
 	}
 	for _, match := range files {
-		parent := ""
-		if slash := strings.LastIndexByte(match.Path, '/'); slash >= 0 {
-			parent = match.Path[:slash]
-		}
+		// With several folders, all paths start with the name of theirs.
+		full := path.Join(match.Folder, match.Path)
+		parent := strings.TrimSuffix(full, path.Base(full))
+		parent = strings.TrimSuffix(parent, "/")
 		items = append(items, chatComposerAction{
-			id: "file:" + match.Path, group: filesGroup, label: path.Base(match.Path), detail: parent, reference: match,
+			id: composerFileID(match), group: filesGroup, label: path.Base(full), detail: parent, reference: match,
 			selectItem: func() {
-				d.replaceComposerSuggestion(view, "@"+match.Path+" ", composerFileReference(match), "", "")
+				d.replaceComposerSuggestion(view, "@"+match.Name()+" ", composerFileReference(match), "", "")
 			},
 		})
 	}
@@ -435,7 +438,7 @@ func (d *desktop) composerReferenceActions(view *chatView) []chatComposerAction 
 			id: "more-files", group: filesGroup, label: d.tr.ChatComposerMoreFiles(), icon: "ArrowDown01Icon",
 			selectItem: func() {
 				// The menu stays open with the first file this adds selected.
-				state.allFiles, state.selected, state.reveal = true, "file:"+next.Path, true
+				state.allFiles, state.selected, state.reveal = true, composerFileID(next), true
 				d.window.Invalidate()
 			},
 		})
@@ -856,7 +859,7 @@ func (d *desktop) chatComposerActionDrawer(ctx *n.Context, view *chatView, compo
 						d.agentPortrait(ctx, item.portrait, item.provider, 22)
 					} else if len(steps) == 0 {
 						n.Box(ctx).Size(16, 16).Shrink(0).TextColor(t.Tokens.Color("muted-foreground")).Children(func() {
-							if item.reference.Path != "" {
+							if item.reference.Kind != "" {
 								if item.reference.Kind == "directory" {
 									n.Icon(ctx, icons.Get("Folder01Icon", false)).Size(16, 16)
 								} else {

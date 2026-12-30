@@ -378,12 +378,11 @@ func TestGrokMcpTools(t *testing.T) {
 	}
 	var opened struct {
 		Servers []struct{ Name string } `json:"mcpServers"`
-		Meta    struct{ Rules string }  `json:"_meta"`
 	}
 	if err := json.Unmarshal(raw, &opened); err != nil {
 		t.Fatal(err)
 	}
-	if len(opened.Servers) != 2 || opened.Servers[1].Name != "hearth_browser_2" || opened.Meta.Rules != browserRoutingInstruction {
+	if len(opened.Servers) != 2 || opened.Servers[1].Name != "hearth_browser_2" {
 		t.Fatalf("the session opened with %s", raw)
 	}
 }

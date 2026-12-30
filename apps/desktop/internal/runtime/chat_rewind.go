@@ -83,6 +83,9 @@ func (service *ChatService) rewindChat(ctx context.Context, input c.ChatRewindIn
 	if input.Edit != nil {
 		send = editedChatMessage(input)
 	}
+	if err := service.bringMovedSession(ctx, input.ThreadID); err != nil {
+		return err
+	}
 	rewind, err := service.beginRewind(input, send, cancel)
 	if err != nil {
 		return err

@@ -181,6 +181,9 @@ func (s *SQLiteStorage) BindRemoteProjectProjection(binding c.ProjectHostBinding
 		if err != nil {
 			return err
 		}
+		if err := s.settleFirstFolderLocked(context.Background(), binding.ProjectID); err != nil {
+			return err
+		}
 		result, err = s.mirrorRemoteProjectProjectionLocked(*saved, remote)
 		return err
 	})
@@ -206,7 +209,9 @@ func (s *SQLiteStorage) DetachProjectHostProjection(bindingID string) error {
 		if _, err := s.conn.ExecContext(context.Background(), "DELETE FROM worktrees WHERE binding_id=?", bindingID); err != nil {
 			return err
 		}
-		_, err = s.conn.ExecContext(context.Background(), "DELETE FROM project_host_bindings WHERE id=?", bindingID)
-		return err
+		if _, err = s.conn.ExecContext(context.Background(), "DELETE FROM project_host_bindings WHERE id=?", bindingID); err != nil {
+			return err
+		}
+		return s.settleFirstFolderLocked(context.Background(), binding.ProjectID)
 	})
 }

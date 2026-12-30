@@ -22,17 +22,18 @@ import (
 )
 
 type explorerState struct {
-	autoSave       fileAutoSaveState
-	mutations      map[explorerMutation]bool
-	entryWrites    int
-	closing        bool
-	draftTimers    map[string]*time.Timer
-	activeWorktree string
-	order          []string
-	files          map[string]*fileView
-	preferencePath string
-	visibility     map[string]app.ExplorerVisibility
-	views          map[string]*explorerView
+	autoSave    fileAutoSaveState
+	mutations   map[explorerMutation]bool
+	entryWrites int
+	closing     bool
+	draftTimers map[string]*time.Timer
+	// activeWorktrees are those whose file trees are watched.
+	activeWorktrees []string
+	order           []string
+	files           map[string]*fileView
+	preferencePath  string
+	visibility      map[string]app.ExplorerVisibility
+	views           map[string]*explorerView
 }
 type explorerCopy struct{ worktree, path, kind string }
 type explorerView struct {
@@ -54,8 +55,11 @@ type explorerView struct {
 	directories map[string][]c.DirectoryEntry
 	// expanded belongs to viewID, the Chat view presenting this Worktree; the
 	// directory listings are shared by every view.
-	expanded        map[string]bool
-	viewID          string
+	expanded map[string]bool
+	viewID   string
+	// beside tells that the view is one of another Worktree of the Project. It does not
+	// keep then what is expanded here.
+	beside          bool
 	savedExpanded   []string
 	expandedTimer   *time.Timer
 	loading         map[string]uint64
@@ -91,11 +95,28 @@ type explorerEdit struct {
 	focus, invalid, pending       bool
 }
 
+// explorerView is the file tree of the presented view's own Worktree.
 func (d *desktop) explorerView() *explorerView {
 	if d.data.Session == nil {
 		return nil
 	}
-	id := d.data.Session.WorktreeID
+	return d.explorerViewOf(d.data.Session.WorktreeID)
+}
+
+// panelExplorerView is the file tree of the folder that the Files panel shows. While that
+// is a repository without a checkout, the view's own stands in for it.
+func (d *desktop) panelExplorerView() *explorerView {
+	if folder, ok := d.panelFolder(false); ok && folder.worktree != "" {
+		return d.explorerViewOf(folder.worktree)
+	}
+	return d.explorerView()
+}
+
+// explorerViewOf is the file tree of a Worktree that the presented view can show.
+func (d *desktop) explorerViewOf(id string) *explorerView {
+	if d.data.Session == nil {
+		return nil
+	}
 	if d.explorer.views == nil {
 		d.explorer.views = map[string]*explorerView{}
 	}
@@ -446,7 +467,10 @@ func (d *desktop) presentExplorerView(v *explorerView, session *c.ChatView) {
 		v.expandedTimer.Stop()
 		v.expandedTimer = nil
 	}
-	v.viewID = session.ViewID
+	v.viewID, v.beside = session.ViewID, session.WorktreeID != v.worktree
+	if v.beside {
+		return
+	}
 	v.savedExpanded = slices.Clone(session.Sidebar.ExplorerExpanded)
 	v.expanded = map[string]bool{}
 	for _, dir := range v.savedExpanded {
@@ -472,7 +496,7 @@ func (d *desktop) saveExplorerExpanded(v *explorerView) {
 	if len(expanded) > c.MaxExplorerExpanded {
 		expanded = expanded[:c.MaxExplorerExpanded]
 	}
-	if slices.Equal(expanded, v.savedExpanded) || v.viewID == "" {
+	if slices.Equal(expanded, v.savedExpanded) || v.viewID == "" || v.beside {
 		return
 	}
 	v.savedExpanded = expanded
@@ -735,15 +759,11 @@ func (d *desktop) renderFileExplorer(ctx *n.Context, v *explorerView) {
 	}
 	n.Column(ctx).Fill().MinWidth(0).Children(func() {
 		n.Row(ctx).Height(36).Shrink(0).FillWidth().BorderWidth(0, 0, 1, 0).BorderColor(t.Tokens.Color("edge")).Padding(0, 8).AlignItems(n.Center).Children(func() {
-			name := ""
-			for _, p := range d.data.Projects {
-				for _, w := range p.Worktrees {
-					if w.ID == v.worktree {
-						name = path.Base(w.Path)
-					}
+			n.Row(ctx).Grow(1).MinWidth(0).Children(func() {
+				if !d.panelFolderSwitch(ctx, false) {
+					n.Text(ctx, path.Base(d.chatWorktreePath(v.worktree))).MinWidth(0).SingleLine().FontSize(t.CaptionFontSize()).FontWeight(500)
 				}
-			}
-			n.Text(ctx, name).Grow(1).MinWidth(0).SingleLine().FontSize(t.CaptionFontSize()).FontWeight(500)
+			})
 			for _, action := range []struct{ id, label, icon string }{{"file", tr.FileExplorerNewFile(), "FileAddIcon"}, {"directory", tr.FileExplorerNewFolder(), "FolderAddIcon"}, {"collapse", tr.FileExplorerCollapseAll(), "UnfoldLessIcon"}} {
 				if t.Button(ctx, u.ButtonOptions{Label: action.label, Variant: u.ButtonGhost, Size: "icon-sm", Children: func() { n.Icon(ctx, icons.Get(action.icon, false)).Size(16, 16) }}).Clicked() {
 					if action.id == "collapse" {
@@ -1111,7 +1131,7 @@ func (d *desktop) revealExplorerPath(v *explorerView, directory string, originVi
 	relative := ""
 	if session := d.presentedChatView(); session != nil && session.ActiveTabID != nil {
 		for _, tab := range session.Tabs {
-			if file, ok := tab.(*c.FileTab); ok && file.ID == *session.ActiveTabID && file.ExternalPath == nil {
+			if file, ok := tab.(*c.FileTab); ok && file.ID == *session.ActiveTabID && file.ExternalPath == nil && file.In() == v.worktree {
 				relative = file.RelativePath
 				break
 			}
@@ -1135,7 +1155,7 @@ func (d *desktop) revealExplorerPath(v *explorerView, directory string, originVi
 	visibility, viewID := v.visibility, v.viewID
 	current := func() bool {
 		s := d.presentedChatView()
-		return ctx.Err() == nil && (originVisible == nil || originVisible()) && s != nil && s.WorktreeID == v.worktree && s.ViewID == viewID && d.explorer.views[v.worktree] == v && v.revealKey == key && v.viewID == viewID
+		return ctx.Err() == nil && (originVisible == nil || originVisible()) && s != nil && s.ViewID == viewID && d.viewShows(v.worktree) && d.explorer.views[v.worktree] == v && v.revealKey == key && v.viewID == viewID
 	}
 	tr := d.tr
 	report := func(message string) {

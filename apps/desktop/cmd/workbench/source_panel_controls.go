@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"slices"
 	"strings"
 	"time"
@@ -25,7 +26,7 @@ func (d *desktop) chooseSourceComparison(s *sourceWorktree) {
 	d.loadSourceBranches(s)
 	d.loadSourceRemotes(s)
 	if r.comparisonTarget == "" && s.status != nil {
-		preferred := d.data.Session.Sidebar.SourceControl.TargetBranch
+		preferred := d.sourcePanelPrefs(s).TargetBranch
 		if preferred == nil {
 			for _, remote := range r.remotes {
 				if remote.HeadBranch != nil && (preferred == nil || remote.Name == "origin") {
@@ -46,10 +47,9 @@ func (d *desktop) chooseSourceComparison(s *sourceWorktree) {
 }
 
 func (d *desktop) sourceSummary(ctx *n.Context, s *sourceWorktree) {
-	t, tr, r := d.theme, d.tr, &s.refs
+	tr := d.tr
 	d.chooseSourceComparison(s)
 	d.loadSourceSettings()
-	tokens := t.Tokens
 	branch := tr.SourceControlDetachedHead()
 	if s.status.Branch != nil {
 		branch = *s.status.Branch
@@ -57,95 +57,131 @@ func (d *desktop) sourceSummary(ctx *n.Context, s *sourceWorktree) {
 		branch = (*s.status.Head)[:min(8, len(*s.status.Head))]
 	}
 	row := n.Row(ctx).FillWidth().Height(36).Shrink(0).PaddingX(8).Gap(8).AlignItems(n.Center).
-		BorderWidth(0, 0, 1, 0).BorderColor(tokens.Color("edge"))
+		BorderWidth(0, 0, 1, 0).BorderColor(d.theme.Tokens.Color("edge"))
 	row.Children(func() {
-		refs := n.Row(ctx).Grow(1).MinWidth(0).FillHeight().Gap(8).AlignItems(n.Center)
-		revealed := refs.Hovered() || r.comparisonOpen || !ctx.Preferences().Hover()
-		refs.Children(func() {
-			n.Icon(ctx, icons.Get("GitCompareIcon", false)).Size(16, 16).Shrink(0).TextColor(tokens.Color("icon"))
-			current := n.Text(ctx, branch).SingleLine().MinWidth(0).Focusable()
-			t.TooltipIfTruncated(ctx, current, current, branch)
-			target := tr.SourceControlSelectTarget()
-			for _, choice := range r.branches {
-				if choice.FullName == r.comparisonTarget {
-					target = choice.Name
-					break
-				}
-			}
-			if r.comparisonTarget != "" && target == tr.SourceControlSelectTarget() {
-				target = r.comparisonTarget
-			}
-			reveal := n.Row(ctx).Gap(4).MinWidth(0).AlignItems(n.Center).Clip()
-			reveal.Children(func() {
-				n.Icon(ctx, icons.Get("ArrowRight01Icon", false)).Size(14, 14).Shrink(0).TextColor(tokens.Color("icon"))
-				trigger := t.Button(ctx, u.ButtonOptions{Label: tr.SourceControlSelectTarget(), Variant: u.ButtonGhost, Size: "sm", Popup: n.PopupDialog, Expanded: r.comparisonOpen, Children: func() {
-					n.Text(ctx, target).SingleLine().MinWidth(0).FontWeight(400)
-					n.Icon(ctx, icons.Get("ArrowDown01Icon", false)).Size(14, 14).Shrink(0).TextColor(tokens.Color("icon"))
-				}}).PaddingX(6).MinWidth(0)
-				// A click leaves the focus on the branch or the trigger, so only
-				// focus from the keyboard keeps the target shown without hover.
-				revealed = revealed || current.FocusVisible() || trigger.FocusVisible()
-				if trigger.Clicked() {
-					r.comparisonOpen = !r.comparisonOpen
-					r.comparisonQuery = ""
-				}
-				t.MorphPopover(ctx, &r.comparisonPopup, trigger, &r.comparisonOpen, 384, tr.SourceControlSelectTarget(), func() {
-					items := make([]u.CommandItem, 0, min(200, len(r.branches)))
-					query := strings.ToLower(strings.TrimSpace(r.comparisonQuery))
-					seen := map[string]bool{}
-					for _, choice := range r.branches {
-						if len(items) == 200 {
-							break
-						}
-						if seen[choice.Name] || !strings.Contains(strings.ToLower(choice.Name+" "+choice.FullName), query) ||
-							choice.Kind == "remote" && strings.HasSuffix(choice.FullName, "/HEAD") {
-							continue
-						}
-						seen[choice.Name] = true
-						group := tr.SourceControlLocalBranches()
-						if choice.Kind == "remote" {
-							group = tr.SourceControlRemoteBranches()
-						}
-						items = append(items, u.CommandItem{ID: choice.FullName, Value: choice.Name, Label: choice.Name, Group: group, Content: func() {
-							n.Text(ctx, choice.Name).Grow(1).MinWidth(0).SingleLine()
-							if choice.FullName == r.comparisonTarget {
-								n.Icon(ctx, icons.Get("Tick02Icon", false)).Size(14, 14).Shrink(0)
-							}
-						}})
-					}
-					label := tr.SourceControlHistoryRefSearch()
-					if next := t.Command(ctx, &r.comparisonCommand, &r.comparisonQuery, items, u.CommandOptions{Label: label, Placeholder: label, Empty: tr.SourceControlHistoryNoRefs(), MaxHeight: 320, Loop: true, NoFilter: true, Transparent: true}); next != "" && r.comparisonOpen {
-						d.selectSourceComparison(s, next)
-						r.comparisonOpen = false
-					}
-				})
-			})
-			phase, duration := float32(0), 150*time.Millisecond
-			if revealed {
-				phase, duration = 1, 200*time.Millisecond
-				current.MaxWidth(max(32, refs.Bounds().W*.4))
-			}
-			alpha := reveal.AnimateTo("comparison-reveal", phase, n.Animation{Duration: duration, Ease: n.CubicBezier(.2, 0, 0, 1)})
-			// Ignoring input would drop the focus that closing the popover returns
-			// to the trigger, and with it the place the next Tab continues from.
-			inert := !revealed && !reveal.FocusWithin()
-			reveal.MaxWidth(max(0, refs.Bounds().W-32) * alpha).Opacity(alpha).AccessHidden(inert).IgnoreInput(inert)
+		d.panelFolderSwitch(ctx, true)
+		// The branches and the numbers share what the folder leaves of the row.
+		summary := n.Row(ctx).Grow(1).MinWidth(0).FillHeight().Gap(8).AlignItems(n.Center)
+		summary.Children(func() {
+			d.sourceSummaryRefs(ctx, s, branch, summary.Bounds().W)
 		})
-		if cmp := r.comparison; cmp != nil {
-			type metric struct{ value, color string }
-			var metrics []metric
-			target := strings.TrimPrefix(strings.TrimPrefix(r.comparisonTarget, "refs/heads/"), "refs/remotes/")
-			divergence := d.sourceDivergence(cmp.Ahead, cmp.Behind, target)
-			if stats := cmp.LineStats; stats != nil {
-				if stats.Additions > 0 {
-					metrics = append(metrics, metric{"+" + d.formatCount(stats.Additions), "git-added"})
-				}
-				if stats.Deletions > 0 {
-					metrics = append(metrics, metric{"−" + d.formatCount(stats.Deletions), "git-deleted"})
-				}
+	})
+}
+
+// sourceSummaryRefs shows the branch and the numbers of its comparison. Pointing at the branch
+// also shows the target it is compared with, for which the numbers give way if the width,
+// that of both together, is too small.
+func (d *desktop) sourceSummaryRefs(ctx *n.Context, s *sourceWorktree, branch string, width float32) {
+	t, tr, r := d.theme, d.tr, &s.refs
+	tokens := t.Tokens
+	refs := n.Row(ctx).Grow(1).MinWidth(0).FillHeight().Gap(8).AlignItems(n.Center)
+	target := cmp.Or(r.comparisonTarget, tr.SourceControlSelectTarget())
+	if i := slices.IndexFunc(r.branches, func(choice c.SourceControlBranch) bool { return choice.FullName == r.comparisonTarget }); i >= 0 {
+		target = r.branches[i].Name
+	}
+	revealed := refs.Hovered() || r.comparisonOpen || !ctx.Preferences().Hover()
+	// The width of the numbers in the last frame, as they are built after the branches.
+	numbers := n.Local(refs, "comparison-numbers", func() float32 { return 0 })
+	branchWidth, _ := ctx.MeasureText(0, n.Span{Text: branch, Font: t.UIFont, Size: t.UIFontSize})
+	targetWidth, _ := ctx.MeasureText(0, n.Span{Text: target, Font: t.UIFont, Size: t.UIFontSize})
+	// Both icons before the names, the arrow in the button, its padding and border, and all gaps.
+	const icon, arrow, gap, inset, border = 16, 14, 8, 6, 1
+	const besideNames = icon + gap + gap + arrow + 4 + inset + 4 + arrow + inset + 2*border
+	yields := *numbers > 0 && besideNames+branchWidth+targetWidth+gap+*numbers > width
+	refs.Children(func() {
+		n.Icon(ctx, icons.Get("GitCompareIcon", false)).Size(16, 16).Shrink(0).TextColor(tokens.Color("icon"))
+		current := n.Text(ctx, branch).SingleLine().MinWidth(0).Focusable()
+		t.TooltipIfTruncated(ctx, current, current, branch)
+		var name n.Element
+		reveal := n.Row(ctx).Gap(4).MinWidth(0).AlignItems(n.Center).Clip()
+		reveal.Children(func() {
+			n.Icon(ctx, icons.Get("ArrowRight01Icon", false)).Size(14, 14).Shrink(0).TextColor(tokens.Color("icon"))
+			trigger := t.Button(ctx, u.ButtonOptions{Label: tr.SourceControlSelectTarget(), Variant: u.ButtonGhost, Size: "sm", Popup: n.PopupDialog, Expanded: r.comparisonOpen, Children: func() {
+				name = n.Text(ctx, target).SingleLine().MinWidth(0).FontWeight(400)
+				n.Icon(ctx, icons.Get("ArrowDown01Icon", false)).Size(14, 14).Shrink(0).TextColor(tokens.Color("icon"))
+			}}).PaddingX(6).MinWidth(0)
+			// A click leaves the focus on the branch or the trigger, so only
+			// focus from the keyboard keeps the target shown without hover.
+			revealed = revealed || current.FocusVisible() || trigger.FocusVisible()
+			if trigger.Clicked() {
+				r.comparisonOpen = !r.comparisonOpen
+				r.comparisonQuery = ""
 			}
-			if len(divergence)+len(metrics) > 0 {
-				n.Row(ctx).Shrink(0).Gap(6).AlignItems(n.Center).Children(func() {
+			t.TooltipWithOptions(ctx, trigger, target, u.TooltipOptions{Hidden: r.comparisonOpen || !name.Truncated()})
+			t.MorphPopover(ctx, &r.comparisonPopup, trigger, &r.comparisonOpen, 384, tr.SourceControlSelectTarget(), func() {
+				items := make([]u.CommandItem, 0, min(200, len(r.branches)))
+				query := strings.ToLower(strings.TrimSpace(r.comparisonQuery))
+				seen := map[string]bool{}
+				for _, choice := range r.branches {
+					if len(items) == 200 {
+						break
+					}
+					if seen[choice.Name] || !strings.Contains(strings.ToLower(choice.Name+" "+choice.FullName), query) ||
+						choice.Kind == "remote" && strings.HasSuffix(choice.FullName, "/HEAD") {
+						continue
+					}
+					seen[choice.Name] = true
+					group := tr.SourceControlLocalBranches()
+					if choice.Kind == "remote" {
+						group = tr.SourceControlRemoteBranches()
+					}
+					items = append(items, u.CommandItem{ID: choice.FullName, Value: choice.Name, Label: choice.Name, Group: group, Content: func() {
+						n.Text(ctx, choice.Name).Grow(1).MinWidth(0).SingleLine()
+						if choice.FullName == r.comparisonTarget {
+							n.Icon(ctx, icons.Get("Tick02Icon", false)).Size(14, 14).Shrink(0)
+						}
+					}})
+				}
+				label := tr.SourceControlHistoryRefSearch()
+				if next := t.Command(ctx, &r.comparisonCommand, &r.comparisonQuery, items, u.CommandOptions{Label: label, Placeholder: label, Empty: tr.SourceControlHistoryNoRefs(), MaxHeight: 320, Loop: true, NoFilter: true, Transparent: true}); next != "" && r.comparisonOpen {
+					d.selectSourceComparison(s, next)
+					r.comparisonOpen = false
+				}
+			})
+		})
+		phase, duration := float32(0), 150*time.Millisecond
+		if revealed {
+			phase, duration = 1, 200*time.Millisecond
+			// Names that don't both fit get half each, and one that needs less leaves the rest.
+			names := width - besideNames
+			if *numbers > 0 {
+				names -= gap // Stays when the numbers are gone.
+			}
+			if !yields {
+				names -= *numbers
+			}
+			share := max(32, names/2, names-targetWidth)
+			current.MaxWidth(share).Shrink(0)
+			name.MaxWidth(max(32, names-min(branchWidth, share)))
+		}
+		alpha := reveal.AnimateTo("comparison-reveal", phase, n.Animation{Duration: duration, Ease: n.CubicBezier(.2, 0, 0, 1)})
+		// Ignoring input would drop the focus that closing the popover returns
+		// to the trigger, and with it the place the next Tab continues from.
+		inert := !revealed && !reveal.FocusWithin()
+		reveal.MaxWidth(max(0, refs.Bounds().W-32) * alpha).Opacity(alpha).AccessHidden(inert).IgnoreInput(inert)
+	})
+	if comparison := r.comparison; comparison != nil {
+		type metric struct{ value, color string }
+		var metrics []metric
+		target := strings.TrimPrefix(strings.TrimPrefix(r.comparisonTarget, "refs/heads/"), "refs/remotes/")
+		divergence := d.sourceDivergence(comparison.Ahead, comparison.Behind, target)
+		if stats := comparison.LineStats; stats != nil {
+			if stats.Additions > 0 {
+				metrics = append(metrics, metric{"+" + d.formatCount(stats.Additions), "git-added"})
+			}
+			if stats.Deletions > 0 {
+				metrics = append(metrics, metric{"−" + d.formatCount(stats.Deletions), "git-deleted"})
+			}
+		}
+		if len(divergence)+len(metrics) > 0 {
+			hidden := float32(0)
+			if yields && revealed {
+				hidden = 1
+			}
+			fold := n.Row(ctx).Shrink(0).AlignItems(n.Center).Clip()
+			fold.Children(func() {
+				shown := n.Row(ctx).Shrink(0).Gap(6).AlignItems(n.Center)
+				shown.Children(func() {
 					for _, item := range divergence {
 						d.sourceDivergenceCount(ctx, item).FontSize(t.CaptionFontSize())
 					}
@@ -153,9 +189,17 @@ func (d *desktop) sourceSummary(ctx *n.Context, s *sourceWorktree) {
 						n.Text(ctx, metric.value).SingleLine().FontSize(t.CaptionFontSize()).FontFeatures("tnum").TextColor(tokens.Color(metric.color))
 					}
 				})
+				*numbers = shown.Bounds().W
+			})
+			alpha := 1 - fold.AnimateTo("numbers-yield", hidden, n.Animation{Duration: 200 * time.Millisecond, Ease: n.CubicBezier(.2, 0, 0, 1)})
+			fold.Opacity(alpha)
+			if alpha < 1 {
+				fold.MaxWidth(*numbers * alpha)
 			}
+			return
 		}
-	})
+	}
+	*numbers = 0
 }
 
 type sourceDivergenceItem struct{ icon, count, label string }
@@ -174,11 +218,13 @@ func (d *desktop) sourceDivergence(ahead, behind int, target string) []sourceDiv
 	return items
 }
 
+// sourceDivergenceCount shows an arrow and a number, which a tooltip puts in words.
 func (d *desktop) sourceDivergenceCount(ctx *n.Context, item sourceDivergenceItem) n.Element {
-	return n.Row(ctx).Shrink(0).Gap(2).AlignItems(n.Center).TextColor(d.theme.Tokens.Color("muted-foreground")).Role(n.RoleImage).Label(item.label).Children(func() {
+	count := n.Row(ctx).Shrink(0).Gap(2).AlignItems(n.Center).TextColor(d.theme.Tokens.Color("muted-foreground")).Role(n.RoleImage).Label(item.label).Children(func() {
 		n.Icon(ctx, icons.Get(item.icon, false)).Size(14, 14)
 		n.Text(ctx, item.count).SingleLine().FontFeatures("tnum")
 	})
+	return d.theme.Tooltip(ctx, count, item.label)
 }
 
 func (d *desktop) selectSourceComparison(s *sourceWorktree, target string) {

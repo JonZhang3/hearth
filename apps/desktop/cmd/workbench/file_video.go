@@ -105,7 +105,7 @@ func (d *desktop) fileVideo(ctx *n.Context, tab *c.FileTab, v *fileView) {
 			if file.ExternalPath != nil {
 				stream, err = d.openExternalVideo(&file, result)
 			} else {
-				stream, err = d.openWorktreeVideo(ctx, file.WorktreeID, file.RelativePath)
+				stream, err = d.openWorktreeVideo(ctx, file.In(), file.RelativePath)
 			}
 			mygo.RunOnMain(func() {
 				if d.explorer.files[file.ID] != v || life.Err() != nil {

@@ -1,6 +1,9 @@
 package contracts
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"path"
+)
 
 // ChatThread retains the original persisted conversation, including independent
 // draft revisions and Provider-native history boundaries. Opaque structured
@@ -171,10 +174,10 @@ type ChatMessage struct {
 	AcceptedModelID string `json:"acceptedModelId,omitempty"`
 	// AcceptedProviderID is the Provider instance that model was used with.
 	AcceptedProviderID string `json:"acceptedProviderId,omitempty"`
-	// AgentModels identifies the list of models for certain work that went to
-	// the Provider with this message, or in a child that works as a role, the
-	// role's instructions. It is empty if the message brought none.
-	AgentModels     string          `json:"agentModels,omitempty"`
+	// AgentContext identifies what the Provider's session learned with this message
+	// about the Project's folders and the models for certain work. It is empty if it
+	// learned nothing new. Stored messages know it by the name of its first content.
+	AgentContext    string          `json:"agentModels,omitempty"`
 	ID              string          `json:"id"`
 	ThreadID        string          `json:"threadId"`
 	TurnID          string          `json:"turnId,omitempty"`
@@ -735,10 +738,25 @@ func ParseArchivedChatDeleteInput(raw []byte) (ArchivedChatDeleteInput, error) {
 	return ArchivedChatDeleteInput{ThreadIDs: ids}, o.err
 }
 
-// ChatPathMatch is a file or directory found inside the Chat's Worktree.
+// ChatPathMatch is a file or directory found for a Chat, in its Worktree or in another
+// folder of its Project.
 type ChatPathMatch struct {
+	// Path is relative to the folder, and empty for the folder itself.
 	Path string `json:"path"`
 	Kind string `json:"kind"`
+	// Folder names the folder when the Project has several.
+	Folder string `json:"folder,omitempty"`
+	// Target is the full path of what is not inside the Chat's Worktree.
+	Target string `json:"target,omitempty"`
+}
+
+// Name is how the Chat refers to the match: by its path in the Worktree, or by one that
+// starts with the name of the folder.
+func (match ChatPathMatch) Name() string {
+	if match.Target == "" {
+		return match.Path
+	}
+	return path.Join(match.Folder, match.Path)
 }
 
 // ChatContextChat is the kind of a ChatFileContext that references another Chat.
@@ -831,6 +849,7 @@ type ChatFileContext struct {
 	Label              string                 `json:"label"`
 	Text               string                 `json:"text"`
 	PathKind           string                 `json:"pathKind,omitempty"`
+	Path               string                 `json:"path,omitempty"`     // The full path of a "file" that is not inside the Chat's Worktree.
 	ThreadID           string                 `json:"threadId,omitempty"` // The Chat that a "chat" reference names.
 	PluginID           string                 `json:"pluginId,omitempty"` // The plugin that a "plugin" reference names.
 	PluginAccountID    string                 `json:"pluginAccountId,omitempty"`

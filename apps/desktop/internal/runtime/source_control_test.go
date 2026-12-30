@@ -852,9 +852,12 @@ func assertReportedTurnPath(t *testing.T, db *SQLiteStorage, turn, path string) 
 	}
 }
 
+// The net diff of an agent covers the Chat's own checkout and may leave out the other
+// folders of the Project, whose files can have the same paths.
 func TestTurnNetDiffSupersedesAcknowledgedEdits(t *testing.T) {
 	t.Parallel()
-	e := &chatExecution{turnRoot: t.TempDir(), logicalTurn: "turn", activities: map[string]*c.ChatActivity{}}
+	other := t.TempDir()
+	e := &chatExecution{turnRoot: t.TempDir(), turnCheckouts: []turnCheckout{{"other", other}}, logicalTurn: "turn", activities: map[string]*c.ChatActivity{}}
 	thread := &c.ChatThread{ID: "chat"}
 	edit := func(files ...fileEdit) *chatWrite {
 		t.Helper()
@@ -894,6 +897,19 @@ func TestTurnNetDiffSupersedesAcknowledgedEdits(t *testing.T) {
 	if w = edit(fileEdit{Path: "after"}); w.EvidenceTurnID != "" {
 		t.Fatal("late acknowledgment restored a reverted edit")
 	}
+	places := func(w *chatWrite, want ...turnPlace) {
+		t.Helper()
+		got := map[turnPlace]bool{}
+		for _, item := range w.Evidence {
+			got[turnPlace{item.checkout, item.path}] = true
+		}
+		if len(got) != len(want) || len(w.Evidence) != len(want) || slices.ContainsFunc(want, func(place turnPlace) bool { return !got[place] }) {
+			t.Fatalf("wrong places: %v, want %v", got, want)
+		}
+	}
+	places(edit(fileEdit{Path: filepath.Join(other, "net")}), turnPlace{"other", "net"})
+	places(aggregate(c.SourceControlDiff{Path: "net", State: "missing"}), turnPlace{"", "net"}, turnPlace{"other", "net"})
+	places(aggregate(c.SourceControlDiff{Path: "net", Checkout: "other", State: "missing"}), turnPlace{"other", "net"})
 }
 
 // A tool call and a file too large to be stored whole are shown by a patch, so it must be
@@ -928,7 +944,7 @@ func TestUnifiedDiffHoldsOnlyTheChangedParts(t *testing.T) {
 	}
 	large := strings.Repeat("unchanged\n", sourceDiffLimit/len("unchanged\n"))
 	file := turnFile{before: new(large + "old\n"), after: new(large + "new\n")}
-	if got := file.diff("a"); len(got) != 1 || got[0].State != "patch" || got[0].Original != "" || len(got[0].Patch) > 100 || *got[0].Additions != 1 || *got[0].Deletions != 1 {
+	if got := file.diff(turnPlace{path: "a"}); len(got) != 1 || got[0].State != "patch" || got[0].Original != "" || len(got[0].Patch) > 100 || *got[0].Additions != 1 || *got[0].Deletions != 1 {
 		t.Fatal("a large file is not stored as a patch")
 	}
 }
@@ -956,6 +972,9 @@ func TestTurnShowsTheNetChangeOfReportedEdits(t *testing.T) {
 	}
 	pi := func(args, details string, before *string) []fileEdit {
 		return []fileEdit{piFileEdit(decode(args), map[string]any{"details": decode(details)}, before)}
+	}
+	openCode := func(input, metadata string) []fileEdit {
+		return openCodeEditedParts(map[string]any{"tool": "edit", "state": map[string]any{"status": "completed", "input": decode(input), "metadata": decode(metadata)}})
 	}
 	// step is an edit and what the file holds when it is reported.
 	type step struct {
@@ -1045,6 +1064,12 @@ func TestTurnShowsTheNetChangeOfReportedEdits(t *testing.T) {
 		"Another program changed the file since": {
 			steps: []step{{grok(`{"type":"diff","path":"a","_meta":{"details":[{"old_string":"one","new_string":"1","new_line":1}]}}`), "formatted\n1\n"}},
 			state: "missing",
+		},
+		"OpenCode edits an indented part": {
+			steps: []step{
+				{openCode(`{"filePath":"a"}`, `{"diff":"@@ -2,3 +2,3 @@\n one\n \n-\ttwo\n+\t2\n"}`), "if x {\n\tone\n\n\t\t2\n}\n"},
+			},
+			original: "if x {\n\tone\n\n\t\ttwo\n}\n", changed: "if x {\n\tone\n\n\t\t2\n}\n",
 		},
 		"Pi edits a file without a line feed at its end": {
 			steps:    []step{{pi(`{"path":"a"}`, `{"patch":"--- a\n+++ a\n@@ -1,2 +1,2 @@\n one\n-two\n\\ No newline at end of file\n+2\n"}`, nil), "one\n2\n"}},

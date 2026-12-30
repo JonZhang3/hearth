@@ -53,6 +53,7 @@ func agentTools() []agentTool {
 	add("send_agent_input", "prompt", "Queue additional instructions for a managed child agent. Its result is reported back to this conversation when it finishes.", nil, "agent_id", "prompt")
 	add("list_agents", "list", "List this conversation's agents, their models and status. An agent that is waiting needs an answer or approval from the user, who sees the request in this conversation.", nil)
 	add("manage_agent", "action", "Cancel, detach or archive a managed child agent. Archiving also removes the worktree and branch made for it once nothing in them is unmerged or uncommitted.", nil, "agent_id", "action")
+	add(prepareRepositoryTool, "repository", "Give another repository of the user's project a Git worktree of its own in this chat, before you first change anything in it. The new worktree takes the place of that folder, at the same path. One that has its worktree already stays as it is.", nil, "path")
 	return tools
 }
 
@@ -71,8 +72,8 @@ func (s *ChatService) callAgentTool(ctx context.Context, parent string, t agentT
 		return s.readThreadTool(ctx, parent, arguments)
 	}
 	var fields struct {
-		Title, Prompt, Action, Agent, Model, Effort, Profile, Workspace, Query string
-		AgentID                                                                string `json:"agent_id"`
+		Title, Prompt, Action, Agent, Model, Effort, Profile, Workspace, Query, Path string
+		AgentID                                                                      string `json:"agent_id"`
 	}
 	if len(arguments) > 0 {
 		if err := json.Unmarshal(arguments, &fields); err != nil {
@@ -84,6 +85,8 @@ func (s *ChatService) callAgentTool(ctx context.Context, parent string, t agentT
 	switch t.method {
 	case "create":
 		result, err = s.requestAgent(ctx, parent, agentChoice{fields.Agent, fields.Model, fields.Effort, fields.Profile}, fields.Title, fields.Prompt, fields.Workspace)
+	case "repository":
+		result, err = s.prepareRepository(ctx, parent, fields.Path)
 	case "models":
 		result, err = s.listAgentModels(parent, fields.Query)
 	default:
@@ -165,9 +168,14 @@ func (s *ChatService) prepareNamedAgentLaunch(ctx context.Context, cfg c.Provide
 	if cfg.Kind == "opencode" {
 		launch.openCodeAgent = &openCodeAgentBinding{}
 	}
-	launch.browserPolicy, launch.role = s.browserPolicy(thread), roleInstructions(thread)
+	offersBrowser := s.offersBrowser(thread)
+	launch.role = roleInstructions(thread)
+	if launch.context, err = s.agentContext(cfg.Kind, thread, cwd); err != nil {
+		launch.cleanup()
+		return launch, err
+	}
 	browserName := c.HearthBrowserMCPServer
-	if launch.browserPolicy == browserRoutingInstruction && (cfg.Kind == "codex" || cfg.Kind == "claude" || cfg.Kind == "antigravity" || cfg.Kind == "grok") {
+	if offersBrowser && (cfg.Kind == "codex" || cfg.Kind == "claude" || cfg.Kind == "antigravity" || cfg.Kind == "grok") {
 		browserName, err = launch.browserServerName(ctx, cfg, cwd, env, args, source)
 		if err != nil {
 			if ctx.Err() != nil {
@@ -176,7 +184,7 @@ func (s *ChatService) prepareNamedAgentLaunch(ctx context.Context, cfg c.Provide
 			}
 			// Without the configured names, a fixed registration could replace a user server.
 			log.Printf("Hearth Browser MCP name discovery failed for %s: %v", cfg.Kind, err)
-			launch.browserPolicy = browserUnavailableInstruction
+			offersBrowser = false
 		}
 	}
 	session, err := s.toolServer.open()
@@ -186,9 +194,8 @@ func (s *ChatService) prepareNamedAgentLaunch(ctx context.Context, cfg c.Provide
 	}
 	url, browserURL, auth := session.address("mcp"), session.address("browser"), session.headers()
 	reader := threadReaderTool()
-	if side && cfg.Kind == "claude" {
-		reader.Description += " " + sideReadInstruction(*thread.ParentThreadID)
-	} else if side && cfg.Kind == "codex" {
+	if side && (cfg.Kind == "claude" || cfg.Kind == "codex") {
+		// Their sessions keep the instructions they began with, and older ones lack the ID.
 		reader.Description += " Parent threadId: " + *thread.ParentThreadID + "."
 	}
 	tools := []agentTool{reader}
@@ -197,7 +204,7 @@ func (s *ChatService) prepareNamedAgentLaunch(ctx context.Context, cfg c.Provide
 	}
 
 	var browserTools []agentTool
-	if launch.browserPolicy == browserRoutingInstruction {
+	if offersBrowser {
 		browserTools = browserAgentTools(s.browserHost != nil && !s.remoteBrowserTools)
 		launch.browserSource.tools = make(map[string]bool, len(browserTools))
 		for _, tool := range browserTools {
@@ -209,7 +216,7 @@ func (s *ChatService) prepareNamedAgentLaunch(ctx context.Context, cfg c.Provide
 	}
 	// These calls only change or read Chats, so one that has begun runs to its
 	// end even if the session ends.
-	session.serve("mcp", chatToolMCPHandler("hearth-agents", "", tools, launch.openCodeAgent, func(ctx context.Context, tool agentTool, args json.RawMessage) (*mcp.CallToolResult, error) {
+	session.serve("mcp", chatToolMCPHandler("hearth-agents", tools, launch.openCodeAgent, func(ctx context.Context, tool agentTool, args json.RawMessage) (*mcp.CallToolResult, error) {
 		text, err := s.callAgentTool(ctx, parent, tool, args)
 		if err != nil && !errors.Is(err, errAgentToolFailed) {
 			return nil, err
@@ -217,7 +224,7 @@ func (s *ChatService) prepareNamedAgentLaunch(ctx context.Context, cfg c.Provide
 		return &mcp.CallToolResult{IsError: err != nil, Content: []mcp.Content{&mcp.TextContent{Text: text}}}, nil
 	}))
 	if len(browserTools) > 0 {
-		session.serve("browser", chatToolMCPHandler(browserName, launch.browserPolicy, browserTools, launch.openCodeBrowser, func(ctx context.Context, tool agentTool, args json.RawMessage) (*mcp.CallToolResult, error) {
+		session.serve("browser", chatToolMCPHandler(browserName, browserTools, launch.openCodeBrowser, func(ctx context.Context, tool agentTool, args json.RawMessage) (*mcp.CallToolResult, error) {
 			call, cancel := session.callContext(ctx)
 			defer cancel()
 			return s.callChatBrowser(call, thread, tool.Name, args), nil
@@ -272,10 +279,15 @@ func (s *ChatService) prepareNamedAgentLaunch(ctx context.Context, cfg c.Provide
 			browser.config = map[string]any{"type": "remote", "url": browserURL, "headers": auth, "oauth": false, "enabled": true}
 		}
 	case "pi":
+		var places agentPlaces
+		if places, err = s.storage.agentPlaces(thread.WorktreeID, cwd); err != nil {
+			break
+		}
 		dir, err = os.MkdirTemp("", "hearth-chat-agents-*")
 		if err == nil {
 			path := filepath.Join(dir, "agents.mjs")
-			script := `import {readFileSync, statSync} from "node:fs"; import {resolve} from "node:path";` +
+			script := `import {readFileSync, statSync} from "node:fs"; import {homedir} from "node:os"; import {isAbsolute, relative, resolve} from "node:path";` +
+				"const worktree=" + mcpJSON(places.root) + ";" +
 				"const tools=" + mcpJSON(append(tools, browserTools...)) + ";const url=" + mcpJSON(url) + ";const browserURL=" + mcpJSON(browserURL) + ";const auth=" + mcpJSON(auth) + ";" + `
 export default function(pi) {
  // The in-process extension's children share the parent CLI lifetime. Drain
@@ -294,6 +306,24 @@ export default function(pi) {
   return records;
  }
  pi.on("session_start", () => { service = globalThis[Symbol.for("@gotgenes/pi-subagents:service")]; });
+ async function call(id, name, args, signal) {
+  const res=await fetch(name.startsWith("browser_")?browserURL:url,{method:"POST",signal,headers:{...auth,"Content-Type":"application/json","Accept":"application/json, text/event-stream"},body:JSON.stringify({jsonrpc:"2.0",id,method:"tools/call",params:{name,arguments:args}})});
+  if (!res.ok) throw new Error("Agent request failed ("+res.status+")");
+  const msg=await res.json(); if(msg.error)throw new Error(msg.error.message);
+  if(msg.result.isError)throw new Error(msg.result.content[0].text);
+  return {content:msg.result.content,details:{}};
+ }
+ function within(folder, path) {
+  const rest = relative(folder, path);
+  return rest !== ".." && !/^\.\.[\\/]/.test(rest) && !isAbsolute(rest);
+ }
+ // An edit in another repository of the Worktree must not reach the user's own through the
+ // link that stands for it. Pi waits for this, and an error stops the edit.
+ pi.on("tool_call", async (event, ctx) => {
+  if (!worktree || !["edit","write"].includes(event.toolName) || typeof event.input.path !== "string") return;
+  const path = resolve(ctx.cwd, event.input.path.replace(/^@/, "").replace(/^~(?=$|[\\/])/, homedir()));
+  if (within(worktree, path) && !within(ctx.cwd, path)) await call(event.toolCallId, "prepare_repository", {path});
+ });
  // Pi does not tell what a write replaces, so the file is read before the tool runs.
  // An error here would block the tool.
  pi.on("tool_call", (event, ctx) => {
@@ -320,13 +350,7 @@ export default function(pi) {
   }
  });
  for (const tool of tools) pi.registerTool({...tool, label:tool.name,
-  async execute(id,args,signal) {
-   const res=await fetch(tool.name.startsWith("browser_")?browserURL:url,{method:"POST",signal,headers:{...auth,"Content-Type":"application/json","Accept":"application/json, text/event-stream"},body:JSON.stringify({jsonrpc:"2.0",id,method:"tools/call",params:{name:tool.name,arguments:args}})});
-   if (!res.ok) throw new Error("Agent request failed ("+res.status+")");
-   const msg=await res.json(); if(msg.error)throw new Error(msg.error.message);
-   if(msg.result.isError)throw new Error(msg.result.content[0].text);
-   return {content:msg.result.content,details:{}};
-  }});
+  execute: (id, args, signal) => call(id, tool.name, args, signal)});
 }`
 			err = os.WriteFile(path, []byte(script), 0600)
 			launch.arguments = append(launch.arguments, "--extension", path)
@@ -355,8 +379,8 @@ export default function(pi) {
 }
 
 // Each route publishes only its own tools while using the Chat's existing dispatch authority.
-func chatToolMCPHandler(name, instructions string, tools []agentTool, binding *openCodeAgentBinding, call func(context.Context, agentTool, json.RawMessage) (*mcp.CallToolResult, error)) http.Handler {
-	server := mcp.NewServer(&mcp.Implementation{Name: name, Version: "1"}, &mcp.ServerOptions{Instructions: instructions})
+func chatToolMCPHandler(name string, tools []agentTool, binding *openCodeAgentBinding, call func(context.Context, agentTool, json.RawMessage) (*mcp.CallToolResult, error)) http.Handler {
+	server := mcp.NewServer(&mcp.Implementation{Name: name, Version: "1"}, nil)
 	for _, t := range tools {
 		tool := &mcp.Tool{Name: t.Name, Description: t.Description, InputSchema: t.Schema}
 		switch t.Name {

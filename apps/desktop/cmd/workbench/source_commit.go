@@ -287,13 +287,10 @@ func (s *sourceWorktree) openCommitDialog() {
 	s.commitOpen = true
 }
 
-// sourceCommitDialog mounts the active Worktree's commit dialog, which Chat
+// sourceCommitDialog mounts a Worktree's commit dialog, which Chat
 // details opens through openCommitDialog.
-func (d *desktop) sourceCommitDialog(ctx *n.Context) {
-	if d.data == nil || d.data.Session == nil || !d.explorerGitEnabled(d.data.Session.WorktreeID) {
-		return
-	}
-	s := d.sourceWorktreeFor(d.data.Session.WorktreeID)
+func (d *desktop) sourceCommitDialog(ctx *n.Context, worktree string) {
+	s := d.sourceWorktreeFor(worktree)
 	if s.status == nil {
 		return
 	}
@@ -311,7 +308,13 @@ func (d *desktop) sourceCommitDialog(ctx *n.Context) {
 		if s.status.Branch != nil {
 			label = *s.status.Branch
 		}
-		n.Row(ctx).Gap(8).AlignItems(n.Center).Children(func() {
+		n.Row(ctx).FillWidth().Gap(8).AlignItems(n.Center).Children(func() {
+			// Several repositories often have a branch of the same name.
+			folders := d.panelFolders()
+			if i := slices.IndexFunc(folders, func(folder panelFolder) bool { return folder.worktree == worktree }); i >= 0 {
+				n.Icon(ctx, icons.Get(folders[i].icon(), false)).Size(16, 16).Shrink(0).AccessHidden(true)
+				n.Text(ctx, folders[i].name).SingleLine().MinWidth(0).FontWeight(500)
+			}
 			n.Icon(ctx, icons.Get("GitBranchIcon", false)).Size(16, 16).Shrink(0).AccessHidden(true)
 			n.Text(ctx, label).SingleLine().MinWidth(0).FontWeight(500)
 		})

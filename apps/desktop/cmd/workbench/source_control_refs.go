@@ -81,13 +81,42 @@ func sourceRead[T any](d *desktop, s *sourceWorktree, method string, in c.Source
 	}()
 }
 
+// keepRepositoryPrefs sets the panel's preferences that only make sense for one repository
+// to those of from. The others are about the panel itself.
+func keepRepositoryPrefs(p *c.ViewSourceControlState, from c.ViewSourceControlState) {
+	p.TargetBranch, p.HistoryRefFilter, p.HistoryFollowComparison = from.TargetBranch, from.HistoryRefFilter, from.HistoryFollowComparison
+	p.CollapsedBranchPaths, p.CollapsedChangeAreas = from.CollapsedBranchPaths, from.CollapsedChangeAreas
+}
+
+// sourcePanelPrefs are the presented view's preferences for the panel. The view keeps those
+// about a repository for its own only; those of another one last until Hearth quits.
+func (d *desktop) sourcePanelPrefs(s *sourceWorktree) c.ViewSourceControlState {
+	prefs := d.data.Session.Sidebar.SourceControl
+	if d.data.Session.WorktreeID != s.id {
+		if s.beside == nil {
+			s.beside = &c.ViewSourceControlState{HistoryRefFilter: c.SourceControlHistoryRefFilter{Mode: "auto"}, HistoryFollowComparison: true}
+		}
+		keepRepositoryPrefs(&prefs, *s.beside)
+	}
+	return prefs
+}
+
 func (d *desktop) sourcePrefs(s *sourceWorktree, edit func(*c.ViewSourceControlState)) {
-	if d.data.Session == nil || d.data.Session.WorktreeID != s.id {
+	if d.data.Session == nil || !d.viewShows(s.id) {
 		return
 	}
-	d.changeChatView(s.id, func(current *c.ChatView) (*c.ChatView, error) {
+	beside := d.data.Session.WorktreeID != s.id
+	if beside {
+		prefs := d.sourcePanelPrefs(s)
+		edit(&prefs)
+		s.beside = &prefs
+	}
+	d.changeChatView(d.data.Session.WorktreeID, func(current *c.ChatView) (*c.ChatView, error) {
 		next := *current
 		edit(&next.Sidebar.SourceControl)
+		if beside {
+			keepRepositoryPrefs(&next.Sidebar.SourceControl, current.Sidebar.SourceControl)
+		}
 		return &next, nil
 	})
 }
@@ -245,7 +274,7 @@ func (d *desktop) sourceSection(ctx *n.Context, s *sourceWorktree, id, label str
 func (d *desktop) sourceHistoryPreferences(s *sourceWorktree) *c.ViewSourceControlState {
 	r := &s.refs
 	if r.historySelection == nil {
-		value := d.data.Session.Sidebar.SourceControl
+		value := d.sourcePanelPrefs(s)
 		value.HistoryRefFilter.Refs = slices.Clone(value.HistoryRefFilter.Refs)
 		r.historySelection = &value
 	}
@@ -736,7 +765,7 @@ func (d *desktop) loadSourceComparison(s *sourceWorktree, target string) {
 		r.comparisonFailure = i18n.UserMessage{}
 		if !value.Unchanged {
 			r.comparison = &value
-			if r.loaded["commits"] && d.data.Session != nil && d.data.Session.WorktreeID == s.id && d.data.Session.Sidebar.SourceControl.HistoryFollowComparison {
+			if r.loaded["commits"] && d.viewShows(s.id) && d.sourcePanelPrefs(s).HistoryFollowComparison {
 				d.refreshSourceHistory(s, false)
 			}
 		}

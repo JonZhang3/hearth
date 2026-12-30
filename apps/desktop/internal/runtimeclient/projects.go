@@ -36,6 +36,45 @@ func (client *Client) AddProject(ctx context.Context, input c.ProjectAddInput) (
 	return c.ParseProjectAddResult(raw)
 }
 
+// RelinkProject points a Project whose folder is gone to where it moved.
+func (client *Client) RelinkProject(ctx context.Context, input c.ProjectRelinkInput) (*c.ProjectRelinkResult, error) {
+	var raw json.RawMessage
+	if err := client.Request(ctx, "project.relink", input, &raw); err != nil {
+		return nil, err
+	}
+	return c.ParseProjectRelinkResult(raw)
+}
+
+// InspectProjectFolders tells what a new Project of the folders would be.
+func (client *Client) InspectProjectFolders(ctx context.Context, paths []string) (*c.ProjectFoldersInspection, error) {
+	var result c.ProjectFoldersInspection
+	if err := client.Request(ctx, "project.folders.inspect", c.ProjectFoldersInput{Paths: paths}, &result); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+// AddProjectFolders adds folders to one Project, new or not. Instead of a new one it can
+// return the Project that has exactly these.
+func (client *Client) AddProjectFolders(ctx context.Context, input c.ProjectFoldersInput) (*c.ProjectWithWorktrees, error) {
+	var raw json.RawMessage
+	if err := client.Request(ctx, "project.folders.add", input, &raw); err != nil {
+		return nil, err
+	}
+	return c.ParseProjectWithWorktrees(raw)
+}
+
+// PutProjectFolderFirst makes new Chats of a Project start in the folder.
+func (client *Client) PutProjectFolderFirst(ctx context.Context, input c.ProjectFolderInput) error {
+	return client.Request(ctx, "project.folder.first", input, nil)
+}
+
+// RemoveProjectFolder takes a folder out of its Project. With Chats or commands of its
+// own, it is a Project by itself afterwards.
+func (client *Client) RemoveProjectFolder(ctx context.Context, input c.ProjectFolderInput) error {
+	return client.Request(ctx, "project.folder.remove", input, nil)
+}
+
 // UpdateProject preserves the complete original project response.
 func (client *Client) UpdateProject(ctx context.Context, input c.ProjectUpdateInput) (*c.ProjectWithWorktrees, error) {
 	var raw json.RawMessage
@@ -68,22 +107,28 @@ func (client *Client) RemoveProject(ctx context.Context, id string, stop []strin
 	return c.ParseProjectList(raw)
 }
 
-// CloneProject waits for the mutation and validates the persisted Project response.
-func (client *Client) CloneProject(ctx context.Context, input c.ProjectCloneInput) (*c.ProjectWithWorktrees, error) {
+// CloneProjectFolder clones a repository for a Project that is being put together, and
+// returns its folder. DiscardProjectFolder ends it.
+func (client *Client) CloneProjectFolder(ctx context.Context, input c.ProjectFolderCloneInput) (*c.ProjectFolder, error) {
 	var raw json.RawMessage
-	if err := client.Request(ctx, "project.clone", input, &raw); err != nil {
+	if err := client.Request(ctx, "project.folder.clone", input, &raw); err != nil {
 		return nil, err
 	}
-	return c.ParseProjectWithWorktrees(raw)
+	return c.ParseProjectFolder(raw)
 }
 
-// CreateProject initializes and registers the repository through its owning Runtime.
-func (client *Client) CreateProject(ctx context.Context, input c.ProjectCreateInput) (*c.ProjectWithWorktrees, error) {
+// DiscardProjectFolder stops a clone and deletes what it made, unless a Project has it.
+func (client *Client) DiscardProjectFolder(ctx context.Context, input c.ProjectFolderDiscardInput) error {
+	return client.Request(ctx, "project.folder.discard", input, nil)
+}
+
+// ResolveHostFolder finds a folder on an SSH host.
+func (client *Client) ResolveHostFolder(ctx context.Context, host, path string) (*c.RemoteProjectDirectory, error) {
 	var raw json.RawMessage
-	if err := client.Request(ctx, "project.create", input, &raw); err != nil {
+	if err := client.Request(ctx, "project.folder.resolve", map[string]string{"connectionProfileId": host, "path": path}, &raw); err != nil {
 		return nil, err
 	}
-	return c.ParseProjectWithWorktrees(raw)
+	return c.ParseRemoteProjectDirectory(raw)
 }
 
 // RefreshProject returns the updated local projection, or nil for an SSH-only Project.
@@ -105,4 +150,9 @@ func (client *Client) AddRemoteProject(ctx context.Context, input c.RemoteProjec
 		return nil, err
 	}
 	return c.ParseProjectAddResult(raw)
+}
+
+// AddWorktreeRepository gives a repository of the Project a checkout in a Worktree.
+func (client *Client) AddWorktreeRepository(ctx context.Context, input c.WorktreeRepositoryInput) error {
+	return client.Request(ctx, "worktree.repository.add", input, nil)
 }

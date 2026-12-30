@@ -139,13 +139,13 @@ func claudeResumeArgs(fork *chatEditBoundary, resume, rewind string) []string {
 }
 
 // claudeLaunchFingerprint covers what a Claude process reads at launch.
-func (service *ChatService) claudeLaunchFingerprint(config c.ProviderInstanceConfig, cwd string, env map[string]string, home string) string {
+func (service *ChatService) claudeLaunchFingerprint(config c.ProviderInstanceConfig, worktree, cwd string, env map[string]string, home string) string {
 	dir := claudeConfigDir(env, home, cwd)
 	return service.providerLaunchFingerprint(config, cwd, env,
 		filepath.Join(dir, "settings.json"), filepath.Join(dir, ".credentials.json"),
 		filepath.Join(cwd, ".mcp.json"),
 		filepath.Join(cwd, ".claude", "settings.json"),
-		filepath.Join(cwd, ".claude", "settings.local.json")) + ":" + service.skills.disabledRevision()
+		filepath.Join(cwd, ".claude", "settings.local.json")) + ":" + service.skills.disabledRevision() + ":" + service.foldersRevision(worktree, cwd)
 }
 
 func (service *ChatService) prewarmClaude(thread c.ChatThread, target *chatLaunchTarget) {
@@ -166,7 +166,7 @@ func (service *ChatService) prewarmClaude(thread c.ChatThread, target *chatLaunc
 			return
 		}
 	}
-	fingerprint := service.claudeLaunchFingerprint(target.config, cwd, target.env, target.home)
+	fingerprint := service.claudeLaunchFingerprint(target.config, thread.WorktreeID, cwd, target.env, target.home)
 	service.prewarmProvider(thread, target, fingerprint, func(ctx context.Context) (providerProcess, string, error) {
 		process, err := service.startClaudeProcess(ctx, thread, target.config, cwd, target.env, target.selection, mode, claudeResumeArgs(nil, resume, ""), service.claudeSuggests(thread, target.config.InstanceID))
 		if err != nil {
@@ -177,6 +177,42 @@ func (service *ChatService) prewarmClaude(thread c.ChatThread, target *chatLaunc
 	})
 }
 
+// claudeEditHook names the callback by which Claude tells of an edit before it checks
+// whether that is allowed, whatever the permission mode; see claudeEditStarts.
+const (
+	claudeEditHook  = "hearth-edit"
+	claudeEditTools = "Edit|MultiEdit|Write|NotebookEdit"
+	// claudePromptHook names the callback before each prompt, also one Claude gives
+	// itself. Its answer can tell the model something beside the prompt, which a
+	// session's own instructions can't once it began.
+	claudePromptHook = "hearth-prompt"
+)
+
+// claudePromptAnswer is the answer to claudePromptHook that tells the model news, if
+// there are any. ok is false if event is something else.
+func claudePromptAnswer(event map[string]any, news string) (answer map[string]any, ok bool) {
+	request := chatProviderObject(event, "request")
+	if event["type"] != "control_request" || request["subtype"] != "hook_callback" || request["callback_id"] != claudePromptHook {
+		return nil, false
+	}
+	response := map[string]any{}
+	if news != "" {
+		response["hookSpecificOutput"] = map[string]string{"hookEventName": "UserPromptSubmit", "additionalContext": news}
+	}
+	return map[string]any{"type": "control_response", "response": map[string]any{"subtype": "success", "request_id": event["request_id"], "response": response}}, true
+}
+
+// claudeFolderRule names the files of a folder in a permission rule of Claude's, which
+// writes a path of the whole file system with two slashes, on Windows too.
+func claudeFolderRule(folder string) string {
+	volume := filepath.VolumeName(folder)
+	path := filepath.ToSlash(strings.TrimPrefix(folder, volume))
+	if drive, ok := strings.CutSuffix(volume, ":"); ok {
+		path = "/" + strings.ToLower(drive) + path
+	}
+	return "/" + strings.TrimRight(path, "/") + "/**"
+}
+
 // startClaudeProcess launches Claude for a Chat and completes initialization.
 // resumeArgs selects the session; selection and mode are the starting settings.
 // With suggests it reports what the user may send next.
@@ -185,7 +221,33 @@ func (service *ChatService) startClaudeProcess(ctx context.Context, thread c.Cha
 	if err != nil {
 		return nil, err
 	}
-	args := append(append([]string{}, launch.arguments...), "--print", "--verbose", "--input-format", "stream-json", "--output-format", "stream-json", "--include-partial-messages", "--permission-prompt-tool", "stdio", "--permission-mode", mode, "--model", selection.Model)
+	args := append([]string{}, launch.arguments...)
+	var readable []string
+	if !thread.IsSideChat() {
+		folders, err := service.writableFolders(thread.WorktreeID, cwd)
+		if err != nil {
+			launch.cleanup()
+			return nil, err
+		}
+		for _, folder := range folders {
+			args = append(args, "--add-dir", folder)
+		}
+		if readable, err = service.readableFolders(thread.WorktreeID, cwd); err != nil {
+			launch.cleanup()
+			return nil, err
+		}
+		if len(readable) > 0 {
+			// Claude checks a path behind a link both as written and as it resolves.
+			for _, folder := range append(folders[:1:1], readable...) {
+				args = append(args, "--allowedTools=Read("+claudeFolderRule(folder)+")")
+			}
+		}
+		if len(folders) > 0 && env["CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD"] == "" {
+			// Claude reads the instructions of added folders only if asked to.
+			env["CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD"] = "1"
+		}
+	}
+	args = append(args, "--print", "--verbose", "--input-format", "stream-json", "--output-format", "stream-json", "--include-partial-messages", "--permission-prompt-tool", "stdio", "--permission-mode", mode, "--model", selection.Model)
 	options := claudeSelectedOptions(selection)
 	if options.effort != "" {
 		args = append(args, "--effort", options.effort)
@@ -219,6 +281,13 @@ func (service *ChatService) startClaudeProcess(ctx context.Context, thread c.Cha
 		initialize["promptSuggestions"] = true
 		p.suggestion = newClaudeSuggestion()
 	}
+	if !thread.IsSideChat() {
+		hooks := map[string]any{"UserPromptSubmit": []any{map[string]any{"hookCallbackIds": []string{claudePromptHook}, "timeout": 30}}}
+		if len(readable) > 0 {
+			hooks["PreToolUse"] = []any{map[string]any{"matcher": claudeEditTools, "hookCallbackIds": []string{claudeEditHook}, "timeout": 180}}
+		}
+		initialize["hooks"] = hooks
+	}
 	response, err := p.control(ctx, initialize)
 	if err != nil {
 		p.close()
@@ -242,10 +311,11 @@ func (service *ChatService) startClaudeProcess(ctx context.Context, thread c.Cha
 // while no turn is reading, so other output in between is not a turn's.
 func (p *claudeProcess) control(ctx context.Context, request map[string]any) (map[string]any, error) {
 	id := uuid.NewString()
-	if err := p.send(map[string]any{"type": "control_request", "request_id": id, "request": request}); err != nil {
-		return nil, err
-	}
 	failure := errors.New("Claude Code disconnected")
+	if err := p.send(map[string]any{"type": "control_request", "request_id": id, "request": request}); err != nil {
+		// Claude may have ended already. What it wrote before tells why.
+		failure = err
+	}
 	for {
 		select {
 		case <-ctx.Done():
@@ -256,6 +326,12 @@ func (p *claudeProcess) control(ctx context.Context, request map[string]any) (ma
 			}
 			var event map[string]any
 			if json.Unmarshal(line, &event) != nil {
+				continue
+			}
+			if answer, ok := claudePromptAnswer(event, ""); ok {
+				if err := p.send(answer); err != nil {
+					return nil, err
+				}
 				continue
 			}
 			// Claude says why it cannot start in a result and then exits.
@@ -600,6 +676,13 @@ func (p *claudeProcess) idle(stop <-chan struct{}, activity func()) bool {
 			}
 			var event map[string]any
 			if json.Unmarshal(line, &event) == nil {
+				if answer, ok := claudePromptAnswer(event, ""); ok {
+					// A prompt of Claude's own waits for this before its run begins.
+					if err := p.send(answer); err != nil {
+						log.Printf("Claude's prompt could not be answered: %v", err)
+					}
+					continue
+				}
 				if err := p.background(event); err != nil {
 					log.Printf("Claude background completion could not be recorded: %v", err)
 				}

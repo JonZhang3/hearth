@@ -178,6 +178,11 @@ func (s *ChatService) checkChatSessionAccess(ctx context.Context, id string, ret
 	if err != nil {
 		return result, err
 	}
+	if retry {
+		if err := s.bringMovedSession(ctx, id); err != nil {
+			return result, err
+		}
+	}
 	native, err := s.storage.readChatNativeSession(id)
 	if err != nil || native == nil || native.ResumeCursor == nil {
 		return result, err

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"github.com/JonZhang3/hearth/apps/desktop/internal/app"
 	"github.com/JonZhang3/hearth/apps/desktop/internal/i18n"
@@ -233,7 +234,7 @@ func (d *desktop) reconcileExplorerRename(v *explorerView, old, next string, fin
 		copied.path = app.RenameExplorerPath(copied.path, old, next)
 	}
 	v.dirty = true
-	d.reconcileChatView(v.worktree, func(current *c.ChatView) *c.ChatView {
+	d.reconcileExplorerTabs(v, func(current *c.ChatView) *c.ChatView {
 		if current == nil {
 			return nil
 		}
@@ -243,7 +244,7 @@ func (d *desktop) reconcileExplorerRename(v *explorerView, old, next string, fin
 		for i, tab := range session.Tabs {
 			switch file := tab.(type) {
 			case *c.FileTab:
-				if file.ExternalPath != nil || file.Status != "ready" {
+				if file.ExternalPath != nil || file.Status != "ready" || file.In() != v.worktree {
 					continue
 				}
 				p := app.RenameExplorerPath(file.RelativePath, old, next)
@@ -256,7 +257,7 @@ func (d *desktop) reconcileExplorerRename(v *explorerView, old, next string, fin
 				}
 			case *c.GitDiffTab:
 				p := app.RenameExplorerPath(file.Source.Path, old, next)
-				if p == file.Source.Path || file.Status != "ready" {
+				if p == file.Source.Path || file.Status != "ready" || !diffShowsFileIn(file, v.worktree) {
 					continue
 				}
 				copy := *file
@@ -287,9 +288,9 @@ func (d *desktop) explorerTrashDialog(ctx *n.Context, v *explorerView) {
 		title, confirm, description = tr.FileExplorerDeleteTitle(entry.Name), tr.FileExplorerDelete(), tr.FileExplorerDeleteDescription()
 	}
 	open, dirty := 0, 0
-	if d.data.Session != nil && d.data.Session.WorktreeID == v.worktree {
+	if d.data.Session != nil {
 		for _, tab := range d.data.Session.Tabs {
-			if file, ok := tab.(*c.FileTab); ok && file.ExternalPath == nil && (file.RelativePath == entry.RelativePath || strings.HasPrefix(file.RelativePath, entry.RelativePath+"/")) {
+			if file, ok := tab.(*c.FileTab); ok && file.ExternalPath == nil && file.In() == v.worktree && (file.RelativePath == entry.RelativePath || strings.HasPrefix(file.RelativePath, entry.RelativePath+"/")) {
 				open++
 				if d.fileHasDraft(file) {
 					dirty++
@@ -357,8 +358,25 @@ func (d *desktop) explorerTrashDialog(ctx *n.Context, v *explorerView) {
 		})
 	})
 }
+
+// reconcileExplorerTabs changes the Tabs that show files of an explorer's Worktree: in its
+// own views, and in the presented one if that shows it beside its own.
+func (d *desktop) reconcileExplorerTabs(v *explorerView, transform func(*c.ChatView) *c.ChatView, finished func()) {
+	if session := d.data.Session; session != nil && session.WorktreeID != v.worktree && d.viewShows(v.worktree) {
+		beside := session.WorktreeID
+		d.reconcileChatView(v.worktree, transform, func() { d.reconcileChatView(beside, transform, finished) })
+		return
+	}
+	d.reconcileChatView(v.worktree, transform, finished)
+}
+
+// diffShowsFileIn tells whether the file that a Diff Tab was opened for is in a Worktree.
+func diffShowsFileIn(tab *c.GitDiffTab, worktree string) bool {
+	return cmp.Or(tab.Source.Checkout, tab.In()) == worktree
+}
+
 func (d *desktop) removeExplorerTabs(v *explorerView, p string, finished func()) {
-	d.reconcileChatView(v.worktree, func(current *c.ChatView) *c.ChatView {
+	d.reconcileExplorerTabs(v, func(current *c.ChatView) *c.ChatView {
 		if current == nil {
 			return nil
 		}
@@ -366,11 +384,11 @@ func (d *desktop) removeExplorerTabs(v *explorerView, p string, finished func())
 		for _, tab := range current.Tabs {
 			switch file := tab.(type) {
 			case *c.FileTab:
-				if file.Status == "ready" && file.ExternalPath == nil && explorerPathWithin(file.RelativePath, p) {
+				if file.Status == "ready" && file.ExternalPath == nil && file.In() == v.worktree && explorerPathWithin(file.RelativePath, p) {
 					session, _ = core.RemoveViewTab(session, file.ID)
 				}
 			case *c.GitDiffTab:
-				if file.Status == "ready" && explorerPathWithin(file.Source.Path, p) {
+				if file.Status == "ready" && diffShowsFileIn(file, v.worktree) && explorerPathWithin(file.Source.Path, p) {
 					session, _ = core.RemoveViewTab(session, file.ID)
 				}
 			}

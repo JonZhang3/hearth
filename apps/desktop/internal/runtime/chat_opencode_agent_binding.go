@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"net/http"
 	"reflect"
 	"slices"
@@ -86,7 +87,9 @@ func (b *openCodeAgentBinding) scopeSession(parent context.Context, request open
 	installed := make(map[string]bool)
 	for _, rule := range current.Permission {
 		if rule["action"] != "deny" {
-			clear(installed)
+			if rule["permission"] != "external_directory" { // It covers no tool.
+				clear(installed)
+			}
 		} else if rule["pattern"] == "*" {
 			installed[rule["permission"]] = true
 		}
@@ -101,6 +104,26 @@ func (b *openCodeAgentBinding) scopeSession(parent context.Context, request open
 		return nil
 	}
 	_, err := request(ctx, http.MethodPatch, path, map[string]any{"permission": missing}, nil)
+	return err
+}
+
+// askOutside makes a 1.x session ask for the directories that worktreeAsks names.
+func (p *chatProviderTurn) askOutside(parent context.Context, request openCodeRequest, session string) error {
+	outside, err := p.worktreeAsks()
+	if err != nil || outside == "" {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(parent, 10*time.Second)
+	defer cancel()
+	path, ask := "/session/"+session, map[string]string{"permission": "external_directory", "pattern": outside, "action": "ask"}
+	var current struct{ Permission []map[string]string }
+	if _, err := request(ctx, http.MethodGet, path, nil, &current); err != nil {
+		return err
+	}
+	if slices.ContainsFunc(current.Permission, func(rule map[string]string) bool { return maps.Equal(rule, ask) }) {
+		return nil
+	}
+	_, err = request(ctx, http.MethodPatch, path, map[string]any{"permission": []map[string]string{ask}}, nil)
 	return err
 }
 

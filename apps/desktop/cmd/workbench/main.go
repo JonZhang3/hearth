@@ -63,6 +63,7 @@ type desktop struct {
 	runtimeRecoveryPending      bool
 	explorer                    explorerState
 	rightSidebar                rightSidebarState
+	panels                      panelFolderState
 	worktreeToolbarMenu         u.ContextMenuState
 	webServers                  webServerWatch
 	downloads                   downloadList
@@ -104,6 +105,7 @@ type desktop struct {
 	sshAuth                     sshAuthenticationView
 	sshProject                  *sshProjectState
 	removal                     *projectRemovalState
+	projectRelink               *projectRelinkState
 	client                      *runtimeclient.Client
 	projectMenu                 projectMenuState
 	commandRuns                 commandRunsState
@@ -144,30 +146,28 @@ type desktop struct {
 	sidebarState         *c.SidebarState
 	projectIcons         map[string]*desktopProjectIcon
 	// agentAvatarImages holds the uploaded pictures of roles, nil until loaded.
-	agentAvatarImages               map[string]n.ImageSource
-	projectRefreshing               bool
-	projectCommandsView             projectCommandsView
-	window                          *mygo.Window
-	owner                           *app.ProjectActivation
-	data                            *app.ActivatedProjects
-	theme                           *u.Theme
-	tr                              i18n.Translator
-	layout                          *app.ShellLayout
-	shell                           u.WorkbenchState
-	logo                            assets.LogoState
-	hearthling                      *assets.HearthlingState // The companion of the Chat presented last.
-	onboarding                      onboardingState
-	opening                         *openingState        // While the first launch's animation plays.
-	hearthlingArrives               bool                 // Turned on in Settings and not shown since.
-	tabs                            map[string]*viewTabs // by ViewIdentity
-	presentedTabs                   *viewTabs
-	collapsed                       map[string]bool
-	palette, confirmation           bool
-	projectAdding                   bool
-	paletteState, confirmationState u.DialogState
-	projectCommands                 u.CommandState
-	projectAdd                      *projectAddState
-	query, pendingPath              string
+	agentAvatarImages   map[string]n.ImageSource
+	projectRefreshing   bool
+	projectCommandsView projectCommandsView
+	window              *mygo.Window
+	owner               *app.ProjectActivation
+	data                *app.ActivatedProjects
+	theme               *u.Theme
+	tr                  i18n.Translator
+	layout              *app.ShellLayout
+	shell               u.WorkbenchState
+	logo                assets.LogoState
+	hearthling          *assets.HearthlingState // The companion of the Chat presented last.
+	onboarding          onboardingState
+	opening             *openingState        // While the first launch's animation plays.
+	hearthlingArrives   bool                 // Turned on in Settings and not shown since.
+	tabs                map[string]*viewTabs // by ViewIdentity
+	presentedTabs       *viewTabs
+	collapsed           map[string]bool
+	projectAddOpen      bool
+	projectAdding       bool
+	projectAdd          *projectAddState
+	projectSource       *projectSourceForm
 	// failure is why the last Project could not be added.
 	failure  i18n.UserMessage
 	external externalApplicationState
@@ -428,8 +428,10 @@ func main() {
 			d.refreshProjects()
 			// Attached files may have moved while another app was in front.
 			d.window.Invalidate()
-			if v := d.explorer.views[d.explorer.activeWorktree]; v != nil {
-				d.scheduleExplorerGit(v)
+			for _, id := range d.explorer.activeWorktrees {
+				if v := d.explorer.views[id]; v != nil {
+					d.scheduleExplorerGit(v)
+				}
 			}
 			if d.settings.open && d.settings.section == "notifications" {
 				d.refreshNotificationPermission(false)
@@ -734,57 +736,6 @@ func (d *desktop) completeWorktreeSelection(id string) {
 	})
 }
 
-func (d *desktop) add(path, mode string) {
-	if d.projectAddBlocked() {
-		return
-	}
-	d.projectAdding = true
-	d.failure = i18n.UserMessage{}
-	current := d.beginProjectNavigation()
-	d.runCloseWork(func() {
-		ctx := context.Background()
-		result, data, err := d.owner.AddWhileCurrent(ctx, c.ProjectAddInput{Path: path, Mode: mode}, current)
-		data = d.projectNavigationResult(ctx, current, data)
-		mygo.RunOnMain(func() {
-			d.projectAdding = false
-			var project *c.ProjectWithWorktrees
-			if result != nil {
-				project = result.Project
-			}
-			d.finishProjectNavigation(current, data, project)
-			if err != nil {
-				d.failure = d.tr.ExplainError(err, "userErrors.project")
-			} else if result.Status == "confirmation-required" {
-				d.pendingPath = result.Path
-				d.confirmation = true
-			} else {
-				d.palette = false
-				d.confirmation = false
-				d.pendingPath = ""
-			}
-			d.window.Invalidate()
-		})
-	})
-}
-func (d *desktop) choose() {
-	if d.projectAddBlocked() {
-		return
-	}
-	d.projectAdding = true
-	d.runCloseWork(func() {
-		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: d.window, Title: d.tr.ProjectAddSelectDirectory(), Directory: true})
-		mygo.RunOnMain(func() {
-			d.projectAdding = false
-			if err != nil {
-				d.failure = d.tr.ExplainError(err, "userErrors.project")
-			} else if len(paths) > 0 {
-				d.add(paths[0], "detect")
-			}
-			d.window.Invalidate()
-		})
-	})
-}
-
 // worktreeName is a Worktree's name as people see it: its own name, else its
 // branch, else its directory.
 func worktreeName(w c.Worktree) string {
@@ -855,7 +806,9 @@ func (d *desktop) render(ctx *n.Context) {
 			d.sidebarChatDialogs(ctx)
 			d.chatEndingDialogs(ctx)
 			d.sidebarChatDepartureLayer(ctx)
-			d.sourceCommitDialog(ctx.Key("source-commit"))
+			for _, worktree := range d.panelRepositories() {
+				d.sourceCommitDialog(ctx.Key("source-commit").Key(worktree), worktree)
+			}
 			d.sourceBranchDialogs(ctx.Key("source-branch"))
 			d.renderProviderHistoryDialog(ctx.Key("provider-history"))
 			d.chatContextDialog(ctx.Key("chat-context"))
@@ -875,6 +828,7 @@ func (d *desktop) render(ctx *n.Context) {
 		d.worktreeRemovalDialog(ctx)
 		d.worktreeCreateDialog(ctx)
 		d.projectRemovalDialog(ctx)
+		d.projectAddDialogs(ctx.Key("project-add"))
 		d.browserClearDataDialog(ctx.Key("browser-clear-data"))
 		d.projectCommandsDialog(ctx)
 		d.projectCommandDeleteDialog(ctx)
@@ -937,8 +891,8 @@ func (d *desktop) renderToasts(ctx *n.Context, w *mygo.Window, state *u.ToasterS
 func (d *desktop) main(ctx *n.Context, widths app.ShellWidths) {
 	row := n.Row(ctx).Key("worktree-with-tools").Fill().MinWidth(0)
 	sidebar := d.layoutRightSidebar(row, widths)
-	watch := d.explorerWatchTarget(sidebar.view)
-	d.activateExplorerView(watch)
+	watched := d.explorerWatchTargets(sidebar.view)
+	d.activateExplorerViews(watched)
 	row.Children(func() {
 		content := n.Box(ctx).Key("worktree-main").Grow(1).MinWidth(0).FillHeight()
 		if sidebar.expanded {
@@ -951,7 +905,9 @@ func (d *desktop) main(ctx *n.Context, widths app.ShellWidths) {
 		content.Children(func() { d.chatViewContent(ctx) })
 		d.renderRightSidebar(ctx, widths, sidebar)
 	})
-	d.syncExplorerWatch(watch)
+	for _, v := range watched {
+		d.syncExplorerWatch(v)
+	}
 }
 
 // sidebarCreateButton opens something in the right Sidebar of the presented
@@ -1426,29 +1382,15 @@ func (d *desktop) viewResourceTab(worktree string, tab c.ViewTab) u.MorphingTabs
 }
 
 func (d *desktop) dialogs(ctx *n.Context) {
-	t, tr := d.theme, d.tr
-	d.projectPalette(ctx)
-	t.ContextMenuExit(ctx, &d.worktreeToolbarMenu)
-	t.ContextMenuExit(ctx, &d.rightSidebar.openMenu)
-	t.DialogContent(ctx, &d.confirmationState, &d.confirmation, u.DialogOptions{Title: tr.ProjectAddConfirmTitle(), Width: 448, HideCloseButton: true, AllowDismiss: func(u.DialogDismissReason) bool { return !d.projectAdding }}, func(n.Element) {
-		t.DialogTitle(ctx, tr.ProjectAddConfirmTitle())
-		t.DialogDescription(ctx, tr.ProjectAddConfirmDescription())
-		if d.failure.Text != "" {
-			d.failureNotice(ctx, tr.ErrorTitlesAddFolder(), d.failure)
-		}
-		t.DialogFooter(ctx).Children(func() {
-			if t.Button(ctx, u.ButtonOptions{Label: tr.CommonCancel(), Variant: u.ButtonOutline, Disabled: d.projectAdding}).Clicked() {
-				d.confirmation = false
-				d.failure = i18n.UserMessage{}
-			}
-			if t.Button(ctx, u.ButtonOptions{Label: tr.ProjectAddInitialize(), Variant: u.ButtonSecondary, Disabled: d.projectAddBlocked()}).Clicked() {
-				d.add(d.pendingPath, "initialize-git")
-			}
-			if t.Button(ctx, u.ButtonOptions{Label: tr.ProjectAddOpenAsFolder(), Disabled: d.projectAddBlocked()}).Clicked() {
-				d.add(d.pendingPath, "folder")
-			}
-		})
-	})
+	d.theme.ContextMenuExit(ctx, &d.worktreeToolbarMenu)
+	d.theme.ContextMenuExit(ctx, &d.rightSidebar.openMenu)
+}
+
+// projectAddDialogs add Projects, and folders to those there are.
+func (d *desktop) projectAddDialogs(ctx *n.Context) {
+	d.projectAddDialog(ctx)
+	d.projectSourceDialog(ctx)
+	d.projectRelinkDialog(ctx)
 }
 
 // applicationWorkPending protects Runtime ownership during shutdown and recovery.
@@ -1463,5 +1405,6 @@ func (d *desktop) nonWorktreeWorkPending() bool {
 		d.worktreeCreate != nil && d.worktreeCreate.busy ||
 		d.worktreeRemoval != nil && d.worktreeRemoval.busy ||
 		d.removal != nil && d.removal.busy ||
+		d.projectRelink != nil && d.projectRelink.busy ||
 		len(d.archived.pending) != 0 || len(d.settings.mcp.toggling) != 0
 }

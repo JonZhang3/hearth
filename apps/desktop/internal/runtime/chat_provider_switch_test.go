@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -13,6 +14,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -20,6 +22,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/JonZhang3/hearth/apps/desktop/internal/realpath"
 	c "github.com/JonZhang3/hearth/internal/contracts"
 	"github.com/google/uuid"
 )
@@ -59,7 +62,12 @@ def out(**event): print(json.dumps(event), flush=True)
 told = {} # The system instructions of each session.
 def take(session, text):
     with open(os.path.join(root, 'prompts'), 'a') as log: log.write(json.dumps({'session': session, 'text': text, 'system': told.get(session, '')}) + '\n')
-    return instance + ':' + text.split('\n\n<hearth-system>')[0].strip().split('\n')[-1]
+    return instance + ':' + text.split('\n\n<hearth_context>')[0].strip().split('\n')[-1]
+# begin gives the instructions that a session began with, which are those now if it is new.
+def begin(session, instructions):
+    path = os.path.join(root, 'began-' + session)
+    if not os.path.exists(path): open(path, 'w').write(instructions)
+    return open(path).read()
 def hold():
     while exists('hold'): time.sleep(.005)
 `
@@ -84,7 +92,8 @@ for line in sys.stdin:
         if not glob.glob(os.path.join(day, '*' + session + '.jsonl')):
             out(id=event['id'], error={'code':-32600,'message':'no rollout found'}); continue
     if method in ('thread/start', 'thread/resume'):
-        told[session] = params.get('developerInstructions', '')
+        # A saved thread goes on with the instructions it has.
+        told[session] = begin(session, params.get('developerInstructions', ''))
         result = {'thread':{'id':session},'model':'fixture/model'}
     if method == 'turn/start':
         if exists('refuse'):
@@ -100,7 +109,7 @@ for line in sys.stdin:
         save(params['threadId'])
         with open(os.path.join(root, 'added-' + params['threadId']), 'a') as added:
             for item in params['items']:
-                kind = {'user':'input_text', 'assistant':'output_text'}[item['role']]
+                kind = {'user':'input_text', 'developer':'input_text', 'assistant':'output_text'}[item['role']]
                 added.write(json.dumps(item['role'].capitalize() + ': ' + ''.join(part['text'] for part in item['content'] if part['type'] == kind)) + '\n')
         if exists('lose-answer'): sys.exit(1)
     out(id=event['id'], result=result)
@@ -122,28 +131,47 @@ session = argument('--resume')
 if session and not os.path.exists(os.path.join(projects, session + '.jsonl')):
     print('No conversation found with session ID: ' + session, file=sys.stderr); sys.exit(1)
 session = session or str(uuid.uuid4())
-told[session] = argument('--append-system-prompt')
+open(os.path.join(root, 'folder'), 'w').write(argument('--add-dir'))
+told[session], prompt_hooks = begin(session, argument('--append-system-prompt')), []
 def say(**event): out(session_id=session, **event)
 for line in sys.stdin:
     event = json.loads(line)
     if event['type'] == 'control_request':
+        for hook in event['request'].get('hooks', {}).get('UserPromptSubmit', []): prompt_hooks += hook['hookCallbackIds']
         say(type='control_response', response={'request_id':event['request_id'],'subtype':'success','response':{}})
     if event['type'] != 'user': continue
     if exists('refuse'): sys.exit(1)
     open(os.path.join(projects, session + '.jsonl'), 'a').write('{}\n')
+    # Hooks add what the model reads apart from the prompt, before the run begins but
+    # after Claude has named the session.
+    say(type='system', subtype='session_state_changed', state='running')
+    beside = []
+    for hook in prompt_hooks:
+        say(type='control_request', request_id='prompt', request={'subtype':'hook_callback','callback_id':hook,'input':{'hook_event_name':'UserPromptSubmit'}})
+        answer = json.loads(sys.stdin.readline())['response']['response'].get('hookSpecificOutput')
+        if answer: beside.append('System: ' + answer['additionalContext'])
     say(type='system', subtype='init')
-    reply, id = take(session, '\n\n'.join(part['text'] for part in event['message']['content'] if part['type'] == 'text')), str(uuid.uuid4())
+    reply, id = take(session, '\n\n'.join(beside + [part['text'] for part in event['message']['content'] if part['type'] == 'text'])), str(uuid.uuid4())
     hold()
     say(type='stream_event', event={'type':'message_start','message':{'id':id}})
     say(type='assistant', uuid=id, message={'id':id,'content':[{'type':'text','text':reply}]})
     say(type='result', subtype='success')
 `},
 	{kind: "pi", name: "pi", model: "fixture/model", home: func(config *c.ProviderInstanceConfig, dir string) { config.AgentDir = &dir }, script: `
-journal, asked = sys.argv[sys.argv.index('--session') + 1] if '--session' in sys.argv else '', 0
+def argument(name): return sys.argv[sys.argv.index(name) + 1] if name in sys.argv else ''
+def header(path): return json.loads(open(path).readline())
+journal, source, asked = argument('--session'), argument('--fork'), 0
 if journal and not os.path.exists(journal):
     print('no such session', file=sys.stderr); sys.exit(1)
-journal = journal or os.path.join(root, str(uuid.uuid4()) + '.jsonl')
-session = os.path.basename(journal)[:-len('.jsonl')]
+# It works in the folder a session began in, and nowhere else.
+if journal and header(journal)['cwd'] != os.getcwd():
+    print('stored session working directory does not exist', file=sys.stderr); sys.exit(1)
+if not journal:
+    session = str(uuid.uuid4())
+    journal = os.path.join(argument('--session-dir') or root, session + '.jsonl')
+    kept = open(source).readlines()[1:] if source else []
+    open(journal, 'w').writelines([json.dumps({'type':'session', 'id':session, 'cwd':os.getcwd()}) + '\n'] + kept)
+session = header(journal)['id']
 if '--append-system-prompt' in sys.argv: told[session] = sys.argv[sys.argv.index('--append-system-prompt') + 1]
 open(journal, 'a').write('{}\n')
 for line in sys.stdin:
@@ -200,7 +228,11 @@ for line in sys.stdin:
         open(path(session), 'w').close()
         result = {'sessionId':session, 'configOptions':options()}
     if method == 'session/resume': result = {'configOptions':options()}
-    if method in ('session/new', 'session/resume'): told[session] = params.get('_meta', {}).get('antigravity', {}).get('systemPrompt', {}).get('append', '')
+    if method in ('session/new', 'session/resume'):
+        # What a session began with stays, before what it is given as it resumes.
+        given = params.get('_meta', {}).get('antigravity', {}).get('systemPrompt', {}).get('append', '')
+        first = begin(session, given)
+        told[session] = first if method == 'session/new' else first + '\n\n' + given
     if method == 'session/set_config_option': result = {'configOptions':options(**{params['configId']:params['value']})}
     if method == 'session/fork':
         kept, session = open(path(session)).readlines(), str(uuid.uuid4())
@@ -273,8 +305,7 @@ for line in sys.stdin:
         fail(id, -32602, 'session not found'); continue
     if method == 'session/new':
         result = {'sessionId':create(), 'configOptions':options()}
-        # A session keeps the instructions it began with.
-        open(os.path.join(root, 'rules-' + result['sessionId']), 'w').write(params.get('_meta', {}).get('rules', ''))
+        begin(result['sessionId'], params.get('_meta', {}).get('rules', ''))
     if method == 'session/resume': result = {'configOptions':options()}
     if method == 'session/set_config_option': result = {'configOptions':options(**{params['configId']:params['value']})}
     if method == '_x.ai/models/list': result = {'result':{'availableModels':[{'modelId':'fixture-model', '_meta':{'totalContextTokens':200000}}]}}
@@ -297,8 +328,7 @@ for line in sys.stdin:
         if exists('refuse'):
             fail(id, -32603, 'refused'); continue
         text = '\n\n'.join(part['text'] for part in params['prompt'] if part['type'] == 'text')
-        rules = os.path.join(root, 'rules-' + session)
-        if os.path.exists(rules): told[session] = open(rules).read()
+        told[session] = begin(session, '')
         reply = take(session, text)
         open(path(session), 'a').write(json.dumps(['user', text]) + '\n' + json.dumps(['reply', reply]) + '\n')
         out(jsonrpc='2.0', method='session/update', params={'sessionId':session, 'update':{'sessionUpdate':'agent_message_chunk', 'content':{'type':'text', 'text':reply}}})
@@ -333,12 +363,13 @@ type switchServer struct {
 
 	mu       sync.Mutex
 	sessions map[string][]string // The messages of each, as its protocol lists them.
+	folders  map[string]string   // Where each works.
 	told     map[string]string   // The system instructions of each.
 	streams  map[chan string]bool
 }
 
 func newSwitchServer(t *testing.T, dir, instance string) *switchServer {
-	return &switchServer{t: t, dir: dir, instance: instance, sessions: map[string][]string{}, told: map[string]string{}, streams: map[chan string]bool{}}
+	return &switchServer{t: t, dir: dir, instance: instance, sessions: map[string][]string{}, told: map[string]string{}, folders: map[string]string{}, streams: map[chan string]bool{}}
 }
 
 // send writes one event to every open stream.
@@ -374,17 +405,39 @@ func (s *switchServer) stream(w http.ResponseWriter, r *http.Request, hello stri
 	}
 }
 
-func (s *switchServer) create() string {
+func (s *switchServer) create(folder string) string {
 	id := "ses_" + strings.ReplaceAll(uuid.NewString(), "-", "")
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.sessions[id] = []string{}
+	s.sessions[id], s.folders[id] = []string{}, folder
 	return id
+}
+
+// move brings a session to another folder. While the file "no-move" exists the
+// server does not know the request.
+func (s *switchServer) move(w http.ResponseWriter, r *http.Request, session, folder string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, err := os.Stat(filepath.Join(s.dir, "no-move")); err == nil || s.sessions[session] == nil {
+		http.NotFound(w, r)
+		return
+	}
+	s.folders[session] = folder
+	_, _ = io.WriteString(w, `{}`)
+}
+
+func (s *switchServer) folder(session string) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.folders[session]
 }
 
 // take records a message and returns the answer to it, or false to refuse it.
 func (s *switchServer) take(session, text string) (string, bool) {
 	if _, err := os.Stat(filepath.Join(s.dir, "refuse")); err == nil {
+		return "", false
+	}
+	if _, err := os.Stat(s.folder(session)); err != nil {
 		return "", false
 	}
 	s.mu.Lock()
@@ -397,7 +450,7 @@ func (s *switchServer) take(session, text string) (string, bool) {
 	}
 	defer func() { _ = file.Close() }()
 	_, _ = file.Write(append(raw, '\n'))
-	text, _, _ = strings.Cut(text, "\n\n<hearth-system>")
+	text, _, _ = strings.Cut(text, "\n\n"+contextOpen)
 	lines := strings.Split(strings.TrimSpace(text), "\n")
 	return s.instance + ":" + lines[len(lines)-1], true
 }
@@ -443,7 +496,15 @@ func (s *switchServer) serveOpenCode1(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	switch r.Method + " " + r.URL.Path {
 	case "POST /session":
-		_, _ = fmt.Fprintf(w, `{"id":%q}`, s.create())
+		_, _ = fmt.Fprintf(w, `{"id":%q}`, s.create(r.URL.Query().Get("directory")))
+		return
+	case "POST /experimental/control-plane/move-session":
+		var input struct {
+			SessionID   string
+			Destination struct{ Directory string }
+		}
+		_ = json.NewDecoder(r.Body).Decode(&input)
+		s.move(w, r, input.SessionID, input.Destination.Directory)
 		return
 	case "GET /session/status", "GET /mcp":
 		_, _ = io.WriteString(w, `{}`)
@@ -493,7 +554,7 @@ func (s *switchServer) serveOpenCode1(w http.ResponseWriter, r *http.Request) {
 			s.send(map[string]any{"type": "session.idle", "properties": map[string]any{"sessionID": session}})
 		}()
 	case rest == "" && r.Method == http.MethodGet:
-		_, _ = fmt.Fprintf(w, `{"id":%q}`, session)
+		_, _ = fmt.Fprintf(w, `{"id":%q,"directory":%q}`, session, s.folder(session))
 	default:
 		http.NotFound(w, r)
 	}
@@ -519,7 +580,9 @@ func (s *switchServer) serveOpenCode2(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	case "POST /api/session":
-		_, _ = fmt.Fprintf(w, `{"data":{"id":%q}}`, s.create())
+		var input struct{ Location struct{ Directory string } }
+		_ = json.NewDecoder(r.Body).Decode(&input)
+		_, _ = fmt.Fprintf(w, `{"data":{"id":%q}}`, s.create(input.Location.Directory))
 		return
 	case "GET /api/event":
 		s.stream(w, r, "data: {\"type\":\"server.connected\"}\n\n")
@@ -537,7 +600,11 @@ func (s *switchServer) serveOpenCode2(w http.ResponseWriter, r *http.Request) {
 	case !ok && strings.HasPrefix(r.URL.Path, "/api/session/"):
 		http.NotFound(w, r)
 	case ok && rest == "" && r.Method == http.MethodGet:
-		_, _ = fmt.Fprintf(w, `{"data":{"id":%q}}`, session)
+		_, _ = fmt.Fprintf(w, `{"data":{"id":%q,"location":{"directory":%q}}}`, session, s.folder(session))
+	case ok && rest == "move":
+		var input struct{ Directory string }
+		_ = json.NewDecoder(r.Body).Decode(&input)
+		s.move(w, r, session, input.Directory)
 	case ok && rest == "message":
 		slices.Reverse(messages) // Newest first.
 		_, _ = io.WriteString(w, `{"data":[`+strings.Join(messages, ",")+`]}`)
@@ -703,6 +770,28 @@ func (f *switchFixture) prompts(of switchStandIn) []switchPrompt {
 		prompts = append(prompts, prompt)
 	}
 	return prompts
+}
+
+// addFolder adds a new folder to the Project of the Chat, and returns its path.
+func (f *switchFixture) addFolder(name string) string {
+	f.t.Helper()
+	worktree, err := f.storage.GetWorktree("ws")
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	path := filepath.Join(f.root, name)
+	if err := os.Mkdir(path, 0o700); err != nil {
+		f.t.Fatal(err)
+	}
+	binding, err := f.storage.GetProjectHostBinding(*worktree.BindingID)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	binding.ID, binding.RootPath, binding.VCS = name, path, "none"
+	if err := f.storage.addProjectFolders(c.Project{ID: worktree.ProjectID}, []newFolder{{binding: *binding}}); err != nil {
+		f.t.Fatal(err)
+	}
+	return path
 }
 
 // mark creates one of the files a stand-in obeys, and returns how to remove it.
@@ -937,6 +1026,97 @@ func TestReturnToALostSessionBeginsANewOne(t *testing.T) {
 	}
 }
 
+// move takes the folder of the Chat's Project elsewhere and relinks the Project.
+func (f *switchFixture) move() {
+	f.t.Helper()
+	worktree, err := f.storage.GetWorktree("ws")
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	next := worktree.Path + "-moved"
+	if runtime.GOOS == "windows" {
+		// Windows keeps the folder that a program works in. It is free once the last ended.
+		f.service.resources.ReleaseChats([]string{"ws"})
+	}
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+		if err := os.Rename(worktree.Path, next); err == nil {
+			break
+		} else if runtime.GOOS != "windows" || time.Now().After(deadline) {
+			f.t.Fatal(err)
+		}
+	}
+	f.service.resources.ReleaseChats([]string{"ws"})
+	if err := f.storage.RelinkLocalProject(*worktree.BindingID, next, map[string]string{"ws": next}, ""); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+// A Chat goes on after its Project's folder moved: with the session it had where
+// the Provider can take that along, else with a new one that gets everything.
+// The session of a Provider the Chat left moves just the same.
+func TestChatContinuesAfterItsFolderMoved(t *testing.T) {
+	t.Parallel()
+	for _, standIn := range switchStandIns {
+		// Grok does not find a session from another folder.
+		goesOn := standIn.kind != "grok"
+		t.Run(standIn.name, func(t *testing.T) {
+			t.Parallel()
+			other := otherStandIn(standIn)
+			f := newSwitchFixture(t, standIn, other)
+			f.ask(standIn, "alpha")
+			_, bravo := f.ask(standIn, "bravo")
+			f.move()
+			_, charlie := f.ask(standIn, "charlie")
+			if goesOn {
+				if charlie.Text != "charlie" || charlie.Session != bravo.Session && standIn.kind != "pi" {
+					t.Fatalf("the session did not go on: %+v after %+v", charlie, bravo)
+				}
+			} else {
+				f.carries(charlie, "charlie", "User: alpha", standIn.name+":alpha", "User: bravo", standIn.name+":bravo")
+			}
+			native, err := f.storage.readChatNativeSession("chat")
+			if err != nil || native.Moved || goesOn && native.NativeSessionID != "" && native.NativeSessionID != charlie.Session {
+				t.Fatalf("the Chat does not have its session: %+v %v", native, err)
+			}
+			for _, message := range settledReplies(t, f.service, f.storage, f.replies...).Messages {
+				var at chatEditBoundary
+				if goesOn && json.Unmarshal(message.EditBoundary, &at) == nil && at.Kind != "empty" && at.SessionID != charlie.Session {
+					t.Fatalf("the message %q can't be edited any more: %+v", message.Content, at)
+				}
+			}
+
+			f.choose(other)
+			f.ask(other, "delta")
+			f.move()
+			f.choose(standIn)
+			_, echo := f.ask(standIn, "echo")
+			f.carries(echo, "echo", "User: delta", other.name+":delta")
+			if goesOn {
+				f.lacks(echo, "alpha", "charlie")
+			}
+		})
+	}
+}
+
+// OpenCode may not know how to move a session. The Chat then begins another.
+func TestChatContinuesWithoutASessionThatCanNotMove(t *testing.T) {
+	t.Parallel()
+	for _, standIn := range switchStandIns {
+		if standIn.kind != "opencode" {
+			continue
+		}
+		t.Run(standIn.name, func(t *testing.T) {
+			t.Parallel()
+			f := newSwitchFixture(t, standIn)
+			f.ask(standIn, "alpha")
+			f.mark(standIn, "no-move")
+			f.move()
+			_, bravo := f.ask(standIn, "bravo")
+			f.carries(bravo, "bravo", "User: alpha", standIn.name+":alpha")
+		})
+	}
+}
+
 // A session is only resumed if all it knows is still in the Chat. Messages that
 // were taken back must not return with it.
 func TestReturnAfterARewind(t *testing.T) {
@@ -1087,11 +1267,12 @@ func TestProviderChangeWaitsForTheTurn(t *testing.T) {
 	}
 }
 
-// Every Provider learns which model the user wants for which work, as soon as a
-// session has a message and again when the list changes. One that already knows
-// the list is not told again, unless a compaction may have taken it away: an
-// agent without it would keep work the user wants another model to do.
-func TestEveryProviderLearnsWhichModelSuitsWhat(t *testing.T) {
+// Every Provider knows which models the user wants for which work and which folders the
+// Project has, also after either changed, or it would keep work the user wants another
+// model to do and miss folders. It learns that through its system instructions. Only a
+// session that keeps the ones it began with is told beside a message, once, and again when
+// a compaction may have taken that away.
+func TestEveryProviderKnowsTheModelsAndFolders(t *testing.T) {
 	t.Parallel()
 	eachSwitch(t, func(t *testing.T, from, to switchStandIn) {
 		f := newSwitchFixture(t, from, to)
@@ -1106,34 +1287,77 @@ func TestEveryProviderLearnsWhichModelSuitsWhat(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		// told checks that a message came whole, with or without the list.
-		told := func(of switchStandIn, content, work string) {
+		// The last context that each session read counts.
+		latest := map[string]string{}
+		// knows sends a message and checks that its session goes by a context with all of
+		// parts, or by none, and was told so beside the message only if it had to be.
+		knows := func(of switchStandIn, content string, changed bool, parts ...string) {
 			t.Helper()
 			_, prompt := f.ask(of, content)
-			if !strings.Contains(prompt.Text, content) || strings.Contains(prompt.Text, "agent-models") != (work != "") || !strings.Contains(prompt.Text, work) {
-				t.Fatalf("%s should have read %q beside its message:\n%s", of.name, work, prompt.Text)
+			told, keeps := strings.Contains(prompt.Text, contextOpen), slices.Contains(keepsInstructions, of.kind)
+			if !strings.Contains(prompt.Text, content) || told != (changed && keeps) {
+				t.Fatalf("%s should have read %q with a context beside it: %v\n%s", of.name, content, changed && keeps, prompt.Text)
+			}
+			// Anything in the message itself shows as the user's words in the Provider's own apps.
+			if beside := map[string]string{"codex": "Developer: ", "claude": "System: "}[of.kind]; told && !strings.Contains(prompt.Text, beside+contextOpen) {
+				t.Fatalf("%s should have read the context outside the message:\n%s", of.name, prompt.Text)
+			}
+			if read := prompt.Text; told || !keeps || latest[prompt.Session] == "" {
+				if !told {
+					read = prompt.System
+				}
+				latest[prompt.Session] = read[max(0, strings.LastIndex(read, contextOpen)):]
+			}
+			context := latest[prompt.Session]
+			for _, part := range parts {
+				if !strings.Contains(context, part) {
+					t.Fatalf("%s should know of %q:\n%s", of.name, part, context)
+				}
+			}
+			if strings.Contains(context, "<suited") != (len(parts) > 0) || strings.Contains(context, "<folder ") != (len(parts) > 1) {
+				t.Fatalf("%s should know of %q alone:\n%s", of.name, parts, context)
 			}
 		}
 		model := c.ModelSelection{InstanceID: to.id(), Model: to.model}
-		told(from, "alpha", "")
-		list(c.AgentModel{Model: model, UseFor: "drawing pictures"})
-		told(from, "bravo", "drawing pictures")
-		told(from, "charlie", "")
-		list(c.AgentModel{Model: model, UseFor: "reviewing code"})
-		told(from, "delta", "reviewing code")
-		told(from, "echo", "")
+		knows(from, "alpha", false)
+		list(c.AgentModel{Model: model, UseFor: "drawing <pictures>"})
+		knows(from, "bravo", true, "drawing &lt;pictures&gt;")
+		knows(from, "charlie", false, "drawing &lt;pictures&gt;")
+		docs := f.addFolder("docs")
+		knows(from, "delta", true, "drawing", docs)
 		seedCompaction(t, f.storage, "done")
-		told(from, "foxtrot", "reviewing code")
-		told(from, "golf", "")
+		knows(from, "echo", true, "drawing", docs)
+		knows(from, "foxtrot", false, "drawing", docs)
 		f.choose(to)
-		told(to, "hotel", "reviewing code")
-		told(to, "india", "")
+		knows(to, "golf", false, "drawing", docs)
+		designs := f.addFolder("designs")
+		list(c.AgentModel{Model: model, UseFor: "reviewing code"})
+		knows(to, "hotel", true, "reviewing code", docs, designs)
 		f.choose(from)
-		told(from, "juliett", "")
+		knows(from, "india", true, "reviewing code", docs, designs)
+		sqliteExec(t, f.storage, "DELETE FROM project_host_bindings WHERE id IN ('docs','designs')")
 		list()
-		told(from, "kilo", "no longer applies")
-		told(from, "lima", "")
+		knows(from, "juliett", true)
+		knows(from, "kilo", false)
 	})
+}
+
+// Claude Code itself tells its model about added folders, so a Chat in the user's own
+// checkout must not repeat them beside the message.
+func TestClaudeLearnsTheFoldersOfTheMainCheckoutByItself(t *testing.T) {
+	t.Parallel()
+	claude := switchStandIns[slices.IndexFunc(switchStandIns, func(s switchStandIn) bool { return s.kind == "claude" })]
+	f := newSwitchFixture(t, claude)
+	sqliteExec(t, f.storage, "UPDATE worktrees SET is_main_worktree=1 WHERE id='ws'")
+	docs := f.addFolder("docs")
+	_, prompt := f.ask(claude, "alpha")
+	started, err := os.ReadFile(filepath.Join(f.root, claude.name, "folder"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(started) != docs || strings.Contains(prompt.System+prompt.Text, "<project_folders>") {
+		t.Fatalf("Claude started with the folder %q and read:\n%s", started, prompt.Text)
+	}
 }
 
 // An agent can give work to any other agent. The child runs with a permission
@@ -1345,7 +1569,7 @@ func TestRoleWorksAsTheUserSetItUp(t *testing.T) {
 			t.Fatal(err)
 		}
 		waitUntil(t, from.name+" has the message", func() bool { return len(f.prompts(from)) == 1 })
-		text := f.prompts(from)[0].Text
+		text := f.prompts(from)[0].System + f.prompts(from)[0].Text
 		if !strings.Contains(text, `profile: "Reviewer"`) || !strings.Contains(text, "reviewing code") || strings.Contains(text, role.Instructions) {
 			t.Fatalf("the agent should know the role without its instructions:\n%s", text)
 		}
@@ -1413,7 +1637,7 @@ func TestRoleWorksAsTheUserSetItUp(t *testing.T) {
 			t.Fatal(err)
 		}
 		waitUntil(t, "the detached role has its message", func() bool { return len(f.prompts(to)) == 3 })
-		if got := f.prompts(to)[2]; !strings.Contains(got.System, role.Instructions) || !strings.Contains(got.Text, own.Name) {
+		if got := f.prompts(to)[2]; !strings.Contains(got.System, role.Instructions) || !strings.Contains(got.System+got.Text, own.Name) {
 			t.Fatalf("the detached role should know how to work and whom to ask: %+v", got)
 		}
 		release()
@@ -1549,6 +1773,172 @@ func TestAgentWorksInItsOwnWorktree(t *testing.T) {
 	if got := sqliteCount(t, f.storage, `SELECT COUNT(*) FROM chats JOIN chat_threads t ON t.chat_id=chats.id
 		WHERE chats.id='`+heir.ID+`' AND chats.worktree_id='`+heir.WorktreeID+`' AND t.worktree_id IS NULL`); got != 1 || !exists(heir) {
 		t.Fatal("the child lost its Worktree with its parent")
+	}
+}
+
+// A Chat in a Worktree reads the other repositories of its Project where the user has them.
+// One gets a checkout at the same path once something is to change there, whether the agent
+// asks for it, edits a file through the link or the user wants it, and the user's own stays
+// as it was. A child starts where its parent is.
+func TestChatChangesTheRepositoriesOfItsWorktree(t *testing.T) {
+	t.Parallel()
+	from, to := switchStandIns[0], otherStandIn(switchStandIns[0])
+	f := newSwitchFixture(t, from, to)
+	check := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	write := func(path, content string) {
+		t.Helper()
+		check(errors.Join(os.MkdirAll(filepath.Dir(path), 0o700), os.WriteFile(path, []byte(content), 0o600)))
+	}
+	commit := func(root string) string {
+		t.Helper()
+		mustProjectGit(t, "-C", root, "add", ".")
+		mustProjectGit(t, "-C", root, "-c", "user.name=t", "-c", "user.email=t@localhost", "-c", "commit.gpgsign=false", "commit", "-m", "work")
+		head, err := worktreeGit(t.Context(), root, "rev-parse", "HEAD")
+		check(err)
+		return strings.TrimSpace(head)
+	}
+	names := []string{"web", "api", "lib", "ops"}
+	var roots []string
+	for _, name := range names {
+		root := filepath.Join(f.root, "repos", name)
+		roots = append(roots, root)
+		write(filepath.Join(root, "file"), "original")
+		mustProjectGit(t, "init", "-b", "main", root)
+		commit(root)
+	}
+	adder := NewProjectAdder(f.storage, f.root, filepath.Join(f.root, "work"), nil)
+	f.service.AttachAgentWorktrees(adder, &KeyedOperationQueue{}, nil)
+	params, err := json.Marshal(c.ProjectFoldersInput{Paths: roots})
+	check(err)
+	added, err := NewProjectFolders(adder, NewProjectRemoval(f.storage, sqliteChatViews(t, f.storage), f.service.resources, &KeyedOperationQueue{})).
+		Handle(t.Context(), c.Request{Method: "project.folders.add", Params: params})
+	check(err)
+	project := added.(*c.ProjectWithWorktrees)
+	bindings := map[string]string{}
+	for _, binding := range *project.HostBindings {
+		bindings[filepath.Base(binding.RootPath)] = binding.ID
+	}
+	created, err := adder.CreateWorktree(t.Context(), c.WorktreeCreateInput{ProjectID: project.Project.ID, Name: "orders"})
+	check(err)
+	worktree := created.Worktree
+	sqliteExec(t, f.storage, "UPDATE chats SET worktree_id=? WHERE id='chat'", worktree.ID)
+	settings, err := f.storage.GetProviderApplicationSettings()
+	check(err)
+	settings.AgentModels = []c.AgentModel{{Model: c.ModelSelection{InstanceID: to.id(), Model: to.model}, UseFor: "tests"}}
+	_, err = f.storage.SaveProviderApplicationSettings(*settings)
+	check(err)
+
+	// linked tells whether an entry of a Worktree's folder still leads to the user's own.
+	linked := func(of, name string) bool {
+		t.Helper()
+		path, err := realpath.Resolve(filepath.Join(filepath.Dir(of), name))
+		check(err)
+		return path == filepath.Join(f.root, "repos", name)
+	}
+	tools := map[string]agentTool{}
+	for _, tool := range agentTools() {
+		tools[tool.Name] = tool
+	}
+	call := func(chat, tool string, arguments map[string]string, answer any) {
+		t.Helper()
+		text, err := f.service.callAgentTool(t.Context(), chat, tools[tool], json.RawMessage(mcpJSON(arguments)))
+		if err == nil {
+			err = json.Unmarshal([]byte(text), answer)
+		}
+		if err != nil {
+			t.Fatal(text, err)
+		}
+	}
+	place := func(name string) string { return filepath.Join(filepath.Dir(worktree.Path), name) }
+
+	release, releaseChild := f.mark(from, "hold"), f.mark(to, "hold")
+	f.send("alpha")
+	waitUntil(t, from.name+" has the message", func() bool { return len(f.prompts(from)) == 1 })
+	if prompt := f.prompts(from)[0].System; strings.Count(prompt, "<folder ") < 4 || !strings.Contains(prompt, prepareRepositoryTool) {
+		t.Fatalf("the agent isn't told of the other repositories:\n%s", prompt)
+	}
+	// owner is the checkout that a change of the running turn counts for.
+	owner := func(name string) string {
+		t.Helper()
+		f.service.mu.Lock()
+		defer f.service.mu.Unlock()
+		for _, execution := range f.service.live {
+			if execution.worktreeID == worktree.ID {
+				return execution.place(filepath.Join(place(name), "file")).checkout
+			}
+		}
+		t.Fatal("no turn is running")
+		return ""
+	}
+	before := owner("api")
+
+	// The agent asks, with a path inside the repository.
+	var prepared preparedRepository
+	call("chat", prepareRepositoryTool, map[string]string{"path": filepath.Join(place("api"), "file")}, &prepared)
+	if prepared.Path != place("api") || prepared.Branch != "orders" || linked(worktree.Path, "api") || !linked(worktree.Path, "lib") {
+		t.Fatalf("%+v", prepared)
+	}
+	checkouts, err := f.storage.WorktreeCheckouts(worktree.ID)
+	check(err)
+	if after := owner("api"); len(checkouts) != 2 || after == before || after != checkouts[1].ID {
+		t.Fatalf("a change in the new checkout counts for %q, want %+v", after, checkouts)
+	}
+	// It edits through a link, and reads nothing into existence twice.
+	for _, want := range []bool{true, false} {
+		if got, err := f.service.isolateEdited(t.Context(), "chat", filepath.Join("..", "lib", "file")); err != nil || got != want || linked(worktree.Path, "lib") {
+			t.Fatalf("the edit was sent on: %v, want %v, %v", got, want, err)
+		}
+	}
+	for _, name := range []string{"web", "api", "lib"} {
+		write(filepath.Join(place(name), "file"), "changed")
+	}
+	head := commit(place("api"))
+
+	// The user asks for the last one, starting at a commit of choice.
+	write(filepath.Join(roots[3], "later"), "later")
+	first, err := worktreeGit(t.Context(), roots[3], "rev-parse", "HEAD")
+	check(err)
+	commit(roots[3])
+	if checkout, err := f.service.AddRepository(t.Context(), c.WorktreeRepositoryInput{WorktreeID: worktree.ID, BindingID: bindings["ops"], BaseRef: strings.TrimSpace(first)}); err != nil || checkout.Path != place("ops") {
+		t.Fatalf("%+v %v", checkout, err)
+	}
+	if _, err := os.Stat(filepath.Join(place("ops"), "later")); !os.IsNotExist(err) {
+		t.Fatal("the repository doesn't start at the commit the user chose", err)
+	}
+
+	// A child in a Worktree of its own gets api as its parent has committed it.
+	var child createdAgent
+	call("chat", "create_agent", map[string]string{"title": "bravo", "prompt": "bravo", "agent": to.id(), "workspace": "worktree"}, &child)
+	if !linked(child.Workspace.Path, "api") {
+		t.Fatal("the child has a checkout that it does not need yet")
+	}
+	call(child.ID, prepareRepositoryTool, map[string]string{"path": filepath.Join("..", "api")}, &prepared)
+	if got, err := worktreeGit(t.Context(), prepared.Path, "rev-parse", "HEAD"); err != nil || strings.TrimSpace(got) != head || prepared.Path == place("api") {
+		t.Fatalf("the child starts at %s, not at its parent's %s: %v", got, head, err)
+	}
+	release()
+	releaseChild()
+	awaitChat(t, f.storage, "the end of the Turn", func(s *c.ChatThreadSnapshot) bool {
+		return s.Thread.Status != "running" && !f.service.working("chat") && !f.service.working(child.ID)
+	})
+
+	// While a Chat only plans, nothing gets a checkout.
+	check(f.storage.mutateChat("chat", func(thread *c.ChatThread, _ *chatWrite) error {
+		thread.InteractionMode = "plan"
+		return nil
+	}))
+	if _, err := f.service.prepareRepository(t.Context(), "chat", place("api")); err == nil {
+		t.Fatal("a plan got a checkout")
+	}
+	for _, root := range roots {
+		if content, err := os.ReadFile(filepath.Join(root, "file")); err != nil || string(content) != "original" {
+			t.Fatalf("the user's own %s has %q: %v", root, content, err)
+		}
 	}
 }
 

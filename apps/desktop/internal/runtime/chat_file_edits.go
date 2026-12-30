@@ -35,6 +35,8 @@ type textEdit struct {
 	Line int    `json:"line"`
 	Old  string `json:"old"`
 	New  string `json:"new"`
+	// Trimmed tells that both texts lack the indentation that all their lines share.
+	Trimmed bool `json:"trimmed,omitempty"`
 }
 
 func (e fileEdit) pathOnly() bool { return e.Before == nil && e.After == nil && len(e.Parts) == 0 }
@@ -49,8 +51,8 @@ type turnFile struct {
 	evidence      []storedTurnEvidence // Of the file as it is now; none if nothing changed.
 }
 
-// record adds an edit of the file at a path in root.
-func (f *turnFile) record(root, path string, edit fileEdit) {
+// record adds an edit of the file, which read returns as it is now.
+func (f *turnFile) record(read func() *string, edit fileEdit) {
 	if len(edit.Parts) == 0 {
 		if !f.settled && f.before == nil {
 			f.before = withLineFeeds(edit.Before)
@@ -58,7 +60,7 @@ func (f *turnFile) record(root, path string, edit fileEdit) {
 		f.after, f.settled, f.parts = withLineFeeds(edit.After), true, nil
 		return
 	}
-	f.after = readEditedFile(root, path)
+	f.after = read()
 	if f.settled {
 		return
 	}
@@ -74,8 +76,8 @@ func (f *turnFile) record(root, path string, edit fileEdit) {
 }
 
 // diff is the net change of the file, or none if the turn undid its own edits.
-func (f *turnFile) diff(path string) []c.SourceControlDiff {
-	diff := c.SourceControlDiff{Path: path, PreviousPath: f.previous, State: "missing"}
+func (f *turnFile) diff(place turnPlace) []c.SourceControlDiff {
+	diff := c.SourceControlDiff{Path: place.path, Checkout: place.checkout, PreviousPath: f.previous, State: "missing"}
 	if f.before == nil || f.after == nil {
 		return []c.SourceControlDiff{diff}
 	}
@@ -142,12 +144,44 @@ func undoTextEdits(text string, edits []textEdit) (string, bool) {
 			at += next + 1
 		}
 		was, is := strings.ReplaceAll(edit.Old, "\r\n", "\n"), strings.ReplaceAll(edit.New, "\r\n", "\n")
+		if edit.Trimmed {
+			indent := missingIndent(text[at:], is)
+			was, is = indentLines(was, indent), indentLines(is, indent)
+		}
 		if !strings.HasPrefix(text[at:], is) {
 			return "", false
 		}
 		text = text[:at] + was + text[at+len(is):]
 	}
 	return text, true
+}
+
+// missingIndent is the indentation that the first line of a trimmed text with something in
+// it has in the file, where the text begins.
+func missingIndent(file, trimmed string) string {
+	for line := range strings.Lines(trimmed) {
+		in, rest, _ := strings.Cut(file, "\n")
+		if line = strings.TrimSuffix(line, "\n"); strings.TrimSpace(line) != "" {
+			if indent, ok := strings.CutSuffix(in, line); ok && strings.TrimSpace(indent) == "" {
+				return indent
+			}
+			return ""
+		}
+		file = rest
+	}
+	return ""
+}
+
+// indentLines puts an indentation before each line that has something in it.
+func indentLines(text, indent string) string {
+	var indented strings.Builder
+	for line := range strings.Lines(text) {
+		if strings.TrimSpace(line) != "" {
+			indented.WriteString(indent)
+		}
+		indented.WriteString(line)
+	}
+	return indented.String()
 }
 
 var patchHunk = regexp.MustCompile(`^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@`)

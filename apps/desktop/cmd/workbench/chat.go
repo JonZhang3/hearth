@@ -1326,6 +1326,14 @@ func (d *desktop) chatContent(ctx *n.Context, tab *c.ChatTab) {
 					d.chatNoticeCard(ctx.Key("worktree-removed-notice"), "FolderRemoveIcon", tr.ChatWorktreeRemovedTitle(), tr.ChatWorktreeRemovedDescription(), false, nil)
 					return
 				}
+				if project, folder := d.chatMissingFolder(view); folder != nil {
+					d.chatNoticeCard(ctx.Key("project-folder-missing-notice"), "FolderRemoveIcon", tr.ChatProjectFolderMissingTitle(), tr.ChatProjectFolderMissingDescription(), false, func() {
+						if t.Button(ctx, u.ButtonOptions{Label: tr.ProjectRelinkChoose(), Variant: u.ButtonOutline, Size: "sm", Disabled: d.projectMutationPending(project.Project.ID)}).Clicked() {
+							d.chooseMovedFolder(*project, *folder)
+						}
+					})
+					return
+				}
 				if view.snapshot.Execution == c.ChatExecutionWorktreeMissing {
 					title := tr.ChatWorktreeMissingTitle()
 					if d.isStandaloneWorktree(view.worktreeID) {

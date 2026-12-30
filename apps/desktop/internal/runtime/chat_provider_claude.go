@@ -24,7 +24,7 @@ func (p *chatProviderTurn) runClaude(parent context.Context) error {
 	}
 	claudeLaunchEnvironment(p.env)
 	suggests := p.service.claudeSuggests(p.thread, p.config.InstanceID)
-	fingerprint := p.service.claudeLaunchFingerprint(p.config, p.worktree, p.env, p.home)
+	fingerprint := p.service.claudeLaunchFingerprint(p.config, p.thread.WorktreeID, p.worktree, p.env, p.home)
 	// A fork starts from its own launch arguments; otherwise a kept process of
 	// this session serves the turn after switching its model settings and permission mode.
 	var process *claudeProcess
@@ -39,7 +39,7 @@ func (p *chatProviderTurn) runClaude(parent context.Context) error {
 		process, _ = p.service.providerProcesses.checkout(ctx, p.thread.ID, fingerprint).(*claudeProcess)
 		// A command added since the process started is missing from its
 		// catalog; a fresh launch reads the current one.
-		if process != nil && (process.sessionID != p.resume || p.command != "" && !process.hasCommand(p.command) || process.outdated(suggests) || process.configure(ctx, p.selection, mode) != nil) {
+		if process != nil && (process.sessionID != p.resume || p.command != "" && !process.hasCommand(p.command) || process.outdated(suggests) || p.outdatedContext(process.launch) || process.configure(ctx, p.selection, mode) != nil) {
 			go process.close()
 			process = nil
 		}
@@ -72,8 +72,8 @@ func (p *chatProviderTurn) runClaude(parent context.Context) error {
 					p.input = slices.Insert(p.input, 0, codex.TurnInput{Type: "text", Text: p.handoff})
 				}
 			}
-			if modelsErr := p.tellAgentModels(ctx, nil); modelsErr != nil {
-				return modelsErr
+			if contextErr := p.learnContext(ctx, true); contextErr != nil {
+				return contextErr
 			}
 			log.Printf("Claude session of Chat %s is gone; continuing from the Chat's own history", p.thread.ID)
 			p.resume, p.priorAssistant, p.claudeRewind = "", "", ""
@@ -665,6 +665,16 @@ func (p *chatProviderTurn) runClaude(parent context.Context) error {
 			request := chatProviderObject(event, "request")
 			if id == "" {
 				continue
+			}
+			if answer, ok := claudePromptAnswer(event, p.news); ok {
+				if err = send(answer); err == nil && p.takeNews() != "" {
+					err = p.recordContext()
+				}
+				break
+			}
+			if chatProviderString(request, "subtype") == "hook_callback" && request["callback_id"] == claudeEditHook {
+				err = controls(id, p.claudeEditStarts(ctx, chatProviderObject(request, "input")))
+				break
 			}
 			if chatProviderString(request, "subtype") != "can_use_tool" {
 				err = send(map[string]any{"type": "control_response", "response": map[string]string{"subtype": "error", "request_id": id, "error": "Unsupported request"}})

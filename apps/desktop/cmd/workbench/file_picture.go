@@ -76,14 +76,14 @@ func (d *desktop) readFilePicture(tab *c.FileTab) (data []byte, err error) {
 		err = d.client.Request(ctx, "terminal.link.preview", terminalFileRequest(tab), &data)
 		return data, err
 	}
-	return d.readWorktreePreview(ctx, tab.WorktreeID, tab.RelativePath, "image/", 50<<20)
+	return d.readWorktreePreview(ctx, tab.In(), tab.RelativePath, "image/", 50<<20)
 }
 
 func (d *desktop) filePictureSource(tab *c.FileTab) pictureSource {
 	file := *tab
 	source := pictureSource{name: path.Base(file.RelativePath), chat: d.captureChat, load: func() ([]byte, error) { return d.readFilePicture(&file) }}
 	if file.ExternalPath == nil {
-		source.locate = d.worktreePicture(file.WorktreeID, file.RelativePath)
+		source.locate = d.worktreePicture(file.In(), file.RelativePath)
 		return source
 	}
 	source.name = filepath.Base(*file.ExternalPath)

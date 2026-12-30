@@ -13,6 +13,9 @@ type ScriptCreateInput struct {
 	Name             string `json:"name"`
 	Command          string `json:"command"`
 	WorkingDirectory string `json:"workingDirectory,omitempty"`
+	// BindingID names the Project's folder that the command runs in. Without
+	// it, the command runs in any.
+	BindingID string `json:"bindingId,omitempty"`
 }
 
 // ScriptUpdateInput replaces a saved command's name, command line and
@@ -28,6 +31,7 @@ type ScriptDefinition struct {
 	Name             string `json:"name"`
 	Command          string `json:"command"`
 	WorkingDirectory string `json:"workingDirectory"`
+	BindingID        string `json:"bindingId,omitempty"`
 	CreatedAt        string `json:"createdAt"`
 	UpdatedAt        string `json:"updatedAt"`
 }
@@ -100,6 +104,9 @@ func ParseScriptCreateInput(data []byte) (*ScriptCreateInput, error) {
 	}
 	if _, ok := o.fields["workingDirectory"]; ok {
 		value.WorkingDirectory = o.text("workingDirectory", 0, 1024)
+	}
+	if _, ok := o.fields["bindingId"]; ok {
+		value.BindingID = o.text("bindingId", 1, 256)
 	}
 	directory, err := NormalizeScriptWorkingDirectory(value.WorkingDirectory)
 	o.accept("workingDirectory", err)

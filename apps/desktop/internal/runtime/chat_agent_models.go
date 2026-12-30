@@ -3,7 +3,6 @@ package runtime
 import (
 	"cmp"
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -16,103 +15,6 @@ import (
 	"github.com/JonZhang3/hearth/internal/core"
 	"github.com/google/uuid"
 )
-
-// roleInstructions is what a Chat that works as one of the user's roles adds to
-// its Provider's system instructions. It is empty for any other Chat, and for a
-// role without instructions of its own. A side chat only asks about its parent.
-func roleInstructions(thread c.ChatThread) string {
-	if thread.Profile == nil || thread.Profile.Instructions == "" || thread.IsSideChat() {
-		return ""
-	}
-	return fmt.Sprintf("The user set you up as the role %q. These are the user's own instructions for how you work; follow them for every task in this conversation:\n\n%s", thread.Profile.Name, thread.Profile.Instructions)
-}
-
-// agentModelNote is what a message tells its Provider about the user's list of
-// models beside the message itself, and the identity recorded with the message
-// once the Provider took it. Both are empty if the session knows the list.
-//
-// The list goes with a message and not in a session's instructions, which every
-// Provider keeps as they were when the session began. The message is the only
-// record that the session knows it: a rewind that takes the message back also
-// takes back that record, and so does a compaction, which may drop the text.
-//
-// A child gets no list, also one that works as a role; see roleInstructions.
-func (service *ChatService) agentModelNote(ctx context.Context, thread c.ChatThread, native *chatNativeSession) (note, identity string, err error) {
-	if thread.IsSideChat() || thread.CreatedBy == "agent" || thread.ProviderInstanceID == nil {
-		return "", "", nil
-	}
-	if note, identity, err = service.agentModelList(); err != nil {
-		return "", "", err
-	}
-	known := "none"
-	// A session that has yet to take a message of the Chat knows nothing.
-	if native != nil && (!native.HandoffPending || native.HandoffFrom > 0) {
-		if known, err = service.storage.knownAgentModels(ctx, thread.ID, *thread.ProviderInstanceID); err != nil {
-			return "", "", err
-		}
-	}
-	if known == identity {
-		return "", "", nil
-	}
-	return note, identity, nil
-}
-
-// agentModelList is the user's list of models and roles as an agent reads it, and
-// its identity, which is "none" for an empty list.
-func (service *ChatService) agentModelList() (note, identity string, err error) {
-	settings, err := service.storage.GetProviderApplicationSettings()
-	if err != nil {
-		return "", "", err
-	}
-	type entry struct {
-		// Profile is the name of a role. Its instructions are left out: the
-		// agent only decides who gets the work.
-		Profile string `json:"profile,omitempty"`
-		Agent   string `json:"agent"`
-		Model   string `json:"model"`
-		Effort  string `json:"effort,omitempty"`
-		Suits   string `json:"suits,omitempty"`
-	}
-	payload := struct {
-		Kind   string  `json:"kind"`
-		Note   string  `json:"note"`
-		Models []entry `json:"models,omitempty"`
-	}{Kind: "agent-models", Note: "The user removed the list of models that suit certain work. Any earlier list no longer applies."}
-	if len(settings.AgentModels) > 0 {
-		payload.Note = "From the user's settings, not part of the message: which models suit which work. It replaces any earlier list. " +
-			"The user explicitly asks for this delegation: when a task, or a separable part of it, clearly matches what a model suits, give it to that model with create_agent, passing agent, model and effort as listed. " +
-			"An entry with a profile is a role, which the app calls a Hearthmate (伙伴, 夥伴, 仲間) and so should you: pass only its profile, and use it as well when the user asks for the role by name. " +
-			"Do the work yourself when nothing matches or you are the model of an entry without a profile; give a role its work even if you are its model. What the user says in this chat comes first."
-		for _, model := range settings.AgentModels {
-			payload.Models = append(payload.Models, entry{model.Name, model.Model.InstanceID, model.Model.Model, cmp.Or(core.GetReasoningEffort(&model.Model), core.GetModelVariant(&model.Model)), model.UseFor})
-		}
-	}
-	if note, err = c.FormatChatSystemMessage(payload); err != nil {
-		return "", "", err
-	}
-	identity = "none"
-	if len(settings.AgentModels) > 0 {
-		identity = uuid.NewSHA1(uuid.NameSpaceOID, []byte(note)).String()
-	}
-	return note, identity, nil
-}
-
-// knownAgentModels is the identity of the list a Provider instance was last told
-// in a Chat, or "none".
-func (s *SQLiteStorage) knownAgentModels(ctx context.Context, thread, instance string) (string, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	known := "none"
-	err := s.conn.QueryRowContext(ctx, `SELECT json_extract(m.snapshot_json,'$.agentModels') FROM chat_messages m
-		WHERE m.thread_id=?1 AND json_extract(m.snapshot_json,'$.agentModels')<>'' AND json_extract(m.snapshot_json,'$.acceptedProviderId')=?2
-		AND NOT EXISTS(SELECT 1 FROM chat_activities a WHERE a.thread_id=?1 AND json_extract(a.snapshot_json,'$.kind')='compaction'
-			AND json_extract(a.snapshot_json,'$.ordinal')>json_extract(m.snapshot_json,'$.ordinal'))
-		ORDER BY json_extract(m.snapshot_json,'$.ordinal') DESC LIMIT 1`, thread, instance).Scan(&known)
-	if errors.Is(err, sql.ErrNoRows) {
-		err = nil
-	}
-	return known, err
-}
 
 // agentUnavailable says why an agent can take no work now, or is empty.
 func (entry ProviderSelectionEntry) agentUnavailable() string {

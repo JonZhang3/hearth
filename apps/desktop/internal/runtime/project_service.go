@@ -23,6 +23,18 @@ func HandleProjectList(storage ProjectListStorage, request c.Request) ([]c.Proje
 	return storage.ListProjects()
 }
 
+// cloneProgress publishes how far a clone got.
+func cloneProgress(operation string, publish func(c.RuntimeEvent)) func(phase string, percent int) {
+	return func(phase string, percent int) {
+		publish(c.RuntimeEvent{
+			Type: "project.clone.progress",
+			CloneProgress: &c.ProjectCloneProgressEvent{
+				Type: "project.clone.progress", OperationID: operation, Phase: phase, Percent: percent,
+			},
+		})
+	}
+}
+
 // HandleLocalProjectMutation processes the local Project operations shared by the
 // desktop Runtime and Relay. Callers admit requests and deliver progress events.
 func (p *ProjectAdder) HandleLocalProjectMutation(ctx context.Context, request c.Request, publishProgress func(c.RuntimeEvent)) (any, error) {
@@ -44,14 +56,19 @@ func (p *ProjectAdder) HandleLocalProjectMutation(ctx context.Context, request c
 		if err != nil {
 			return nil, err
 		}
-		return p.Clone(ctx, *input, func(phase string, percent int) {
-			publishProgress(c.RuntimeEvent{
-				Type: "project.clone.progress",
-				CloneProgress: &c.ProjectCloneProgressEvent{
-					Type: "project.clone.progress", OperationID: input.OperationID, Phase: phase, Percent: percent,
-				},
-			})
-		})
+		return p.Clone(ctx, *input, cloneProgress(input.OperationID, publishProgress))
+	case "project.folder.clone":
+		input, err := c.ParseProjectFolderCloneInput(request.Params)
+		if err != nil {
+			return nil, err
+		}
+		return p.CloneFolder(ctx, *input, cloneProgress(input.OperationID, publishProgress))
+	case "project.folder.discard":
+		input, err := c.ParseProjectFolderDiscardInput(request.Params)
+		if err != nil {
+			return nil, err
+		}
+		return nil, p.DiscardFolder(input.OperationID)
 	default:
 		return nil, errors.New("unsupported local project mutation")
 	}

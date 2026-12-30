@@ -137,6 +137,9 @@ func (service *ChatService) forkReply(ctx context.Context, input chatForkInput) 
 	if thread.ArchivedAt != nil || chatVersionBusy(&thread) || len(source.PendingInteractions) > 0 {
 		return nil, sshPromptError("CHAT_THREAD_BUSY", "Stop the current Turn before forking the Chat.")
 	}
+	if err := service.bringMovedSession(ctx, thread.ID); err != nil {
+		return nil, err
+	}
 	service.storage.mu.Lock()
 	message, err := service.storage.forkReplyLocked(thread, input.MessageID)
 	service.storage.mu.Unlock()
@@ -456,7 +459,7 @@ func (service *ChatService) commitReplyFork(ctx context.Context, source c.ChatTh
 			if item.IsTurnDiff() && item.LogicalTurnID != "" {
 				// The fork owns a reference to the same immutable evidence.
 				if _, e = s.conn.ExecContext(ctx, `INSERT INTO chat_turn_evidence
-					SELECT ?,turn_id,path,hash,summary FROM chat_turn_evidence
+					SELECT ?,turn_id,checkout,path,hash,summary FROM chat_turn_evidence
 					WHERE thread_id=? AND turn_id=? ON CONFLICT DO NOTHING`, child.ID, source.ID, item.LogicalTurnID); e != nil {
 					return e
 				}

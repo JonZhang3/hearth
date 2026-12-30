@@ -35,6 +35,62 @@ var sqliteMigrations = []sqliteMigration{
 	{version: 8, apply: migrateProjectProviderAccounts},
 	{version: 9, apply: migrateServicePlugins},
 	{version: 10, apply: migrateAgentWorktrees},
+	{version: 11, apply: migrateProjectFolders},
+	{version: 12, apply: migrateWorktreeFolders},
+}
+
+// migrateWorktreeFolders lets a Worktree hold checkouts of several repositories.
+// A Worktree with a folder for them names itself as the owner, the further
+// checkouts in it name that one. Older Worktrees have none.
+func migrateWorktreeFolders(ctx context.Context, s *SQLiteStorage) error {
+	_, err := s.conn.ExecContext(ctx, `ALTER TABLE worktrees ADD COLUMN owner_worktree_id TEXT REFERENCES worktrees(id) ON DELETE SET NULL`)
+	return err
+}
+
+// migrateProjectFolders lets a Project have several folders on this computer, and
+// several Projects have the same one.
+// Each one is a binding; the first is where new Chats start. A saved command
+// can name the folder it runs in; without one it runs in any. What a turn changed
+// names the checkout of each file, as two of them can hold the same path. It is empty
+// for the Chat's own, which the Chat may leave for another.
+func migrateProjectFolders(ctx context.Context, s *SQLiteStorage) error {
+	_, err := s.conn.ExecContext(ctx, `CREATE TABLE project_host_bindings_new (
+  id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  host_key TEXT NOT NULL,
+  ssh_target_id TEXT REFERENCES ssh_targets(id) ON DELETE RESTRICT,
+  root_path TEXT NOT NULL,
+  snapshot_json TEXT NOT NULL,
+  position INTEGER NOT NULL DEFAULT 0,
+  UNIQUE(project_id, host_key, root_path)
+);
+INSERT INTO project_host_bindings_new(id, project_id, host_key, ssh_target_id, root_path, snapshot_json)
+  SELECT id, project_id, host_key, ssh_target_id, root_path, snapshot_json FROM project_host_bindings ORDER BY rowid;
+DROP TABLE project_host_bindings;
+ALTER TABLE project_host_bindings_new RENAME TO project_host_bindings;
+CREATE INDEX project_host_bindings_project ON project_host_bindings(project_id, position);
+CREATE UNIQUE INDEX project_host_bindings_ssh ON project_host_bindings(project_id, host_key) WHERE host_key != 'local';
+ALTER TABLE project_scripts ADD COLUMN binding_id TEXT REFERENCES project_host_bindings(id) ON DELETE SET NULL;
+DROP TRIGGER chat_turn_evidence_collect;
+CREATE TABLE chat_turn_evidence_new (
+  thread_id TEXT NOT NULL REFERENCES chat_threads(thread_id) ON DELETE CASCADE,
+  turn_id TEXT NOT NULL,
+  checkout TEXT NOT NULL,
+  path TEXT NOT NULL,
+  hash TEXT NOT NULL REFERENCES chat_turn_evidence_blobs(hash),
+  summary TEXT NOT NULL,
+  PRIMARY KEY (thread_id, turn_id, checkout, path)
+);
+INSERT INTO chat_turn_evidence_new SELECT thread_id, turn_id, '', path, hash, summary FROM chat_turn_evidence;
+DROP TABLE chat_turn_evidence;
+ALTER TABLE chat_turn_evidence_new RENAME TO chat_turn_evidence;
+CREATE INDEX chat_turn_evidence_hash ON chat_turn_evidence(hash);
+CREATE TRIGGER chat_turn_evidence_collect AFTER DELETE ON chat_turn_evidence
+WHEN NOT EXISTS (SELECT 1 FROM chat_turn_evidence WHERE hash = OLD.hash)
+BEGIN
+  DELETE FROM chat_turn_evidence_blobs WHERE hash = OLD.hash;
+END;`)
+	return err
 }
 
 // migrateAgentWorktrees lets an Agent Thread run in a Worktree of its own. A

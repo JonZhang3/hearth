@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"path"
 	"slices"
@@ -73,7 +74,11 @@ type sourceDiffFile struct {
 }
 
 func sourceDiffKey(src c.GitDiffSource) string {
-	return src.Kind + "\x00" + src.Area + "\x00" + src.Path
+	key := src.Kind + "\x00" + src.Area + "\x00" + src.Path
+	if src.Checkout != "" {
+		key += "\x00" + src.Checkout // Another repository may have a file of that name.
+	}
+	return key
 }
 
 // sourceDiffFileKey names a file in a Diff. A path is there once, whatever its area.
@@ -136,7 +141,18 @@ func sourceUncommittedDiffEntries(status c.SourceControlStatus) []c.SourceContro
 }
 
 // sourceDiffTitle resolves generated collection titles in the current UI language.
+// The changes of a repository that is not the view's own have its name behind them.
 func (d *desktop) sourceDiffTitle(tab *c.GitDiffTab) string {
+	title := d.sourceDiffScopeTitle(tab)
+	if tab.In() != tab.WorktreeID {
+		if name := d.checkoutName(tab.Checkout); name != "" {
+			title += " · " + name
+		}
+	}
+	return title
+}
+
+func (d *desktop) sourceDiffScopeTitle(tab *c.GitDiffTab) string {
 	if tab.Collection != nil {
 		switch *tab.Collection {
 		case "uncommitted":
@@ -254,7 +270,7 @@ func (d *desktop) reloadSourceDiff(v *sourceDiffView) {
 		}
 		var first []sourceDiffLoad
 		if rescoped && err == nil {
-			first = d.requestFirstSourceDiffFiles(ctx, tab.WorktreeID, entries)
+			first = d.requestFirstSourceDiffFiles(ctx, tab.In(), entries)
 		}
 		mygo.RunOnMain(func() {
 			v.loading = false
@@ -416,7 +432,7 @@ func (d *desktop) loadSourceDiffFile(v *sourceDiffView, src c.GitDiffSource, f *
 		return
 	}
 	f.loading, f.stale = true, false
-	worktree := v.tab.WorktreeID
+	worktree := v.tab.In()
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 50*time.Second)
 		defer cancel()
@@ -511,7 +527,7 @@ func (d *desktop) copySourcePatch(v *sourceDiffView) {
 		ctx, cancel := context.WithTimeout(context.Background(), 50*time.Second)
 		defer cancel()
 		var result c.SourceControlPatch
-		in := c.SourceControlRequest{WorktreeID: tab.WorktreeID, Source: tab.Source}
+		in := c.SourceControlRequest{WorktreeID: tab.In(), Source: tab.Source}
 		if tab.Collection != nil {
 			in.Collection = *tab.Collection
 		}
@@ -707,10 +723,14 @@ func (d *desktop) sourceDiffJump(ctx *n.Context, v *sourceDiffView) {
 	t.MorphPopover(ctx, &v.jumpPopup, trigger, &v.jumpOpen, min(480, width-32), label, func() {
 		items := make([]u.CommandItem, 0, len(v.entries))
 		for _, entry := range v.entries {
-			folder, name := path.Split(entry.Path)
+			file := entry.Path
+			if entry.Checkout != "" {
+				file = d.checkoutName(entry.Checkout) + "/" + file
+			}
+			folder, name := path.Split(file)
 			folder = strings.TrimSuffix(folder, "/")
 			area := d.sourceDiffSourceLabel(entry.GitDiffSource)
-			items = append(items, u.CommandItem{ID: sourceDiffFileKey(entry.GitDiffSource), Label: strings.TrimSpace(entry.Path + " " + area), Value: entry.Path, Keywords: []string{area}, Content: func() {
+			items = append(items, u.CommandItem{ID: sourceDiffFileKey(entry.GitDiffSource), Label: strings.TrimSpace(file + " " + area), Value: file, Keywords: []string{area}, Content: func() {
 				n.Box(ctx).Size(16, 16).Shrink(0).Children(func() { fileicons.Draw(ctx, entry.Path, t.Tokens.Dark) })
 				n.Text(ctx, name).SingleLine().MinWidth(0)
 				n.Text(ctx, folder).SingleLine().Grow(1).MinWidth(0).TextColor(t.Tokens.Color("muted-foreground"))
@@ -821,6 +841,9 @@ func (d *desktop) sourceDiff(ctx *n.Context, tab *c.GitDiffTab) {
 				if src.PreviousPath != nil && *src.PreviousPath != "" {
 					label = *src.PreviousPath + " → " + label
 				}
+				if src.Checkout != "" {
+					label = d.checkoutName(src.Checkout) + "/" + label
+				}
 				stats := sourceDiffStats(entry, f)
 				// File actions are siblings so their clicks stay outside the disclosure hit area.
 				header := t.ButtonBase(ctx, false).Label(label).Expanded(f.open).
@@ -893,7 +916,7 @@ func (d *desktop) sourceDiff(ctx *n.Context, tab *c.GitDiffTab) {
 					time.AfterFunc(time.Second, d.window.Invalidate)
 				}
 				if d.sourceIcon(ctx, tr.SourceControlDiffToolbarOpenFile(), "File01Icon", false).Clicked() {
-					if view := d.explorerView(); view != nil {
+					if view := d.explorerViewOf(cmp.Or(src.Checkout, v.tab.In())); view != nil {
 						d.openExplorerFile(view, src.Path)
 					}
 				}

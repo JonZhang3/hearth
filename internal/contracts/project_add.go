@@ -1,17 +1,30 @@
 package contracts
 
-import "encoding/json"
+import (
+	"encoding/json"
+)
 
 // ProjectAddInput distinguishes detection from an explicit VCS decision.
 type ProjectAddInput struct {
 	Path string `json:"path"`
 	Mode string `json:"mode"`
+	// Except lists the Projects that are not opened for the folder, as they belong to
+	// other Projects of the desktop that asks.
+	Except []string `json:"except,omitempty"`
 }
 
 func ParseProjectAddInput(raw []byte) (*ProjectAddInput, error) {
 	o := readSchemaObject(raw)
-	v := &ProjectAddInput{Path: o.text("path", 1, 4096), Mode: o.oneOf("mode", "detect", "initialize-git", "folder")}
+	v := &ProjectAddInput{Path: o.text("path", 1, 4096), Mode: o.oneOf("mode", "detect", "initialize-git", "folder"), Except: parseProjectExcept(o)}
 	return v, o.err
+}
+
+// parseProjectExcept reads the Projects that a request leaves out, or none.
+func parseProjectExcept(o *schemaObject) []string {
+	if _, ok := o.fields["except"]; !ok {
+		return nil
+	}
+	return o.stringArray("except", -1, 1, 256)
 }
 
 type ProjectAddResult struct {

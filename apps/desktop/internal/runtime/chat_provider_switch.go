@@ -230,13 +230,16 @@ func (s *SQLiteStorage) sessionLeftBefore(ctx context.Context, thread, cursor st
 func (s *SQLiteStorage) dropChatSession(thread string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.transaction(func() error {
-		if err := s.divergeSessionsLocked(thread, math.MaxInt64, true); err != nil {
-			return err
-		}
-		_, err := s.conn.ExecContext(context.Background(), `DELETE FROM provider_sessions WHERE thread_id=?`, thread)
+	return s.transaction(func() error { return s.dropChatSessionLocked(thread) })
+}
+
+// dropChatSessionLocked runs inside the caller's transaction.
+func (s *SQLiteStorage) dropChatSessionLocked(thread string) error {
+	if err := s.divergeSessionsLocked(thread, math.MaxInt64, true); err != nil {
 		return err
-	})
+	}
+	_, err := s.conn.ExecContext(context.Background(), `DELETE FROM provider_sessions WHERE thread_id=?`, thread)
+	return err
 }
 
 // pendingSessionGone tells whether the Provider does not have a session that waits
@@ -411,16 +414,18 @@ func (service *ChatService) conversationHandoff(ctx context.Context, chat c.Chat
 }
 
 // earlierChangedFiles lists the files that Turns before a message changed, from a
-// position on, with the newest changes last.
+// position on, with the newest changes last. Those outside the Chat's own checkout
+// have their full path.
 func (s *SQLiteStorage) earlierChangedFiles(ctx context.Context, thread, message string, from int) ([]string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	rows, err := s.conn.QueryContext(ctx, `SELECT e.path FROM chat_turn_evidence e
+	rows, err := s.conn.QueryContext(ctx, `SELECT CASE WHEN w.path IS NULL THEN e.path ELSE w.path||'/'||e.path END AS file FROM chat_turn_evidence e
+		LEFT JOIN worktrees w ON w.id=e.checkout
 		JOIN chat_activities a ON a.thread_id=e.thread_id AND json_extract(a.snapshot_json,'$.logicalTurnId')=e.turn_id
 		WHERE e.thread_id=?1 AND json_extract(a.snapshot_json,'$.eventType') IN ('`+c.ChatTurnDiffUpdated+`','codex.diff.updated')
 		AND CAST(json_extract(a.snapshot_json,'$.ordinal') AS INTEGER)>=?3
 		AND CAST(json_extract(a.snapshot_json,'$.ordinal') AS INTEGER)<`+sentOrdinal+`
-		GROUP BY e.path ORDER BY max(CAST(json_extract(a.snapshot_json,'$.ordinal') AS INTEGER)) DESC,e.path LIMIT ?4`, thread, message, from, handoffFileLimit)
+		GROUP BY file ORDER BY max(CAST(json_extract(a.snapshot_json,'$.ordinal') AS INTEGER)) DESC,file LIMIT ?4`, thread, message, from, handoffFileLimit)
 	if err != nil {
 		return nil, err
 	}

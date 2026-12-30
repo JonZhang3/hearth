@@ -42,7 +42,20 @@ type Worktree struct {
 	Availability   string  `json:"availability"`
 	// The outer pointer distinguishes omitted legacy data from explicit null.
 	DisplayName **string `json:"displayName,omitempty"`
+	// OwnerWorktreeID is set in a Worktree that has a folder of its own, beside
+	// whose checkout the other repositories of the Project get theirs: to its own
+	// ID for the checkout that Chats start in, to that one's for each other.
+	OwnerWorktreeID *string `json:"ownerWorktreeId,omitempty"`
 }
+
+// Beside tells whether this is a further repository of another Worktree, which
+// is not one to choose by itself.
+func (w Worktree) Beside() bool { return w.OwnerWorktreeID != nil && *w.OwnerWorktreeID != w.ID }
+
+// Shared tells whether the other repositories of the Project can have a checkout
+// in this Worktree.
+func (w Worktree) Shared() bool { return w.OwnerWorktreeID != nil && *w.OwnerWorktreeID == w.ID }
+
 type ProjectHostBinding struct {
 	ID              string        `json:"id"`
 	ProjectID       string        `json:"projectId"`
@@ -134,6 +147,9 @@ func ParseWorktree(data []byte) (*Worktree, error) {
 			value = &name
 		}
 		worktree.DisplayName = &value
+	}
+	if !o.isNull("ownerWorktreeId") {
+		worktree.OwnerWorktreeID = o.optionalText("ownerWorktreeId", 1, -1)
 	}
 	if o.err != nil {
 		return nil, o.err

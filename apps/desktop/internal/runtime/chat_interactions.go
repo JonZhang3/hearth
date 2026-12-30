@@ -71,6 +71,11 @@ func (service *ChatService) respondInteraction(ctx context.Context, request c.Re
 		if activity.Kind != "approval" {
 			return nil, errors.New("request is not an approval")
 		}
+		if strings.HasPrefix(input.Decision, "accept") {
+			if _, err := service.isolateEdited(ctx, input.ThreadID, execution.requestedEdits(activity.Payload)...); err != nil {
+				return nil, err
+			}
+		}
 		if reply != nil {
 			// The request's advertised choices also constrain direct RPC callers.
 			var presentation struct{ Options []struct{ ID string } }

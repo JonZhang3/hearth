@@ -1,6 +1,7 @@
 package main
 
 import (
+	"path/filepath"
 	"regexp"
 	"strings"
 
@@ -59,7 +60,7 @@ func (d *desktop) worktreeTitlePicker(ctx *n.Context, s *worktreeTitleState, onS
 		for _, match := range titleParts.FindAllStringIndex(title, -1) {
 			text(title[offset:match[0]])
 			part := title[match[0]:match[1]]
-			name, label, open := worktreeName(*worktree), d.tr.ChatChooseWorktree(), s.worktreeOpen
+			name, label, open := projectWorktreeName(*project, *worktree), d.tr.ChatChooseWorktree(), s.worktreeOpen
 			if strings.Contains(part, "project") {
 				name, label, open = project.Project.Name, d.tr.ChatChooseProject(), s.projectOpen
 			}
@@ -144,7 +145,7 @@ func (d *desktop) worktreeTitlePicker(ctx *n.Context, s *worktreeTitleState, onS
 	d.theme.MorphPopover(ctx, &s.worktreePopover, worktreeAnchor, &s.worktreeOpen, 224, d.tr.ChatChooseWorktree(), func() {
 		var options []u.PopoverListOption
 		for _, w := range pending.Worktrees {
-			if w.Availability != "available" {
+			if w.Availability != "available" || w.Beside() {
 				continue
 			}
 			badge, status, description := "", "", ""
@@ -154,8 +155,8 @@ func (d *desktop) worktreeTitlePicker(ctx *n.Context, s *worktreeTitleState, onS
 				status = d.sshAuth.connections[*binding.Host.ConnectionProfileID].Status
 				description = "SSH · " + d.worktreeSSHStatusLabel(status)
 			}
-			options = append(options, u.PopoverListOption{ID: w.ID, Label: worktreeName(w), Description: description, Icon: func() {
-				d.sidebarBadgedIcon(ctx, func() n.Element { return drawWorktreeIcon(ctx, pending.Project.VCS == "git").Size(16, 16) }, badge, status)
+			options = append(options, u.PopoverListOption{ID: w.ID, Label: projectWorktreeName(*pending, w), Description: description, Icon: func() {
+				d.sidebarBadgedIcon(ctx, func() n.Element { return drawWorktreeIcon(ctx, worktreeInGit(*pending, w)).Size(16, 16) }, badge, status)
 			}})
 		}
 		if id := d.theme.PopoverOptionsList(ctx, d.tr.ChatChooseWorktree(), worktree.ID, s.worktreeOpen, options); id != "" {
@@ -181,6 +182,45 @@ func (d *desktop) worktreeSSHStatusLabel(status string) string {
 	default:
 		return d.tr.SshStatusDisconnected()
 	}
+}
+
+// localFolders lists a Project's folders on this computer, the main one first.
+func localFolders(project c.ProjectWithWorktrees) []c.ProjectHostBinding {
+	var folders []c.ProjectHostBinding
+	if project.HostBindings != nil {
+		for _, binding := range *project.HostBindings {
+			if binding.Host.Kind == "local" {
+				folders = append(folders, binding)
+			}
+		}
+	}
+	return folders
+}
+
+// worktreeFolderName names the main checkout of a Project with several folders by its
+// folder, as all of them may be on the same branch. It is empty for any other Worktree.
+func worktreeFolderName(project c.ProjectWithWorktrees, w c.Worktree) string {
+	if !w.IsMainWorktree || len(localFolders(project)) < 2 {
+		return ""
+	}
+	return filepath.Base(w.Path)
+}
+
+// projectWorktreeName is worktreeName where a Project's Worktrees are told apart.
+func projectWorktreeName(project c.ProjectWithWorktrees, w c.Worktree) string {
+	if folder := worktreeFolderName(project, w); folder != "" && (w.DisplayName == nil || *w.DisplayName == nil || **w.DisplayName == "") {
+		return folder
+	}
+	return worktreeName(w)
+}
+
+// worktreeInGit tells whether a Worktree is a checkout of a repository. A Project can
+// have both repositories and plain folders.
+func worktreeInGit(project c.ProjectWithWorktrees, w c.Worktree) bool {
+	if binding := worktreeBinding(project, w); binding != nil {
+		return binding.VCS == "git"
+	}
+	return project.Project.VCS == "git"
 }
 
 func worktreeBinding(project c.ProjectWithWorktrees, w c.Worktree) *c.ProjectHostBinding {

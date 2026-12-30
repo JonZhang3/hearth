@@ -21,7 +21,7 @@ const historyEpoch = "1970-01-01T00:00:00.000Z"
 const maxHistoryItems = 50000
 
 func newHistorySession(id, title, fallback, created, updated string) historySession {
-	title = limitHistoryText(title, 160)
+	title = limitHistoryText(withoutContext(title), 160)
 	if title == "" {
 		title = fallback
 	}
@@ -30,6 +30,9 @@ func newHistorySession(id, title, fallback, created, updated string) historySess
 
 func (t *historyTranscript) message(role, stream, text, item, turn, stamp string, plan bool) {
 	text = strings.TrimSpace(text)
+	if role == "user" {
+		text = withoutContext(text)
+	}
 	if len(text) > 4*1024*1024 {
 		text = limitHistoryText(text, 1024*1024)
 	}
@@ -248,10 +251,10 @@ func openCodexHistory(ctx context.Context, config c.ProviderInstanceConfig, env 
 			if err != nil {
 				return value, err
 			}
-			if !sameHistoryPath(chatProviderString(thread, "cwd"), cwd) {
+			if !session.readableIn(chatProviderString(thread, "cwd"), cwd) {
 				return value, errors.New("Provider session belongs to another Worktree.")
 			}
-			if title := limitHistoryText(chatProviderString(thread, "name", "title", "preview"), 160); title != "" {
+			if title := limitHistoryText(withoutContext(chatProviderString(thread, "name", "title", "preview")), 160); title != "" {
 				value.session.Title = title
 			}
 			if model := chatProviderString(thread, "model"); model != "" {
@@ -369,7 +372,7 @@ func (service *ChatService) openOpenCodeHistory(ctx context.Context, config c.Pr
 			}
 			result := []historySession{}
 			for _, row := range reply {
-				if session, ok := openCodeHistorySession(row, cwd, config.DisplayName); ok && row["parentID"] == nil {
+				if session, ok := openCodeHistorySession(row, config.DisplayName); ok && sameHistoryPath(chatProviderString(row, "directory"), cwd) && row["parentID"] == nil {
 					result = append(result, session)
 				}
 			}
@@ -385,8 +388,8 @@ func (service *ChatService) openOpenCodeHistory(ctx context.Context, config c.Pr
 			if err != nil {
 				return result, err
 			}
-			owned, ok := openCodeHistorySession(metadata, cwd, config.DisplayName)
-			if !ok || owned.id != session.id {
+			owned, ok := openCodeHistorySession(metadata, config.DisplayName)
+			if !ok || owned.id != session.id || !session.readableIn(chatProviderString(metadata, "directory"), cwd) {
 				return result, errors.New("OpenCode session is unavailable in this Worktree.")
 			}
 			result.session = owned
@@ -445,10 +448,10 @@ func (service *ChatService) openOpenCodeHistory(ctx context.Context, config c.Pr
 	}, nil
 }
 
-func openCodeHistorySession(row map[string]any, cwd, fallback string) (historySession, bool) {
+func openCodeHistorySession(row map[string]any, fallback string) (historySession, bool) {
 	id := chatProviderString(row, "id")
 	stamp := accountObject(row["time"])
-	if id == "" || stamp["archived"] != nil || !sameHistoryPath(chatProviderString(row, "directory"), cwd) {
+	if id == "" || stamp["archived"] != nil {
 		return historySession{}, false
 	}
 	created := historyTime(stamp["created"], historyEpoch)

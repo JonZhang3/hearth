@@ -1,6 +1,7 @@
 package contracts
 
 import (
+	"cmp"
 	"encoding/json"
 	"strings"
 )
@@ -73,7 +74,10 @@ type FileDiskBaseline struct {
 }
 type FileTab struct {
 	ViewTabBase
-	WorktreeID        string            `json:"worktreeId"`
+	WorktreeID string `json:"worktreeId"`
+	// Checkout is the Worktree that has the file, if it is not the view's own but that
+	// of another folder of the Project. RelativePath starts there.
+	Checkout          string            `json:"checkout,omitempty"`
 	RelativePath      string            `json:"relativePath"`
 	ExternalPath      *string           `json:"externalPath,omitempty"`
 	ViewMode          string            `json:"viewMode"`
@@ -90,10 +94,16 @@ type GitDiffSource struct {
 	TurnID       *string `json:"turnId,omitempty"`
 	Path         string  `json:"path"`
 	PreviousPath *string `json:"previousPath,omitempty"`
+	// Checkout is the Worktree that holds the file, if a past turn changed it outside
+	// its Chat's own. Path starts there.
+	Checkout string `json:"checkout,omitempty"`
 }
 type GitDiffTab struct {
 	ViewTabBase
-	WorktreeID   string        `json:"worktreeId"`
+	WorktreeID string `json:"worktreeId"`
+	// Checkout is the Worktree whose changes the Tab shows, if it is not the view's own
+	// but that of another repository of the Project.
+	Checkout     string        `json:"checkout,omitempty"`
 	Collection   *string       `json:"collection,omitempty"`
 	ExpandAll    *bool         `json:"expandAll,omitempty"`
 	FocusRequest *string       `json:"focusRequest,omitempty"`
@@ -327,6 +337,18 @@ func (s *ChatView) UnmarshalJSON(data []byte) error {
 	}
 	*s = *next
 	return nil
+}
+
+// In names the Worktree that has the file.
+func (t *FileTab) In() string { return cmp.Or(t.Checkout, t.WorktreeID) }
+
+// In names the Worktree whose changes the Tab shows. A turn's changes belong to the
+// Worktree of its Chat, and each file says for itself where it is.
+func (t *GitDiffTab) In() string {
+	if t.Source.Kind == "chat-activity" {
+		return t.WorktreeID
+	}
+	return cmp.Or(t.Checkout, t.WorktreeID)
 }
 
 // RunsIn names the Worktree a Terminal Tab of a view in worktree runs in.

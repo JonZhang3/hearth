@@ -350,6 +350,15 @@ func (d *desktop) createTerminal() {
 	d.createTerminalAt(c.TerminalCwd{Kind: "worktree"})
 }
 
+// terminalCwdIn is where a Terminal of the presented view starts in a Worktree: the view's
+// own, or another folder of its Project.
+func (d *desktop) terminalCwdIn(worktree string) c.TerminalCwd {
+	if d.data == nil || d.data.Session == nil || d.data.Session.WorktreeID == worktree {
+		return c.TerminalCwd{Kind: "worktree"}
+	}
+	return c.TerminalCwd{Kind: "fixed", Path: d.chatWorktreePath(worktree)}
+}
+
 // createTerminalAt returns the ID of the Tab it opens, or nothing.
 func (d *desktop) createTerminalAt(cwd c.TerminalCwd) string {
 	return d.createTerminalInGroup(nil, defaultTerminalTitle, cwd, "")
