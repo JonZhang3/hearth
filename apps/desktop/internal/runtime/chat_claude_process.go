@@ -434,7 +434,14 @@ func (p *claudeProcess) background(event map[string]any) error {
 	if status == "" || task == "" || p.sessionID == "" || event["session_id"] != p.sessionID {
 		return nil
 	}
-	return p.service.settleBackground(p.threadID, p.sessionID, chatProviderString(event, "tool_use_id"), chatBackgroundEnd{TaskID: task, Status: status, Detail: chatProviderString(event, "summary")})
+	summary := chatProviderString(event, "summary")
+	if settled, err := p.service.storage.settleAgentRun(p.threadID, task, agentStatus(chatProviderString(event, "status")), summary); err != nil {
+		return err
+	} else if settled {
+		_, err = p.service.publish(p.threadID)
+		return err
+	}
+	return p.service.settleBackground(p.threadID, p.sessionID, chatProviderString(event, "tool_use_id"), chatBackgroundEnd{TaskID: task, Status: status, Detail: summary})
 }
 
 // track follows the background work Claude reports. Each report lists all of

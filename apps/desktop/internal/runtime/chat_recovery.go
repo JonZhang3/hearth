@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 
@@ -40,6 +41,14 @@ func (service *ChatService) RecoverStartup() error {
 				snapshot, err := service.storage.ReadChatSnapshot(stored.ID, 25, nil)
 				if err != nil {
 					return err
+				}
+				// No Provider outlives the Runtime, and neither do its sub-agents.
+				for _, agent := range snapshot.Agents {
+					if agent.Kind == "provider" {
+						if _, err = service.storage.settleAgentRun(stored.ID, cmp.Or(agent.AgentRunID, agent.ID), "canceled", ""); err != nil {
+							return err
+						}
+					}
 				}
 				pending := false
 				for _, submission := range snapshot.Thread.ComposerSubmissions {

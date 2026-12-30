@@ -77,6 +77,18 @@ func (service *ChatService) replyForkBoundary(ctx context.Context, thread c.Chat
 	}
 	var refs struct{ Provider, SessionID, ItemID string }
 	_ = json.Unmarshal(reply.NativeRefs, &refs)
+	// A turn can take more messages than the one that began it, such as the result
+	// of an agent, which no boundary names. A reply of this very session that the
+	// transcript has once needs none.
+	same := func(row c.ChatMessage) bool {
+		return row.Stream == "assistant" && row.Role == "assistant" && strings.TrimSpace(row.Content) == strings.TrimSpace(reply.Content)
+	}
+	once := refs.Provider == native.Provider && refs.SessionID == id
+	for i, seen := 0, false; once && i < len(history.messages); i++ {
+		if same(history.messages[i]) {
+			once, seen = !seen, true
+		}
+	}
 	match := -1
 	var prompt *c.ChatMessage
 	first := true
@@ -91,7 +103,7 @@ func (service *ChatService) replyForkBoundary(ctx context.Context, thread c.Chat
 			prompt = &history.messages[i]
 			continue
 		}
-		if row.Stream != "assistant" || row.Role != "assistant" || strings.TrimSpace(row.Content) != strings.TrimSpace(reply.Content) {
+		if !same(row) {
 			continue
 		}
 		var owner chatEditBoundary
@@ -100,7 +112,7 @@ func (service *ChatService) replyForkBoundary(ctx context.Context, thread c.Chat
 		}
 		sameItem := reply.ItemID != "" && reply.ItemID == row.ItemID || refs.Provider == native.Provider && refs.SessionID == id && refs.ItemID == row.ItemID
 		sameTurn := prompt != nil && before.Provider == native.Provider && before.SessionID == id && (before.Kind == "empty" && first && !cameBack || before.NativeID != "" && (before.Kind == "before-turn" && before.NativeID == row.TurnID || before.Kind == owner.Kind && before.NativeID == owner.NativeID))
-		if !sameItem && !sameTurn {
+		if !once && !sameItem && !sameTurn {
 			continue
 		}
 		if match >= 0 {

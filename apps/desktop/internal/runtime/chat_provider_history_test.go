@@ -771,6 +771,7 @@ def text(name, value, **owner):
     out(type='assistant', uuid=name, message={'id':name,'content':[{'type':'text','text':value}]}, **owner)
 def work():
     while not os.path.exists(finish): time.sleep(.005)
+    out(type='system', subtype='task_notification', task_id='helper', tool_use_id='call', status='completed', summary='helper finished')
     out(type='system', subtype='task_notification', task_id='job', status='completed', summary='build finished')
     out(type='system', subtype='background_tasks_changed', tasks=[])
     out(type='system', subtype='init')
@@ -789,6 +790,7 @@ for line in sys.stdin:
         if sent == 1:
             out(type='system', subtype='init')
             out(type='system', subtype='background_tasks_changed', tasks=[{'task_id':'job'}])
+            out(type='system', subtype='task_started', task_id='helper', tool_use_id='call', task_type='local_agent', subagent_type='Explore', description='look around')
             text('first', 'started', **owner)
             out(type='result', subtype='success', **owner)
             threading.Thread(target=work, daemon=True).start()
@@ -877,6 +879,12 @@ while not os.path.exists(finish): time.sleep(.005)
 				return
 			}
 			snapshot := settledReplies(t, service, storage, "started", "the build passed")
+			// A sub-agent that ended between two turns no longer counts as working.
+			if len(snapshot.Agents) != 1 || snapshot.Agents[0].Status != "completed" || !slices.ContainsFunc(snapshot.Activities, func(a c.ChatActivity) bool {
+				return a.EventType == "chat.agent.execution" && a.Status == "done"
+			}) {
+				t.Fatalf("the sub-agent still works: %+v %+v", snapshot.Agents, snapshot.Activities)
+			}
 			reply := snapshot.Messages[len(snapshot.Messages)-1]
 			if reply.TurnID == "" || reply.TurnID == snapshot.Messages[1].TurnID || snapshot.Thread.LatestTurn.TurnID != reply.TurnID {
 				t.Fatalf("the reply after background work has no turn of its own: %+v", snapshot.Messages)
@@ -891,6 +899,14 @@ while not os.path.exists(finish): time.sleep(.005)
 			service.providerProcesses.expire(process)
 			if process.process.alive() {
 				t.Fatal("a process whose work finished outlived its keeping time")
+			}
+			// Nor does one that a Runtime left behind.
+			sqliteExec(t, storage, `UPDATE chat_provider_agents SET snapshot_json=json_set(snapshot_json,'$.status','running')`)
+			if err := service.RecoverStartup(); err != nil {
+				t.Fatal(err)
+			}
+			if snapshot, err := storage.ReadChatSnapshot("chat", 25, nil); err != nil || snapshot.Agents[0].Status != "canceled" {
+				t.Fatalf("a sub-agent still works after a restart: %+v %v", snapshot, err)
 			}
 		})
 	}
@@ -2716,6 +2732,9 @@ func TestClaudeReplyForkAcrossCompaction(t *testing.T) {
 		// message the compaction followed comes later in the file.
 		{"copied after compaction", [][3]string{{"boundary", "early", ""}, {"summary", "boundary", "user"}, {"early", "summary", "assistant"},
 			{"stale", "early", "assistant"}, {"second", "early", "user"}, {"late", "second", "assistant"}}},
+		// Only their messages tell these replies apart from others.
+		{"a record between two messages", [][3]string{{"first", "", "user"}, {"early", "first", "assistant"}, {"snapshot", "early", "attachment"},
+			{"second", "snapshot", "user"}, {"late", "second", "assistant"}}},
 	} {
 		id, session := uuid.NewString(), uuid.NewString()
 		var lines bytes.Buffer
@@ -2728,6 +2747,10 @@ func TestClaudeReplyForkAcrossCompaction(t *testing.T) {
 				"message": map[string]any{"role": r[2], "content": content}}
 			if r[0] == "first" {
 				row["parentUuid"] = nil
+			}
+			if r[2] == "attachment" {
+				delete(row, "message")
+				row["attachment"] = map[string]any{"type": "prompt_snapshot"}
 			}
 			if r[0] == "boundary" {
 				row = map[string]any{"type": "system", "subtype": "compact_boundary", "uuid": r[0], "logicalParentUuid": r[1], "cwd": cwd, "sessionId": session}
@@ -2755,7 +2778,7 @@ func TestClaudeReplyForkAcrossCompaction(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if len(snapshot.Activities) != 1 || snapshot.Activities[0].Kind != "compaction" {
+		if compacted := slices.ContainsFunc(scenario.rows, func(r [3]string) bool { return r[0] == "boundary" }); compacted && (len(snapshot.Activities) != 1 || snapshot.Activities[0].Kind != "compaction") {
 			t.Fatalf("%s: the Chat does not show where it was compacted: %+v", scenario.name, snapshot.Activities)
 		}
 		native := &chatNativeSession{ThreadID: id, NativeSessionID: session, Provider: "claude", ProviderInstanceID: "claude", CWD: cwd}
@@ -2769,8 +2792,11 @@ func TestClaudeReplyForkAcrossCompaction(t *testing.T) {
 				t.Fatalf("%s: reply %q is not shown", scenario.name, content)
 			}
 			message := snapshot.Messages[at]
-			if message.TurnID == snapshot.Messages[0].TurnID && snapshot.Messages[0].Role == "user" { // One that came while Hearth ran the turn has another identity.
-				message.ItemID, message.NativeRefs = "", nil
+			// One that came while Hearth ran the turn has another identity.
+			message.ItemID = "msg:0"
+			message.NativeRefs = json.RawMessage(mcpJSON(map[string]string{"provider": "claude", "sessionId": session, "itemId": message.ItemID}))
+			if scenario.name == "a record between two messages" {
+				message.NativeRefs = nil
 			}
 			boundary, _, err := service.replyForkBoundary(t.Context(), snapshot.Thread, message, native)
 			return boundary, err
