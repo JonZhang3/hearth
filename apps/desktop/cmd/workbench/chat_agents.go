@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"fmt"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -20,14 +21,14 @@ import (
 )
 
 func (d *desktop) openChatAgent(worktree string, a c.ChatAgent) {
-	d.openAgentsTab(worktree, a.ParentThreadID, a.ID, a.Title, "")
+	d.openAgentsTab(worktree, a.ParentThreadID, a.ID, a.Title, a.Profile != nil, "")
 }
 
 // openAgentsTab presents one Chat's Agents in its single Tab: the Agent, or
-// with no Agent, the list scrolled to the status group.
-func (d *desktop) openAgentsTab(worktree, parent, agent, title, group string) {
+// with no Agent, the list of Hearthmates or of subagents, scrolled to the status group.
+func (d *desktop) openAgentsTab(worktree, parent, agent, title string, hearthmates bool, group string) {
 	if agent == "" {
-		title = d.tr.ChatAgentsTitle()
+		title = d.agentListTitle(hearthmates)
 		if d.chat.agentListFocus == nil {
 			d.chat.agentListFocus = map[string]string{}
 		}
@@ -36,16 +37,36 @@ func (d *desktop) openAgentsTab(worktree, parent, agent, title, group string) {
 	d.changeChatView(worktree, func(s *c.ChatView) (*c.ChatView, error) {
 		for _, item := range s.Tabs {
 			if t, ok := item.(*c.SubagentTab); ok && t.ParentThreadID == parent {
-				t.AgentID, t.Title = agent, title
+				t.AgentID, t.Title, t.Hearthmates = agent, title, hearthmates
 				if !slices.Contains(s.Sidebar.TabIDs, t.ID) {
 					return core.MoveViewTab(s, t.ID, core.ViewTabMoveTarget{Kind: "sidebar"})
 				}
 				return core.ActivateViewTab(s, t.ID)
 			}
 		}
-		tab := &c.SubagentTab{ViewTabBase: c.ViewTabBase{ID: uuid.NewString(), Kind: "subagent", Title: title, Status: "ready", CreatedAt: time.Now().UTC().Format(time.RFC3339Nano)}, WorktreeID: worktree, ParentThreadID: parent, AgentID: agent}
+		tab := &c.SubagentTab{ViewTabBase: c.ViewTabBase{ID: uuid.NewString(), Kind: "subagent", Title: title, Status: "ready", CreatedAt: time.Now().UTC().Format(time.RFC3339Nano)}, WorktreeID: worktree, ParentThreadID: parent, AgentID: agent, Hearthmates: hearthmates}
 		return core.InsertViewSidebarTab(s, tab)
 	})
+}
+
+// agentListTitle names the list of the Hearthmates the user set up, or of the
+// subagents an agent started by itself.
+func (d *desktop) agentListTitle(hearthmates bool) string {
+	if hearthmates {
+		return d.tr.ChatComposerGroupProfiles()
+	}
+	return d.tr.ChatAgentsSubagents()
+}
+
+// agentsOfKind keeps the Hearthmates among a Chat's Agents, or the others.
+func agentsOfKind(agents []c.ChatAgent, hearthmates bool) []c.ChatAgent {
+	var kept []c.ChatAgent
+	for _, a := range agents {
+		if (a.Profile != nil) == hearthmates {
+			kept = append(kept, a)
+		}
+	}
+	return kept
 }
 
 // agentGroupOrder puts the Agents that need attention first.
@@ -100,9 +121,14 @@ func (d *desktop) agentGroupLabel(key string, count int) string {
 
 // agentDepths indents nested Agents by their parent links within the list.
 func agentDepths(agents []c.ChatAgent) map[string]int {
+	listed := map[string]bool{}
+	for _, a := range agents {
+		listed[a.ID] = true
+	}
+	// A parent outside the list, such as a Hearthmate among subagents, does not indent.
 	parents := map[string]string{}
 	for _, a := range agents {
-		if a.ParentAgentID != nil {
+		if a.ParentAgentID != nil && listed[*a.ParentAgentID] {
 			parents[a.ID] = *a.ParentAgentID
 		}
 	}
@@ -139,9 +165,10 @@ func joinAgentMeta(parts ...string) string {
 	return out
 }
 
-// chatAgentGroups shows some of a Chat's Agents under a title in Chat Info, one row
-// per status, and nothing without any.
-func (d *desktop) chatAgentGroups(ctx *n.Context, worktree string, view *chatView, title string, agents []c.ChatAgent) {
+// chatAgentGroups shows a Chat's Hearthmates or subagents in Chat Info, one row per
+// status, and nothing without any.
+func (d *desktop) chatAgentGroups(ctx *n.Context, worktree string, view *chatView, hearthmates bool) {
+	agents := agentsOfKind(view.snapshot.Agents, hearthmates)
 	if len(agents) == 0 {
 		return
 	}
@@ -149,17 +176,17 @@ func (d *desktop) chatAgentGroups(ctx *n.Context, worktree string, view *chatVie
 	d.chatDetailsSeparator(ctx)
 	// Matches the side-chat group's header so both groups read alike.
 	n.Row(ctx).FillWidth().Height(chatDetailsRowHeight).PaddingX(14).AlignItems(n.Center).Children(func() {
-		n.Text(ctx, title).SingleLine().Grow(1).MinWidth(0).TextColor(t.Tokens.Color("muted-foreground")).Role(n.RoleHeading)
+		n.Text(ctx, d.agentListTitle(hearthmates)).SingleLine().Grow(1).MinWidth(0).TextColor(t.Tokens.Color("muted-foreground")).Role(n.RoleHeading)
 	})
 	parent := view.snapshot.Thread.ID
 	for _, g := range groupAgents(agents) {
 		label := d.agentGroupLabel(g.key, len(g.agents))
-		row := t.Button(ctx.Key("agents-"+g.key), u.ButtonOptions{Label: label, Variant: u.ButtonGhost, Children: func() {
+		row := t.Button(ctx.Key(fmt.Sprintf("agents-%t-%s", hearthmates, g.key)), u.ButtonOptions{Label: label, Variant: u.ButtonGhost, Children: func() {
 			d.agentMarks(ctx, view, g.agents, 16)
 			n.Text(ctx, label).SingleLine().Grow(1).MinWidth(0).FontFeatures("tnum")
 		}}).FillWidth().Height(chatDetailsRowHeight).Radius(u.RadiusLG).Justify(n.Start).FontWeight(400)
 		if row.Clicked() {
-			d.openAgentsTab(worktree, parent, "", "", g.key)
+			d.openAgentsTab(worktree, parent, "", "", hearthmates, g.key)
 		}
 	}
 }
@@ -733,7 +760,7 @@ func (d *desktop) agentList(ctx *n.Context, tab *c.SubagentTab) {
 			})
 			return
 		}
-		agents := parent.snapshot.Agents
+		agents := agentsOfKind(parent.snapshot.Agents, tab.Hearthmates)
 		if len(agents) == 0 {
 			n.Column(ctx).Fill().Center().Padding(24).Children(func() {
 				n.Text(ctx, d.tr.ChatAgentsNoDetails()).TextAlign(n.Center).TextColor(t.Tokens.Color("muted-foreground"))
@@ -955,6 +982,9 @@ func (d *desktop) agentDetail(ctx *n.Context, tab *c.SubagentTab) {
 		header := n.Row(ctx).FillWidth().AlignItems(n.Center).Padding(8, 8, 8, 4).Gap(8)
 		header.Children(func() {
 			label := tr.ChatAgentsAll()
+			if tab.Hearthmates {
+				label = tr.ChatAgentsAllHearthmates()
+			}
 			if p.detail != nil && p.detail.ParentAgent != nil {
 				label = tr.ChatAgentsBackToParent()
 			}
@@ -966,7 +996,7 @@ func (d *desktop) agentDetail(ctx *n.Context, tab *c.SubagentTab) {
 				if p.detail != nil && p.detail.ParentAgent != nil {
 					d.openChatAgent(tab.WorktreeID, *p.detail.ParentAgent)
 				} else {
-					d.openAgentsTab(tab.WorktreeID, tab.ParentThreadID, "", "", "")
+					d.openAgentsTab(tab.WorktreeID, tab.ParentThreadID, "", "", tab.Hearthmates, "")
 				}
 			}
 			if p.detail == nil {
@@ -989,7 +1019,7 @@ func (d *desktop) agentDetail(ctx *n.Context, tab *c.SubagentTab) {
 			})
 			n.Row(ctx).Shrink(0).Role(n.RoleStatus).Children(func() { d.agentState(ctx, a) })
 			if a.Kind == "managed" {
-				d.agentMenu(ctx, a, true, func() { d.openAgentsTab(tab.WorktreeID, tab.ParentThreadID, "", "", "") })
+				d.agentMenu(ctx, a, true, func() { d.openAgentsTab(tab.WorktreeID, tab.ParentThreadID, "", "", tab.Hearthmates, "") })
 			}
 		})
 		t.Separator(ctx, false, true)
@@ -1377,7 +1407,7 @@ func (d *desktop) showAgentRequest(ctx *n.Context, view *chatView, attention age
 	}
 	// The row is in a part of the history that is not loaded.
 	view.returnToLatest()
-	d.openAgentsTab(thread.WorktreeID, thread.ID, "", "", "waiting")
+	d.openAgentsTab(thread.WorktreeID, thread.ID, "", "", attention.agent.Profile != nil, "waiting")
 }
 
 // chatAttentionButton tells above the Composer that Agents wait for the user.

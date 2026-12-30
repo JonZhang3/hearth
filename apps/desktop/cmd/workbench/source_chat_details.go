@@ -266,18 +266,8 @@ func (d *desktop) sourceChatDetails(ctx *n.Context, worktree string, p chatDetai
 		d.sideChatDetails(ctx.Key("side-chats"), worktree, p.chat)
 	}
 	if local {
-		// The Hearthmates the user set up stand apart from the subagents the agent
-		// started by itself.
-		var hearthmates, subagents []c.ChatAgent
-		for _, a := range main.snapshot.Agents {
-			if a.Profile != nil {
-				hearthmates = append(hearthmates, a)
-			} else {
-				subagents = append(subagents, a)
-			}
-		}
-		d.chatAgentGroups(ctx.Key("hearthmates"), tab.WorktreeID, main, tr.ChatComposerGroupProfiles(), hearthmates)
-		d.chatAgentGroups(ctx.Key("subagents"), tab.WorktreeID, main, tr.ChatAgentsSubagents(), subagents)
+		d.chatAgentGroups(ctx, tab.WorktreeID, main, true)
+		d.chatAgentGroups(ctx, tab.WorktreeID, main, false)
 	}
 	if !remote {
 		d.followChatServices()

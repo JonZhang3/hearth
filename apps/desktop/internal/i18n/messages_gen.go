@@ -703,6 +703,9 @@ func (t Translator) ChatAgentsActiveCount(count int) string {
 func (t Translator) ChatAgentsAll() string {
 	return catalog.Format(t.Locale, "chat.agents.all", map[string]any{})
 }
+func (t Translator) ChatAgentsAllHearthmates() string {
+	return catalog.Format(t.Locale, "chat.agents.allHearthmates", map[string]any{})
+}
 func (t Translator) ChatAgentsArchive() string {
 	return catalog.Format(t.Locale, "chat.agents.archive", map[string]any{})
 }
@@ -825,9 +828,6 @@ func (t Translator) ChatAgentsSubagents() string {
 }
 func (t Translator) ChatAgentsSummaryOnly() string {
 	return catalog.Format(t.Locale, "chat.agents.summaryOnly", map[string]any{})
-}
-func (t Translator) ChatAgentsTitle() string {
-	return catalog.Format(t.Locale, "chat.agents.title", map[string]any{})
 }
 func (t Translator) ChatAttachmentsDeferred() string {
 	return catalog.Format(t.Locale, "chat.attachmentsDeferred", map[string]any{})

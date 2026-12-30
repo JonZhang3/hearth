@@ -1,11 +1,13 @@
 package main
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 
 	"github.com/JonZhang3/hearth/apps/desktop/internal/i18n"
 	c "github.com/JonZhang3/hearth/internal/contracts"
+	"github.com/google/uuid"
 )
 
 // A finished Turn folds its Agents' rows behind its header, which shows who they
@@ -98,6 +100,38 @@ func TestAgentTranscriptShowsLiveCommands(t *testing.T) {
 		}
 		if !found {
 			t.Errorf("%s: the command does not wait for approval", agent.ID)
+		}
+	}
+}
+
+// TestAgentsTabKeepsItsKind covers the two lists of a Chat's Agents: a saved Tab
+// opens on the same one again, and a Hearthmate's own subagent stands unindented
+// among the subagents.
+func TestAgentsTabKeepsItsKind(t *testing.T) {
+	mate, child := "mate", "child"
+	agents := []c.ChatAgent{
+		{ID: mate, Profile: &c.AgentProfile{Name: "Reviewer"}},
+		{ID: child, ParentAgentID: &mate},
+		{ID: "grandchild", ParentAgentID: &child},
+	}
+	if mates := agentsOfKind(agents, true); len(mates) != 1 || mates[0].ID != mate {
+		t.Fatalf("Hearthmates: %+v", mates)
+	}
+	subagents := agentsOfKind(agents, false)
+	if depths := agentDepths(subagents); len(subagents) != 2 || depths[child] != 0 || depths["grandchild"] != 1 {
+		t.Fatalf("subagents: %+v, depths: %v", subagents, depths)
+	}
+	for _, hearthmates := range []bool{true, false} {
+		data, err := json.Marshal(&c.SubagentTab{ViewTabBase: c.ViewTabBase{ID: uuid.NewString(), Kind: "subagent", Title: "Agents", Status: "ready", CreatedAt: "2026-12-30T00:00:00Z"}, WorktreeID: "w", ParentThreadID: "p", Hearthmates: hearthmates})
+		if err != nil {
+			t.Fatal(err)
+		}
+		tab, err := c.ParseViewTab(data)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if saved, ok := tab.(*c.SubagentTab); !ok || saved.Hearthmates != hearthmates {
+			t.Fatalf("saved Tab: %+v", tab)
 		}
 	}
 }

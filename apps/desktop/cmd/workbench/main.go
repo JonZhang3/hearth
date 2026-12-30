@@ -1325,9 +1325,13 @@ func (d *desktop) viewResourceTab(worktree string, tab c.ViewTab) u.MorphingTabs
 	if agent, ok := tab.(*c.SubagentTab); ok {
 		item.Disabled, item.Unclosable = false, false
 		item.Content = func(ctx *n.Context) { d.agentContent(ctx, agent) }
-		item.Icon = func(ctx *n.Context) { n.Icon(ctx, icons.Get("BotIcon", false)).Size(16, 16) }
+		icon := "BotIcon"
+		if agent.Hearthmates {
+			icon = "HearthlingIcon"
+		}
+		item.Icon = func(ctx *n.Context) { n.Icon(ctx, icons.Get(icon, false)).Size(16, 16) }
 		if agent.AgentID == "" {
-			item.Label = d.tr.ChatAgentsTitle()
+			item.Label = d.agentListTitle(agent.Hearthmates)
 		}
 	}
 	if side, ok := tab.(*c.SideChatTab); ok {

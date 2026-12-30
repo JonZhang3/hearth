@@ -44,6 +44,9 @@ type SubagentTab struct {
 	WorktreeID     string `json:"worktreeId"`
 	ParentThreadID string `json:"parentThreadId"`
 	AgentID        string `json:"agentId"`
+	// Hearthmates tells which list the Tab shows or goes back to: that of the
+	// Agents with a profile, or that of the others.
+	Hearthmates bool `json:"hearthmates,omitempty"`
 }
 
 // SideChatTab belongs to the parent. An empty ThreadID presents its list.
