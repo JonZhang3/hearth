@@ -75,7 +75,8 @@ func (d *desktop) writeExplorerVisibility(v *explorerView) {
 
 // explorerWatchTargets returns the file trees to keep watched: the one the
 // right Sidebar shows, the presented Worktree's when Git decorations depend on
-// disk changes, and those that open file and Diff Tabs belong to.
+// disk changes, those whose changes the Chat's details count, and those that open
+// file and Diff Tabs belong to.
 func (d *desktop) explorerWatchTargets(shown *explorerView) []*explorerView {
 	if d.data == nil || d.data.Session == nil {
 		return nil
@@ -88,6 +89,13 @@ func (d *desktop) explorerWatchTargets(shown *explorerView) []*explorerView {
 	}
 	if d.explorerGitEnabled(d.data.Session.WorktreeID) {
 		add(d.explorerView())
+	}
+	if _, view := d.mainChatDetails(); view != nil && view.detailsVisible() {
+		for _, folder := range d.panelFolders() {
+			if folder.git && folder.worktree != "" {
+				add(d.explorerViewOf(folder.worktree))
+			}
+		}
 	}
 	if shown != nil {
 		add(shown)

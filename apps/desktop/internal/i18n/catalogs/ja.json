@@ -3279,6 +3279,7 @@
   "panelFolder.missing": "{name} はまだこのワークツリーにありません",
   "panelFolder.missingDescription": "変更が必要になると自動的に追加されます。",
   "panelFolder.add": "今すぐ追加",
+  "panelFolder.original": "元のフォルダー",
   "panelFolder.addFailed": "リポジトリを追加できませんでした",
   "worktreeCreate.repositories": "リポジトリ",
   "worktreeCreate.repositoriesHint": "ほかのリポジトリは、変更が必要になると自動的に追加されます。",

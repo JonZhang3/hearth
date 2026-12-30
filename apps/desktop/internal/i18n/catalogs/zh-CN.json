@@ -3279,6 +3279,7 @@
   "panelFolder.missing": "{name} 还不在这个工作树中",
   "panelFolder.missingDescription": "需要修改时会自动加入。",
   "panelFolder.add": "现在加入",
+  "panelFolder.original": "原目录",
   "panelFolder.addFailed": "无法加入仓库",
   "worktreeCreate.repositories": "仓库",
   "worktreeCreate.repositoriesHint": "其他仓库在需要修改时自动加入。",

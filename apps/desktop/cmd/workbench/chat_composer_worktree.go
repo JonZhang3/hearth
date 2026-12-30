@@ -166,6 +166,14 @@ func (d *desktop) chatWorktreePicker(ctx *n.Context, view *chatView, project c.P
 	default:
 		branch = composerLocalBranch(plan.Ref)
 	}
+	tooltip := ""
+	if folders := d.foldersFrom(worktree.ID); folders != nil && plan == nil && (worktree.IsMainWorktree || worktree.Shared()) {
+		// The Chat works in all folders, so the name and branch of one would mislead.
+		if worktree.IsMainWorktree {
+			text = tr.ProjectFoldersCount(len(folders))
+		}
+		branch, tooltip = "", d.folderBranches(folders)
+	}
 	icon := func() { drawWorktreeIcon(ctx, git) }
 	if view.checkout.preparing {
 		text, branch, editable = tr.ChatSwitchingBranch(), "", false
@@ -182,7 +190,7 @@ func (d *desktop) chatWorktreePicker(ctx *n.Context, view *chatView, project c.P
 	// What was picked; the popup reports only that something was.
 	target, checkout := worktree.ID, (*c.ChatCheckout)(nil)
 	d.chatContextPicker(ctx, view, editable, chatContextPickerOptions{
-		key: "worktree", label: tr.ChatChooseWorktree(), host: host, text: text, branch: branch, textWidth: textWidth, icon: icon,
+		key: "worktree", label: tr.ChatChooseWorktree(), host: host, text: text, branch: branch, tooltip: tooltip, textWidth: textWidth, icon: icon,
 		fitWidth: func(state *composerContextPicker) u.MorphPopoverFitWidth {
 			d.presentComposerWorktrees(&state.worktree, view, project, worktree, places)
 			return d.composerWorktreeWidth(ctx, &state.worktree)
@@ -204,6 +212,20 @@ func (d *desktop) chatWorktreePicker(ctx *n.Context, view *chatView, project c.P
 		}
 		return chosen
 	})
+}
+
+// folderBranches lists folders with their branches, a line for each.
+func (d *desktop) folderBranches(folders []panelFolder) string {
+	lines := make([]string, len(folders))
+	for i, folder := range folders {
+		lines[i] = folder.name
+		if folder.worktree == "" {
+			lines[i] += " · " + d.tr.PanelFolderOriginal()
+		} else if _, w := d.worktreeByID(folder.worktree); folder.git && w != nil && w.Branch != nil {
+			lines[i] += " · " + *w.Branch
+		}
+	}
+	return strings.Join(lines, "\n")
 }
 
 // composerWorktreeMenu has one row for each thing that can be chosen, with

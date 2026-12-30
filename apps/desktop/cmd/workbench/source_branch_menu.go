@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"net/url"
+	"slices"
 
 	"github.com/JonZhang3/hearth/apps/desktop/internal/i18n"
 	"github.com/JonZhang3/hearth/apps/desktop/internal/icons"
@@ -24,10 +25,11 @@ type sourceBranchSwitch struct {
 }
 
 // worktreeAgentsWorking reports an agent, in a Chat or a Terminal, that has
-// not finished its work in the Worktree. It may be about to change files.
+// not finished its work in the Worktree, or in one that has it beside its own. It may be
+// about to change files.
 func (d *desktop) worktreeAgentsWorking(worktree string) bool {
 	for _, item := range d.sidebarChats.active {
-		if item.WorktreeID != worktree {
+		if item.WorktreeID != worktree && !slices.ContainsFunc(d.foldersFrom(item.WorktreeID), func(folder panelFolder) bool { return folder.worktree == worktree }) {
 			continue
 		}
 		switch item.Activity {
@@ -50,118 +52,154 @@ func sourceDefaultBranch(remotes []c.SourceControlRemote) string {
 	return name
 }
 
-// chatDetailsBranchRow shows the branch, and the one next step it is ready
-// for. The row opens the menu with everything else.
-func (d *desktop) chatDetailsBranchRow(ctx *n.Context, p chatDetailsPanel, s *sourceWorktree, repository string) {
-	t, tr, status := d.theme, d.tr, s.status
-	// What names the current commit: the branch, or the commit itself.
-	name, startPoint := tr.SourceControlDetachedHead(), ""
+// sourceBranchControls is what the details card offers for the branch of a repository.
+type sourceBranchControls struct {
+	d *desktop
+	p chatDetailsPanel
+	s *sourceWorktree
+	// repository is the address on GitHub, if it has one.
+	repository string
+	// name is the branch or, without one, the commit itself. startPoint is where a new
+	// branch begins.
+	name, startPoint string
+	divergence       []sourceDivergenceItem
+	// next is the one step the branch is ready for, if any.
+	next, nextLabel, nextIcon           string
+	blocked                             bool
+	canPublish, canPush, canPullRequest bool
+}
+
+func (d *desktop) sourceBranchControls(p chatDetailsPanel, s *sourceWorktree, repository string) sourceBranchControls {
+	tr, status := d.tr, s.status
+	b := sourceBranchControls{d: d, p: p, s: s, repository: repository, name: tr.SourceControlDetachedHead()}
 	if status.Branch != nil {
-		name, startPoint = *status.Branch, "refs/heads/"+*status.Branch
+		b.name, b.startPoint = *status.Branch, "refs/heads/"+*status.Branch
 	} else if status.Head != nil {
-		name, startPoint = (*status.Head)[:min(8, len(*status.Head))], *status.Head
+		b.name, b.startPoint = (*status.Head)[:min(8, len(*status.Head))], *status.Head
 	}
 	upstream := ""
 	if status.Upstream != nil {
 		upstream = *status.Upstream
 	}
-	blocked := s.busy || s.generating || s.statusFailure.Text != "" || status.Operation != "none"
-	canPublish := status.Branch != nil && status.Head != nil && status.Upstream == nil && len(s.refs.remotes) > 0
-	canPush := status.Upstream != nil && status.Ahead > 0 && status.Behind == 0
+	b.divergence = d.sourceDivergence(status.Ahead, status.Behind, upstream)
+	b.blocked = s.busy || s.generating || s.statusFailure.Text != "" || status.Operation != "none"
+	b.canPublish = status.Branch != nil && status.Head != nil && status.Upstream == nil && len(s.refs.remotes) > 0
+	b.canPush = status.Upstream != nil && status.Ahead > 0 && status.Behind == 0
 	// A pull request needs a branch of its own that GitHub already has.
-	canPullRequest := repository != "" && status.Branch != nil && status.Upstream != nil &&
+	b.canPullRequest = repository != "" && status.Branch != nil && status.Upstream != nil &&
 		*status.Branch != sourceDefaultBranch(s.refs.remotes)
-
-	act := func(action string) {
-		switch action {
-		case "push":
-			d.sourceAction(s, "git.remote", c.SourceControlRequest{Action: "push"})
-		case "publish":
-			d.openSourcePublish(s)
-		case "pr":
-			d.openChatDetailURL(repository + "/compare/" + url.PathEscape(*status.Branch) + "?expand=1")
-		}
-	}
-	next, nextLabel, nextIcon := "", "", ""
 	switch {
-	case canPublish:
-		next, nextLabel, nextIcon = "publish", tr.SourceControlPublishBranch(), "CloudPublishIcon"
-	case canPush:
-		next, nextLabel, nextIcon = "push", tr.SourceControlPush(), "CloudUploadIcon"
-	case canPullRequest && status.Ahead == 0:
-		next, nextLabel, nextIcon = "pr", tr.GithubCreatePR(), "GithubIcon"
+	case b.canPublish:
+		b.next, b.nextLabel, b.nextIcon = "publish", tr.SourceControlPublishBranch(), "CloudPublishIcon"
+	case b.canPush:
+		b.next, b.nextLabel, b.nextIcon = "push", tr.SourceControlPush(), "CloudUploadIcon"
+	case b.canPullRequest && status.Ahead == 0:
+		b.next, b.nextLabel, b.nextIcon = "pr", tr.GithubCreatePR(), "GithubIcon"
 	}
+	return b
+}
 
-	label := name
-	divergence := d.sourceDivergence(status.Ahead, status.Behind, upstream)
-	for _, item := range divergence {
+// label reads out the branch with its commits ahead and behind.
+func (b sourceBranchControls) label() string {
+	label := b.name
+	for _, item := range b.divergence {
 		label += ", " + item.label
 	}
+	return label
+}
+
+// nextButton shows the next step at the end of a row.
+func (b sourceBranchControls) nextButton(ctx *n.Context) {
+	sending := b.s.sending == "push" || b.s.sending == "publish"
+	if b.d.chatDetailsRowAction(ctx.Key("next"), b.nextLabel, b.nextIcon, "", b.next != "pr" && b.blocked, sending) {
+		b.run(b.next)
+	}
+}
+
+// actions are the entries of the branch's menu.
+func (b sourceBranchControls) actions() []u.ContextMenuAction {
+	tr, status := b.d.tr, b.s.status
+	// Both replace files that a working agent may be reading or changing.
+	working, workingHint := b.d.worktreeAgentsWorking(b.s.id), ""
+	if working {
+		workingHint = tr.ChatDetailsAgentWorking()
+	}
+	actions := []u.ContextMenuAction{
+		{ID: "copy", Label: tr.ChatDetailsCopyBranch(), Icon: "Copy01Icon", Disabled: status.Branch == nil},
+		{ID: "create", Label: tr.ChatDetailsNewBranch(), Icon: "GitBranchPlusIcon", Disabled: b.s.branchCreationBlocked()},
+		{ID: "switch", Label: tr.ChatDetailsSwitchBranch(), Icon: "ArrowLeftRightIcon", Hint: workingHint, Disabled: b.blocked || working},
+		{},
+		{ID: "pull", Label: tr.SourceControlPull(), Icon: "CloudDownloadIcon", Hint: workingHint, Disabled: b.blocked || working || status.Upstream == nil},
+	}
+	if status.Upstream == nil {
+		actions = append(actions, u.ContextMenuAction{ID: "publish", Label: tr.SourceControlPublishBranch(), Icon: "CloudPublishIcon", Disabled: b.blocked || !b.canPublish})
+	} else {
+		actions = append(actions, u.ContextMenuAction{ID: "push", Label: tr.SourceControlPush(), Icon: "CloudUploadIcon", Disabled: b.blocked || !b.canPush})
+	}
+	if b.repository != "" {
+		actions = append(actions, u.ContextMenuAction{}, u.ContextMenuAction{ID: "pr", Label: tr.GithubCreatePR(), Icon: "GithubIcon", Disabled: !b.canPullRequest})
+	}
+	return actions
+}
+
+// run does what an entry of the menu stands for, and nothing for one that is not its own.
+func (b sourceBranchControls) run(action string) {
+	d, s := b.d, b.s
+	switch action {
+	case "copy":
+		mygo.Clipboard.WriteText(*s.status.Branch)
+	case "create", "switch":
+		if b.p.floating {
+			b.p.close()
+		}
+		if action == "create" {
+			d.openSourceCreateBranch(s, b.name, b.startPoint)
+		} else {
+			s.refs.switcher = sourceBranchSwitch{open: true, dialog: s.refs.switcher.dialog}
+		}
+	case "pull", "push":
+		d.sourceAction(s, "git.remote", c.SourceControlRequest{Action: action})
+	case "publish":
+		d.openSourcePublish(s)
+	case "pr":
+		d.openChatDetailURL(b.repository + "/compare/" + url.PathEscape(*s.status.Branch) + "?expand=1")
+	}
+}
+
+// chatDetailsBranchRow shows the branch, and the one next step it is ready
+// for. The row opens the menu with everything else.
+func (d *desktop) chatDetailsBranchRow(ctx *n.Context, p chatDetailsPanel, s *sourceWorktree, repository string) {
+	t, b := d.theme, d.sourceBranchControls(p, s, repository)
 	row := n.Row(ctx.Key("branch")).FillWidth().Height(chatDetailsRowHeight).PaddingX(14).Gap(6).AlignItems(n.Center)
 	// The menu below reads the row's clicks.
-	d.chatPressableRow(row, label)
+	d.chatPressableRow(row, b.label())
 	row.HasPopup(n.PopupMenu)
 	menu := n.Local(row, "branch-menu", func() u.ContextMenuState { return u.ContextMenuState{MatchTriggerWidth: true} })
 	row.Expanded(menu.Open)
 	row.Children(func() {
 		n.Icon(ctx, icons.Get("GitBranchIcon", false)).Size(16, 16).Shrink(0).AccessHidden(true)
-		text := n.Text(ctx, name).SingleLine().Grow(1).MinWidth(0)
-		t.TooltipIfTruncated(ctx, text, text, name)
-		for _, item := range divergence {
+		text := n.Text(ctx, b.name).SingleLine().Grow(1).MinWidth(0)
+		t.TooltipIfTruncated(ctx, text, text, b.name)
+		for _, item := range b.divergence {
 			d.sourceDivergenceCount(ctx, item)
 		}
-		if next != "" {
+		if b.next != "" {
 			row.Padding(0, 4, 0, 14)
-			sending := s.sending == "push" || s.sending == "publish"
-			if d.chatDetailsRowAction(ctx.Key("next"), nextLabel, nextIcon, "", next != "pr" && blocked, sending) {
-				act(next)
-			}
+			b.nextButton(ctx)
 		}
 	})
-
 	action := t.ContextMenuDynamic(ctx, menu, row, func(bool) []u.ContextMenuAction {
-		// Both replace files that a working agent may be reading or changing.
-		working, workingHint := d.worktreeAgentsWorking(s.id), ""
-		if working {
-			workingHint = tr.ChatDetailsAgentWorking()
+		actions := b.actions()
+		if repository == "" {
+			actions = append(actions, u.ContextMenuAction{})
 		}
-		actions := []u.ContextMenuAction{
-			{ID: "copy", Label: tr.ChatDetailsCopyBranch(), Icon: "Copy01Icon", Disabled: status.Branch == nil},
-			{ID: "create", Label: tr.ChatDetailsNewBranch(), Icon: "GitBranchPlusIcon", Disabled: s.branchCreationBlocked()},
-			{ID: "switch", Label: tr.ChatDetailsSwitchBranch(), Icon: "ArrowLeftRightIcon", Hint: workingHint, Disabled: blocked || working},
-			{},
-			{ID: "pull", Label: tr.SourceControlPull(), Icon: "CloudDownloadIcon", Hint: workingHint, Disabled: blocked || working || status.Upstream == nil},
-		}
-		if status.Upstream == nil {
-			actions = append(actions, u.ContextMenuAction{ID: "publish", Label: tr.SourceControlPublishBranch(), Icon: "CloudPublishIcon", Disabled: blocked || !canPublish})
-		} else {
-			actions = append(actions, u.ContextMenuAction{ID: "push", Label: tr.SourceControlPush(), Icon: "CloudUploadIcon", Disabled: blocked || !canPush})
-		}
-		actions = append(actions, u.ContextMenuAction{})
-		if repository != "" {
-			actions = append(actions, u.ContextMenuAction{ID: "pr", Label: tr.GithubCreatePR(), Icon: "GithubIcon", Disabled: !canPullRequest})
-		}
-		return append(actions, u.ContextMenuAction{ID: "terminal", Label: tr.ChatDetailsOpenTerminal(), Icon: "ComputerTerminal01Icon", Disabled: !d.canCreateTerminal()})
+		return append(actions, u.ContextMenuAction{ID: "terminal", Label: d.tr.ChatDetailsOpenTerminal(), Icon: "ComputerTerminal01Icon", Disabled: !d.canCreateTerminal()})
 	})
-	switch action {
-	case "copy":
-		mygo.Clipboard.WriteText(*status.Branch)
-	case "create", "switch":
-		if p.floating {
-			p.close()
-		}
-		if action == "create" {
-			d.openSourceCreateBranch(s, name, startPoint)
-		} else {
-			s.refs.switcher = sourceBranchSwitch{open: true, dialog: s.refs.switcher.dialog}
-		}
-	case "pull":
-		d.sourceAction(s, "git.remote", c.SourceControlRequest{Action: "pull"})
-	case "terminal":
+	if action == "terminal" {
 		d.createTerminal()
-	default:
-		act(action)
+		return
 	}
+	b.run(action)
 }
 
 // chatDetailsRowAction is the button at the end of a row in the details card.

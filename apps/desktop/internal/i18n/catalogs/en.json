@@ -3279,6 +3279,7 @@
   "panelFolder.missing": "{name} is not in this worktree yet",
   "panelFolder.missingDescription": "It is added automatically when something needs to change.",
   "panelFolder.add": "Add now",
+  "panelFolder.original": "original folder",
   "panelFolder.addFailed": "Could not add the repository",
   "worktreeCreate.repositories": "Repositories",
   "worktreeCreate.repositoriesHint": "Other repositories are added automatically when something needs to change.",

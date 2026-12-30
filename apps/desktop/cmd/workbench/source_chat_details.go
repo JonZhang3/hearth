@@ -234,10 +234,11 @@ func (d *desktop) sourceChatDetails(ctx *n.Context, worktree string, p chatDetai
 		})
 		return
 	}
+	folders := d.foldersFrom(worktree)
 	var s *sourceWorktree
 	var repository string
 	var loadingGit bool
-	if d.explorerGitEnabled(worktree) {
+	if folders == nil && d.explorerGitEnabled(worktree) {
 		s = d.sourceWorktreeFor(worktree)
 		d.loadSourceRemotes(s)
 		repository = sourceGitHubRepositoryURL(s.refs.remotes)
@@ -249,7 +250,11 @@ func (d *desktop) sourceChatDetails(ctx *n.Context, worktree string, p chatDetai
 			loadingGit = s.status.Branch != nil && !s.refs.remotesReady
 		}
 	}
-	d.chatDetailsProjectMenu(ctx, *project, selected, repository, remote)
+	if folders == nil {
+		d.chatDetailsProjectMenu(ctx, *project, selected, repository, remote)
+	} else {
+		d.chatDetailsFolders(ctx.Key("folders"), worktree, p, folders)
+	}
 	tab, main := d.mainChatDetails()
 	local := !remote && tab != nil && main != nil && main.snapshot != nil
 	if local {
@@ -318,18 +323,23 @@ func (d *desktop) chatDetailsGitRows(ctx *n.Context, worktree string, p chatDeta
 		row.Padding(0, 4, 0, 14)
 		n.Text(ctx, "+"+d.formatCount(added)).Shrink(0).FontFeatures("tnum").TextColor(t.Tokens.Color("git-added"))
 		n.Text(ctx, "−"+d.formatCount(deleted)).Shrink(0).FontFeatures("tnum").TextColor(t.Tokens.Color("git-deleted"))
-		help := ""
-		if s.status.Operation != "none" {
-			help = tr.SourceControlOperationActive(s.status.Operation)
-		}
-		blocked := s.busy || s.generating || s.statusFailure.Text != "" || s.status.Operation != "none"
-		if d.chatDetailsRowAction(ctx.Key("commit"), tr.SourceControlCommit(), "GitCommitHorizontalIcon", help, blocked, s.generating || s.sending == "commit") {
-			if p.floating {
-				p.close()
-			}
-			s.openCommitDialog()
-		}
+		d.chatDetailsCommitButton(ctx, p, s)
 	})
+}
+
+// chatDetailsCommitButton opens the commit dialog from the end of a row.
+func (d *desktop) chatDetailsCommitButton(ctx *n.Context, p chatDetailsPanel, s *sourceWorktree) {
+	help := ""
+	if s.status.Operation != "none" {
+		help = d.tr.SourceControlOperationActive(s.status.Operation)
+	}
+	blocked := s.busy || s.generating || s.statusFailure.Text != "" || s.status.Operation != "none"
+	if d.chatDetailsRowAction(ctx.Key("commit"), d.tr.SourceControlCommit(), "GitCommitHorizontalIcon", help, blocked, s.generating || s.sending == "commit") {
+		if p.floating {
+			p.close()
+		}
+		s.openCommitDialog()
+	}
 }
 
 func (d *desktop) chatDetailsSkeletonRow(ctx *n.Context, width float32, status string) {
@@ -384,35 +394,44 @@ func (d *desktop) chatDetailsProjectMenu(ctx *n.Context, project c.ProjectWithWo
 		)
 	}
 	action := t.ContextMenu(ctx, state, trigger, actions)
-	switch {
-	case action == "copy":
+	switch action {
+	case "copy":
 		mygo.Clipboard.WriteText(w.Path)
-	case action == "repo":
+	case "repo":
 		d.openChatDetailURL(repository)
-	case action == "terminal":
+	case "terminal":
 		d.createTerminal()
-	case strings.HasPrefix(action, "open:"):
-		application := strings.TrimPrefix(action, "open:")
-		if remote {
-			if err := d.openRemoteIn(w.ID, "", application, false); err != nil {
-				d.toastError(d.tr.ErrorTitlesOpenWith(), err, "userErrors.project")
-			}
-			return
-		}
-		go func() {
-			target, err := d.client.FileTarget(context.Background(), w.ID, "", "open")
-			if err == nil {
-				err = platform.OpenFileWith(context.Background(), target.AbsolutePath, application)
-			}
-			mygo.RunOnMain(func() {
-				if err != nil {
-					d.toastError(d.tr.ErrorTitlesOpenWith(), err, "userErrors.project")
-				} else if d.preferences != nil {
-					d.preferences.Update(func(p *app.Preferences) { p.DefaultExternalApplicationID = &application })
-				}
-			})
-		}()
+	default:
+		d.openWorktreeIn(w.ID, action, remote)
 	}
+}
+
+// openWorktreeIn opens a Worktree's folder with the application of an entry from
+// worktreeOpenInActions. It does nothing for any other entry.
+func (d *desktop) openWorktreeIn(worktree, action string, remote bool) {
+	application, ok := strings.CutPrefix(action, "open:")
+	if !ok {
+		return
+	}
+	if remote {
+		if err := d.openRemoteIn(worktree, "", application, false); err != nil {
+			d.toastError(d.tr.ErrorTitlesOpenWith(), err, "userErrors.project")
+		}
+		return
+	}
+	go func() {
+		target, err := d.client.FileTarget(context.Background(), worktree, "", "open")
+		if err == nil {
+			err = platform.OpenFileWith(context.Background(), target.AbsolutePath, application)
+		}
+		mygo.RunOnMain(func() {
+			if err != nil {
+				d.toastError(d.tr.ErrorTitlesOpenWith(), err, "userErrors.project")
+			} else if d.preferences != nil {
+				d.preferences.Update(func(p *app.Preferences) { p.DefaultExternalApplicationID = &application })
+			}
+		})
+	}()
 }
 
 func (d *desktop) openChatDetailURL(address string) {

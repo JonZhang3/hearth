@@ -236,6 +236,7 @@ func (d *desktop) chatContextPicker(ctx *n.Context, view *chatView, editable boo
 		tooltip := ""
 		switch {
 		case o.key != "project":
+			tooltip = o.tooltip
 		case !editable && view.context.reason != "":
 			tooltip = o.text + "\n" + view.context.reason
 		case o.textWidth == 0:

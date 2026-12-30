@@ -3279,6 +3279,7 @@
   "panelFolder.missing": "{name} 還不在這個工作樹中",
   "panelFolder.missingDescription": "需要修改時會自動加入。",
   "panelFolder.add": "現在加入",
+  "panelFolder.original": "原始資料夾",
   "panelFolder.addFailed": "無法加入儲存庫",
   "worktreeCreate.repositories": "儲存庫",
   "worktreeCreate.repositoriesHint": "其他儲存庫在需要修改時自動加入。",

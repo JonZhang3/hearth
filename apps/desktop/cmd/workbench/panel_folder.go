@@ -25,6 +25,13 @@ type panelFolder struct {
 	worktree string
 }
 
+func (f panelFolder) icon() string {
+	if f.git {
+		return "FolderGitTwoIcon"
+	}
+	return "Folder01Icon"
+}
+
 // panelFolderState holds what the panels show of Projects with several folders.
 type panelFolderState struct {
 	// chosen is the folder that each view shows, by the view's identity.
@@ -72,12 +79,18 @@ func (d *desktop) panelFolders() []panelFolder {
 	if d.data == nil || d.data.Session == nil {
 		return nil
 	}
-	project, own := d.worktreeByID(d.data.Session.WorktreeID)
+	return d.foldersFrom(d.data.Session.WorktreeID)
+}
+
+// foldersFrom lists the folders that work in a Worktree has at hand. It is empty if the
+// Worktree has only its own, as on an SSH host.
+func (d *desktop) foldersFrom(worktree string) []panelFolder {
+	project, own := d.worktreeByID(worktree)
 	if own == nil || own.BindingID == nil {
 		return nil
 	}
 	folders := localFolders(*project)
-	if len(folders) < 2 {
+	if len(folders) < 2 || !slices.ContainsFunc(folders, func(folder c.ProjectHostBinding) bool { return folder.ID == *own.BindingID }) {
 		return nil
 	}
 	names := folderNames(folders)
@@ -133,8 +146,8 @@ func (d *desktop) panelFolder(git bool) (folder panelFolder, ok bool) {
 	return folder, folder.id != ""
 }
 
-// panelRepositories lists the Worktrees whose Git actions the presented view offers: its own
-// in the Chat's details, and that of the repository in the Source Control panel.
+// panelRepositories lists the Worktrees whose Git actions the presented view offers: those of
+// all folders in the Chat's details, one of them also in the Source Control panel.
 func (d *desktop) panelRepositories() []string {
 	if d.data == nil || d.data.Session == nil {
 		return nil
@@ -143,8 +156,10 @@ func (d *desktop) panelRepositories() []string {
 	if own := d.data.Session.WorktreeID; d.explorerGitEnabled(own) {
 		list = append(list, own)
 	}
-	if folder, ok := d.panelFolder(true); ok && folder.worktree != "" && !slices.Contains(list, folder.worktree) {
-		list = append(list, folder.worktree)
+	for _, folder := range d.panelFolders() {
+		if folder.git && folder.worktree != "" && !slices.Contains(list, folder.worktree) {
+			list = append(list, folder.worktree)
+		}
 	}
 	return list
 }
@@ -228,15 +243,9 @@ func (d *desktop) panelFolderSwitch(ctx *n.Context, git bool) bool {
 		return false
 	}
 	t, tr := d.theme, d.tr
-	icon := func(folder panelFolder) string {
-		if folder.git {
-			return "FolderGitTwoIcon"
-		}
-		return "Folder01Icon"
-	}
 	menu := &d.panels.menu
 	trigger := t.Button(ctx.Key("folder-switch"), u.ButtonOptions{Label: tr.PanelFolderChoose(shown.name), Variant: u.ButtonGhost, Size: "sm", Popup: n.PopupMenu, Expanded: menu.Open, Children: func() {
-		n.Icon(ctx, icons.Get(icon(shown), false)).Size(16, 16).Shrink(0).TextColor(t.Tokens.Color("icon"))
+		n.Icon(ctx, icons.Get(shown.icon(), false)).Size(16, 16).Shrink(0).TextColor(t.Tokens.Color("icon"))
 		n.Text(ctx, shown.name).SingleLine().MinWidth(0).FontWeight(500)
 		n.Icon(ctx, icons.Get("ArrowDown01Icon", false)).Size(14, 14).Shrink(0).TextColor(t.Tokens.Color("icon"))
 	}}).PaddingX(6).MinWidth(0)
@@ -246,7 +255,7 @@ func (d *desktop) panelFolderSwitch(ctx *n.Context, git bool) bool {
 		if git && !folder.git {
 			continue
 		}
-		action := u.ContextMenuAction{ID: folder.id, Label: folder.name, Icon: icon(folder), Checked: new(folder.id == shown.id)}
+		action := u.ContextMenuAction{ID: folder.id, Label: folder.name, Icon: folder.icon(), Checked: new(folder.id == shown.id)}
 		if git && folder.worktree != "" && (menu.Open || opening) {
 			// The menu tells where something changed, which only the shown folder keeps up with.
 			source := d.sourceControl.worktrees[folder.worktree]

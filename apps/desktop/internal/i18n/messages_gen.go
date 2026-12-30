@@ -4192,6 +4192,9 @@ func (t Translator) PanelFolderMissing(name string) string {
 func (t Translator) PanelFolderMissingDescription() string {
 	return catalog.Format(t.Locale, "panelFolder.missingDescription", map[string]any{})
 }
+func (t Translator) PanelFolderOriginal() string {
+	return catalog.Format(t.Locale, "panelFolder.original", map[string]any{})
+}
 func (t Translator) PlanUiFeedbackPlaceholder() string {
 	return catalog.Format(t.Locale, "planUi.feedbackPlaceholder", map[string]any{})
 }
