@@ -174,12 +174,10 @@ type ChatMessage struct {
 	AcceptedModelID string `json:"acceptedModelId,omitempty"`
 	// AcceptedProviderID is the Provider instance that model was used with.
 	AcceptedProviderID string `json:"acceptedProviderId,omitempty"`
-	// AgentModels identifies the list of models for certain work that went to
-	// the Provider with this message. It is empty if the message brought none.
-	AgentModels string `json:"agentModels,omitempty"`
-	// ProjectFolders identifies the list of the Project's folders that went to the
-	// Provider with this message. It is empty if the message brought none.
-	ProjectFolders  string          `json:"projectFolders,omitempty"`
+	// AgentContext identifies what the Provider's session learned with this message
+	// about the Project's folders and the models for certain work. It is empty if it
+	// learned nothing new. Stored messages know it by the name of its first content.
+	AgentContext    string          `json:"agentModels,omitempty"`
 	ID              string          `json:"id"`
 	ThreadID        string          `json:"threadId"`
 	TurnID          string          `json:"turnId,omitempty"`

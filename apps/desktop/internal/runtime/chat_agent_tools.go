@@ -53,7 +53,7 @@ func agentTools() []agentTool {
 	add("send_agent_input", "prompt", "Queue additional instructions for a managed child agent. Its result is reported back to this conversation when it finishes.", nil, "agent_id", "prompt")
 	add("list_agents", "list", "List this conversation's agents, their models and status. An agent that is waiting needs an answer or approval from the user, who sees the request in this conversation.", nil)
 	add("manage_agent", "action", "Cancel, detach or archive a managed child agent. Archiving also removes the worktree and branch made for it once nothing in them is unmerged or uncommitted.", nil, "agent_id", "action")
-	add(prepareRepositoryTool, "repository", "Give another repository of the user's project a Git worktree of its own in this chat, before you first change anything in it. Only for a folder that the app's list of project folders marks original. The new worktree takes the place of that folder, at the same path.", nil, "path")
+	add(prepareRepositoryTool, "repository", "Give another repository of the user's project a Git worktree of its own in this chat, before you first change anything in it. The new worktree takes the place of that folder, at the same path. One that has its worktree already stays as it is.", nil, "path")
 	return tools
 }
 
@@ -169,6 +169,10 @@ func (s *ChatService) prepareNamedAgentLaunch(ctx context.Context, cfg c.Provide
 		launch.openCodeAgent = &openCodeAgentBinding{}
 	}
 	launch.browserPolicy, launch.role = s.browserPolicy(thread), roleInstructions(thread)
+	if launch.context, err = s.agentContext(cfg.Kind, thread, cwd); err != nil {
+		launch.cleanup()
+		return launch, err
+	}
 	browserName := c.HearthBrowserMCPServer
 	if launch.browserPolicy == browserRoutingInstruction && (cfg.Kind == "codex" || cfg.Kind == "claude" || cfg.Kind == "antigravity" || cfg.Kind == "grok") {
 		browserName, err = launch.browserServerName(ctx, cfg, cwd, env, args, source)

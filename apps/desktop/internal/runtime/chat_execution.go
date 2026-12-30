@@ -39,7 +39,7 @@ type chatExecution struct {
 	browserRoute       c.BrowserAgentHost
 	browserSource      browserToolSource
 	managedChild       bool
-	notes              chatNotes // What this message brings the Provider beside itself.
+	context            string // The identity of the context that the session learns with this message, or empty.
 	providerAgents     map[string]bool
 	piTerminalAt       map[string]time.Time
 	actionQuestions    bool // A standalone Composer action routes its dialogs through the owning Chat.
@@ -848,10 +848,17 @@ func (service *ChatService) runTurn(ctx context.Context, execution *chatExecutio
 		finish(err)
 		return
 	}
-	notes, err := service.chatNotes(ctx, config.Kind, thread, native, worktree.Path)
+	learned, err := service.agentContext(config.Kind, thread, worktree.Path)
+	news := ""
+	if err == nil && resume != "" {
+		news, err = service.contextNews(ctx, thread.ID, config.InstanceID, learned)
+	}
 	if err != nil {
 		finish(err)
 		return
+	}
+	if news != "" || resume == "" && learned != "" {
+		execution.context = contextIdentity(learned)
 	}
 	if native == nil {
 		native = &chatNativeSession{ThreadID: thread.ID, ProviderInstanceID: config.InstanceID, Provider: "codex", ProviderAccountID: thread.ProviderAccountID, CWD: worktree.Path, RuntimeMode: thread.RuntimeMode, CreatedAt: chatNow()}
@@ -1040,17 +1047,16 @@ func (service *ChatService) runTurn(ctx context.Context, execution *chatExecutio
 			turnInput = slices.Insert(turnInput, 0, codex.TurnInput{Type: "text", Text: handoff.text()})
 		}
 	}
-	if notes.text != "" {
-		added, err := addCodexNotes(ctx, client, opened.Thread.ID, notes)
+	if news != "" {
+		added, err := addCodexContext(ctx, client, opened.Thread.ID, news)
 		if err != nil {
 			giveUp(err)
 			return
 		}
 		if !added {
 			// After the message, which Codex shows as the name of the session.
-			turnInput = append(turnInput, codex.TurnInput{Type: "text", Text: notes.text})
+			turnInput = append(turnInput, codex.TurnInput{Type: "text", Text: news})
 		}
-		execution.notes = notes
 	}
 	result, err := session.Start(ctx, codex.TurnOptions{ThreadID: opened.Thread.ID, RuntimeMode: thread.RuntimeMode, Selection: selection, InteractionMode: thread.InteractionMode, StandardTier: host.standardTier(opened.Thread.ID), Folders: folders, Input: turnInput})
 	if err != nil {
@@ -1074,7 +1080,7 @@ func (service *ChatService) runTurn(ctx context.Context, execution *chatExecutio
 		}
 		if message != nil && message.ThreadID == thread.ID {
 			service.storage.recordAcceptedChatConfigurationLocked(current, write, message, thread.ModelID, thread.ProviderAccountID)
-			execution.notes.record(message)
+			message.AgentContext = execution.context
 			message.Status = "done"
 			if result.Turn.ID != "" && message.Source != "agent-notification" {
 				boundary := chatEditBoundary{Provider: "codex", SourceThreadID: thread.ID, SessionID: opened.Thread.ID, Kind: "before-turn", NativeID: result.Turn.ID}

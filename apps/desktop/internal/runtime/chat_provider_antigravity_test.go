@@ -229,7 +229,7 @@ func TestAntigravityMcpTools(t *testing.T) {
 	if err := json.Unmarshal(raw, &opened); err != nil {
 		t.Fatal(err)
 	}
-	if len(opened.Servers) != 2 || opened.Servers[1].Name != "hearth_browser_2" || !slices.Equal(opened.Meta.Antigravity.Eager, []string{"hearth_agents", "hearth_browser_2"}) || opened.Meta.Antigravity.SystemPrompt.Append != browserRoutingInstruction {
+	if len(opened.Servers) != 2 || opened.Servers[1].Name != "hearth_browser_2" || !slices.Equal(opened.Meta.Antigravity.Eager, []string{"hearth_agents", "hearth_browser_2"}) || !strings.Contains(opened.Meta.Antigravity.SystemPrompt.Append, browserRoutingInstruction) {
 		t.Fatalf("the session opened with %s", raw)
 	}
 }

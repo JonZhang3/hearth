@@ -182,7 +182,25 @@ func (service *ChatService) prewarmClaude(thread c.ChatThread, target *chatLaunc
 const (
 	claudeEditHook  = "hearth-edit"
 	claudeEditTools = "Edit|MultiEdit|Write|NotebookEdit"
+	// claudePromptHook names the callback before each prompt, also one Claude gives
+	// itself. Its answer can tell the model something beside the prompt, which a
+	// session's own instructions can't once it began.
+	claudePromptHook = "hearth-prompt"
 )
+
+// claudePromptAnswer is the answer to claudePromptHook that tells the model news, if
+// there are any. ok is false if event is something else.
+func claudePromptAnswer(event map[string]any, news string) (answer map[string]any, ok bool) {
+	request := chatProviderObject(event, "request")
+	if event["type"] != "control_request" || request["subtype"] != "hook_callback" || request["callback_id"] != claudePromptHook {
+		return nil, false
+	}
+	response := map[string]any{}
+	if news != "" {
+		response["hookSpecificOutput"] = map[string]string{"hookEventName": "UserPromptSubmit", "additionalContext": news}
+	}
+	return map[string]any{"type": "control_response", "response": map[string]any{"subtype": "success", "request_id": event["request_id"], "response": response}}, true
+}
 
 // claudeFolderRule names the files of a folder in a permission rule of Claude's, which
 // writes a path of the whole file system with two slashes, on Windows too.
@@ -263,8 +281,12 @@ func (service *ChatService) startClaudeProcess(ctx context.Context, thread c.Cha
 		initialize["promptSuggestions"] = true
 		p.suggestion = newClaudeSuggestion()
 	}
-	if len(readable) > 0 {
-		initialize["hooks"] = map[string]any{"PreToolUse": []any{map[string]any{"matcher": claudeEditTools, "hookCallbackIds": []string{claudeEditHook}, "timeout": 180}}}
+	if !thread.IsSideChat() {
+		hooks := map[string]any{"UserPromptSubmit": []any{map[string]any{"hookCallbackIds": []string{claudePromptHook}, "timeout": 30}}}
+		if len(readable) > 0 {
+			hooks["PreToolUse"] = []any{map[string]any{"matcher": claudeEditTools, "hookCallbackIds": []string{claudeEditHook}, "timeout": 180}}
+		}
+		initialize["hooks"] = hooks
 	}
 	response, err := p.control(ctx, initialize)
 	if err != nil {
@@ -304,6 +326,12 @@ func (p *claudeProcess) control(ctx context.Context, request map[string]any) (ma
 			}
 			var event map[string]any
 			if json.Unmarshal(line, &event) != nil {
+				continue
+			}
+			if answer, ok := claudePromptAnswer(event, ""); ok {
+				if err := p.send(answer); err != nil {
+					return nil, err
+				}
 				continue
 			}
 			// Claude says why it cannot start in a result and then exits.
@@ -641,6 +669,13 @@ func (p *claudeProcess) idle(stop <-chan struct{}, activity func()) bool {
 			}
 			var event map[string]any
 			if json.Unmarshal(line, &event) == nil {
+				if answer, ok := claudePromptAnswer(event, ""); ok {
+					// A prompt of Claude's own waits for this before its run begins.
+					if err := p.send(answer); err != nil {
+						log.Printf("Claude's prompt could not be answered: %v", err)
+					}
+					continue
+				}
 				if err := p.background(event); err != nil {
 					log.Printf("Claude background completion could not be recorded: %v", err)
 				}

@@ -405,7 +405,7 @@ func (p *chatProviderTurn) runOpenCode2(parent context.Context, conn openCodeCon
 	if policy != "" && !browser {
 		policy = browserUnavailableInstruction
 	}
-	instructions := []string{roleInstructions(p.thread), policy}
+	instructions := []string{chatInstructions(roleInstructions(p.thread), p.context, policy)}
 	if p.thread.IsSideChat() {
 		reference := sideReadInstruction(*p.thread.ParentThreadID)
 		if !reader {

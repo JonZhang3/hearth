@@ -3,26 +3,21 @@ package runtime
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"path/filepath"
 	"slices"
 	"strings"
 
 	c "github.com/JonZhang3/hearth/internal/contracts"
-	"github.com/google/uuid"
 )
 
 // agentFolder is a Project folder as the agent of a Chat is told about it.
 type agentFolder struct {
-	Name string `json:"name"`
-	Path string `json:"path"`
-	Git  bool   `json:"git"`
+	Name string
+	Path string
+	Git  bool
 	// Current marks the folder that the Chat works in.
-	Current bool `json:"current,omitempty"`
-	// Original marks a repository that has no checkout yet in the Chat's Worktree. Its
-	// path leads to the user's own.
-	Original bool `json:"original,omitempty"`
+	Current bool
 }
 
 // agentPlaces is what a Chat can reach of its Project.
@@ -57,9 +52,9 @@ func (s *SQLiteStorage) agentPlaces(worktree, cwd string) (places agentPlaces, e
 	if err != nil {
 		return places, err
 	}
-	add := func(folder c.ProjectHostBinding, path string, original bool) {
+	add := func(folder c.ProjectHostBinding, path string) {
 		places.folders = append(places.folders, agentFolder{Name: filepath.Base(folder.RootPath), Path: path, Git: folder.VCS == "git",
-			Current: own.BindingID != nil && *own.BindingID == folder.ID, Original: original})
+			Current: own.BindingID != nil && *own.BindingID == folder.ID})
 		places.roots = append(places.roots, folder.RootPath)
 	}
 	places.linked = !own.IsMainWorktree
@@ -71,7 +66,7 @@ func (s *SQLiteStorage) agentPlaces(worktree, cwd string) (places agentPlaces, e
 		}
 		for _, entry := range entries {
 			if entry.path != "" {
-				add(entry.folder, entry.path, entry.original())
+				add(entry.folder, entry.path)
 			}
 		}
 		return places, nil
@@ -82,9 +77,9 @@ func (s *SQLiteStorage) agentPlaces(worktree, cwd string) (places agentPlaces, e
 	}
 	for _, folder := range folders {
 		if own.BindingID != nil && *own.BindingID == folder.ID {
-			add(folder, cwd, false)
+			add(folder, cwd)
 		} else if folder.Host.Kind == "local" && !folderGone(folder.RootPath) {
-			add(folder, folder.RootPath, false)
+			add(folder, folder.RootPath)
 		}
 	}
 	return places, nil
@@ -203,54 +198,4 @@ func (e *chatExecution) toolAction(call string) c.ChatToolAction {
 		return activity.Tool.Action
 	}
 	return ""
-}
-
-// folderNote is what a message tells its Provider about the folders of the Project,
-// as agentModelNote does about models. A Project with one folder has nothing to tell,
-// unless the session knows of more.
-func (service *ChatService) folderNote(ctx context.Context, kind string, thread c.ChatThread, native *chatNativeSession, cwd string) (note, identity string, err error) {
-	if thread.IsSideChat() || thread.ProviderInstanceID == nil {
-		return "", "", nil
-	}
-	places, err := service.storage.agentPlaces(thread.WorktreeID, cwd)
-	if err != nil {
-		return "", "", err
-	}
-	if kind == "claude" && !places.linked {
-		// Claude Code tells its model about the folders it is started with, about each that
-		// comes or goes later, and what their CLAUDE.md says. It can't know which are the
-		// user's originals, so a Worktree still needs the note.
-		return "", "", nil
-	}
-	folders := places.folders
-	payload := struct {
-		Kind    string        `json:"kind"`
-		Note    string        `json:"note"`
-		Folders []agentFolder `json:"folders,omitempty"`
-	}{Kind: projectFoldersNote, Note: "The user's project now has only the folder you started in. Any earlier list of folders no longer applies."}
-	identity = noNote
-	if len(folders) > 1 {
-		payload.Folders = folders
-		payload.Note = "From the app, not part of the message: the folders of the user's project. It replaces any earlier list. " +
-			"You started in the one marked current. Work in the folder the request is about, or in several if it needs that; with @ the user names the one they mean. " +
-			"Before you first change something in another folder, read its AGENTS.md or CLAUDE.md, if it has one. Each Git repository has its own history, so run Git inside the one concerned."
-		switch {
-		case places.root != "":
-			payload.Note += " This chat works in Git worktrees of its own. A repository marked original has none yet: its path leads to the user's own checkout, which you may read but must not change, neither through that path nor directly. " +
-				"Before you change something in one, call " + prepareRepositoryTool + " with its path. The same path then holds a new worktree, where you read the files again before you edit them."
-		case places.linked:
-			payload.Note += " This chat works in a Git worktree of its own. The other folders are the user's originals: read them freely, but change them only if the user asks for that."
-		}
-		raw, err := json.Marshal(payload)
-		if err != nil {
-			return "", "", err
-		}
-		identity = uuid.NewSHA1(uuid.NameSpaceOID, raw).String()
-	}
-	known, err := service.knownNote(ctx, thread, native, "projectFolders")
-	if err != nil || known == identity {
-		return "", "", err
-	}
-	note, err = c.FormatChatSystemMessage(payload)
-	return note, identity, err
 }

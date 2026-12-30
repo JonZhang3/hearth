@@ -2435,11 +2435,13 @@ func TestImportedMessagesLeaveOutHearthsNotes(t *testing.T) {
 		return text
 	}
 	result := block("command-result")
-	quoted := "Why did it say " + block(projectFoldersNote) + " here?"
+	context := contextOpen + "\n<instructions>for the agent</instructions>\n" + contextClose
+	quoted := "Why did it say " + context + block("project-folders") + " here?"
 	for _, test := range []struct{ text, want string }{
-		{"question\n" + block(projectFoldersNote), "question"},
-		{"question\n" + block(projectFoldersNote) + "\n\n" + block(agentModelsNote), "question"},
-		{block(agentModelsNote), ""}, // Claude Code keeps it as a part of its own.
+		{"question\n\n" + context, "question"},
+		// Sessions from before Hearth used the system instructions.
+		{"question\n" + block("project-folders") + "\n\n" + block("agent-models"), "question"},
+		{block("agent-models"), ""}, // Claude Code keeps it as a part of its own.
 		{result, result},
 		{quoted, quoted},
 	} {
@@ -3968,12 +3970,17 @@ if value('--resume'):
     if cut and cut not in branch:
         out(type='result', subtype='error_during_execution', is_error=True, errors=['No message found with message.uuid of: ' + cut]); sys.exit(1)
     if cut: del branch[branch.index(cut) + 1:]
+prompt_hooks = []
 for line in sys.stdin:
     event = json.loads(line)
     if event['type'] == 'control_request':
         out(type='control_response', response={'request_id': event['request_id'], 'subtype': 'success', 'response': {'commands': [{'name': 'new'}]}})
         if event['request']['subtype'] == 'interrupt': end(subtype='error_during_execution')
+        for hook in event['request'].get('hooks', {}).get('UserPromptSubmit', []): prompt_hooks += hook['hookCallbackIds']
     elif event['type'] == 'user':
+        for hook in prompt_hooks:
+            out(type='control_request', request_id='prompt', request={'subtype': 'hook_callback', 'callback_id': hook, 'input': {}})
+            sys.stdin.readline()
         text = event['message']['content'][-1]['text']
         add('user', event['uuid'], text)
         with open(memory, 'a') as f: f.write('+'.join(rows[id]['text'] for id in branch if rows[id]['type'] != 'system') + '\n')
@@ -4113,7 +4120,7 @@ func TestEditedMessageBringsTheModelListAgain(t *testing.T) {
 	}
 	for _, message := range snapshot.Messages {
 		if message.Role == "user" {
-			brought[message.Content] = message.AgentModels != ""
+			brought[message.Content] = message.AgentContext != ""
 		}
 	}
 	if !maps.Equal(brought, map[string]bool{"one": false, "changed": true}) {

@@ -21,7 +21,7 @@ const historyEpoch = "1970-01-01T00:00:00.000Z"
 const maxHistoryItems = 50000
 
 func newHistorySession(id, title, fallback, created, updated string) historySession {
-	title = limitHistoryText(withoutNotes(title), 160)
+	title = limitHistoryText(withoutContext(title), 160)
 	if title == "" {
 		title = fallback
 	}
@@ -31,7 +31,7 @@ func newHistorySession(id, title, fallback, created, updated string) historySess
 func (t *historyTranscript) message(role, stream, text, item, turn, stamp string, plan bool) {
 	text = strings.TrimSpace(text)
 	if role == "user" {
-		text = withoutNotes(text)
+		text = withoutContext(text)
 	}
 	if len(text) > 4*1024*1024 {
 		text = limitHistoryText(text, 1024*1024)
@@ -254,7 +254,7 @@ func openCodexHistory(ctx context.Context, config c.ProviderInstanceConfig, env 
 			if !session.readableIn(chatProviderString(thread, "cwd"), cwd) {
 				return value, errors.New("Provider session belongs to another Worktree.")
 			}
-			if title := limitHistoryText(withoutNotes(chatProviderString(thread, "name", "title", "preview")), 160); title != "" {
+			if title := limitHistoryText(withoutContext(chatProviderString(thread, "name", "title", "preview")), 160); title != "" {
 				value.session.Title = title
 			}
 			if model := chatProviderString(thread, "model"); model != "" {

@@ -38,7 +38,7 @@ func (p *chatProviderTurn) runPi(parent context.Context) (result error) {
 	} else {
 		process, _ = p.service.providerProcesses.checkout(ctx, p.thread.ID, fingerprint).(*piProcess)
 	}
-	if process != nil && (process.session != p.resume || process.side != p.thread.IsSideChat()) {
+	if process != nil && (process.session != p.resume || process.side != p.thread.IsSideChat() || !adopted && p.outdatedContext(process.launch)) {
 		go process.close()
 		process = nil
 	}

@@ -5433,7 +5433,7 @@ func TestWorktreeHoldsTheFoldersOfItsProject(t *testing.T) {
 		t.Fatalf("the Worktree has %v, want %v", got, want)
 	}
 	if places, err := storage.agentPlaces(worktree.ID, worktree.Path); err != nil || places.root != place || len(places.folders) != 4 ||
-		places.folders[1] != (agentFolder{Name: "api", Path: own("api-2"), Git: true, Original: true}) || places.folders[2].Path != own("api") || places.folders[2].Original {
+		places.folders[1] != (agentFolder{Name: "api", Path: own("api-2"), Git: true}) || places.folders[2].Path != own("api") {
 		t.Fatalf("an agent is told %+v, %v", places, err)
 	}
 

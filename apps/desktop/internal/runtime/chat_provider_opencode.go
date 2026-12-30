@@ -536,7 +536,7 @@ func (p *chatProviderTurn) runOpenCode(parent context.Context) (turnErr error) {
 	if policy != "" && !browserConnected {
 		policy = browserUnavailableInstruction
 	}
-	if system := joinInstructions(roleInstructions(p.thread), policy); system != "" {
+	if system := chatInstructions(roleInstructions(p.thread), p.context, policy); system != "" {
 		payload["system"] = system
 	}
 	reference := ""

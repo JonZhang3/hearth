@@ -34,6 +34,9 @@ type chatProviderTurn struct {
 	// begins is set when the message starts its session, or is the first after
 	// the Chat came back to it. Rewinding to the message discards the session.
 	begins bool
+	// context is what agentContext gives for the turn, and news what its session has yet
+	// to learn of it; see learnContext.
+	context, news string
 	// handoff is the conversation the session has yet to receive, from the
 	// position handoffFrom. handoffWaits keeps it for the next message.
 	handoff                    string
@@ -162,7 +165,7 @@ func (p *chatProviderTurn) started() error {
 		}
 		if message != nil && message.ThreadID == thread.ID {
 			p.service.storage.recordAcceptedChatConfigurationLocked(thread, write, message, p.thread.ModelID, p.thread.ProviderAccountID)
-			p.execution.notes.record(message)
+			message.AgentContext = p.execution.context
 			message.Status, message.TurnID, message.LogicalTurnID, message.UpdatedAt = "done", p.execution.logicalTurn, p.execution.logicalTurn, chatNow()
 			write.Messages = append(write.Messages, *message)
 		}
@@ -318,7 +321,7 @@ func (service *ChatService) runOtherChatProvider(ctx context.Context, execution 
 		p.priorAssistant = native.LastAssistantUUID
 		p.claudeFork, p.claudeRewind = native.ClaudeFork, native.ClaudeRewind
 	}
-	if err := p.tellNotes(ctx, native); err != nil {
+	if err := p.learnContext(ctx, native == nil || native.ResumeCursor == nil); err != nil {
 		return err
 	}
 	execution.mu.Lock()
@@ -344,23 +347,50 @@ func (service *ChatService) runOtherChatProvider(ctx context.Context, execution 
 	return cmp.Or(err, p.closeStream())
 }
 
-// tellNotes adds to the message what the session, nil for a new one, has yet to
-// learn. A command takes everything after its name as its own, so the message after
-// it brings the notes.
-func (p *chatProviderTurn) tellNotes(ctx context.Context, native *chatNativeSession) error {
-	if p.command != "" || p.execution.notes.text != "" {
-		return nil
-	}
-	notes, err := p.service.chatNotes(ctx, p.config.Kind, p.thread, native, p.worktree)
-	if err != nil || notes.text == "" {
+// learnContext reads what the agent is told about its surroundings, and what of it the
+// session has yet to learn. A session that begins now does so with all of it.
+func (p *chatProviderTurn) learnContext(ctx context.Context, begins bool) (err error) {
+	p.news, p.execution.context = "", ""
+	if p.context, err = p.service.agentContext(p.config.Kind, p.thread, p.worktree); err != nil || !slices.Contains(keepsInstructions, p.config.Kind) {
 		return err
 	}
-	if p.config.Kind == "antigravity" && len(p.text())-len(p.handoff)+len(notes.text)+len("\n\n") > antigravityPromptLimit {
-		return nil // A shorter message brings it.
+	if begins {
+		if p.context != "" {
+			p.execution.context = contextIdentity(p.context)
+		}
+		return nil
 	}
-	p.input = append(p.input, codex.TurnInput{Type: "text", Text: notes.text})
-	p.execution.notes = notes
-	return nil
+	p.news, err = p.service.contextNews(ctx, p.thread.ID, p.config.InstanceID, p.context)
+	return err
+}
+
+// outdatedContext tells whether a kept process was started with another context, which
+// its session would go by from now on.
+func (p *chatProviderTurn) outdatedContext(launch mcpLaunch) bool {
+	return launch.context != p.context && (p.resume == "" || !slices.Contains(keepsInstructions, p.config.Kind))
+}
+
+// takeNews returns what the session has yet to learn, once, and has the message record it.
+func (p *chatProviderTurn) takeNews() string {
+	news := p.news
+	if news != "" {
+		p.news, p.execution.context = "", contextIdentity(p.context)
+	}
+	return news
+}
+
+// recordContext keeps what the session learned with the message, for a Provider that
+// may have accepted the message before.
+func (p *chatProviderTurn) recordContext() error {
+	return p.service.storage.mutateChat(p.thread.ID, func(_ *c.ChatThread, write *chatWrite) error {
+		message, err := p.service.storage.chatMessageLocked(p.execution.input.MessageID)
+		if err != nil || message == nil || message.ThreadID != p.thread.ID {
+			return err
+		}
+		message.AgentContext, message.UpdatedAt = p.execution.context, chatNow()
+		write.Messages = append(write.Messages, *message)
+		return nil
+	})
 }
 
 func (p *chatProviderTurn) text() string {

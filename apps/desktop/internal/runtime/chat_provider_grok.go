@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/JonZhang3/hearth/apps/desktop/internal/runtime/providers/codex"
 	c "github.com/JonZhang3/hearth/internal/contracts"
 	"github.com/JonZhang3/hearth/internal/core"
 	"github.com/google/uuid"
@@ -100,6 +101,11 @@ func (p *chatProviderTurn) runGrok(parent context.Context) error {
 	if err != nil {
 		return err
 	}
+	if p.news != "" && p.command == "" && p.execution.directProcess == nil {
+		// Grok has no other way to tell a session something new. A command takes
+		// everything after its name as its own, so the message after it brings this.
+		p.input = append(p.input, codex.TurnInput{Type: "text", Text: p.takeNews()})
+	}
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
 	fingerprint := p.service.grokLaunchFingerprint(p.config, p.worktree, p.env, p.home)
@@ -112,7 +118,7 @@ func (p *chatProviderTurn) runGrok(parent context.Context) error {
 		p.execution.directProcess = nil
 	} else {
 		process, _ = p.service.providerProcesses.checkout(ctx, p.thread.ID, fingerprint).(*grokProcess)
-		if process != nil && (process.session != p.resume || process.side != p.thread.IsSideChat()) {
+		if process != nil && (process.session != p.resume || process.side != p.thread.IsSideChat() || p.outdatedContext(process.launch)) {
 			go process.close()
 			process = nil
 		}

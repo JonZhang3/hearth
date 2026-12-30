@@ -60,7 +60,12 @@ def out(**event): print(json.dumps(event), flush=True)
 told = {} # The system instructions of each session.
 def take(session, text):
     with open(os.path.join(root, 'prompts'), 'a') as log: log.write(json.dumps({'session': session, 'text': text, 'system': told.get(session, '')}) + '\n')
-    return instance + ':' + text.split('\n\n<hearth-system>')[0].strip().split('\n')[-1]
+    return instance + ':' + text.split('\n\n<hearth_context>')[0].strip().split('\n')[-1]
+# begin gives the instructions that a session began with, which are those now if it is new.
+def begin(session, instructions):
+    path = os.path.join(root, 'began-' + session)
+    if not os.path.exists(path): open(path, 'w').write(instructions)
+    return open(path).read()
 def hold():
     while exists('hold'): time.sleep(.005)
 `
@@ -85,7 +90,8 @@ for line in sys.stdin:
         if not glob.glob(os.path.join(day, '*' + session + '.jsonl')):
             out(id=event['id'], error={'code':-32600,'message':'no rollout found'}); continue
     if method in ('thread/start', 'thread/resume'):
-        told[session] = params.get('developerInstructions', '')
+        # A saved thread goes on with the instructions it has.
+        told[session] = begin(session, params.get('developerInstructions', ''))
         result = {'thread':{'id':session},'model':'fixture/model'}
     if method == 'turn/start':
         if exists('refuse'):
@@ -124,17 +130,26 @@ if session and not os.path.exists(os.path.join(projects, session + '.jsonl')):
     print('No conversation found with session ID: ' + session, file=sys.stderr); sys.exit(1)
 session = session or str(uuid.uuid4())
 open(os.path.join(root, 'folder'), 'w').write(argument('--add-dir'))
-told[session] = argument('--append-system-prompt')
+told[session], prompt_hooks = begin(session, argument('--append-system-prompt')), []
 def say(**event): out(session_id=session, **event)
 for line in sys.stdin:
     event = json.loads(line)
     if event['type'] == 'control_request':
+        for hook in event['request'].get('hooks', {}).get('UserPromptSubmit', []): prompt_hooks += hook['hookCallbackIds']
         say(type='control_response', response={'request_id':event['request_id'],'subtype':'success','response':{}})
     if event['type'] != 'user': continue
     if exists('refuse'): sys.exit(1)
     open(os.path.join(projects, session + '.jsonl'), 'a').write('{}\n')
+    # Hooks add what the model reads apart from the prompt, before the run begins but
+    # after Claude has named the session.
+    say(type='system', subtype='session_state_changed', state='running')
+    beside = []
+    for hook in prompt_hooks:
+        say(type='control_request', request_id='prompt', request={'subtype':'hook_callback','callback_id':hook,'input':{'hook_event_name':'UserPromptSubmit'}})
+        answer = json.loads(sys.stdin.readline())['response']['response'].get('hookSpecificOutput')
+        if answer: beside.append('System: ' + answer['additionalContext'])
     say(type='system', subtype='init')
-    reply, id = take(session, '\n\n'.join(part['text'] for part in event['message']['content'] if part['type'] == 'text')), str(uuid.uuid4())
+    reply, id = take(session, '\n\n'.join(beside + [part['text'] for part in event['message']['content'] if part['type'] == 'text'])), str(uuid.uuid4())
     hold()
     say(type='stream_event', event={'type':'message_start','message':{'id':id}})
     say(type='assistant', uuid=id, message={'id':id,'content':[{'type':'text','text':reply}]})
@@ -211,7 +226,11 @@ for line in sys.stdin:
         open(path(session), 'w').close()
         result = {'sessionId':session, 'configOptions':options()}
     if method == 'session/resume': result = {'configOptions':options()}
-    if method in ('session/new', 'session/resume'): told[session] = params.get('_meta', {}).get('antigravity', {}).get('systemPrompt', {}).get('append', '')
+    if method in ('session/new', 'session/resume'):
+        # What a session began with stays, before what it is given as it resumes.
+        given = params.get('_meta', {}).get('antigravity', {}).get('systemPrompt', {}).get('append', '')
+        first = begin(session, given)
+        told[session] = first if method == 'session/new' else first + '\n\n' + given
     if method == 'session/set_config_option': result = {'configOptions':options(**{params['configId']:params['value']})}
     if method == 'session/fork':
         kept, session = open(path(session)).readlines(), str(uuid.uuid4())
@@ -284,8 +303,7 @@ for line in sys.stdin:
         fail(id, -32602, 'session not found'); continue
     if method == 'session/new':
         result = {'sessionId':create(), 'configOptions':options()}
-        # A session keeps the instructions it began with.
-        open(os.path.join(root, 'rules-' + result['sessionId']), 'w').write(params.get('_meta', {}).get('rules', ''))
+        begin(result['sessionId'], params.get('_meta', {}).get('rules', ''))
     if method == 'session/resume': result = {'configOptions':options()}
     if method == 'session/set_config_option': result = {'configOptions':options(**{params['configId']:params['value']})}
     if method == '_x.ai/models/list': result = {'result':{'availableModels':[{'modelId':'fixture-model', '_meta':{'totalContextTokens':200000}}]}}
@@ -308,8 +326,7 @@ for line in sys.stdin:
         if exists('refuse'):
             fail(id, -32603, 'refused'); continue
         text = '\n\n'.join(part['text'] for part in params['prompt'] if part['type'] == 'text')
-        rules = os.path.join(root, 'rules-' + session)
-        if os.path.exists(rules): told[session] = open(rules).read()
+        told[session] = begin(session, '')
         reply = take(session, text)
         open(path(session), 'a').write(json.dumps(['user', text]) + '\n' + json.dumps(['reply', reply]) + '\n')
         out(jsonrpc='2.0', method='session/update', params={'sessionId':session, 'update':{'sessionUpdate':'agent_message_chunk', 'content':{'type':'text', 'text':reply}}})
@@ -431,7 +448,7 @@ func (s *switchServer) take(session, text string) (string, bool) {
 	}
 	defer func() { _ = file.Close() }()
 	_, _ = file.Write(append(raw, '\n'))
-	text, _, _ = strings.Cut(text, "\n\n<hearth-system>")
+	text, _, _ = strings.Cut(text, "\n\n"+contextOpen)
 	lines := strings.Split(strings.TrimSpace(text), "\n")
 	return s.instance + ":" + lines[len(lines)-1], true
 }
@@ -1240,11 +1257,12 @@ func TestProviderChangeWaitsForTheTurn(t *testing.T) {
 	}
 }
 
-// Every Provider learns which model the user wants for which work, as soon as a
-// session has a message and again when the list changes. One that already knows
-// the list is not told again, unless a compaction may have taken it away: an
-// agent without it would keep work the user wants another model to do.
-func TestEveryProviderLearnsWhichModelSuitsWhat(t *testing.T) {
+// Every Provider knows which models the user wants for which work and which folders the
+// Project has, also after either changed, or it would keep work the user wants another
+// model to do and miss folders. It learns that through its system instructions. Only a
+// session that keeps the ones it began with is told beside a message, once, and again when
+// a compaction may have taken that away.
+func TestEveryProviderKnowsTheModelsAndFolders(t *testing.T) {
 	t.Parallel()
 	eachSwitch(t, func(t *testing.T, from, to switchStandIn) {
 		f := newSwitchFixture(t, from, to)
@@ -1259,73 +1277,58 @@ func TestEveryProviderLearnsWhichModelSuitsWhat(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		// told checks that a message came whole, with or without the list.
-		told := func(of switchStandIn, content, work string) {
+		// The last context that each session read counts.
+		latest := map[string]string{}
+		// knows sends a message and checks that its session goes by a context with all of
+		// parts, or by none, and was told so beside the message only if it had to be.
+		knows := func(of switchStandIn, content string, changed bool, parts ...string) {
 			t.Helper()
 			_, prompt := f.ask(of, content)
-			if !strings.Contains(prompt.Text, content) || strings.Contains(prompt.Text, "agent-models") != (work != "") || !strings.Contains(prompt.Text, work) {
-				t.Fatalf("%s should have read %q beside its message:\n%s", of.name, work, prompt.Text)
+			told, keeps := strings.Contains(prompt.Text, contextOpen), slices.Contains(keepsInstructions, of.kind)
+			if !strings.Contains(prompt.Text, content) || told != (changed && keeps) {
+				t.Fatalf("%s should have read %q with a context beside it: %v\n%s", of.name, content, changed && keeps, prompt.Text)
+			}
+			// Anything in the message itself shows as the user's words in the Provider's own apps.
+			if beside := map[string]string{"codex": "Developer: ", "claude": "System: "}[of.kind]; told && !strings.Contains(prompt.Text, beside+contextOpen) {
+				t.Fatalf("%s should have read the context outside the message:\n%s", of.name, prompt.Text)
+			}
+			if read := prompt.Text; told || !keeps || latest[prompt.Session] == "" {
+				if !told {
+					read = prompt.System
+				}
+				latest[prompt.Session] = read[max(0, strings.LastIndex(read, contextOpen)):]
+			}
+			context := latest[prompt.Session]
+			for _, part := range parts {
+				if !strings.Contains(context, part) {
+					t.Fatalf("%s should know of %q:\n%s", of.name, part, context)
+				}
+			}
+			if strings.Contains(context, "<suited") != (len(parts) > 0) || strings.Contains(context, "<folder ") != (len(parts) > 1) {
+				t.Fatalf("%s should know of %q alone:\n%s", of.name, parts, context)
 			}
 		}
 		model := c.ModelSelection{InstanceID: to.id(), Model: to.model}
-		told(from, "alpha", "")
-		list(c.AgentModel{Model: model, UseFor: "drawing pictures"})
-		told(from, "bravo", "drawing pictures")
-		told(from, "charlie", "")
-		list(c.AgentModel{Model: model, UseFor: "reviewing code"})
-		told(from, "delta", "reviewing code")
-		told(from, "echo", "")
+		knows(from, "alpha", false)
+		list(c.AgentModel{Model: model, UseFor: "drawing <pictures>"})
+		knows(from, "bravo", true, "drawing &lt;pictures&gt;")
+		knows(from, "charlie", false, "drawing &lt;pictures&gt;")
+		docs := f.addFolder("docs")
+		knows(from, "delta", true, "drawing", docs)
 		seedCompaction(t, f.storage, "done")
-		told(from, "foxtrot", "reviewing code")
-		told(from, "golf", "")
+		knows(from, "echo", true, "drawing", docs)
+		knows(from, "foxtrot", false, "drawing", docs)
 		f.choose(to)
-		told(to, "hotel", "reviewing code")
-		told(to, "india", "")
+		knows(to, "golf", false, "drawing", docs)
+		designs := f.addFolder("designs")
+		list(c.AgentModel{Model: model, UseFor: "reviewing code"})
+		knows(to, "hotel", true, "reviewing code", docs, designs)
 		f.choose(from)
-		told(from, "juliett", "")
-		list()
-		told(from, "kilo", "no longer applies")
-		told(from, "lima", "")
-	})
-}
-
-// Every Provider learns which folders the Project has, as soon as there are several and
-// again when they change, or it could not work in the ones it does not start in.
-func TestEveryProviderLearnsTheProjectFolders(t *testing.T) {
-	t.Parallel()
-	eachSwitch(t, func(t *testing.T, from, to switchStandIn) {
-		f := newSwitchFixture(t, from, to)
-		// told checks that a message came whole, with or without a list naming folder.
-		told := func(of switchStandIn, content, folder string) {
-			t.Helper()
-			_, prompt := f.ask(of, content)
-			if !strings.Contains(prompt.Text, content) || strings.Contains(prompt.Text, "project-folders") != (folder != "") || !strings.Contains(prompt.Text, folder) {
-				t.Fatalf("%s should have read %q beside its message:\n%s", of.name, folder, prompt.Text)
-			}
-			// Codex's own apps show whatever a message brings as the user's words.
-			if of.kind == "codex" && folder != "" && !strings.Contains(prompt.Text, "Developer: <hearth-system>") {
-				t.Fatalf("Codex should have read the folders outside the message:\n%s", prompt.Text)
-			}
-		}
-		add := func(name string) string {
-			t.Helper()
-			// Agents find it in the message as JSON.
-			raw, _ := json.Marshal(f.addFolder(name))
-			return string(raw)
-		}
-		told(from, "alpha", "")
-		docs := add("docs")
-		told(from, "bravo", docs)
-		told(from, "charlie", "")
-		f.choose(to)
-		told(to, "delta", docs)
-		designs := add("designs")
-		told(to, "echo", designs)
-		f.choose(from)
-		told(from, "foxtrot", designs)
+		knows(from, "india", true, "reviewing code", docs, designs)
 		sqliteExec(t, f.storage, "DELETE FROM project_host_bindings WHERE id IN ('docs','designs')")
-		told(from, "golf", "no longer applies")
-		told(from, "hotel", "")
+		list()
+		knows(from, "juliett", true)
+		knows(from, "kilo", false)
 	})
 }
 
@@ -1342,7 +1345,7 @@ func TestClaudeLearnsTheFoldersOfTheMainCheckoutByItself(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(started) != docs || strings.Contains(prompt.Text, projectFoldersNote) {
+	if string(started) != docs || strings.Contains(prompt.System+prompt.Text, "<project_folders>") {
 		t.Fatalf("Claude started with the folder %q and read:\n%s", started, prompt.Text)
 	}
 }
@@ -1556,7 +1559,7 @@ func TestRoleWorksAsTheUserSetItUp(t *testing.T) {
 			t.Fatal(err)
 		}
 		waitUntil(t, from.name+" has the message", func() bool { return len(f.prompts(from)) == 1 })
-		text := f.prompts(from)[0].Text
+		text := f.prompts(from)[0].System + f.prompts(from)[0].Text
 		if !strings.Contains(text, `profile: "Reviewer"`) || !strings.Contains(text, "reviewing code") || strings.Contains(text, role.Instructions) {
 			t.Fatalf("the agent should know the role without its instructions:\n%s", text)
 		}
@@ -1624,7 +1627,7 @@ func TestRoleWorksAsTheUserSetItUp(t *testing.T) {
 			t.Fatal(err)
 		}
 		waitUntil(t, "the detached role has its message", func() bool { return len(f.prompts(to)) == 3 })
-		if got := f.prompts(to)[2]; !strings.Contains(got.System, role.Instructions) || !strings.Contains(got.Text, own.Name) {
+		if got := f.prompts(to)[2]; !strings.Contains(got.System, role.Instructions) || !strings.Contains(got.System+got.Text, own.Name) {
 			t.Fatalf("the detached role should know how to work and whom to ask: %+v", got)
 		}
 		release()
@@ -1846,8 +1849,8 @@ func TestChatChangesTheRepositoriesOfItsWorktree(t *testing.T) {
 	release, releaseChild := f.mark(from, "hold"), f.mark(to, "hold")
 	f.send("alpha")
 	waitUntil(t, from.name+" has the message", func() bool { return len(f.prompts(from)) == 1 })
-	if prompt := f.prompts(from)[0].Text; strings.Count(prompt, `"original":true`) != 3 || !strings.Contains(prompt, prepareRepositoryTool) {
-		t.Fatalf("the agent isn't told which repositories are the user's own:\n%s", prompt)
+	if prompt := f.prompts(from)[0].System; strings.Count(prompt, "<folder ") < 4 || !strings.Contains(prompt, prepareRepositoryTool) {
+		t.Fatalf("the agent isn't told of the other repositories:\n%s", prompt)
 	}
 	// owner is the checkout that a change of the running turn counts for.
 	owner := func(name string) string {
