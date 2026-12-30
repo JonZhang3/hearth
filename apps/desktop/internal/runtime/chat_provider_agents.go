@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -125,15 +126,7 @@ func (s *ChatService) projectAgent(e *chatExecution, provider string, u provider
 			} else {
 				return err
 			}
-			card.Title, card.UpdatedAt, card.Payload["agent"] = a.Title, now, a
-			switch a.Status {
-			case "pending", "running", "waiting":
-				card.Status = "running"
-			case "failed":
-				card.Status = "failed"
-			default:
-				card.Status = "done"
-			}
+			showAgentRun(&card, a, now)
 			write.Activities = append(write.Activities, card)
 		}
 		status = a.Status
@@ -203,6 +196,61 @@ func (s *ChatService) projectAgent(e *chatExecution, provider string, u provider
 	}
 	_, err = s.publish(root)
 	return err
+}
+
+// showAgentRun brings the row of a sub-agent's run in the Chat up to date.
+func showAgentRun(card *c.ChatActivity, a c.ChatAgent, now string) {
+	card.Title, card.UpdatedAt, card.Payload["agent"] = a.Title, now, a
+	switch a.Status {
+	case "pending", "running", "waiting":
+		card.Status = "running"
+	case "failed":
+		card.Status = "failed"
+	default:
+		card.Status = "done"
+	}
+}
+
+// settleAgentRun records the end of a Provider's sub-agent that no turn reads, and
+// tells whether there was one. run is what the Provider names its run by, or the
+// sub-agent's ID if it has no name. One that has ended already stays as it is.
+func (s *SQLiteStorage) settleAgentRun(threadID, run, status, summary string) (bool, error) {
+	err := s.mutateChat(threadID, func(_ *c.ChatThread, write *chatWrite) error {
+		ctx, now := context.Background(), chatNow()
+		var raw []byte
+		err := s.conn.QueryRowContext(ctx, `SELECT snapshot_json FROM chat_provider_agents WHERE parent_thread_id=?
+			AND COALESCE(NULLIF(json_extract(snapshot_json,'$.agentRunId'),''),agent_id)=? AND json_extract(snapshot_json,'$.status') IN ('pending','running','waiting')`, threadID, run).Scan(&raw)
+		if err != nil {
+			return err
+		}
+		var a c.ChatAgent
+		if err = json.Unmarshal(raw, &a); err != nil {
+			return err
+		}
+		a.Status, a.Progress, a.UpdatedAt = status, cmp.Or(summary, a.Progress), now
+		if raw, err = json.Marshal(a); err != nil {
+			return err
+		}
+		if _, err = s.conn.ExecContext(ctx, `UPDATE chat_provider_agents SET snapshot_json=?,updated_at=? WHERE parent_thread_id=? AND agent_id=?`, string(raw), now, threadID, a.ID); err != nil {
+			return err
+		}
+		err = s.conn.QueryRowContext(ctx, `SELECT snapshot_json FROM chat_activities WHERE thread_id=? AND json_extract(snapshot_json,'$.eventType')='chat.agent.execution'
+			AND json_extract(snapshot_json,'$.payload.agent.id')=? AND json_extract(snapshot_json,'$.payload.runId')=?`, threadID, a.ID, run).Scan(&raw)
+		if err != nil {
+			return err
+		}
+		var card c.ChatActivity
+		if err = json.Unmarshal(raw, &card); err != nil {
+			return err
+		}
+		showAgentRun(&card, a, now)
+		write.Activities = append(write.Activities, card)
+		return nil
+	})
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	return err == nil, err
 }
 
 func (s *ChatService) storeAgentTool(t *c.ChatThread, turn string, u providerAgentUpdate, now string) error {
