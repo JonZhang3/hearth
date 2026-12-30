@@ -71,9 +71,9 @@ func roleInstructions(thread c.ChatThread) string {
 	if thread.Profile == nil || thread.Profile.Instructions == "" || thread.IsSideChat() {
 		return ""
 	}
-	return xmlTag("hearth_role", "name", thread.Profile.Name) +
+	return xmlTag("hearth_mate", "name", thread.Profile.Name) +
 		"\nThe user set you up as this role. These are the user's own instructions for how you work; follow them for every task in this conversation:\n\n" +
-		thread.Profile.Instructions + "\n</hearth_role>"
+		thread.Profile.Instructions + "\n</hearth_mate>"
 }
 
 // agentContext is what the agent of a Chat, of a Provider of this kind, is told about
