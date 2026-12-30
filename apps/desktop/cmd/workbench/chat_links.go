@@ -460,7 +460,7 @@ func (d *desktop) chatInlineFileLabel(ctx *n.Context, e n.Element, worktree, lab
 	if directory && !target.inside {
 		// Of the folders elsewhere, only those of the Project open in Hearth.
 		beside, _ := d.panelFolderPath(target)
-		unavailable = beside == ""
+		unavailable = unavailable || beside == ""
 	}
 	d.styleChatInlineLink(ctx, e, chatLinkLocation(target))
 	if mono && unavailable {

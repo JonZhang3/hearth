@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"io/fs"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -95,8 +97,16 @@ func (p *ProjectAdder) removeCheckout(ctx context.Context, w c.Worktree, input c
 			return sshPromptError("WORKTREE_REMOVE_FAILED", strings.TrimSpace(err.Error()))
 		}
 	}
-	if input.DeleteWorktree && recordIndex >= 0 {
-		if _, err := worktreeGit(ctx, repository.RootPath, "worktree", "remove", "--", w.Path); err != nil {
+	if input.DeleteWorktree {
+		if recordIndex >= 0 {
+			_, err = worktreeGit(ctx, repository.RootPath, "worktree", "remove", "--", w.Path)
+		}
+		// Git forgets a checkout even if some program keeps its folders from being
+		// deleted, so what an earlier attempt left has no record.
+		if (err != nil || recordIndex < 0) && holdsOnlyFolders(w.Path) {
+			err = removeEmptyFolders(ctx, w.Path)
+		}
+		if err != nil {
 			if ownLock {
 				_, _ = worktreeGit(ctx, repository.RootPath, "worktree", "lock", "--reason", hearthWorktreeLock, "--", w.Path)
 			}
@@ -120,6 +130,47 @@ func (p *ProjectAdder) removeCheckout(ctx context.Context, w c.Worktree, input c
 		}
 	}
 	return nil
+}
+
+// emptyFoldersLimit is how long a program may hold on to a folder being deleted. On
+// Windows a virus scanner or a Git command that is about to end does so for a moment.
+const emptyFoldersLimit = 3 * time.Second
+
+// holdsOnlyFolders tells whether path is a folder without a single file or link in it.
+func holdsOnlyFolders(path string) bool {
+	return filepath.WalkDir(path, func(_ string, entry fs.DirEntry, err error) error {
+		if err == nil && !entry.IsDir() {
+			err = fs.ErrExist
+		}
+		return err
+	}) == nil
+}
+
+// removeEmptyFolders deletes a folder that holds only folders. Anything that appears in
+// it meanwhile stays.
+func removeEmptyFolders(ctx context.Context, path string) error {
+	ctx, cancel := context.WithTimeout(ctx, emptyFoldersLimit)
+	defer cancel()
+	for {
+		var folders []string
+		err := filepath.WalkDir(path, func(folder string, entry fs.DirEntry, err error) error {
+			if err == nil && entry.IsDir() {
+				folders = append(folders, folder)
+			}
+			return err
+		})
+		for _, folder := range slices.Backward(folders) {
+			err = errors.Join(err, os.Remove(folder))
+		}
+		if _, gone := os.Lstat(path); errors.Is(gone, fs.ErrNotExist) {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return err
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
 }
 
 func (s *SQLiteStorage) removeLocalWorktree(ctx context.Context, w c.Worktree, preserve bool) error {

@@ -4921,6 +4921,37 @@ func TestHearthWorktreeLockGuardsItsCheckout(t *testing.T) {
 	}
 }
 
+// Windows keeps a folder that some program holds. Git then deletes the files and forgets
+// the checkout, and the next attempt has to delete the folders. A file that came since stays.
+func TestWorktreeRemovalFinishesWhatGitLeft(t *testing.T) {
+	t.Parallel()
+	for _, added := range []bool{false, true} {
+		storage, repository, adder, project := sqliteGitProject(t)
+		created, err := adder.CreateWorktree(t.Context(), c.WorktreeCreateInput{ProjectID: project.Project.Project.ID, Name: "left"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		path := created.Worktree.Path
+		mustProjectGit(t, "-C", repository, "worktree", "remove", "--force", "--force", path)
+		held := filepath.Join(path, "held", "folder")
+		if err := os.MkdirAll(held, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if added {
+			if err := os.WriteFile(filepath.Join(held, "file"), nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		input := c.WorktreeRemoveInput{WorktreeID: created.Worktree.ID, DeleteWorktree: true}
+		if _, err := adder.RemoveWorktree(t.Context(), input, sqliteChatViews(t, storage), NewWorktreeResources()); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := os.Stat(held); errors.Is(err, os.ErrNotExist) == added {
+			t.Fatalf("with a file added (%v): %v", added, err)
+		}
+	}
+}
+
 // Hiding a Worktree from the Sidebar keeps its checkout on disk. A Git
 // refresh must not show it again, and adding the checkout again must bring
 // back the same Worktree, so its Chat runs again instead of opening read-only.

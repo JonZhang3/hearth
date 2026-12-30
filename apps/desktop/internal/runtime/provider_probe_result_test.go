@@ -749,13 +749,15 @@ func fakeProgram(t *testing.T, path, script string) string {
 		}
 		script = "#!" + shell + "\n" + body
 	} else {
-		// Python there writes "\r\n" for "\n", which no Provider does.
+		// Python there writes "\r\n" for "\n" and opens no path of 260 characters or more
+		// as it is. No Provider is like that.
 		first, body, _ := strings.Cut(script, "\n")
 		script = first + `
-import sys
+import os, sys
 sys.stdout.reconfigure(newline='\n')
 def open(file, mode='r', *args, _open=open, **options):
     if 'b' not in mode: options.setdefault('newline', '\n')
+    if isinstance(file, str) and len(file) >= 260: file = '\\\\?\\' + os.path.abspath(file)
     return _open(file, mode, *args, **options)
 ` + body
 	}
