@@ -1180,6 +1180,39 @@ func agentRecordOf(activity c.ChatActivity) (agentRecord, bool) {
 	return record, json.Unmarshal(raw, &record) == nil && record.Agent.ID != ""
 }
 
+// agentSummaryRecords lists the tasks that a finished Turn's summary shows: each
+// Agent's last one.
+func agentSummaryRecords(activity c.ChatActivity) []agentRecord {
+	if activity.EventType != "chat.agent.summary" {
+		return nil
+	}
+	var summary struct{ Executions []agentRecord }
+	raw, _ := json.Marshal(activity.Payload)
+	if json.Unmarshal(raw, &summary) != nil {
+		return nil
+	}
+	return slices.DeleteFunc(summary.Executions, func(record agentRecord) bool { return record.Agent.ID == "" })
+}
+
+// agentTask tells one task of an Agent from its others.
+type agentTask struct {
+	turn, agent string
+	round       int
+}
+
+// chatSummedUpAgents finds the tasks that the summary of their Turn shows. They
+// need no row of their own among the Turn's work.
+func chatSummedUpAgents(snapshot *c.ChatThreadSnapshot) map[agentTask]bool {
+	tasks := map[agentTask]bool{}
+	for i := range snapshot.Activities {
+		a := &snapshot.Activities[i]
+		for _, record := range agentSummaryRecords(*a) {
+			tasks[agentTask{(chatTimelineEntry{activity: a}).turnID(), record.Agent.ID, record.Round}] = true
+		}
+	}
+	return tasks
+}
+
 // chatAgentActivity shows a task a Turn gave an Agent. A finished Turn's
 // summary lists its Agents instead, folded when there are several.
 func (d *desktop) chatAgentActivity(ctx *n.Context, view *chatView, activity c.ChatActivity) {
@@ -1199,12 +1232,7 @@ func (d *desktop) chatAgentActivity(ctx *n.Context, view *chatView, activity c.C
 		})
 		return
 	}
-	var summary struct{ Executions []agentRecord }
-	raw, _ := json.Marshal(activity.Payload)
-	if json.Unmarshal(raw, &summary) != nil {
-		return
-	}
-	records := slices.DeleteFunc(summary.Executions, func(record agentRecord) bool { return record.Agent.ID == "" })
+	records := agentSummaryRecords(activity)
 	agents := make([]c.ChatAgent, 0, len(records))
 	for _, record := range records {
 		// The summary keeps each Agent as the Turn left it.

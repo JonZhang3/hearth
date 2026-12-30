@@ -27,6 +27,32 @@ func TestAgentSummaryLeavesImagesToTheReply(t *testing.T) {
 	}
 }
 
+// A finished Turn shows each task once: in its summary, or in a row of its own if
+// the Agent went on with another task in the same Turn. Before the summary is there,
+// every task has its row.
+func TestFinishedTurnShowsEachAgentTaskOnce(t *testing.T) {
+	task := func(id, agent string, round int) c.ChatActivity {
+		return c.ChatActivity{ID: id, TurnID: "turn", EventType: "chat.agent.execution", Payload: map[string]any{"round": round, "agent": map[string]any{"id": agent}}}
+	}
+	snapshot := &c.ChatThreadSnapshot{Activities: []c.ChatActivity{task("first", "a", 1), task("second", "a", 2), task("other", "b", 1)}}
+	shown := func() string {
+		var ids []string
+		for _, entry := range chatTimelineEntries(snapshot) {
+			ids = append(ids, entry.activity.ID)
+		}
+		return strings.Join(ids, " ")
+	}
+	if got := shown(); got != "first second other" {
+		t.Errorf("before the summary: %s", got)
+	}
+	snapshot.Activities = append(snapshot.Activities, c.ChatActivity{ID: "summary", TurnID: "turn", EventType: "chat.agent.summary", Payload: map[string]any{"executions": []any{
+		map[string]any{"round": 2, "agent": map[string]any{"id": "a"}}, map[string]any{"round": 1, "agent": map[string]any{"id": "b"}},
+	}}})
+	if got := shown(); got != "first summary" {
+		t.Errorf("with the summary: %s", got)
+	}
+}
+
 // An Agent's row says what a command does and never shows its text.
 func TestAgentRowKeepsCommandsOut(t *testing.T) {
 	d := &desktop{tr: i18n.Translator{Locale: "en"}}

@@ -104,6 +104,7 @@ func chatTimelineEntries(snapshot *c.ChatThreadSnapshot) []chatTimelineEntry {
 	entries := make([]chatTimelineEntry, 0, len(snapshot.Messages)+len(snapshot.Activities))
 	recoveredTurns, rejectedTurns := chatUnsentTurns(snapshot)
 	failures := chatFailureReplies(snapshot, recoveredTurns, rejectedTurns)
+	summedUp := chatSummedUpAgents(snapshot)
 	for i := range snapshot.Messages {
 		m := &snapshot.Messages[i]
 		// A rejected submission restored to the composer has no timeline turn.
@@ -133,6 +134,9 @@ func chatTimelineEntries(snapshot *c.ChatThreadSnapshot) []chatTimelineEntry {
 			continue
 		}
 		entry := chatTimelineEntry{ordinal: a.Ordinal, activity: a}
+		if record, ok := agentRecordOf(*a); ok && summedUp[agentTask{entry.turnID(), record.Agent.ID, record.Round}] {
+			continue
+		}
 		entry.sendFailed = a.EventType == "turn.failed" && !recovered && rejectedTurns[entry.turnID()]
 		entries = append(entries, entry)
 	}
