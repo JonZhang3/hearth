@@ -260,13 +260,9 @@ func (d *desktop) sourceChatDetails(ctx *n.Context, worktree string, p chatDetai
 	if !remote && p.chat != nil {
 		d.sideChatDetails(ctx.Key("side-chats"), worktree, p.chat)
 	}
-	if local && len(main.snapshot.Agents) > 0 {
-		d.chatDetailsSeparator(ctx)
-		// Matches the side-chat group's header so both groups read alike.
-		n.Row(ctx).FillWidth().Height(chatDetailsRowHeight).PaddingX(14).AlignItems(n.Center).Children(func() {
-			n.Text(ctx, tr.ChatAgentsTitle()).SingleLine().Grow(1).MinWidth(0).TextColor(t.Tokens.Color("muted-foreground")).Role(n.RoleHeading)
-		})
-		d.chatAgentGroups(ctx.Key("agents"), tab.WorktreeID, main)
+	if local {
+		d.chatAgentGroups(ctx, tab.WorktreeID, main, true)
+		d.chatAgentGroups(ctx, tab.WorktreeID, main, false)
 	}
 	if !remote {
 		d.followChatServices()

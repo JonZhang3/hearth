@@ -119,6 +119,38 @@ func matchingAgents(entries []c.ChatConfigurationProvider, recent map[string]app
 	return append(agents, models...)
 }
 
+// matchingProfiles lists the user's roles with a word that starts with query, in the
+// order of the settings. Names in Chinese or Japanese have no words, so there any
+// part of them matches.
+func matchingProfiles(settings *c.ProviderApplicationSettings, query string) []c.AgentModel {
+	if settings == nil {
+		return nil
+	}
+	query = strings.ToLower(query)
+	ascii := !strings.ContainsFunc(query, func(r rune) bool { return r >= utf8.RuneSelf })
+	var roles []c.AgentModel
+	for _, role := range settings.AgentModels {
+		if role.Name != "" && (wordStartsWith(role.Name, query) || !ascii && strings.Contains(strings.ToLower(role.Name), query)) {
+			roles = append(roles, role)
+		}
+	}
+	return roles
+}
+
+// composerProfileAction is the row of a role. It says so if the role can't work now.
+func (d *desktop) composerProfileAction(view *chatView, role c.AgentModel) chatComposerAction {
+	detail := role.UseFor
+	if agentModelMissing(d.chatHostCatalog(view), role.Model) {
+		detail = d.tr.SettingsProvidersStatusUnavailable()
+	}
+	return chatComposerAction{id: "profile:" + role.Name, group: "profiles", label: role.Name, detail: detail,
+		portrait: role.Avatar, provider: d.providerInstanceKind(role.Model.InstanceID),
+		selectItem: func() {
+			reference := c.NewProfileReference(uuid.NewString(), role)
+			d.replaceComposerSuggestion(view, "@"+role.Name+" ", &reference, "", "")
+		}}
+}
+
 // lastEffort is the effort last chosen for model, if it was used last and still
 // offers that effort.
 func lastEffort(last app.AgentModelPreference, model *c.ProviderModel) string {

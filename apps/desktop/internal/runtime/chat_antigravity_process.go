@@ -116,10 +116,14 @@ func (service *ChatService) startAntigravityProcess(ctx context.Context, thread 
 // open resumes a session, or begins one if session is empty.
 func (p *antigravityProcess) open(ctx context.Context, cwd, session string) error {
 	method, params := "session/new", p.sessionParams(cwd)
+	instructions := p.launch.role
 	if p.launch.browserPolicy == browserRoutingInstruction {
+		instructions = p.launch.instructions()
+	}
+	if instructions != "" {
 		// A new session keeps this text. One from before this launch may not have
 		// it, so it is given again, which leaves nothing behind.
-		chatProviderObject(chatProviderObject(params, "_meta"), "antigravity")["systemPrompt"] = map[string]string{"append": p.launch.browserPolicy}
+		chatProviderObject(chatProviderObject(params, "_meta"), "antigravity")["systemPrompt"] = map[string]string{"append": instructions}
 	}
 	if session != "" {
 		method, params["sessionId"] = "session/resume", session

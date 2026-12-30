@@ -12,7 +12,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
-	"strings"
 	"sync"
 	"time"
 
@@ -363,12 +362,8 @@ func (p *grokProcess) open(ctx context.Context, cwd, session string) error {
 // began with.
 func (p *grokProcess) sessionParams(cwd string) map[string]any {
 	params := map[string]any{"cwd": cwd, "mcpServers": append([]map[string]any{}, p.launch.acpServers...)}
-	rules := p.launch.rules
-	if p.launch.browserPolicy != "" {
-		rules = append([]string{p.launch.browserPolicy}, rules...)
-	}
-	if len(rules) > 0 {
-		params["_meta"] = map[string]string{"rules": strings.Join(rules, "\n\n")}
+	if rules := joinInstructions(append([]string{p.launch.instructions()}, p.launch.rules...)...); rules != "" {
+		params["_meta"] = map[string]string{"rules": rules}
 	}
 	return params
 }

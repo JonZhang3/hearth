@@ -271,6 +271,8 @@ type agentResult struct {
 	ImagesNote string `json:"imagesNote,omitempty"`
 	// Workspace is there for a child that worked in a Worktree of its own.
 	Workspace *agentResultWorkspace `json:"workspace,omitempty"`
+	// ReplyNote goes with the last of the results a parent gets at once.
+	ReplyNote string `json:"replyNote,omitempty"`
 }
 
 type agentResultWorkspace struct {
@@ -284,6 +286,10 @@ const agentWorkspaceNote = "This work is not in your worktree. Review it, commit
 
 // agentImagesNote leaves showing an image to the parent, so it appears once.
 const agentImagesNote = "The user has only seen a thumbnail of these. Show each image the user asked for once in your reply, as a Markdown image."
+
+// agentReplyNote keeps the outcome where the user sees it: a finished Turn shows its
+// last reply and folds away the earlier ones, even one that told the whole result.
+const agentReplyNote = "The user sees neither this message nor what you wrote earlier in this turn, only your last reply. If work remains, go on with it. Otherwise tell the outcome in full in your reply, also what you already said before, and do not refer to an earlier reply or report."
 
 // agentReportLimit bounds in bytes the reports a parent gets at once. The parent
 // can read a child's conversation for more.
@@ -393,6 +399,7 @@ func joinAgentResults(texts []string) (string, error) {
 		}
 		results = append(results, result)
 	}
+	results[len(results)-1].ReplyNote = agentReplyNote
 	order := make([]*agentResult, len(results))
 	for i := range results {
 		order[i] = &results[i]
@@ -412,6 +419,37 @@ func joinAgentResults(texts []string) (string, error) {
 		joined[i] = text
 	}
 	return strings.Join(joined, "\n\n"), nil
+}
+
+// takeAgentResultsLocked hands a parent the results of a child that wait for it,
+// when it reads the child before its Turn gets them, and is empty without any. They
+// count as delivered, so the parent reads each result once and with all its notes.
+func (s *SQLiteStorage) takeAgentResultsLocked(parent, child string) (string, error) {
+	rows, err := s.conn.QueryContext(context.Background(), `SELECT prompt FROM chat_agent_commands
+		WHERE parent_thread_id=? AND kind='notification' AND status='pending' AND json_extract(`+c.ChatSystemMessagePayload("prompt")+`,'$.agentId')=?
+		ORDER BY created_at,command_id`, parent, child)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = rows.Close() }()
+	var results []string
+	for rows.Next() {
+		var text string
+		if err := rows.Scan(&text); err != nil {
+			return "", err
+		}
+		results = append(results, text)
+	}
+	if err := rows.Err(); err != nil || len(results) == 0 {
+		return "", err
+	}
+	joined, err := joinAgentResults(results)
+	if err != nil {
+		return "", err
+	}
+	_, err = s.conn.ExecContext(context.Background(), `UPDATE chat_agent_commands SET status='done',updated_at=?
+		WHERE parent_thread_id=? AND kind='notification' AND status='pending' AND json_extract(`+c.ChatSystemMessagePayload("prompt")+`,'$.agentId')=?`, chatNow(), parent, child)
+	return joined, err
 }
 
 // settleAgentTurnLocked runs when a Provider Turn of the Chat ends. It keeps

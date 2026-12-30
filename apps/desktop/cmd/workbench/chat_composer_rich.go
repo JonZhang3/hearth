@@ -212,6 +212,9 @@ func (d *desktop) referenceMark(reference *c.ChatFileContext, text n.Color) (n.I
 	case c.ChatContextPlugin:
 		return d.pluginGlyph(reference.PluginID, text)
 	case c.ChatContextAgent:
+		if picture := d.agentPicture(reference.Avatar); picture != nil {
+			return portraitMark{picture}, n.Transparent
+		}
 		if kind := d.providerInstanceKind(reference.ProviderInstanceID); kind != "" {
 			return assets.ProviderMark(kind, d.theme.Tokens.Dark), n.Transparent
 		}
@@ -219,6 +222,9 @@ func (d *desktop) referenceMark(reference *c.ChatFileContext, text n.Color) (n.I
 	}
 	return icons.Get(chatReferenceIcon, false), d.theme.Tokens.Color("muted-foreground")
 }
+
+// portraitMark is the picture of a role, which a pill shows in a circle.
+type portraitMark struct{ n.ImageSource }
 
 // agentLabel splits the label of a picked agent into its name and what was chosen
 // for it.
@@ -265,7 +271,9 @@ func (d *desktop) composerPill(title, detail string, mark n.ImageSource, surface
 		pill := n.Rect{X: r.X + margin, Y: center - height/2, W: r.W - 2*margin, H: height}
 		p.Fill(pill, surface, radius)
 		box := n.Rect{X: pill.X + padX, Y: center - size/2, W: size, H: size}
-		if svg, ok := mark.(*n.SVG); ok && icon != n.Transparent {
+		if portrait, ok := mark.(portraitMark); ok {
+			p.Clip(box, box.W/2, func() { p.Image(portrait.ImageSource, box, n.Cover) })
+		} else if svg, ok := mark.(*n.SVG); ok && icon != n.Transparent {
 			p.Icon(svg, box, icon)
 		} else {
 			p.Image(mark, box, n.Contain)

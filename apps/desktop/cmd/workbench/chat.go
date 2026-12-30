@@ -86,8 +86,6 @@ type chatView struct {
 	checkout    checkoutState
 	projection  chatTimelineProjection
 	turnChanges map[string]*chatTurnChangesState
-	// agentListOpen holds the Agent summaries the user expanded or collapsed.
-	agentListOpen map[string]bool
 	// agentRequests holds what this Chat's children ask, by Agent, each in a
 	// view of its own whose agentRequest names the request.
 	agentRequests map[string]*chatView

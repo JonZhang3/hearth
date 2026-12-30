@@ -703,6 +703,9 @@ func (t Translator) ChatAgentsActiveCount(count int) string {
 func (t Translator) ChatAgentsAll() string {
 	return catalog.Format(t.Locale, "chat.agents.all", map[string]any{})
 }
+func (t Translator) ChatAgentsAllHearthmates() string {
+	return catalog.Format(t.Locale, "chat.agents.allHearthmates", map[string]any{})
+}
 func (t Translator) ChatAgentsArchive() string {
 	return catalog.Format(t.Locale, "chat.agents.archive", map[string]any{})
 }
@@ -739,9 +742,6 @@ func (t Translator) ChatAgentsCancel() string {
 func (t Translator) ChatAgentsClearFinished() string {
 	return catalog.Format(t.Locale, "chat.agents.clearFinished", map[string]any{})
 }
-func (t Translator) ChatAgentsCount(count int) string {
-	return catalog.Format(t.Locale, "chat.agents.count", map[string]any{"count": count})
-}
 func (t Translator) ChatAgentsDetach() string {
 	return catalog.Format(t.Locale, "chat.agents.detach", map[string]any{})
 }
@@ -754,20 +754,8 @@ func (t Translator) ChatAgentsDetachTitle() string {
 func (t Translator) ChatAgentsDetailTitle() string {
 	return catalog.Format(t.Locale, "chat.agents.detailTitle", map[string]any{})
 }
-func (t Translator) ChatAgentsFinished(count int) string {
-	return catalog.Format(t.Locale, "chat.agents.finished", map[string]any{"count": count})
-}
-func (t Translator) ChatAgentsFinishedBy(agent string, count int) string {
-	return catalog.Format(t.Locale, "chat.agents.finishedBy", map[string]any{"agent": agent, "count": count})
-}
-func (t Translator) ChatAgentsFinishedByTwo(first string, second string, count int) string {
-	return catalog.Format(t.Locale, "chat.agents.finishedByTwo", map[string]any{"first": first, "second": second, "count": count})
-}
 func (t Translator) ChatAgentsFinishedCount(count int) string {
 	return catalog.Format(t.Locale, "chat.agents.finishedCount", map[string]any{"count": count})
-}
-func (t Translator) ChatAgentsFinishedTask(agent string, task string) string {
-	return catalog.Format(t.Locale, "chat.agents.finishedTask", map[string]any{"agent": agent, "task": task})
 }
 func (t Translator) ChatAgentsGroupCanceled(count int) string {
 	return catalog.Format(t.Locale, "chat.agents.group.canceled", map[string]any{"count": count})
@@ -835,11 +823,11 @@ func (t Translator) ChatAgentsStatusWaitingAnswer() string {
 func (t Translator) ChatAgentsStatusWaitingApproval() string {
 	return catalog.Format(t.Locale, "chat.agents.status.waitingApproval", map[string]any{})
 }
+func (t Translator) ChatAgentsSubagents() string {
+	return catalog.Format(t.Locale, "chat.agents.subagents", map[string]any{})
+}
 func (t Translator) ChatAgentsSummaryOnly() string {
 	return catalog.Format(t.Locale, "chat.agents.summaryOnly", map[string]any{})
-}
-func (t Translator) ChatAgentsTitle() string {
-	return catalog.Format(t.Locale, "chat.agents.title", map[string]any{})
 }
 func (t Translator) ChatAttachmentsDeferred() string {
 	return catalog.Format(t.Locale, "chat.attachmentsDeferred", map[string]any{})
@@ -1575,6 +1563,9 @@ func (t Translator) ChatComposerGroupFiles() string {
 }
 func (t Translator) ChatComposerGroupPlugins() string {
 	return catalog.Format(t.Locale, "chatComposer.groupPlugins", map[string]any{})
+}
+func (t Translator) ChatComposerGroupProfiles() string {
+	return catalog.Format(t.Locale, "chatComposer.groupProfiles", map[string]any{})
 }
 func (t Translator) ChatComposerGroupSkills() string {
 	return catalog.Format(t.Locale, "chatComposer.groupSkills", map[string]any{})
@@ -2829,6 +2820,9 @@ func (t Translator) ErrorTitlesAddSource(name string) string {
 }
 func (t Translator) ErrorTitlesAgentAction() string {
 	return catalog.Format(t.Locale, "errorTitles.agentAction", map[string]any{})
+}
+func (t Translator) ErrorTitlesAgentAvatar() string {
+	return catalog.Format(t.Locale, "errorTitles.agentAvatar", map[string]any{})
 }
 func (t Translator) ErrorTitlesChatSettings() string {
 	return catalog.Format(t.Locale, "errorTitles.chatSettings", map[string]any{})
@@ -6457,17 +6451,101 @@ func (t Translator) SettingsProvidersAgentModels() string {
 func (t Translator) SettingsProvidersAgentModelsAdd() string {
 	return catalog.Format(t.Locale, "settings.providers.agentModelsAdd", map[string]any{})
 }
+func (t Translator) SettingsProvidersAgentModelsAvatar() string {
+	return catalog.Format(t.Locale, "settings.providers.agentModelsAvatar", map[string]any{})
+}
+func (t Translator) SettingsProvidersAgentModelsAvatarAdjust() string {
+	return catalog.Format(t.Locale, "settings.providers.agentModelsAvatarAdjust", map[string]any{})
+}
+func (t Translator) SettingsProvidersAgentModelsAvatarInvalid() string {
+	return catalog.Format(t.Locale, "settings.providers.agentModelsAvatarInvalid", map[string]any{})
+}
+func (t Translator) SettingsProvidersAgentModelsAvatarPreset(number string) string {
+	return catalog.Format(t.Locale, "settings.providers.agentModelsAvatarPreset", map[string]any{"number": number})
+}
+func (t Translator) SettingsProvidersAgentModelsAvatarUpload() string {
+	return catalog.Format(t.Locale, "settings.providers.agentModelsAvatarUpload", map[string]any{})
+}
+func (t Translator) SettingsProvidersAgentModelsAvatarUse() string {
+	return catalog.Format(t.Locale, "settings.providers.agentModelsAvatarUse", map[string]any{})
+}
+func (t Translator) SettingsProvidersAgentModelsAvatarZoom() string {
+	return catalog.Format(t.Locale, "settings.providers.agentModelsAvatarZoom", map[string]any{})
+}
 func (t Translator) SettingsProvidersAgentModelsDescription() string {
 	return catalog.Format(t.Locale, "settings.providers.agentModelsDescription", map[string]any{})
 }
-func (t Translator) SettingsProvidersAgentModelsEmpty() string {
-	return catalog.Format(t.Locale, "settings.providers.agentModelsEmpty", map[string]any{})
+func (t Translator) SettingsProvidersAgentModelsExampleDesigner() string {
+	return catalog.Format(t.Locale, "settings.providers.agentModelsExampleDesigner", map[string]any{})
+}
+func (t Translator) SettingsProvidersAgentModelsExampleDesignerInstructions() string {
+	return catalog.Format(t.Locale, "settings.providers.agentModelsExampleDesignerInstructions", map[string]any{})
+}
+func (t Translator) SettingsProvidersAgentModelsExampleDesignerUseFor() string {
+	return catalog.Format(t.Locale, "settings.providers.agentModelsExampleDesignerUseFor", map[string]any{})
+}
+func (t Translator) SettingsProvidersAgentModelsExampleResearcher() string {
+	return catalog.Format(t.Locale, "settings.providers.agentModelsExampleResearcher", map[string]any{})
+}
+func (t Translator) SettingsProvidersAgentModelsExampleResearcherInstructions() string {
+	return catalog.Format(t.Locale, "settings.providers.agentModelsExampleResearcherInstructions", map[string]any{})
+}
+func (t Translator) SettingsProvidersAgentModelsExampleResearcherUseFor() string {
+	return catalog.Format(t.Locale, "settings.providers.agentModelsExampleResearcherUseFor", map[string]any{})
+}
+func (t Translator) SettingsProvidersAgentModelsExampleReviewer() string {
+	return catalog.Format(t.Locale, "settings.providers.agentModelsExampleReviewer", map[string]any{})
+}
+func (t Translator) SettingsProvidersAgentModelsExampleReviewerInstructions() string {
+	return catalog.Format(t.Locale, "settings.providers.agentModelsExampleReviewerInstructions", map[string]any{})
+}
+func (t Translator) SettingsProvidersAgentModelsExampleReviewerUseFor() string {
+	return catalog.Format(t.Locale, "settings.providers.agentModelsExampleReviewerUseFor", map[string]any{})
+}
+func (t Translator) SettingsProvidersAgentModelsExampleTranslator() string {
+	return catalog.Format(t.Locale, "settings.providers.agentModelsExampleTranslator", map[string]any{})
+}
+func (t Translator) SettingsProvidersAgentModelsExampleTranslatorInstructions() string {
+	return catalog.Format(t.Locale, "settings.providers.agentModelsExampleTranslatorInstructions", map[string]any{})
+}
+func (t Translator) SettingsProvidersAgentModelsExampleTranslatorUseFor() string {
+	return catalog.Format(t.Locale, "settings.providers.agentModelsExampleTranslatorUseFor", map[string]any{})
+}
+func (t Translator) SettingsProvidersAgentModelsExamples() string {
+	return catalog.Format(t.Locale, "settings.providers.agentModelsExamples", map[string]any{})
+}
+func (t Translator) SettingsProvidersAgentModelsInstructions() string {
+	return catalog.Format(t.Locale, "settings.providers.agentModelsInstructions", map[string]any{})
+}
+func (t Translator) SettingsProvidersAgentModelsInstructionsPlaceholder() string {
+	return catalog.Format(t.Locale, "settings.providers.agentModelsInstructionsPlaceholder", map[string]any{})
 }
 func (t Translator) SettingsProvidersAgentModelsModel() string {
 	return catalog.Format(t.Locale, "settings.providers.agentModelsModel", map[string]any{})
 }
+func (t Translator) SettingsProvidersAgentModelsModelMissing() string {
+	return catalog.Format(t.Locale, "settings.providers.agentModelsModelMissing", map[string]any{})
+}
+func (t Translator) SettingsProvidersAgentModelsName() string {
+	return catalog.Format(t.Locale, "settings.providers.agentModelsName", map[string]any{})
+}
+func (t Translator) SettingsProvidersAgentModelsNameMissing() string {
+	return catalog.Format(t.Locale, "settings.providers.agentModelsNameMissing", map[string]any{})
+}
+func (t Translator) SettingsProvidersAgentModelsNamePlaceholder() string {
+	return catalog.Format(t.Locale, "settings.providers.agentModelsNamePlaceholder", map[string]any{})
+}
+func (t Translator) SettingsProvidersAgentModelsNameTaken() string {
+	return catalog.Format(t.Locale, "settings.providers.agentModelsNameTaken", map[string]any{})
+}
 func (t Translator) SettingsProvidersAgentModelsRemove() string {
 	return catalog.Format(t.Locale, "settings.providers.agentModelsRemove", map[string]any{})
+}
+func (t Translator) SettingsProvidersAgentModelsRemoveDescription() string {
+	return catalog.Format(t.Locale, "settings.providers.agentModelsRemoveDescription", map[string]any{})
+}
+func (t Translator) SettingsProvidersAgentModelsRemoveTitle(name string) string {
+	return catalog.Format(t.Locale, "settings.providers.agentModelsRemoveTitle", map[string]any{"name": name})
 }
 func (t Translator) SettingsProvidersAgentModelsUseFor() string {
 	return catalog.Format(t.Locale, "settings.providers.agentModelsUseFor", map[string]any{})
@@ -9272,6 +9350,9 @@ func (t Translator) ToolDetailsUrl() string {
 }
 func (t Translator) ToolDetailsWaitingForWebDetails() string {
 	return catalog.Format(t.Locale, "toolDetails.waitingForWebDetails", map[string]any{})
+}
+func (t Translator) UserErrorsAgentProfileMissing() string {
+	return catalog.Format(t.Locale, "userErrors.agentProfileMissing", map[string]any{})
 }
 func (t Translator) UserErrorsArchiveBusy() string {
 	return catalog.Format(t.Locale, "userErrors.archiveBusy", map[string]any{})

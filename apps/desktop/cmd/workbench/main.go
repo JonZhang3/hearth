@@ -145,27 +145,29 @@ type desktop struct {
 	scriptEditor         *scriptEditorState
 	sidebarState         *c.SidebarState
 	projectIcons         map[string]*desktopProjectIcon
-	projectRefreshing    bool
-	projectCommandsView  projectCommandsView
-	window               *mygo.Window
-	owner                *app.ProjectActivation
-	data                 *app.ActivatedProjects
-	theme                *u.Theme
-	tr                   i18n.Translator
-	layout               *app.ShellLayout
-	shell                u.WorkbenchState
-	logo                 assets.LogoState
-	hearthling           *assets.HearthlingState // The companion of the Chat presented last.
-	onboarding           onboardingState
-	opening              *openingState        // While the first launch's animation plays.
-	hearthlingArrives    bool                 // Turned on in Settings and not shown since.
-	tabs                 map[string]*viewTabs // by ViewIdentity
-	presentedTabs        *viewTabs
-	collapsed            map[string]bool
-	projectAddOpen       bool
-	projectAdding        bool
-	projectAdd           *projectAddState
-	projectSource        *projectSourceForm
+	// agentAvatarImages holds the uploaded pictures of roles, nil until loaded.
+	agentAvatarImages   map[string]n.ImageSource
+	projectRefreshing   bool
+	projectCommandsView projectCommandsView
+	window              *mygo.Window
+	owner               *app.ProjectActivation
+	data                *app.ActivatedProjects
+	theme               *u.Theme
+	tr                  i18n.Translator
+	layout              *app.ShellLayout
+	shell               u.WorkbenchState
+	logo                assets.LogoState
+	hearthling          *assets.HearthlingState // The companion of the Chat presented last.
+	onboarding          onboardingState
+	opening             *openingState        // While the first launch's animation plays.
+	hearthlingArrives   bool                 // Turned on in Settings and not shown since.
+	tabs                map[string]*viewTabs // by ViewIdentity
+	presentedTabs       *viewTabs
+	collapsed           map[string]bool
+	projectAddOpen      bool
+	projectAdding       bool
+	projectAdd          *projectAddState
+	projectSource       *projectSourceForm
 	// failure is why the last Project could not be added.
 	failure  i18n.UserMessage
 	external externalApplicationState
@@ -1279,9 +1281,13 @@ func (d *desktop) viewResourceTab(worktree string, tab c.ViewTab) u.MorphingTabs
 	if agent, ok := tab.(*c.SubagentTab); ok {
 		item.Disabled, item.Unclosable = false, false
 		item.Content = func(ctx *n.Context) { d.agentContent(ctx, agent) }
-		item.Icon = func(ctx *n.Context) { n.Icon(ctx, icons.Get("BotIcon", false)).Size(16, 16) }
+		icon := "BotIcon"
+		if agent.Hearthmates {
+			icon = "HearthlingIcon"
+		}
+		item.Icon = func(ctx *n.Context) { n.Icon(ctx, icons.Get(icon, false)).Size(16, 16) }
 		if agent.AgentID == "" {
-			item.Label = d.tr.ChatAgentsTitle()
+			item.Label = d.agentListTitle(agent.Hearthmates)
 		}
 	}
 	if side, ok := tab.(*c.SideChatTab); ok {

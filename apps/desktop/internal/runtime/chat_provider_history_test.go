@@ -2752,8 +2752,15 @@ func TestClaudeReplyForkAcrossCompaction(t *testing.T) {
 		id, session := uuid.NewString(), uuid.NewString()
 		var lines bytes.Buffer
 		for _, r := range scenario.rows {
+			var content any = r[0]
+			if r[0] == "first" { // Hearth's list of models came with it.
+				content = []map[string]string{{"type": "text", "text": r[0]}, {"type": "text", "text": "<hearth-system>\nlist\n</hearth-system>"}}
+			}
 			row := map[string]any{"type": r[2], "uuid": r[0], "parentUuid": r[1], "cwd": cwd, "sessionId": session, "isCompactSummary": r[0] == "summary",
-				"message": map[string]any{"role": r[2], "content": r[0]}}
+				"message": map[string]any{"role": r[2], "content": content}}
+			if r[0] == "first" {
+				row["parentUuid"] = nil
+			}
 			if r[0] == "boundary" {
 				row = map[string]any{"type": "system", "subtype": "compact_boundary", "uuid": r[0], "logicalParentUuid": r[1], "cwd": cwd, "sessionId": session}
 			}
@@ -2793,7 +2800,11 @@ func TestClaudeReplyForkAcrossCompaction(t *testing.T) {
 			if at < 0 {
 				t.Fatalf("%s: reply %q is not shown", scenario.name, content)
 			}
-			boundary, _, err := service.replyForkBoundary(t.Context(), snapshot.Thread, snapshot.Messages[at], native)
+			message := snapshot.Messages[at]
+			if message.TurnID == snapshot.Messages[0].TurnID && snapshot.Messages[0].Role == "user" { // One that came while Hearth ran the turn has another identity.
+				message.ItemID, message.NativeRefs = "", nil
+			}
+			boundary, _, err := service.replyForkBoundary(t.Context(), snapshot.Thread, message, native)
 			return boundary, err
 		}
 		for _, reply := range []string{"early", "late"} {
