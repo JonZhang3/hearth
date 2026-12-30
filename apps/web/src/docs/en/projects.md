@@ -8,6 +8,8 @@ description: Add a folder when an agent should work with your files.
 2. Click **Add from this computer** and choose a folder. The name is filled in for you, and you can change it.
 3. Click **Add project** at the bottom right.
 
+![Adding a project with two folders, website and api](./projects/add.png)
+
 If the files aren't on this computer, click the arrow beside **Add from this computer** for other ways:
 
 - **Clone from URL**: download a repository from GitHub or a similar site.
@@ -42,6 +44,8 @@ If you move or rename a folder outside Hearth, Hearth can't find it any more. Yo
 
 1. Click **Choose folder again** in the notice in the chat or in the project's menu.
 2. Select the folder where it is now.
+
+![A chat says that the project's folder is missing, with a button to choose it again](./projects/moved.png)
 
 The chats, worktrees, name and settings stay the same. If other projects from the same place moved too, Hearth offers to relink them as well.
 

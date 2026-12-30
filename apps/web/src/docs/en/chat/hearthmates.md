@@ -10,6 +10,8 @@ Say you often have code reviewed, and each time you add “only report problems,
 2. The first time, you can start with an example: Reviewer, Translator, Researcher or Designer. Or click **Add Hearthmate** and fill it in yourself.
 3. Change whatever you like. It is saved as you go.
 
+![Four Hearthmates in Settings: Reviewer, Translator, Researcher and Designer](./hearthmates.png)
+
 | Field | What to enter |
 | --- | --- |
 | Name | What you call it in a chat. Each name can be used once |
@@ -19,11 +21,15 @@ Say you often have code reviewed, and each time you add “only report problems,
 
 Click the avatar to choose another one or upload your own picture.
 
+![Reviewer's name, what it is suited for, its model and how it should work](./hearthmate-edit.png)
+
 ## Ask it for help {#use}
 
 - Type `@` and choose its name: “@Translator put these instructions into Spanish.”
 - Or just say the name: “Have Reviewer look at these changes.”
 - Or say nothing. When work suits a Hearthmate, the current agent hands it over by itself.
+
+![Giving Reviewer and Translator a task each with @, after which the current agent sums up the results](./hearthmates.mp4)
 
 When it is done, the current agent tells you the result. You follow its progress and answer its requests in the current chat, as with [subagents](/docs/chat/subagents#progress).
 

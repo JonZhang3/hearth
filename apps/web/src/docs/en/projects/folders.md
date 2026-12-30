@@ -27,6 +27,8 @@ New chats start in the main folder, which is the first one you added. To change 
 
 The files an agent changed are listed below its reply, grouped by repository.
 
+![Changed files below a reply, listed separately for website and api](./folders.png)
+
 **Files** and **Source Control** show one folder at a time. Switch between them at the top. Commit each repository separately.
 
 ## Use worktrees {#worktree}
