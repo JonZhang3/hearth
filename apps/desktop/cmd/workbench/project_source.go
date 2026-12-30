@@ -59,9 +59,9 @@ func (s *projectSource) name() string {
 	return filepath.Base(s.path)
 }
 
-// place tells where the folder is.
-func (s *projectSource) place(tr i18n.Translator) string {
-	path := s.path
+// place tells where the folder is, and note what is special about it, if anything.
+func (s *projectSource) place(tr i18n.Translator) (path, note string) {
+	path = s.path
 	if s.host == "" {
 		path = homeRelativePath(path)
 	}
@@ -69,14 +69,14 @@ func (s *projectSource) place(tr i18n.Translator) string {
 	case s.kind == sourceCreate:
 		path = tr.ProjectSourcesNewAt(path)
 	case s.initialize:
-		path += " · " + tr.ProjectSourcesInitialize()
+		note = tr.ProjectSourcesInitialize()
 	case s.vcs == "none":
-		path += " · " + tr.ProjectFoldersNotGit()
+		note = tr.ProjectFoldersNotGit()
 	}
 	if s.host != "" {
 		path = s.hostLabel + " · " + path
 	}
-	return path
+	return path, note
 }
 
 // unfinished tells that the repository is not there, as its clone runs or failed.

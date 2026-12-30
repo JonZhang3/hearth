@@ -224,13 +224,14 @@ func (d *desktop) settleRelink(s *projectRelinkState, done, others []c.ProjectRe
 		if len(done) > 1 {
 			title = tr.ProjectRelinkDoneMany(len(done))
 		}
-		d.toasts.Show(u.ToastSuccess, title, u.ToastOptions{Description: tr.ProjectRelinkDoneHint()})
+		// It takes the place of the failure of an earlier attempt.
+		d.toasts.Show(u.ToastSuccess, title, u.ToastOptions{ID: "project-relink", Description: tr.ProjectRelinkDoneHint()})
 	}
 	switch {
 	case failed != nil && s.open:
 		s.failure = tr.ExplainError(failed, "userErrors.project")
 	case failed != nil:
-		d.toastError(tr.ErrorTitlesRelinkProject(), failed, "userErrors.project")
+		d.toastFailure("project-relink", tr.ErrorTitlesRelinkProject(), tr.ExplainError(failed, "userErrors.project"))
 	case unknown:
 		s.question, s.open = relinkUnknown, true
 	case s.question != relinkOthers && len(others) > 0:

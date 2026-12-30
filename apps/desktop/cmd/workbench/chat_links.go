@@ -375,6 +375,9 @@ type chatDirectoryInfo struct {
 // A single parent lookup identifies directory tags for paths without a
 // trailing slash. Results are scoped to the owning Worktree.
 func (d *desktop) chatPathKind(ctx *n.Context, e n.Element, worktree string, target chatPathTarget) string {
+	if beside, relative := d.panelFolderPath(target); beside != "" {
+		worktree, target.relative, target.inside = beside, relative, true
+	}
 	if !target.inside || target.relative == "" {
 		if target.inside {
 			return "directory"
@@ -453,7 +456,12 @@ func (d *desktop) chatInlineFile(ctx *n.Context, state *chatMarkdownState, label
 
 func (d *desktop) chatInlineFileLabel(ctx *n.Context, e n.Element, worktree, label string, target chatPathTarget, mono, directory bool, kind string, bubble bool) {
 	directory = directory || kind == "directory"
-	unavailable := kind == "missing" || directory && !target.inside
+	unavailable := kind == "missing"
+	if directory && !target.inside {
+		// Of the folders elsewhere, only those of the Project open in Hearth.
+		beside, _ := d.panelFolderPath(target)
+		unavailable = beside == ""
+	}
 	d.styleChatInlineLink(ctx, e, chatLinkLocation(target))
 	if mono && unavailable {
 		e.Label(label).TextColor(chatTextColor(d.theme, bubble)).Children(func() {

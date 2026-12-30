@@ -28,6 +28,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/JonZhang3/hearth/apps/desktop/internal/realpath"
 	"github.com/JonZhang3/hearth/apps/desktop/internal/runtime/providers/codex"
 	c "github.com/JonZhang3/hearth/internal/contracts"
 	"github.com/JonZhang3/hearth/internal/core"
@@ -4896,21 +4897,27 @@ func TestHearthWorktreeLockGuardsItsCheckout(t *testing.T) {
 	if slices.Contains(inspection.Blockers, "locked") {
 		t.Fatal("Hearth's own lock blocked its removal", inspection.Blockers)
 	}
-	// What a Chat left running there must end while the checkout still exists.
-	released := false
+	// What a Chat left running there must end while the checkout still exists, and so must
+	// the watching of its files.
+	released, closed := false, false
 	resources.releaseChats = func(ids []string) {
 		if _, err := os.Stat(path); err == nil {
 			released = slices.Equal(ids, []string{created.Worktree.ID})
 		}
 	}
+	resources.RegisterFile(created.Worktree.ID, "files:"+created.Worktree.ID, func(context.Context) error {
+		_, err := os.Stat(path)
+		closed = err == nil
+		return nil
+	})
 	if _, err := adder.RemoveWorktree(t.Context(), c.WorktreeRemoveInput{WorktreeID: created.Worktree.ID, DeleteWorktree: true}, sessions, resources); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
 		t.Fatal("Hearth did not delete its own checkout", err)
 	}
-	if !released {
-		t.Fatal("the checkout was deleted under work still running in it")
+	if !released || !closed {
+		t.Fatal("the checkout was deleted under work still running in it", released, closed)
 	}
 }
 
@@ -5420,7 +5427,7 @@ func TestWorktreeHoldsTheFoldersOfItsProject(t *testing.T) {
 		}
 		found := map[string]string{}
 		for _, entry := range entries {
-			path, err := filepath.EvalSymlinks(filepath.Join(place, entry.Name()))
+			path, err := realpath.Resolve(filepath.Join(place, entry.Name()))
 			if err != nil {
 				path = "nowhere"
 			}

@@ -320,7 +320,8 @@ func (d *desktop) projectSourceList(ctx *n.Context, s *projectAddState, busy boo
 // and what can be done with it.
 func (d *desktop) projectSourceRow(ctx *n.Context, source *projectSource, name string, padding float32, actions func()) {
 	t, tr := d.theme, d.tr
-	icon, detail, color := "FolderGitTwoIcon", source.place(tr), t.Tokens.Color("muted-foreground")
+	icon, color := "FolderGitTwoIcon", t.Tokens.Color("muted-foreground")
+	detail, note := source.place(tr)
 	switch {
 	case source.kind == sourceCreate:
 		icon = "FolderAddIcon"
@@ -330,7 +331,7 @@ func (d *desktop) projectSourceRow(ctx *n.Context, source *projectSource, name s
 		icon = "Folder01Icon"
 	}
 	if source.failure.Text != "" {
-		detail, color = source.failure.Text, t.Tokens.Color("destructive")
+		detail, note, color = source.failure.Text, "", t.Tokens.Color("destructive")
 	}
 	n.Row(ctx).FillWidth().MinHeight(54).Shrink(0).Padding(8, padding).Gap(11).AlignItems(n.Center).Role(n.RoleGroup).Label(name).Children(func() {
 		n.Icon(ctx, icons.Get(icon, false)).Size(18, 18).Shrink(0).TextColor(t.Tokens.Color("icon")).AccessHidden(true)
@@ -340,8 +341,13 @@ func (d *desktop) projectSourceRow(ctx *n.Context, source *projectSource, name s
 				d.cloneProgress(ctx, source)
 				return
 			}
-			line := n.Text(ctx, detail).FillWidth().SingleLine().FontSize(t.CaptionFontSize()).TextColor(color)
-			t.TooltipIfTruncated(ctx, line, line, strings.TrimSpace(detail+"\n"+source.failure.Detail))
+			n.Row(ctx).FillWidth().FontSize(t.CaptionFontSize()).TextColor(color).Children(func() {
+				line := n.Text(ctx, detail).SingleLine().MinWidth(0).Shrink(1)
+				t.TooltipIfTruncated(ctx, line, line, strings.TrimSpace(detail+"\n"+source.failure.Detail))
+				if note != "" { // A long path must not push it out.
+					n.Text(ctx, " · "+note).SingleLine().Shrink(0)
+				}
+			})
 		})
 		n.Row(ctx).Shrink(0).Gap(4).AlignItems(n.Center).Children(actions)
 	})

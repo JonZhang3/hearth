@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -21,6 +22,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/JonZhang3/hearth/apps/desktop/internal/realpath"
 	c "github.com/JonZhang3/hearth/internal/contracts"
 	"github.com/google/uuid"
 )
@@ -1032,8 +1034,16 @@ func (f *switchFixture) move() {
 		f.t.Fatal(err)
 	}
 	next := worktree.Path + "-moved"
-	if err := os.Rename(worktree.Path, next); err != nil {
-		f.t.Fatal(err)
+	if runtime.GOOS == "windows" {
+		// Windows keeps the folder that a program works in. It is free once the last ended.
+		f.service.resources.ReleaseChats([]string{"ws"})
+	}
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+		if err := os.Rename(worktree.Path, next); err == nil {
+			break
+		} else if runtime.GOOS != "windows" || time.Now().After(deadline) {
+			f.t.Fatal(err)
+		}
 	}
 	f.service.resources.ReleaseChats([]string{"ws"})
 	if err := f.storage.RelinkLocalProject(*worktree.BindingID, next, map[string]string{"ws": next}, ""); err != nil {
@@ -1826,7 +1836,7 @@ func TestChatChangesTheRepositoriesOfItsWorktree(t *testing.T) {
 	// linked tells whether an entry of a Worktree's folder still leads to the user's own.
 	linked := func(of, name string) bool {
 		t.Helper()
-		path, err := filepath.EvalSymlinks(filepath.Join(filepath.Dir(of), name))
+		path, err := realpath.Resolve(filepath.Join(filepath.Dir(of), name))
 		check(err)
 		return path == filepath.Join(f.root, "repos", name)
 	}

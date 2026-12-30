@@ -41,8 +41,11 @@ func (p *ProjectAdder) RemoveWorktree(ctx context.Context, input c.WorktreeRemov
 		ids[i] = checkout.ID
 	}
 	if input.DeleteWorktree {
-		// A command still writing to a checkout would make Git fail midway.
-		resources.ReleaseChats(ids)
+		// A command still writing to a checkout would make Git fail midway, and Windows
+		// keeps a folder that anyone watches.
+		if err := resources.CloseWorktreeFiles(ctx, ids); err != nil {
+			return nil, err
+		}
 	}
 	result := &c.WorktreeRemoveResult{}
 	// The Worktree's own checkout goes last: without it, nothing would show the others.
@@ -88,16 +91,16 @@ func (p *ProjectAdder) removeCheckout(ctx context.Context, w c.Worktree, input c
 	// checkout, and a checkout left on disk is no longer Hearth's to guard.
 	ownLock := recordIndex >= 0 && records[recordIndex].locked && !records[recordIndex].foreignLock()
 	if ownLock && input.DeleteWorktree {
-		if out, err := worktreeGit(ctx, repository.RootPath, "worktree", "unlock", "--", w.Path); err != nil {
-			return sshPromptError("WORKTREE_REMOVE_FAILED", strings.TrimSpace(out))
+		if _, err := worktreeGit(ctx, repository.RootPath, "worktree", "unlock", "--", w.Path); err != nil {
+			return sshPromptError("WORKTREE_REMOVE_FAILED", strings.TrimSpace(err.Error()))
 		}
 	}
 	if input.DeleteWorktree && recordIndex >= 0 {
-		if out, err := worktreeGit(ctx, repository.RootPath, "worktree", "remove", "--", w.Path); err != nil {
+		if _, err := worktreeGit(ctx, repository.RootPath, "worktree", "remove", "--", w.Path); err != nil {
 			if ownLock {
 				_, _ = worktreeGit(ctx, repository.RootPath, "worktree", "lock", "--reason", hearthWorktreeLock, "--", w.Path)
 			}
-			return sshPromptError("WORKTREE_REMOVE_FAILED", strings.TrimSpace(out))
+			return sshPromptError("WORKTREE_REMOVE_FAILED", strings.TrimSpace(err.Error()))
 		}
 	}
 	if err := resources.CloseWorktreeFiles(ctx, []string{w.ID}); err != nil {

@@ -133,8 +133,8 @@ func addWorktreeCheckout(ctx context.Context, root, target, branch, base string,
 		}
 		args = append(args, "-b", branch, "--", target, base)
 	}
-	if out, err := worktreeGit(ctx, root, args...); err != nil {
-		return sshPromptError("WORKTREE_CREATE_FAILED", strings.TrimSpace(out))
+	if _, err := worktreeGit(ctx, root, args...); err != nil {
+		return sshPromptError("WORKTREE_CREATE_FAILED", strings.TrimSpace(err.Error()))
 	}
 	// Best effort: the checkout works without the lock, which only keeps
 	// other tools from removing it behind Hearth's back.
