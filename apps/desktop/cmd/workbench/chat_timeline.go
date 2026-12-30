@@ -700,7 +700,7 @@ func (d *desktop) chatActivity(ctx *n.Context, view *chatView, activity c.ChatAc
 		if decision := toolText(activity.Payload["decision"]); decision != "" {
 			label += " · " + d.chatApprovalLabel(decision)
 		}
-		d.chatProcessDisclosure(ctx, view, activity.ID, label, "", description != "", func() { n.Text(ctx, description).FillWidth().Wrap().Selectable().FontSize(t.UIFontSize) })
+		d.chatProcessDisclosure(ctx, view, activity.ID, label, "", description != "", nil, func() { n.Text(ctx, description).FillWidth().Wrap().Selectable().FontSize(t.UIFontSize) })
 		return
 	}
 	if activity.Kind == "notice" || activity.Kind == "provider-status" {

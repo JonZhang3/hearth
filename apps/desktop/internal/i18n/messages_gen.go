@@ -739,9 +739,6 @@ func (t Translator) ChatAgentsCancel() string {
 func (t Translator) ChatAgentsClearFinished() string {
 	return catalog.Format(t.Locale, "chat.agents.clearFinished", map[string]any{})
 }
-func (t Translator) ChatAgentsCount(count int) string {
-	return catalog.Format(t.Locale, "chat.agents.count", map[string]any{"count": count})
-}
 func (t Translator) ChatAgentsDetach() string {
 	return catalog.Format(t.Locale, "chat.agents.detach", map[string]any{})
 }
@@ -754,20 +751,8 @@ func (t Translator) ChatAgentsDetachTitle() string {
 func (t Translator) ChatAgentsDetailTitle() string {
 	return catalog.Format(t.Locale, "chat.agents.detailTitle", map[string]any{})
 }
-func (t Translator) ChatAgentsFinished(count int) string {
-	return catalog.Format(t.Locale, "chat.agents.finished", map[string]any{"count": count})
-}
-func (t Translator) ChatAgentsFinishedBy(agent string, count int) string {
-	return catalog.Format(t.Locale, "chat.agents.finishedBy", map[string]any{"agent": agent, "count": count})
-}
-func (t Translator) ChatAgentsFinishedByTwo(first string, second string, count int) string {
-	return catalog.Format(t.Locale, "chat.agents.finishedByTwo", map[string]any{"first": first, "second": second, "count": count})
-}
 func (t Translator) ChatAgentsFinishedCount(count int) string {
 	return catalog.Format(t.Locale, "chat.agents.finishedCount", map[string]any{"count": count})
-}
-func (t Translator) ChatAgentsFinishedTask(agent string, task string) string {
-	return catalog.Format(t.Locale, "chat.agents.finishedTask", map[string]any{"agent": agent, "task": task})
 }
 func (t Translator) ChatAgentsGroupCanceled(count int) string {
 	return catalog.Format(t.Locale, "chat.agents.group.canceled", map[string]any{"count": count})

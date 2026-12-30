@@ -193,12 +193,11 @@ const (
 	agentConnectorWidth float32 = 1.25
 )
 
-// The pictures an Agent made are small in its row and in a Turn's summary: the
-// reply shows them, and opening the Agent does too.
+// The pictures an Agent made are small in its row and above a reply that leaves
+// them out. Opening the Agent shows them whole.
 const (
-	agentRowPicture     float32 = 56
-	agentSummaryPicture float32 = 24
-	agentPictureLimit           = 4
+	agentRowPicture   float32 = 56
+	agentPictureLimit         = 4
 )
 
 func agentRowInset(depth int) float32 { return 8 + float32(depth)*14 }
@@ -535,7 +534,7 @@ func (d *desktop) agentRow(ctx *n.Context, view *chatView, a c.ChatAgent, o agen
 				})
 			}
 			if a.Run != nil && len(a.Run.Images) > 0 {
-				n.Row(ctx).Padding(6, 0, 2, 0).Children(func() { d.agentPictures(ctx, view, a.Run.Images, agentRowPicture) })
+				n.Row(ctx).Padding(6, 0, 2, 0).Children(func() { d.agentPictures(ctx, view, a.Run.Images) })
 			}
 		})
 		n.Row(ctx).Height(agentRowAvatar).Shrink(0).AlignItems(n.Center).Children(func() {
@@ -1180,41 +1179,8 @@ func agentRecordOf(activity c.ChatActivity) (agentRecord, bool) {
 	return record, json.Unmarshal(raw, &record) == nil && record.Agent.ID != ""
 }
 
-// agentSummaryRecords lists the tasks that a finished Turn's summary shows: each
-// Agent's last one.
-func agentSummaryRecords(activity c.ChatActivity) []agentRecord {
-	if activity.EventType != "chat.agent.summary" {
-		return nil
-	}
-	var summary struct{ Executions []agentRecord }
-	raw, _ := json.Marshal(activity.Payload)
-	if json.Unmarshal(raw, &summary) != nil {
-		return nil
-	}
-	return slices.DeleteFunc(summary.Executions, func(record agentRecord) bool { return record.Agent.ID == "" })
-}
-
-// agentTask tells one task of an Agent from its others.
-type agentTask struct {
-	turn, agent string
-	round       int
-}
-
-// chatSummedUpAgents finds the tasks that the summary of their Turn shows. They
-// need no row of their own among the Turn's work.
-func chatSummedUpAgents(snapshot *c.ChatThreadSnapshot) map[agentTask]bool {
-	tasks := map[agentTask]bool{}
-	for i := range snapshot.Activities {
-		a := &snapshot.Activities[i]
-		for _, record := range agentSummaryRecords(*a) {
-			tasks[agentTask{(chatTimelineEntry{activity: a}).turnID(), record.Agent.ID, record.Round}] = true
-		}
-	}
-	return tasks
-}
-
-// chatAgentActivity shows a task a Turn gave an Agent. A finished Turn's
-// summary lists its Agents instead, folded when there are several.
+// chatAgentActivity shows a task a Turn gave an Agent, or for a finished Turn's
+// summary, the pictures that its replies leave out.
 func (d *desktop) chatAgentActivity(ctx *n.Context, view *chatView, activity c.ChatActivity) {
 	if view.snapshot == nil {
 		return
@@ -1232,155 +1198,79 @@ func (d *desktop) chatAgentActivity(ctx *n.Context, view *chatView, activity c.C
 		})
 		return
 	}
-	records := agentSummaryRecords(activity)
-	agents := make([]c.ChatAgent, 0, len(records))
-	for _, record := range records {
-		// The summary keeps each Agent as the Turn left it.
-		a := record.Agent
-		if index := slices.IndexFunc(view.snapshot.Agents, func(now c.ChatAgent) bool { return now.ID == a.ID }); index >= 0 {
-			a.Title = view.snapshot.Agents[index].Title
-		}
-		agents = append(agents, a)
-	}
-	rows := func() {
-		for i, a := range agents {
-			d.agentRow(ctx, view, a, agentRowOptions{round: records[i].Round, timeline: true, readOnly: historical})
-		}
-	}
-	single := len(agents) == 1
-	if len(agents) == 0 || single && agentGroupKey(agents[0].Status) != "completed" {
-		root.Children(rows)
+	// The unfolded rows of the Agents show their pictures themselves.
+	if view.expanded["turn:"+(chatTimelineEntry{activity: &activity}).turnID()] {
 		return
 	}
-	t := d.theme
-	open := view.agentListOpen[activity.ID]
-	label := d.agentSummaryLabel(view, agents)
-	pictures := agentSummaryPictures(view, activity, agents)
-	disclosure := n.Local(root, "agents", func() u.AgentDisclosureState { return u.AgentDisclosureState{} })
 	root.Children(func() {
-		header := n.Row(ctx.Key("header")).AlignSelf(n.Start).MaxWidthPercent(100).MinHeight(32).PaddingX(agentRowBleed).MarginX(-agentRowBleed).Gap(8).AlignItems(n.Center)
-		// One Agent opens itself; several unfold into their rows.
-		pressable := !single || !historical
-		if !single {
-			header.Expanded(open)
-		}
-		if pressable && d.chatPressableRow(header, label) {
-			if single {
-				d.openChatAgent(view.snapshot.Thread.WorktreeID, agents[0])
-			} else {
-				if view.agentListOpen == nil {
-					view.agentListOpen = map[string]bool{}
+		n.Row(ctx).FillWidth().Wrap().Gap(6).Children(func() {
+			for _, a := range agentSummary(activity) {
+				if a.Run == nil || len(a.Run.Images) == 0 {
+					continue
 				}
-				view.agentListOpen[activity.ID] = !open
-				ctx.Invalidate()
-			}
-		}
-		header.TextColor(t.Tokens.Color("muted-foreground")).FontSize(t.UIFontSize).Children(func() {
-			n.Row(ctx).Shrink(0).Gap(4).Children(func() {
-				for _, face := range d.agentFaces(view, agents) {
-					d.agentAvatar(ctx.Key(face), face)
+				row := n.Row(ctx.Key(a.ID)).Radius(u.RadiusMD)
+				_, name, _ := d.agentWho(view, a)
+				if !historical && d.chatPressableRow(row, joinAgentMeta(name, agentTitle(a))) {
+					d.openChatAgent(view.snapshot.Thread.WorktreeID, a)
 				}
-			})
-			n.Text(ctx, label).SingleLine().MinWidth(0).FontFeatures("tnum")
-			if elapsed, timed := agentsElapsed(agents); timed && elapsed >= time.Second {
-				n.Text(ctx, d.tr.Elapsed(elapsed)).SingleLine().Shrink(0).FontFeatures("tnum").TextColor(t.Tokens.Color("faint-foreground"))
+				row.Children(func() { d.agentPictures(ctx, view, a.Run.Images) })
 			}
-			d.agentPictures(ctx, view, pictures, agentSummaryPicture)
-			if pressable {
-				d.sourceRowChevron(ctx, open, 14)
-			}
-		})
-		if single {
-			return
-		}
-		// The disclosure clips its content, so it takes in the sides that the rows
-		// draw the pointer's highlight on.
-		n.Column(ctx).MarginX(-agentRowBleed).Children(func() {
-			t.AgentDisclosureWithOptions(ctx, disclosure, open, u.AgentDisclosureOptions{LazyMount: true}, rows).PaddingX(agentRowBleed)
 		})
 	})
 }
 
-// agentSummaryLabel says in one line who worked for a Turn and on what.
-func (d *desktop) agentSummaryLabel(view *chatView, agents []c.ChatAgent) string {
-	tr := d.tr
-	groups := groupAgents(agents)
-	if len(groups) != 1 || groups[0].key != "completed" {
-		parts := []string{tr.ChatAgentsCount(len(agents))}
-		for _, g := range groups {
-			parts = append(parts, d.agentGroupLabel(g.key, len(g.agents)))
-		}
-		return joinAgentMeta(parts...)
-	}
-	var names []string
-	for _, a := range agents {
-		_, name, _ := d.agentWho(view, a)
-		if name == "" {
-			return tr.ChatAgentsFinished(len(agents))
-		}
-		if !slices.Contains(names, name) {
-			names = append(names, name)
-		}
-	}
-	switch {
-	case len(agents) == 1:
-		return tr.ChatAgentsFinishedTask(names[0], agents[0].Title)
-	case len(names) == 1:
-		return tr.ChatAgentsFinishedBy(names[0], len(agents))
-	case len(names) == 2:
-		return tr.ChatAgentsFinishedByTwo(names[0], names[1], len(agents))
-	}
-	// The avatars show who more than two are.
-	return tr.ChatAgentsFinished(len(agents))
-}
-
-// agentsElapsed is the time from the start of the first Agent's work to the end
-// of the last one's.
-func agentsElapsed(agents []c.ChatAgent) (elapsed time.Duration, known bool) {
-	var first, last time.Time
-	for _, a := range agents {
-		if a.Run == nil || a.Run.StartedAt == nil || a.Run.CompletedAt == nil {
-			return 0, false
-		}
-		start, startErr := time.Parse(time.RFC3339Nano, *a.Run.StartedAt)
-		end, endErr := time.Parse(time.RFC3339Nano, *a.Run.CompletedAt)
-		if startErr != nil || endErr != nil {
-			return 0, false
-		}
-		if first.IsZero() || start.Before(first) {
-			first = start
-		}
-		if end.After(last) {
-			last = end
-		}
-	}
-	return max(0, last.Sub(first)), len(agents) > 0
-}
-
-// agentSummaryPictures lists the images that Agents made for a Turn, and none if
-// the Turn's replies show as many. A reply can show a copy at another path, so
-// their paths do not tell.
-func agentSummaryPictures(view *chatView, summary c.ChatActivity, agents []c.ChatAgent) []c.ChatActivity {
-	var pictures []c.ChatActivity
-	for _, a := range agents {
-		if a.Run != nil {
-			pictures = append(pictures, a.Run.Images...)
-		}
-	}
-	if len(pictures) == 0 {
+// agentSummary lists the Agents of a finished Turn's summary as the Turn left them.
+func agentSummary(activity c.ChatActivity) []c.ChatAgent {
+	var summary struct{ Executions []agentRecord }
+	raw, _ := json.Marshal(activity.Payload)
+	if json.Unmarshal(raw, &summary) != nil {
 		return nil
 	}
+	var agents []c.ChatAgent
+	for _, record := range summary.Executions {
+		if record.Agent.ID != "" {
+			agents = append(agents, record.Agent)
+		}
+	}
+	return agents
+}
+
+// foldedAgents lists the Agents whose rows a Turn's header hides.
+func (view *chatView) foldedAgents(members []chatTurnRow) []c.ChatAgent {
+	var agents []c.ChatAgent
+	for _, member := range members {
+		if member.entry == nil || member.entry.activity == nil {
+			continue
+		}
+		if record, ok := agentRecordOf(*member.entry.activity); ok {
+			a, _ := record.current(view.snapshot.Agents)
+			agents = append(agents, a)
+		}
+	}
+	return agents
+}
+
+// agentPicturesUnseen reports whether the Agents of a Turn's summary made more
+// images than the Turn's replies show. A reply can show a copy at another path, so
+// their paths do not tell.
+func agentPicturesUnseen(messages []c.ChatMessage, summary c.ChatActivity) bool {
+	made := 0
+	for _, a := range agentSummary(summary) {
+		if a.Run != nil {
+			made += len(a.Run.Images)
+		}
+	}
+	if made == 0 {
+		return false
+	}
 	shown, turn := 0, (chatTimelineEntry{activity: &summary}).turnID()
-	for i := range view.snapshot.Messages {
-		entry := chatTimelineEntry{message: &view.snapshot.Messages[i]}
+	for i := range messages {
+		entry := chatTimelineEntry{message: &messages[i]}
 		if entry.message.Role == "assistant" && !entry.reasoning() && entry.turnID() == turn {
 			shown += strings.Count(entry.message.Content, "![")
 		}
 	}
-	if shown >= len(pictures) {
-		return nil
-	}
-	return pictures
+	return shown < made
 }
 
 // activeAgents counts the Agents a Chat waits for itself, not those of its
@@ -1508,15 +1398,12 @@ func (d *desktop) chatAttentionButton(ctx *n.Context, attention agentAttention) 
 
 // agentPictures shows the first images an Agent made as small squares. They are
 // part of the row they are in, which opens the Agent.
-func (d *desktop) agentPictures(ctx *n.Context, view *chatView, images []c.ChatActivity, size float32) {
+func (d *desktop) agentPictures(ctx *n.Context, view *chatView, images []c.ChatActivity) {
 	if len(images) == 0 {
 		return
 	}
 	t := d.theme
 	radius := float32(u.RadiusMD)
-	if size == agentSummaryPicture {
-		radius = u.RadiusSM
-	}
 	row := n.Row(ctx.Key("pictures")).Shrink(0).Gap(6)
 	states := *n.Local(row, "images", func() map[string]*chatGeneratedImageState { return map[string]*chatGeneratedImageState{} })
 	row.Children(func() {
@@ -1532,7 +1419,7 @@ func (d *desktop) agentPictures(ctx *n.Context, view *chatView, images []c.ChatA
 			if state.failed {
 				continue
 			}
-			n.Box(ctx.Key(image.ID)).Size(size, size).Shrink(0).Radius(radius).Clip().Background(t.Tokens.Color("sunken")).AccessHidden(true).Children(func() {
+			n.Box(ctx.Key(image.ID)).Size(agentRowPicture, agentRowPicture).Shrink(0).Radius(radius).Clip().Background(t.Tokens.Color("sunken")).AccessHidden(true).Children(func() {
 				if state.image != nil {
 					n.Image(ctx, state.image).Fill().Fit(n.Cover)
 				}

@@ -8,49 +8,50 @@ import (
 	c "github.com/JonZhang3/hearth/internal/contracts"
 )
 
-// An Agent's image shows once: in the reply, or as a thumbnail in the summary of
-// a Turn whose reply leaves it out.
-func TestAgentSummaryLeavesImagesToTheReply(t *testing.T) {
-	summary := c.ChatActivity{TurnID: "turn", EventType: "chat.agent.summary"}
-	agents := []c.ChatAgent{{ID: "agent", Run: &c.ChatAgentRun{Images: []c.ChatActivity{{ID: "image"}}}}}
-	for reply, want := range map[string]int{
-		"Saved to assets/moon.png.":         1,
-		"Here it is.\n\n![Moon](/copy.png)": 0,
+// A finished Turn folds its Agents' rows behind its header, which shows who they
+// were. A failed one stays in view. The Provider's own calls that started them have no
+// row, and the summary has one only for images that the reply leaves out.
+func TestFinishedTurnFoldsItsAgents(t *testing.T) {
+	now := "2026-01-01T00:00:00Z"
+	task := func(id, status string) c.ChatActivity {
+		return c.ChatActivity{ID: id, TurnID: "turn", Ordinal: 2, EventType: "chat.agent.execution", Status: "done", Payload: map[string]any{"runId": "call-" + id, "agent": map[string]any{"id": id, "status": status}}}
+	}
+	image := map[string]any{"id": "good", "status": "completed", "run": map[string]any{"images": []any{map[string]any{"id": "image"}}}}
+	for reply, want := range map[string]string{
+		"Saved to assets/moon.png.":         "folded(good) bad summary reply",
+		"Here it is.\n\n![Moon](/copy.png)": "folded(good) bad reply",
 	} {
-		view := &chatView{snapshot: &c.ChatThreadSnapshot{Messages: []c.ChatMessage{
-			{TurnID: "earlier", Role: "assistant", Content: "![Other](/other.png)"},
-			{TurnID: "turn", Role: "assistant", Content: reply},
-		}}}
-		if got := len(agentSummaryPictures(view, summary, agents)); got != want {
-			t.Errorf("%q: %d thumbnails, want %d", reply, got, want)
+		snapshot := &c.ChatThreadSnapshot{
+			Thread: c.ChatThread{Status: "idle", LatestTurn: &c.ChatLatestTurn{TurnID: "turn", State: "done", RequestedAt: now, CompletedAt: &now}},
+			Messages: []c.ChatMessage{
+				{ID: "question", TurnID: "turn", Ordinal: 1, Role: "user", Content: "Draw a moon", Status: "done"},
+				{ID: "reply", TurnID: "turn", Ordinal: 3, Role: "assistant", Stream: "assistant", Content: reply, Status: "done"},
+			},
+			Activities: []c.ChatActivity{
+				{ID: "call", TurnID: "turn", Ordinal: 2, Kind: "tool", Status: "done", ToolCallID: "call-good", Tool: &c.ChatToolPresentation{Action: "agent"}},
+				task("good", "completed"), task("bad", "failed"),
+				{ID: "summary", TurnID: "turn", Ordinal: 4, EventType: "chat.agent.summary", Status: "done", Payload: map[string]any{"executions": []any{map[string]any{"agent": image}}}},
+			},
 		}
-	}
-}
-
-// A finished Turn shows each task once: in its summary, or in a row of its own if
-// the Agent went on with another task in the same Turn. Before the summary is there,
-// every task has its row. The Provider's own calls that started the tasks have none.
-func TestFinishedTurnShowsEachAgentTaskOnce(t *testing.T) {
-	task := func(id, agent string, round int) c.ChatActivity {
-		return c.ChatActivity{ID: id, TurnID: "turn", EventType: "chat.agent.execution", Payload: map[string]any{"runId": "call-" + id, "round": round, "agent": map[string]any{"id": agent}}}
-	}
-	call := c.ChatActivity{ID: "call", TurnID: "turn", Kind: "tool", Status: "done", ToolCallID: "call-other", Tool: &c.ChatToolPresentation{Action: "agent"}}
-	snapshot := &c.ChatThreadSnapshot{Activities: []c.ChatActivity{call, task("first", "a", 1), task("second", "a", 2), task("other", "b", 1)}}
-	shown := func() string {
-		var ids []string
+		var shown []string
+		header := 0
 		for _, row := range projectChatTurnRows(snapshot, chatTimelineEntries(snapshot), false) {
-			ids = append(ids, row.entry.activity.ID)
+			switch {
+			case row.kind == "worked":
+				header = len((&chatView{snapshot: snapshot}).foldedAgents(row.members))
+			case row.kind == "folded":
+				for _, member := range row.members {
+					shown = append(shown, "folded("+member.entry.activity.ID+")")
+				}
+			case row.entry != nil && row.entry.activity != nil:
+				shown = append(shown, row.entry.activity.ID)
+			case row.entry != nil && row.entry.message.Role == "assistant":
+				shown = append(shown, row.entry.message.ID)
+			}
 		}
-		return strings.Join(ids, " ")
-	}
-	if got := shown(); got != "first second other" {
-		t.Errorf("before the summary: %s", got)
-	}
-	snapshot.Activities = append(snapshot.Activities, c.ChatActivity{ID: "summary", TurnID: "turn", EventType: "chat.agent.summary", Payload: map[string]any{"executions": []any{
-		map[string]any{"round": 2, "agent": map[string]any{"id": "a"}}, map[string]any{"round": 1, "agent": map[string]any{"id": "b"}},
-	}}})
-	if got := shown(); got != "first summary" {
-		t.Errorf("with the summary: %s", got)
+		if got := strings.Join(shown, " "); got != want || header != 1 {
+			t.Errorf("%q: %q with %d Agents in the header, want %q with one", reply, got, header, want)
+		}
 	}
 }
 

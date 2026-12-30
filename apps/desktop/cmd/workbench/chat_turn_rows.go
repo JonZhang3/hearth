@@ -182,10 +182,8 @@ func projectChatTurnRows(snapshot *c.ChatThreadSnapshot, entries []chatTimelineE
 	entries = unique
 	activeTaskTurn := activeChatTaskTurn(snapshot.Thread)
 	agentRuns := map[[2]string]bool{}
-	// The entries leave out the tasks that a summary shows, whose calls stay hidden too.
-	for i := range snapshot.Activities {
-		e := chatTimelineEntry{activity: &snapshot.Activities[i]}
-		if a := e.activity; a.EventType == "chat.agent.execution" {
+	for _, e := range entries {
+		if a := e.activity; a != nil && a.EventType == "chat.agent.execution" {
 			if run, ok := a.Payload["runId"].(string); ok {
 				agentRuns[[2]string{e.turnID(), run}] = true
 				if agent, ok := a.Payload["agent"].(map[string]any); ok {
@@ -254,6 +252,10 @@ func projectChatTurnRows(snapshot *c.ChatThreadSnapshot, entries []chatTimelineE
 			continue
 		}
 		if a := entry.activity; a != nil && a.Tool != nil && a.Tool.Action == "agent" && (agentRuns[[2]string{entry.turnID(), a.ToolCallID}] || agentRuns[[2]string{entry.turnID(), toolText(a.Payload["agentId"])}]) && a.Status != "failed" && a.Status != "declined" {
+			continue
+		}
+		// The Agents' own rows tell the rest of what a summary lists.
+		if entry.agentSummary() && !agentPicturesUnseen(snapshot.Messages, *entry.activity) {
 			continue
 		}
 		progress := false
@@ -415,6 +417,12 @@ func projectChatTurnRows(snapshot *c.ChatThreadSnapshot, entries []chatTimelineE
 		}
 		if row.kind == "" && entry.message != nil && entry.message.ProposedPlan {
 			continue
+		}
+		// An Agent that failed stays in view, as its Turn's errors do.
+		if a := entry.activity; row.kind == "" && a != nil {
+			if record, ok := agentRecordOf(*a); ok && agentGroupKey(record.Agent.Status) == "failed" {
+				continue
+			}
 		}
 		// Settled tool results belong in the fold. Live work and user requests stay visible.
 		if row.kind == "tools" && (awaiting[""] || awaiting[turn] || slices.ContainsFunc(row.members, func(member chatTurnRow) bool {
@@ -918,7 +926,7 @@ func (d *desktop) renderChatTurnRow(ctx *n.Context, view *chatView, row chatTurn
 			}
 		}
 		// The rows the header hides render in place, under its expansion.
-		d.chatProcessDisclosure(ctx, view, row.id, label, row.kind, len(row.members) > 0, nil)
+		d.chatProcessDisclosure(ctx, view, row.id, label, row.kind, len(row.members) > 0, view.foldedAgents(row.members), nil)
 	case "folded":
 		root := n.Column(ctx).Key(row.id).FillWidth()
 		state := n.Local(root, "folded-turn", func() u.AgentDisclosureState { return u.AgentDisclosureState{} })
@@ -946,7 +954,7 @@ func (d *desktop) renderChatTurnRow(ctx *n.Context, view *chatView, row chatTurn
 			if row.toolLive && !row.hideThinking && message.Status == "streaming" {
 				label = tr.ChatThinking()
 			}
-			d.chatProcessDisclosure(ctx, view, row.id, label, "", true, func() { d.chatMarkdown(ctx, view, *message) })
+			d.chatProcessDisclosure(ctx, view, row.id, label, "", true, nil, func() { d.chatMarkdown(ctx, view, *message) })
 		} else if result, ok := entry.commandResult(); ok {
 			d.chatCommandResult(ctx, row.id, view.snapshot.Thread.WorktreeID, entry.message.ID, result)
 		} else if entry.message != nil {
@@ -1026,7 +1034,7 @@ func (view *chatView) collapseDisclosure(id string) {
 	}
 }
 
-func (d *desktop) chatProcessDisclosure(ctx *n.Context, view *chatView, id, label, phase string, expandable bool, content func()) {
+func (d *desktop) chatProcessDisclosure(ctx *n.Context, view *chatView, id, label, phase string, expandable bool, agents []c.ChatAgent, content func()) {
 	t := d.theme
 	if view.expanded == nil {
 		view.expanded = map[string]bool{}
@@ -1082,8 +1090,17 @@ func (d *desktop) chatProcessDisclosure(ctx *n.Context, view *chatView, id, labe
 				tone = t.Tokens.Color("faint-foreground")
 			}
 			if expandable {
-				trigger := t.Button(ctx, u.ButtonOptions{Label: label, Variant: u.ButtonGhost, Size: "sm", Children: func() {
+				spoken := label
+				for _, a := range agents {
+					_, name, _ := d.agentWho(view, a)
+					spoken = joinAgentMeta(spoken, name)
+				}
+				trigger := t.Button(ctx, u.ButtonOptions{Label: spoken, Variant: u.ButtonGhost, Size: "sm", Children: func() {
 					drawLabel()
+					// Who worked behind the header; unfolded, their rows tell it.
+					if !open && len(agents) > 0 {
+						d.agentMarks(ctx.Key("agents"), view, agents, 16)
+					}
 					icon := "ArrowRight01Icon"
 					if open {
 						icon = "ArrowDown01Icon"
