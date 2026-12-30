@@ -43,7 +43,11 @@ func ParseViewTab(data []byte) (ViewTab, error) {
 	case "pasted-text":
 		tab = &PastedTextTab{ViewTabBase: o.tabBase("pasted-text", true), WorktreeID: o.text("worktreeId", 1, -1), ThreadID: o.text("threadId", 1, -1), PasteID: o.text("pasteId", 1, -1)}
 	case "subagent":
-		tab = &SubagentTab{ViewTabBase: o.tabBase("subagent", true), WorktreeID: o.text("worktreeId", 1, -1), ParentThreadID: o.text("parentThreadId", 1, -1), AgentID: o.text("agentId", 0, -1)}
+		agents := &SubagentTab{ViewTabBase: o.tabBase("subagent", true), WorktreeID: o.text("worktreeId", 1, -1), ParentThreadID: o.text("parentThreadId", 1, -1), AgentID: o.text("agentId", 0, -1)}
+		if _, exists := o.fields["hearthmates"]; exists {
+			agents.Hearthmates = o.boolean("hearthmates")
+		}
+		tab = agents
 	case "side-chat":
 		tab = &SideChatTab{ViewTabBase: o.tabBase("side-chat", true), WorktreeID: o.text("worktreeId", 1, -1), ParentThreadID: o.text("parentThreadId", 1, -1), ThreadID: o.text("threadId", 0, -1)}
 	case "simulator":

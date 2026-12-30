@@ -374,7 +374,12 @@ func (d *desktop) chatAttachmentContext(ctx *n.Context, view *chatView, item c.C
 				mark, brand := d.pluginGlyph(item.PluginID, t.Tokens.Color("foreground"))
 				n.Icon(ctx, mark).Size(16, 16).Shrink(0).TextColor(brand)
 			case item.Kind == c.ChatContextAgent:
-				d.agentMark(ctx, d.providerInstanceKind(item.ProviderInstanceID), 16)
+				kind := d.providerInstanceKind(item.ProviderInstanceID)
+				if item.Avatar != "" {
+					d.agentPortrait(ctx, item.Avatar, kind, 18)
+				} else {
+					d.agentMark(ctx, kind, 16)
+				}
 			default:
 				n.Icon(ctx, icons.Get("Attachment01Icon", false)).Size(16, 16).Shrink(0)
 			}

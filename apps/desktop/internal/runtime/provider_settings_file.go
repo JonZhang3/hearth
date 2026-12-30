@@ -58,10 +58,14 @@ type providerFileModel struct {
 	Options  *map[string]any `toml:"options,omitempty"`
 }
 
-// providerFileAgentModel is a model and the work the user finds it suits.
+// providerFileAgentModel is a model and the work the user finds it suits. With a
+// name it is a role.
 type providerFileAgentModel struct {
+	Name   string `toml:"name,omitempty"`
+	Avatar string `toml:"avatar,omitempty"`
 	providerFileModel
-	UseFor string `toml:"use_for,omitempty"`
+	UseFor       string `toml:"use_for,omitempty"`
+	Instructions string `toml:"instructions,multiline,omitempty"`
 }
 
 type providerFileInstance struct {
@@ -228,7 +232,7 @@ func parseProviderSettings(raw []byte, home string) (providerSettingsState, erro
 		settings["promptSuggestionModel"] = doc.Chat.PromptSuggestionModel.selection()
 		models := []map[string]any{}
 		for _, entry := range doc.Chat.AgentModels {
-			models = append(models, map[string]any{"model": entry.selection(), "useFor": entry.UseFor})
+			models = append(models, map[string]any{"model": entry.selection(), "useFor": entry.UseFor, "name": entry.Name, "avatar": entry.Avatar, "instructions": entry.Instructions})
 		}
 		settings["agentModels"] = models
 	}
@@ -587,7 +591,7 @@ func providerSettingsEdits(previous, next c.ProviderApplicationSettings) ([]prov
 		if len(next.AgentModels) > 0 {
 			entries := make([]providerFileAgentModel, len(next.AgentModels))
 			for i, entry := range next.AgentModels {
-				entries[i] = providerFileAgentModel{*fileModel(&entry.Model), entry.UseFor}
+				entries[i] = providerFileAgentModel{Name: entry.Name, Avatar: entry.Avatar, providerFileModel: *fileModel(&entry.Model), UseFor: entry.UseFor, Instructions: entry.Instructions}
 			}
 			value = entries
 		}

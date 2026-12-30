@@ -41,14 +41,15 @@ func agentTools() []agentTool {
 		}
 		tools = append(tools, agentTool{name, description, schema, method})
 	}
-	add("create_agent", "create", "Create a managed child agent for a focused task. The child runs independently and reports completion back to this conversation, so do not poll it with list_agents or ask it to report. It sees only the prompt, so include what it needs to know. By default it is the same agent and model as you. Pass agent and model to give the task to another, when the user asks for one or their settings name it for this work. Children share your worktree unless you pass workspace.", map[string]string{
-		"agent":  "ID of the agent, such as codex or claude. Defaults to the agent of this conversation, or the one that offers model.",
-		"model":  "ID of the model. Defaults to the agent's own default.",
-		"effort": "Reasoning effort, one of those list_agent_models names for the model.",
+	add("create_agent", "create", "Create a managed child agent for a focused task. The child runs independently and its result comes to you in a message by itself after you end your reply. The task is then the child's: do not work on it yourself too, not even to check it meanwhile, unless the user asked for both. Go on only with work you did not hand over. If there is none, say briefly who has the task and end your reply: do not wait for the child, poll it with list_agents, read it with read_thread or ask it to report. It sees only the prompt, so include what it needs to know. By default it is the same agent and model as you. Pass agent and model, or the profile of a role the user set up, to give the task to another, when the user asks for one or their settings name it for this work. Children share your worktree unless you pass workspace.", map[string]string{
+		"agent":   "ID of the agent, such as codex or claude. Defaults to the agent of this conversation, or the one that offers model.",
+		"model":   "ID of the model. Defaults to the agent's own default.",
+		"profile": "Name of a role from the user's settings, such as the user or the settings give it. The role brings its own agent, model and way of working, so don't pass agent, model or effort with it.",
+		"effort":  "Reasoning effort, one of those list_agent_models names for the model.",
 		"workspace": "Pass worktree to give the child a new branch and Git worktree of its own, made from your current commit without uncommitted changes. " +
 			"Use it when children change files at the same time or try different versions. Tell the child to commit its work. Its result names the branch: you review and merge it.",
 	}, "title", "prompt")
-	add("list_agent_models", "models", "List the agents and models create_agent can use, and what the user finds them suited for. Not needed when the user or their settings already named the model.", map[string]string{"query": "Only models whose ID or name contains this."})
+	add("list_agent_models", "models", "List the agents and models create_agent can use, and what the user finds them suited for, with the user's roles. Not needed when the user or their settings already named the model.", map[string]string{"query": "Only models whose ID or name contains this."})
 	add("send_agent_input", "prompt", "Queue additional instructions for a managed child agent. Its result is reported back to this conversation when it finishes.", nil, "agent_id", "prompt")
 	add("list_agents", "list", "List this conversation's agents, their models and status. An agent that is waiting needs an answer or approval from the user, who sees the request in this conversation.", nil)
 	add("manage_agent", "action", "Cancel, detach or archive a managed child agent. Archiving also removes the worktree and branch made for it once nothing in them is unmerged or uncommitted.", nil, "agent_id", "action")
@@ -70,8 +71,8 @@ func (s *ChatService) callAgentTool(ctx context.Context, parent string, t agentT
 		return s.readThreadTool(ctx, parent, arguments)
 	}
 	var fields struct {
-		Title, Prompt, Action, Agent, Model, Effort, Workspace, Query string
-		AgentID                                                       string `json:"agent_id"`
+		Title, Prompt, Action, Agent, Model, Effort, Profile, Workspace, Query string
+		AgentID                                                                string `json:"agent_id"`
 	}
 	if len(arguments) > 0 {
 		if err := json.Unmarshal(arguments, &fields); err != nil {
@@ -82,7 +83,7 @@ func (s *ChatService) callAgentTool(ctx context.Context, parent string, t agentT
 	var err error
 	switch t.method {
 	case "create":
-		result, err = s.requestAgent(ctx, parent, fields.Title, fields.Prompt, fields.Agent, fields.Model, fields.Effort, fields.Workspace)
+		result, err = s.requestAgent(ctx, parent, agentChoice{fields.Agent, fields.Model, fields.Effort, fields.Profile}, fields.Title, fields.Prompt, fields.Workspace)
 	case "models":
 		result, err = s.listAgentModels(parent, fields.Query)
 	default:
@@ -90,9 +91,15 @@ func (s *ChatService) callAgentTool(ctx context.Context, parent string, t agentT
 		result, err = s.handleAgent(ctx, c.Request{ID: uuid.NewString(), Method: "chat.agents." + t.method, Params: q})
 	}
 	if agents, ok := result.([]c.ChatAgent); ok {
-		// The user answers a child's request; its details are not for the parent.
+		// The user answers a child's request; its details are not for the parent. What
+		// a child reported reaches the parent as its result, once.
 		for i := range agents {
 			agents[i].Request = nil
+			if agents[i].Run != nil {
+				run := *agents[i].Run
+				run.Report = ""
+				agents[i].Run = &run
+			}
 		}
 	}
 	if err != nil {
@@ -158,7 +165,7 @@ func (s *ChatService) prepareNamedAgentLaunch(ctx context.Context, cfg c.Provide
 	if cfg.Kind == "opencode" {
 		launch.openCodeAgent = &openCodeAgentBinding{}
 	}
-	launch.browserPolicy = s.browserPolicy(thread)
+	launch.browserPolicy, launch.role = s.browserPolicy(thread), roleInstructions(thread)
 	browserName := c.HearthBrowserMCPServer
 	if launch.browserPolicy == browserRoutingInstruction && (cfg.Kind == "codex" || cfg.Kind == "claude" || cfg.Kind == "antigravity" || cfg.Kind == "grok") {
 		browserName, err = launch.browserServerName(ctx, cfg, cwd, env, args, source)

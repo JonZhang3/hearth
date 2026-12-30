@@ -27,7 +27,7 @@ import (
 // switchStandIn is a Provider stand-in for the tests every Provider must pass.
 // It gives each session it starts an ID of its own, refuses to resume one it
 // does not know, and writes every message it takes to the file "prompts" of its
-// directory, as a switchPrompt per line. It answers "<instance>:<last line of the
+// directory, as a switchPrompt per line, with the system instructions the session has then. It answers "<instance>:<last line of the
 // message>", passing over what Hearth added to it. While the file "refuse" exists it takes no message, and while
 // "hold" exists it does not finish an answer. What a Provider takes into its
 // history besides messages comes at the start of the next one it logs.
@@ -47,7 +47,7 @@ type switchStandIn struct {
 	home func(config *c.ProviderInstanceConfig, dir string)
 }
 
-type switchPrompt struct{ Session, Text string }
+type switchPrompt struct{ Session, Text, System string }
 
 const switchPrelude = `import glob, json, os, sys, time, uuid
 root = os.path.dirname(os.path.realpath(__file__))
@@ -56,8 +56,9 @@ if '--version' in sys.argv:
     print('99.0.0'); sys.exit(0)
 def exists(name): return os.path.exists(os.path.join(root, name))
 def out(**event): print(json.dumps(event), flush=True)
+told = {} # The system instructions of each session.
 def take(session, text):
-    with open(os.path.join(root, 'prompts'), 'a') as log: log.write(json.dumps({'session': session, 'text': text}) + '\n')
+    with open(os.path.join(root, 'prompts'), 'a') as log: log.write(json.dumps({'session': session, 'text': text, 'system': told.get(session, '')}) + '\n')
     return instance + ':' + text.split('\n\n<hearth-system>')[0].strip().split('\n')[-1]
 def hold():
     while exists('hold'): time.sleep(.005)
@@ -82,7 +83,9 @@ for line in sys.stdin:
         session = params['threadId']
         if not glob.glob(os.path.join(day, '*' + session + '.jsonl')):
             out(id=event['id'], error={'code':-32600,'message':'no rollout found'}); continue
-    if method in ('thread/start', 'thread/resume'): result = {'thread':{'id':session},'model':'fixture/model'}
+    if method in ('thread/start', 'thread/resume'):
+        told[session] = params.get('developerInstructions', '')
+        result = {'thread':{'id':session},'model':'fixture/model'}
     if method == 'turn/start':
         if exists('refuse'):
             out(id=event['id'], error={'code':-32000,'message':'refused'}); continue
@@ -119,6 +122,7 @@ session = argument('--resume')
 if session and not os.path.exists(os.path.join(projects, session + '.jsonl')):
     print('No conversation found with session ID: ' + session, file=sys.stderr); sys.exit(1)
 session = session or str(uuid.uuid4())
+told[session] = argument('--append-system-prompt')
 def say(**event): out(session_id=session, **event)
 for line in sys.stdin:
     event = json.loads(line)
@@ -140,6 +144,7 @@ if journal and not os.path.exists(journal):
     print('no such session', file=sys.stderr); sys.exit(1)
 journal = journal or os.path.join(root, str(uuid.uuid4()) + '.jsonl')
 session = os.path.basename(journal)[:-len('.jsonl')]
+if '--append-system-prompt' in sys.argv: told[session] = sys.argv[sys.argv.index('--append-system-prompt') + 1]
 open(journal, 'a').write('{}\n')
 for line in sys.stdin:
     event = json.loads(line)
@@ -195,6 +200,7 @@ for line in sys.stdin:
         open(path(session), 'w').close()
         result = {'sessionId':session, 'configOptions':options()}
     if method == 'session/resume': result = {'configOptions':options()}
+    if method in ('session/new', 'session/resume'): told[session] = params.get('_meta', {}).get('antigravity', {}).get('systemPrompt', {}).get('append', '')
     if method == 'session/set_config_option': result = {'configOptions':options(**{params['configId']:params['value']})}
     if method == 'session/fork':
         kept, session = open(path(session)).readlines(), str(uuid.uuid4())
@@ -265,7 +271,10 @@ for line in sys.stdin:
     session = params.get('sessionId')
     if session and not known(session):
         fail(id, -32602, 'session not found'); continue
-    if method == 'session/new': result = {'sessionId':create(), 'configOptions':options()}
+    if method == 'session/new':
+        result = {'sessionId':create(), 'configOptions':options()}
+        # A session keeps the instructions it began with.
+        open(os.path.join(root, 'rules-' + result['sessionId']), 'w').write(params.get('_meta', {}).get('rules', ''))
     if method == 'session/resume': result = {'configOptions':options()}
     if method == 'session/set_config_option': result = {'configOptions':options(**{params['configId']:params['value']})}
     if method == '_x.ai/models/list': result = {'result':{'availableModels':[{'modelId':'fixture-model', '_meta':{'totalContextTokens':200000}}]}}
@@ -288,6 +297,8 @@ for line in sys.stdin:
         if exists('refuse'):
             fail(id, -32603, 'refused'); continue
         text = '\n\n'.join(part['text'] for part in params['prompt'] if part['type'] == 'text')
+        rules = os.path.join(root, 'rules-' + session)
+        if os.path.exists(rules): told[session] = open(rules).read()
         reply = take(session, text)
         open(path(session), 'a').write(json.dumps(['user', text]) + '\n' + json.dumps(['reply', reply]) + '\n')
         out(jsonrpc='2.0', method='session/update', params={'sessionId':session, 'update':{'sessionUpdate':'agent_message_chunk', 'content':{'type':'text', 'text':reply}}})
@@ -322,11 +333,12 @@ type switchServer struct {
 
 	mu       sync.Mutex
 	sessions map[string][]string // The messages of each, as its protocol lists them.
+	told     map[string]string   // The system instructions of each.
 	streams  map[chan string]bool
 }
 
 func newSwitchServer(t *testing.T, dir, instance string) *switchServer {
-	return &switchServer{t: t, dir: dir, instance: instance, sessions: map[string][]string{}, streams: map[chan string]bool{}}
+	return &switchServer{t: t, dir: dir, instance: instance, sessions: map[string][]string{}, told: map[string]string{}, streams: map[chan string]bool{}}
 }
 
 // send writes one event to every open stream.
@@ -375,9 +387,9 @@ func (s *switchServer) take(session, text string) (string, bool) {
 	if _, err := os.Stat(filepath.Join(s.dir, "refuse")); err == nil {
 		return "", false
 	}
-	raw, _ := json.Marshal(switchPrompt{Session: session, Text: text})
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	raw, _ := json.Marshal(switchPrompt{Session: session, Text: text, System: s.told[session]})
 	file, err := os.OpenFile(filepath.Join(s.dir, "prompts"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
 	if err != nil {
 		s.t.Error(err)
@@ -420,6 +432,13 @@ func (s *switchServer) keep(session string, rows ...string) {
 	s.sessions[session] = append(s.sessions[session], rows...)
 }
 
+// tell replaces the system instructions of a session.
+func (s *switchServer) tell(session, instructions string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.told[session] = instructions
+}
+
 func (s *switchServer) serveOpenCode1(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	switch r.Method + " " + r.URL.Path {
@@ -441,8 +460,8 @@ func (s *switchServer) serveOpenCode1(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.WriteString(w, "["+strings.Join(messages, ",")+"]")
 	case rest == "prompt_async":
 		var prompt struct {
-			MessageID string
-			Parts     []struct{ Type, Text string }
+			MessageID, System string
+			Parts             []struct{ Type, Text string }
 		}
 		_ = json.NewDecoder(r.Body).Decode(&prompt)
 		var text []string
@@ -451,6 +470,7 @@ func (s *switchServer) serveOpenCode1(w http.ResponseWriter, r *http.Request) {
 				text = append(text, part.Text)
 			}
 		}
+		s.tell(session, prompt.System)
 		reply, taken := s.take(session, strings.Join(text, "\n\n"))
 		if !taken {
 			http.Error(w, "refused", http.StatusBadRequest)
@@ -503,6 +523,13 @@ func (s *switchServer) serveOpenCode2(w http.ResponseWriter, r *http.Request) {
 		return
 	case "GET /api/event":
 		s.stream(w, r, "data: {\"type\":\"server.connected\"}\n\n")
+		return
+	}
+	if session, rest, _, ok := s.known(r.URL.Path, "/api/experimental/session/"); ok && strings.HasPrefix(rest, "instructions/") {
+		var entry struct{ Value string } // Stays empty when it is deleted.
+		_ = json.NewDecoder(r.Body).Decode(&entry)
+		s.tell(session, entry.Value)
+		_, _ = io.WriteString(w, `{}`)
 		return
 	}
 	session, rest, messages, ok := s.known(r.URL.Path, "/api/session/")
@@ -1276,6 +1303,128 @@ func TestPickedAgentNeedsNoQuestion(t *testing.T) {
 	if asks, err := f.storage.chatAsksForAgent(t.Context(), "chat", to.id()); err != nil || asks {
 		t.Fatalf("the permission outlived its message: %v %v", asks, err)
 	}
+}
+
+// A role works with its own model and as the user wrote for it, for every task and
+// after a compaction. Only the role reads that, and a child keeps what it began
+// with. A role that is gone or can't work is refused, never replaced.
+func TestRoleWorksAsTheUserSetItUp(t *testing.T) {
+	t.Parallel()
+	eachSwitch(t, func(t *testing.T, from, to switchStandIn) {
+		f := newSwitchFixture(t, from, to)
+		set := func(roles ...c.AgentModel) {
+			t.Helper()
+			settings, err := f.storage.GetProviderApplicationSettings()
+			if err != nil {
+				t.Fatal(err)
+			}
+			settings.AgentModels = roles
+			if _, err := f.storage.SaveProviderApplicationSettings(*settings); err != nil {
+				t.Fatal(err)
+			}
+		}
+		role := c.AgentModel{Name: "Reviewer", Avatar: "stone", UseFor: "reviewing code", Instructions: "Only report problems", Model: c.ModelSelection{InstanceID: to.id(), Model: to.model}}
+		// A role takes work also when it has the model of the Chat itself.
+		own := c.AgentModel{Name: "Twin", Instructions: "Work as the twin", Model: c.ModelSelection{InstanceID: from.id(), Model: from.model}}
+		away := c.AgentModel{Name: "Away", Model: c.ModelSelection{InstanceID: to.id(), Model: "gone"}}
+		set(role, own, away)
+		tools := map[string]agentTool{}
+		for _, tool := range agentTools() {
+			tools[tool.Name] = tool
+		}
+		call := func(tool string, arguments map[string]string) (string, error) {
+			return f.service.callAgentTool(t.Context(), "chat", tools[tool], json.RawMessage(mcpJSON(arguments)))
+		}
+		asks := func(id, content string) error {
+			document, _ := json.Marshal(map[string]any{"contexts": []c.ChatFileContext{c.NewProfileReference("ref", role)}})
+			_, err := f.service.StartTurn(c.ChatSendInput{ThreadID: "chat", CommandID: id, MessageID: id, Content: content, Document: document, CreatedAt: chatNow()})
+			return err
+		}
+		release := f.mark(from, "hold")
+		if err := asks("alpha", "alpha @Reviewer"); err != nil {
+			t.Fatal(err)
+		}
+		waitUntil(t, from.name+" has the message", func() bool { return len(f.prompts(from)) == 1 })
+		text := f.prompts(from)[0].Text
+		if !strings.Contains(text, `profile: "Reviewer"`) || !strings.Contains(text, "reviewing code") || strings.Contains(text, role.Instructions) {
+			t.Fatalf("the agent should know the role without its instructions:\n%s", text)
+		}
+		for _, refused := range []map[string]string{{"profile": "Nobody"}, {"profile": "Away"}, {"profile": "Reviewer", "agent": from.id()}} {
+			refused["title"], refused["prompt"] = "refused", "refused"
+			if text, err := call("create_agent", refused); err == nil {
+				t.Fatalf("%v got work: %s", refused, text)
+			}
+		}
+		text, err := call("create_agent", map[string]string{"title": "bravo", "prompt": "bravo", "profile": "reviewer"})
+		if err != nil {
+			t.Fatal(text, err)
+		}
+		var child c.ChatAgent
+		if err := json.Unmarshal([]byte(text), &child); err != nil {
+			t.Fatal(err)
+		}
+		if list, err := call("list_agents", nil); err != nil || child.Profile == nil || child.Profile.Name != "Reviewer" || strings.Contains(text+list, role.Instructions) {
+			t.Fatalf("the parent should see the role without its instructions: %s %s %v", text, list, err)
+		}
+		waitUntil(t, "the role has its task", func() bool { return len(f.prompts(to)) == 1 })
+		if got := f.prompts(to)[0]; !strings.Contains(got.Text, "bravo") || !strings.Contains(got.System, role.Instructions) || strings.Contains(got.Text, role.Instructions) {
+			t.Fatalf("the role should know how to work from its system instructions: %+v", got)
+		}
+		if text, err := call("create_agent", map[string]string{"title": "twin", "prompt": "twin", "profile": "Twin"}); err != nil {
+			t.Fatal(text, err)
+		}
+		// The role goes. Its child keeps how it works, and no message can ask for it.
+		set(own)
+		settled := func() {
+			awaitChat(t, f.storage, "the end of the task", func(s *c.ChatThreadSnapshot) bool {
+				return slices.ContainsFunc(s.Agents, func(a c.ChatAgent) bool { return a.ID == child.ID && a.Status == "completed" }) && !f.service.working(child.ID)
+			})
+		}
+		more := func(task string) switchPrompt {
+			t.Helper()
+			settled()
+			if text, err := call("send_agent_input", map[string]string{"agent_id": child.ID, "prompt": task}); err != nil {
+				t.Fatal(text, err)
+			}
+			var got switchPrompt
+			waitUntil(t, "the role has "+task, func() bool {
+				for _, prompt := range f.prompts(to) {
+					if strings.Contains(prompt.Text, task) {
+						got = prompt
+					}
+				}
+				return got.Text != ""
+			})
+			return got
+		}
+		if got := more("charlie"); !strings.Contains(got.System, role.Instructions) || strings.Contains(got.Text, role.Instructions) {
+			t.Fatalf("the role forgot how to work: %+v", got)
+		}
+		// As a Chat of its own it is still the role, and can give work to others.
+		settled()
+		if err := f.storage.mutateChat(child.ID, func(thread *c.ChatThread, _ *chatWrite) error {
+			thread.ParentThreadID, thread.CreatedBy = nil, "user"
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		id := uuid.NewString()
+		if _, err := f.service.StartTurn(c.ChatSendInput{ThreadID: child.ID, CommandID: id, MessageID: id, Content: "delta", CreatedAt: chatNow()}); err != nil {
+			t.Fatal(err)
+		}
+		waitUntil(t, "the detached role has its message", func() bool { return len(f.prompts(to)) == 3 })
+		if got := f.prompts(to)[2]; !strings.Contains(got.System, role.Instructions) || !strings.Contains(got.Text, own.Name) {
+			t.Fatalf("the detached role should know how to work and whom to ask: %+v", got)
+		}
+		release()
+		waitUntil(t, "the Chat's own model has the role's task", func() bool {
+			return slices.ContainsFunc(f.prompts(from), func(p switchPrompt) bool { return strings.Contains(p.System, own.Instructions) })
+		})
+		awaitChat(t, f.storage, "the end of the Turn", func(s *c.ChatThreadSnapshot) bool { return s.Thread.Status != "running" && !f.service.working("chat") })
+		if err := asks("echo", "echo @Reviewer"); err == nil || !strings.Contains(err.Error(), "AGENT_PROFILE_NOT_FOUND") {
+			t.Fatalf("a message asked for a role that is gone: %v", err)
+		}
+	})
 }
 
 // A child with a Worktree of its own leaves its parent's alone. The parent learns

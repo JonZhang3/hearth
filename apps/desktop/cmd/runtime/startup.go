@@ -400,6 +400,7 @@ func runRuntime(ctx context.Context, options runtimeOptions) (err error) {
 	simulator := &r.SimulatorService{}
 	defer simulator.Close()
 	requests := runtimeRequests{
+		avatars:               r.NewAgentAvatars(options.root),
 		fileTransfers:         r.NewFileTransfers(storage, remoteHosts.Relay, connections.RequireTransport),
 		simulator:             simulator,
 		path:                  path,

@@ -48,7 +48,7 @@
 | `chatTitleModel` | Provider 没给标题时，用来生成 Chat 标题的模型；不设置时沿用当前 Chat 的模型 | Chat |
 | `promptSuggestions` | 一轮对话结束后，在空的输入框里显示建议的下一句。默认打开，对所有 Provider 生效 | Chat |
 | `promptSuggestionModel` | 给自身不提供建议的 Provider 生成建议的模型；不设置时沿用当前 Chat 的模型。只对本机的 Chat 生效，SSH 主机上的 Chat 使用该主机自己的设置 | Chat |
-| `agentModels` | 设置里的“子智能体”：哪些模型适合做什么。对话里的智能体遇到适合的工作时，用 `create_agent` 交给对应的模型。最多 20 条，每条说明不超过 500 个字符；默认为空 | Chat |
+| `agentModels` | 设置里的“伙伴”：名称、头像、适合做什么、用哪个模型，以及工作要求。对话里的智能体遇到适合的工作时，用 `create_agent` 交给对应的伙伴；用户也可以用 `@` 或直接说名字来指定。工作要求只发给伙伴自己。没有名称的条目只说明哪个模型适合做什么。最多 20 条；名称不超过 40 个字符，不区分大小写且不能重复；适合做什么不超过 500 个字符，工作要求不超过 8000 个；默认为空。头像是预设的名字，或上传图片的编号，图片存在数据目录的 `agent-avatars` 里 | Chat |
 | `commitMessageModel`、`commitMessagePrompt` | 在源代码管理里生成提交信息时用的模型和提示词 | Git |
 | `disabledSkillIds` | 被关掉的技能。存的是哈希值，手改时无法辨认 | 技能 |
 | `disabledPluginIds` | 被关掉的插件 | 插件 |
@@ -62,7 +62,7 @@ title_model = { provider = "claude", model = "claude-haiku-5-5" }
 prompt_suggestions = true
 prompt_suggestion_model = { provider = "codex", model = "gpt-6.2-sol", options = { reasoningEffort = "low" } }
 agent_models = [
-  { provider = "codex", model = "gpt-6.3-astra", options = { reasoningEffort = "high" }, use_for = "代码审查、排查复杂问题" },
+  { name = "审查员", avatar = "stone", provider = "codex", model = "gpt-6.3-astra", options = { reasoningEffort = "high" }, use_for = "代码审查、排查复杂问题", instructions = "只提问题，不改代码。" },
   { provider = "claude", model = "claude-haiku-5-5", use_for = "编写测试、简单文案" },
 ]
 

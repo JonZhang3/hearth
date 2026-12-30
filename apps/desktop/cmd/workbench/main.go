@@ -126,23 +126,25 @@ type desktop struct {
 	closingTerminals           map[viewTabTarget]bool
 	// replacingTerminals opens a new Terminal in the named view once the
 	// Terminal it replaces has closed.
-	replacingTerminals              map[viewTabTarget]string
-	terminatingTerminals            map[viewTabTarget]bool
-	movingChatWorktrees             map[string]bool
-	closingChats                    map[viewTabTarget]bool
-	runtimeRecovering               bool
-	sidebarChats                    sidebarChatState
-	quickOpen                       quickOpenState
-	keymap                          shortcutState
-	zoomCommandAt                   time.Time // when a zoom command last ran
-	menu                            applicationMenu
-	sidebarProviders                sidebarProviderUpdatesState
-	providerUsage                   providerUsageView
-	resourceUsage                   resourceUsageView
-	sidebarChatActions              sidebarChatActions
-	scriptEditor                    *scriptEditorState
-	sidebarState                    *c.SidebarState
-	projectIcons                    map[string]*desktopProjectIcon
+	replacingTerminals   map[viewTabTarget]string
+	terminatingTerminals map[viewTabTarget]bool
+	movingChatWorktrees  map[string]bool
+	closingChats         map[viewTabTarget]bool
+	runtimeRecovering    bool
+	sidebarChats         sidebarChatState
+	quickOpen            quickOpenState
+	keymap               shortcutState
+	zoomCommandAt        time.Time // when a zoom command last ran
+	menu                 applicationMenu
+	sidebarProviders     sidebarProviderUpdatesState
+	providerUsage        providerUsageView
+	resourceUsage        resourceUsageView
+	sidebarChatActions   sidebarChatActions
+	scriptEditor         *scriptEditorState
+	sidebarState         *c.SidebarState
+	projectIcons         map[string]*desktopProjectIcon
+	// agentAvatarImages holds the uploaded pictures of roles, nil until loaded.
+	agentAvatarImages               map[string]n.ImageSource
 	projectRefreshing               bool
 	projectCommandsView             projectCommandsView
 	window                          *mygo.Window
@@ -1323,9 +1325,13 @@ func (d *desktop) viewResourceTab(worktree string, tab c.ViewTab) u.MorphingTabs
 	if agent, ok := tab.(*c.SubagentTab); ok {
 		item.Disabled, item.Unclosable = false, false
 		item.Content = func(ctx *n.Context) { d.agentContent(ctx, agent) }
-		item.Icon = func(ctx *n.Context) { n.Icon(ctx, icons.Get("BotIcon", false)).Size(16, 16) }
+		icon := "BotIcon"
+		if agent.Hearthmates {
+			icon = "HearthlingIcon"
+		}
+		item.Icon = func(ctx *n.Context) { n.Icon(ctx, icons.Get(icon, false)).Size(16, 16) }
 		if agent.AgentID == "" {
-			item.Label = d.tr.ChatAgentsTitle()
+			item.Label = d.agentListTitle(agent.Hearthmates)
 		}
 	}
 	if side, ok := tab.(*c.SideChatTab); ok {

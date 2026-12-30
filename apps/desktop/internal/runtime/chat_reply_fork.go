@@ -82,6 +82,9 @@ func (service *ChatService) replyForkBoundary(ctx context.Context, thread c.Chat
 	first := true
 	for i, row := range history.messages {
 		if row.Role == "user" {
+			if i > 0 && history.messages[i-1].Role == "user" && len(row.EditBoundary) == 0 {
+				continue // Another part of the same message, such as the list of models.
+			}
 			if prompt != nil {
 				first = false
 			}

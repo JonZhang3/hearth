@@ -393,13 +393,11 @@ func (p *chatProviderTurn) runOpenCode2(parent context.Context, conn openCodeCon
 		p.sharedBrowser.bindSession(t.session)
 		p.execution.browserSource = browserToolSource{server: p.sharedBrowser.name, tools: p.sharedBrowser.browserTools}
 	}
-	var instructions []string
-	if policy := p.service.browserPolicy(p.thread); policy != "" {
-		if !browser {
-			policy = browserUnavailableInstruction
-		}
-		instructions = append(instructions, policy)
+	policy := p.service.browserPolicy(p.thread)
+	if policy != "" && !browser {
+		policy = browserUnavailableInstruction
 	}
+	instructions := []string{roleInstructions(p.thread), policy}
 	if p.thread.IsSideChat() {
 		reference := sideReadInstruction(*p.thread.ParentThreadID)
 		if !reader {
@@ -407,7 +405,7 @@ func (p *chatProviderTurn) runOpenCode2(parent context.Context, conn openCodeCon
 		}
 		instructions = append(instructions, sideChatBoundary, reference)
 	}
-	if err := t.instruct(ctx, strings.Join(instructions, "\n\n")); err != nil {
+	if err := t.instruct(ctx, joinInstructions(instructions...)); err != nil {
 		return err
 	}
 	path, payload, err := t.dispatch(ctx)
