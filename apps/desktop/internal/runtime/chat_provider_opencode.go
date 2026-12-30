@@ -528,11 +528,12 @@ func (p *chatProviderTurn) runOpenCode(parent context.Context) (turnErr error) {
 		p.sharedBrowser.bind(request, session, outboundID)
 		p.execution.browserSource = browserToolSource{server: p.sharedBrowser.name, tools: p.sharedBrowser.browserTools}
 	}
-	if policy := p.service.browserPolicy(p.thread); policy != "" {
-		if !browserConnected {
-			policy = browserUnavailableInstruction
-		}
-		payload["system"] = policy
+	policy := p.service.browserPolicy(p.thread)
+	if policy != "" && !browserConnected {
+		policy = browserUnavailableInstruction
+	}
+	if system := joinInstructions(roleInstructions(p.thread), policy); system != "" {
+		payload["system"] = system
 	}
 	reference := ""
 	if p.thread.IsSideChat() {

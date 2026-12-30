@@ -256,7 +256,7 @@ func (service *ChatService) forkReply(ctx context.Context, input chatForkInput) 
 	if boundary.Kind == "through-turn" {
 		options.ForkID, options.LastTurnID = boundary.SessionID, boundary.NativeID
 	}
-	owner := c.ChatThread{ID: input.OperationID}
+	owner := c.ChatThread{ID: input.OperationID, Profile: thread.Profile}
 	opened, err := service.openCodexThread(ctx, host, launch, owner, options)
 	if err != nil {
 		return nil, err

@@ -46,6 +46,7 @@ type mcpLaunch struct {
 	// requests carry only that name.
 	agentServer   string
 	browserPolicy string
+	role          string // What roleInstructions gives for the Chat.
 	browserSource browserToolSource
 	skills        string // The disabledRevision it applies.
 	openCode2     bool   // The CLI to launch is OpenCode 2.
@@ -64,6 +65,17 @@ type mcpLaunch struct {
 	acpOwn []string
 	// rules are instructions for the model of a CLI that takes them as text.
 	rules []string
+}
+
+// instructions are what the model is told besides the messages: how the Chat's
+// role works, and how to use the browser.
+func (launch mcpLaunch) instructions() string {
+	return joinInstructions(launch.role, launch.browserPolicy)
+}
+
+// joinInstructions puts the parts that say something into one text.
+func joinInstructions(parts ...string) string {
+	return strings.Join(slices.DeleteFunc(parts, func(part string) bool { return part == "" }), "\n\n")
 }
 
 type mcpLaunchEndpoint struct {

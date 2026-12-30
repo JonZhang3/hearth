@@ -165,7 +165,7 @@ func (s *ChatService) prepareNamedAgentLaunch(ctx context.Context, cfg c.Provide
 	if cfg.Kind == "opencode" {
 		launch.openCodeAgent = &openCodeAgentBinding{}
 	}
-	launch.browserPolicy = s.browserPolicy(thread)
+	launch.browserPolicy, launch.role = s.browserPolicy(thread), roleInstructions(thread)
 	browserName := c.HearthBrowserMCPServer
 	if launch.browserPolicy == browserRoutingInstruction && (cfg.Kind == "codex" || cfg.Kind == "claude" || cfg.Kind == "antigravity" || cfg.Kind == "grok") {
 		browserName, err = launch.browserServerName(ctx, cfg, cwd, env, args, source)

@@ -42,8 +42,9 @@ func (t *historyTranscript) message(role, stream, text, item, turn, stamp string
 }
 
 // Multiple visible parts of one native prompt cannot be edited independently.
+// What Hearth added to it, such as the list of models, is not visible.
 func (t *historyTranscript) setEditBoundary(before int, provider, kind, id string) {
-	if len(t.messages) == before+1 && t.messages[before].Role == "user" {
+	if len(t.messages) > before && t.messages[before].Role == "user" && !slices.ContainsFunc(t.messages[before+1:], func(part c.ChatMessage) bool { return !c.IsChatSystemMessage(part.Content) }) {
 		t.messages[before].EditBoundary, _ = json.Marshal(chatEditBoundary{Provider: provider, Kind: kind, NativeID: id, SessionID: t.session.id})
 	}
 }

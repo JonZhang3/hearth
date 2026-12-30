@@ -17,20 +17,14 @@ import (
 	"github.com/google/uuid"
 )
 
-// agentProfileNote is what the first message of a child that works as a role
-// tells it, and its identity. Both are empty for a role without instructions.
-func agentProfileNote(profile *c.AgentProfile) (note, identity string, err error) {
-	if profile == nil || profile.Instructions == "" {
-		return "", "", nil
+// roleInstructions is what a Chat that works as one of the user's roles adds to
+// its Provider's system instructions. It is empty for any other Chat, and for a
+// role without instructions of its own. A side chat only asks about its parent.
+func roleInstructions(thread c.ChatThread) string {
+	if thread.Profile == nil || thread.Profile.Instructions == "" || thread.IsSideChat() {
+		return ""
 	}
-	payload := struct {
-		Kind         string `json:"kind"`
-		Note         string `json:"note"`
-		Name         string `json:"name"`
-		Instructions string `json:"instructions"`
-	}{"agent-profile", "The user set you up as this role. These are the user's own instructions for how you work; follow them for every task in this conversation.", profile.Name, profile.Instructions}
-	note, err = c.FormatChatSystemMessage(payload)
-	return note, uuid.NewSHA1(uuid.NameSpaceOID, []byte(note)).String(), err
+	return fmt.Sprintf("The user set you up as the role %q. These are the user's own instructions for how you work; follow them for every task in this conversation:\n\n%s", thread.Profile.Name, thread.Profile.Instructions)
 }
 
 // agentModelNote is what a message tells its Provider about the user's list of
@@ -42,29 +36,13 @@ func agentProfileNote(profile *c.AgentProfile) (note, identity string, err error
 // record that the session knows it: a rewind that takes the message back also
 // takes back that record, and so does a compaction, which may drop the text.
 //
-// A child gets no list. One that works as a role gets the role's instructions the
-// same way, and keeps them once it is a Chat of its own, which gets the list too.
+// A child gets no list, also one that works as a role; see roleInstructions.
 func (service *ChatService) agentModelNote(ctx context.Context, thread c.ChatThread, native *chatNativeSession) (note, identity string, err error) {
-	if thread.IsSideChat() || thread.ProviderInstanceID == nil {
+	if thread.IsSideChat() || thread.CreatedBy == "agent" || thread.ProviderInstanceID == nil {
 		return "", "", nil
 	}
-	if note, identity, err = agentProfileNote(thread.Profile); err != nil {
+	if note, identity, err = service.agentModelList(); err != nil {
 		return "", "", err
-	}
-	if thread.CreatedBy != "agent" {
-		list, listed, err := service.agentModelList()
-		if err != nil {
-			return "", "", err
-		}
-		if identity == "" {
-			note, identity = list, listed
-		} else if listed != "none" {
-			note += "\n\n" + list
-			identity = uuid.NewSHA1(uuid.NameSpaceOID, []byte(note)).String()
-		}
-	}
-	if identity == "" {
-		return "", "", nil
 	}
 	known := "none"
 	// A session that has yet to take a message of the Chat knows nothing.
