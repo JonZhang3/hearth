@@ -29,16 +29,17 @@ func TestAgentSummaryLeavesImagesToTheReply(t *testing.T) {
 
 // A finished Turn shows each task once: in its summary, or in a row of its own if
 // the Agent went on with another task in the same Turn. Before the summary is there,
-// every task has its row.
+// every task has its row. The Provider's own calls that started the tasks have none.
 func TestFinishedTurnShowsEachAgentTaskOnce(t *testing.T) {
 	task := func(id, agent string, round int) c.ChatActivity {
-		return c.ChatActivity{ID: id, TurnID: "turn", EventType: "chat.agent.execution", Payload: map[string]any{"round": round, "agent": map[string]any{"id": agent}}}
+		return c.ChatActivity{ID: id, TurnID: "turn", EventType: "chat.agent.execution", Payload: map[string]any{"runId": "call-" + id, "round": round, "agent": map[string]any{"id": agent}}}
 	}
-	snapshot := &c.ChatThreadSnapshot{Activities: []c.ChatActivity{task("first", "a", 1), task("second", "a", 2), task("other", "b", 1)}}
+	call := c.ChatActivity{ID: "call", TurnID: "turn", Kind: "tool", Status: "done", ToolCallID: "call-other", Tool: &c.ChatToolPresentation{Action: "agent"}}
+	snapshot := &c.ChatThreadSnapshot{Activities: []c.ChatActivity{call, task("first", "a", 1), task("second", "a", 2), task("other", "b", 1)}}
 	shown := func() string {
 		var ids []string
-		for _, entry := range chatTimelineEntries(snapshot) {
-			ids = append(ids, entry.activity.ID)
+		for _, row := range projectChatTurnRows(snapshot, chatTimelineEntries(snapshot), false) {
+			ids = append(ids, row.entry.activity.ID)
 		}
 		return strings.Join(ids, " ")
 	}

@@ -182,8 +182,10 @@ func projectChatTurnRows(snapshot *c.ChatThreadSnapshot, entries []chatTimelineE
 	entries = unique
 	activeTaskTurn := activeChatTaskTurn(snapshot.Thread)
 	agentRuns := map[[2]string]bool{}
-	for _, e := range entries {
-		if a := e.activity; a != nil && a.EventType == "chat.agent.execution" {
+	// The entries leave out the tasks that a summary shows, whose calls stay hidden too.
+	for i := range snapshot.Activities {
+		e := chatTimelineEntry{activity: &snapshot.Activities[i]}
+		if a := e.activity; a.EventType == "chat.agent.execution" {
 			if run, ok := a.Payload["runId"].(string); ok {
 				agentRuns[[2]string{e.turnID(), run}] = true
 				if agent, ok := a.Payload["agent"].(map[string]any); ok {
