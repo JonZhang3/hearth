@@ -2051,6 +2051,8 @@
   "settings.providers.agentModelsName": "名前",
   "settings.providers.agentModelsNamePlaceholder": "例：レビュアー",
   "settings.providers.agentModelsNameTaken": "同じ名前の仲間がいます",
+  "settings.providers.agentModelsNameMissing": "名前を入力すると、@ で選べるようになり、「作業の進め方」も反映されます",
+  "settings.providers.agentModelsModelMissing": "利用できるモデルを選択してください",
   "settings.providers.agentModelsInstructions": "作業の進め方",
   "settings.providers.agentModelsInstructionsPlaceholder": "省略できます。例：問題の指摘だけを行い、コードは変更しない。重大な順に並べる。",
   "settings.providers.agentModelsExamples": "例から始める",

@@ -6472,8 +6472,14 @@ func (t Translator) SettingsProvidersAgentModelsInstructionsPlaceholder() string
 func (t Translator) SettingsProvidersAgentModelsModel() string {
 	return catalog.Format(t.Locale, "settings.providers.agentModelsModel", map[string]any{})
 }
+func (t Translator) SettingsProvidersAgentModelsModelMissing() string {
+	return catalog.Format(t.Locale, "settings.providers.agentModelsModelMissing", map[string]any{})
+}
 func (t Translator) SettingsProvidersAgentModelsName() string {
 	return catalog.Format(t.Locale, "settings.providers.agentModelsName", map[string]any{})
+}
+func (t Translator) SettingsProvidersAgentModelsNameMissing() string {
+	return catalog.Format(t.Locale, "settings.providers.agentModelsNameMissing", map[string]any{})
 }
 func (t Translator) SettingsProvidersAgentModelsNamePlaceholder() string {
 	return catalog.Format(t.Locale, "settings.providers.agentModelsNamePlaceholder", map[string]any{})

@@ -135,3 +135,30 @@ func TestAgentsTabKeepsItsKind(t *testing.T) {
 		}
 	}
 }
+
+// TestRefusedRoleStaysAsEdited covers a save that the Runtime refuses, such as for
+// a model that is gone: what was typed stays and is saved again, while a list that
+// changed in the settings file replaces it.
+func TestRefusedRoleStaysAsEdited(t *testing.T) {
+	saved := []c.AgentModel{{Name: "Reviewer", Avatar: "stone", Model: c.ModelSelection{InstanceID: "codex", Model: "a"}}}
+	var s agentModelsSettings
+	s.show(saved, false)
+	s.rows[0].Instructions = "Only report problems"
+	edited, err := json.Marshal(s.list())
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.shown = string(edited)
+	s.show(saved, true)
+	if s.shown != string(edited) {
+		t.Fatal("the list on its way was dropped")
+	}
+	s.show(saved, false)
+	if s.rows[0].Instructions == "" || s.shown == string(edited) {
+		t.Fatalf("a refused save should keep the text and be tried again: %+v", s.rows[0])
+	}
+	s.show([]c.AgentModel{{Name: "Editor", Model: saved[0].Model}}, false)
+	if len(s.rows) != 1 || s.rows[0].Name != "Editor" {
+		t.Fatalf("the settings file changed: %+v", s.rows[0])
+	}
+}

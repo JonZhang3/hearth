@@ -43,18 +43,28 @@ func agentProfileNote(profile *c.AgentProfile) (note, identity string, err error
 // takes back that record, and so does a compaction, which may drop the text.
 //
 // A child gets no list. One that works as a role gets the role's instructions the
-// same way.
+// same way, and keeps them once it is a Chat of its own, which gets the list too.
 func (service *ChatService) agentModelNote(ctx context.Context, thread c.ChatThread, native *chatNativeSession) (note, identity string, err error) {
 	if thread.IsSideChat() || thread.ProviderInstanceID == nil {
 		return "", "", nil
 	}
-	if thread.CreatedBy == "agent" {
-		note, identity, err = agentProfileNote(thread.Profile)
-	} else {
-		note, identity, err = service.agentModelList()
-	}
-	if err != nil || identity == "" {
+	if note, identity, err = agentProfileNote(thread.Profile); err != nil {
 		return "", "", err
+	}
+	if thread.CreatedBy != "agent" {
+		list, listed, err := service.agentModelList()
+		if err != nil {
+			return "", "", err
+		}
+		if identity == "" {
+			note, identity = list, listed
+		} else if listed != "none" {
+			note += "\n\n" + list
+			identity = uuid.NewSHA1(uuid.NameSpaceOID, []byte(note)).String()
+		}
+	}
+	if identity == "" {
+		return "", "", nil
 	}
 	known := "none"
 	// A session that has yet to take a message of the Chat knows nothing.

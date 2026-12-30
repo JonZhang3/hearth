@@ -20,6 +20,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/JonZhang3/hearth/apps/desktop/internal/runtime/providers/codex"
 	c "github.com/JonZhang3/hearth/internal/contracts"
 	"github.com/google/uuid"
 )
@@ -1383,6 +1384,32 @@ func TestRoleWorksAsTheUserSetItUp(t *testing.T) {
 		}
 		if got := more("delta"); !strings.Contains(got, role.Instructions) {
 			t.Fatalf("the role forgot how to work:\n%s", got)
+		}
+		// A task that leaves no room for the instructions must not go without them.
+		if to.name == "antigravity" {
+			current, err := f.storage.ReadChatSnapshot(child.ID, 1, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			turn := &chatProviderTurn{service: f.service, execution: &chatExecution{}, thread: current.Thread, config: c.ProviderInstanceConfig{Kind: "antigravity"}, input: []codex.TurnInput{{Type: "text", Text: strings.Repeat("x", antigravityPromptLimit)}}}
+			if err := turn.tellAgentModels(t.Context(), nil); err != nil || turn.execution.agentModels == "" {
+				t.Fatalf("the role got its task without its instructions: %v", err)
+			}
+		}
+		// As a Chat of its own it is still the role, and can give work to others.
+		settled()
+		if err := f.storage.mutateChat(child.ID, func(thread *c.ChatThread, _ *chatWrite) error {
+			thread.ParentThreadID, thread.CreatedBy = nil, "user"
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		detached, err := f.storage.ReadChatSnapshot(child.ID, 1, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if note, _, err := f.service.agentModelNote(t.Context(), detached.Thread, nil); err != nil || !strings.Contains(note, role.Instructions) || !strings.Contains(note, own.Name) {
+			t.Fatalf("the detached role should know how to work and whom to ask: %s %v", note, err)
 		}
 		release()
 		waitUntil(t, "the Chat's own model has the role's task", func() bool {

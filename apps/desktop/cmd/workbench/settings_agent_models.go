@@ -24,8 +24,9 @@ const (
 // agentModelsSettings is the list of roles as it is being edited.
 type agentModelsSettings struct {
 	rows []*agentModelSetting
-	// shown is the encoded list the rows stand for, saved or on its way.
-	shown string
+	// shown is the encoded list the rows stand for, saved or on its way, and
+	// saved the one the settings had when they were last looked at.
+	shown, saved string
 	// added counts rows made here, which gives each a key of its own.
 	added int
 	// selected is the key of the row whose page is open, or empty for the list.
@@ -109,9 +110,18 @@ func (s *agentModelsSettings) list() []c.AgentModel {
 
 // show takes over a list that changed elsewhere, such as in the settings file. A
 // row keeps its key, so the open page stays, and so do new rows without content.
-func (s *agentModelsSettings) show(list []c.AgentModel) {
+// After a save that was refused the rows stay as they were edited, and saving is
+// what the next commit does; saving tells that a save is still on its way.
+func (s *agentModelsSettings) show(list []c.AgentModel, saving bool) {
 	raw, _ := json.Marshal(list)
-	if s.shown == string(raw) {
+	if s.saved == string(raw) {
+		if !saving {
+			s.shown = s.saved
+		}
+		return
+	}
+	s.saved = string(raw)
+	if s.shown == s.saved {
 		return
 	}
 	saved, blank := []*agentModelSetting{}, []*agentModelSetting{}
@@ -165,13 +175,26 @@ func (d *desktop) closeAgentModel() {
 	}
 }
 
-// newAgentModel is what a new role works with: the default model for Chats, or
-// the first agent that is ready with its default model.
+// agentModelMissing reports whether a role can't work with its model now. An agent
+// that is still being checked counts as able to.
+func agentModelMissing(entries []c.ChatConfigurationProvider, selection c.ModelSelection) bool {
+	for _, entry := range entries {
+		if entry.InstanceID == selection.InstanceID && entry.Snapshot != nil && entry.Snapshot.Status == "checking" {
+			return false
+		}
+	}
+	entry, model := selectedPickerModel(entries, selection)
+	return entry == nil || !entry.Snapshot.Installed || entry.Snapshot.Status != "ready" || model.Availability == "unavailable"
+}
+
+// newAgentModel is what a new role works with: the default model for Chats if it
+// is available, or the first agent that is ready with its default model.
 func (d *desktop) newAgentModel() c.ModelSelection {
-	if s := d.settings.providers.settings; s != nil && s.DefaultChatModel != nil {
+	entries := d.settingModelEntries()
+	if s := d.settings.providers.settings; s != nil && s.DefaultChatModel != nil && !agentModelMissing(entries, *s.DefaultChatModel) {
 		return *s.DefaultChatModel
 	}
-	for _, entry := range d.settingModelEntries() {
+	for _, entry := range entries {
 		if !entry.Snapshot.Installed || entry.Snapshot.Status != "ready" {
 			continue
 		}
@@ -194,14 +217,11 @@ func (d *desktop) agentModelsSettingsPage(ctx *n.Context, width float32) {
 	s := &d.settings.providers
 	if s.settings != nil {
 		list := s.settings.AgentModels
-		if payload, ok := s.unsavedProviderSetting("agentModels"); ok {
-			list = nil
-			_ = json.Unmarshal(payload, &list)
-		}
 		if list == nil {
 			list = []c.AgentModel{}
 		}
-		s.agentModels.show(list)
+		_, saving := s.unsavedProviderSetting("agentModels")
+		s.agentModels.show(list, saving)
 	}
 	if row := s.agentModels.row(); row != nil {
 		d.agentModelPage(ctx.Key("role:"+row.key), row, width)
@@ -296,6 +316,10 @@ func (d *desktop) agentModelLabels(entries []c.ChatConfigurationProvider, select
 func (d *desktop) agentModelRow(ctx *n.Context, item c.AgentModel, entries []c.ChatConfigurationProvider, width float32) n.Element {
 	t := d.theme
 	kind, model, effort := d.agentModelLabels(entries, item.Model)
+	// An example has no model yet.
+	if item.Model.Model != "" && !d.sidebarProviders.loading && agentModelMissing(entries, item.Model) {
+		model, effort = d.tr.SettingsProvidersTitleModelUnavailable(model), ""
+	}
 	name := item.Name
 	if name == "" {
 		name = model
@@ -376,6 +400,8 @@ func (d *desktop) agentModelPage(ctx *n.Context, row *agentModelSetting, width f
 					save(name)
 					if taken {
 						t.FieldError(ctx, tr.SettingsProvidersAgentModelsNameTaken())
+					} else if strings.TrimSpace(row.Name) == "" && (!row.blank || strings.TrimSpace(row.Instructions) != "") {
+						t.FieldDescription(ctx, tr.SettingsProvidersAgentModelsNameMissing())
 					}
 				})
 			})
@@ -385,6 +411,9 @@ func (d *desktop) agentModelPage(ctx *n.Context, row *agentModelSetting, width f
 		})
 		field(tr.SettingsProvidersAgentModelsModel(), func() {
 			n.Box(ctx).FillWidth().MaxWidth(320).Children(func() { d.agentModelPicker(ctx, row, entries) })
+			if !d.sidebarProviders.loading && agentModelMissing(entries, row.Model) {
+				t.FieldError(ctx, tr.SettingsProvidersAgentModelsModelMissing())
+			}
 		})
 		field(tr.SettingsProvidersAgentModelsInstructions(), func() {
 			save(t.Textarea(ctx.Key("instructions"), &row.Instructions, u.FieldOptions{Label: tr.SettingsProvidersAgentModelsInstructions(), Placeholder: tr.SettingsProvidersAgentModelsInstructionsPlaceholder()}).MinHeight(170).MaxLength(c.AgentModelInstructionsLimit))

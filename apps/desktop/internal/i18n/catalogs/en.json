@@ -2051,6 +2051,8 @@
   "settings.providers.agentModelsName": "Name",
   "settings.providers.agentModelsNamePlaceholder": "For example: Reviewer",
   "settings.providers.agentModelsNameTaken": "Another Hearthmate has this name",
+  "settings.providers.agentModelsNameMissing": "With a name, you can pick it with @ and “How to work” takes effect",
+  "settings.providers.agentModelsModelMissing": "Choose a model that is available",
   "settings.providers.agentModelsInstructions": "How to work",
   "settings.providers.agentModelsInstructionsPlaceholder": "Optional. For example: only report problems, don't change code; sort them by severity.",
   "settings.providers.agentModelsExamples": "Start with an example",

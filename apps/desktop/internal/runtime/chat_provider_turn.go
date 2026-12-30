@@ -108,9 +108,7 @@ func (p *chatProviderTurn) bind(cursor, sessionID string) error {
 	if p.config.Kind == "claude" && p.resume == cursor {
 		session.LastAssistantUUID, session.ClaudeRewind = p.priorAssistant, p.claudeRewind
 	}
-	// Without its instructions a role would do the wrong work, so a message too
-	// long for them fails instead.
-	if p.config.Kind == "antigravity" && p.thread.CreatedBy != "agent" && p.resume == cursor {
+	if p.config.Kind == "antigravity" && p.resume == cursor {
 		session.LastAssistantUUID = p.priorAssistant
 	}
 	if err := p.service.storage.writeChatNativeSession(session); err != nil {
@@ -357,7 +355,9 @@ func (p *chatProviderTurn) tellAgentModels(ctx context.Context, native *chatNati
 	if err != nil || note == "" {
 		return err
 	}
-	if p.config.Kind == "antigravity" && len(p.text())-len(p.handoff)+len(note)+len("\n\n") > antigravityPromptLimit {
+	// Without its instructions a role would do the wrong work, so a message too
+	// long for them fails instead.
+	if p.config.Kind == "antigravity" && p.thread.Profile == nil && len(p.text())-len(p.handoff)+len(note)+len("\n\n") > antigravityPromptLimit {
 		return nil // A shorter message brings it.
 	}
 	p.input = append(p.input, codex.TurnInput{Type: "text", Text: note})

@@ -2051,6 +2051,8 @@
   "settings.providers.agentModelsName": "名稱",
   "settings.providers.agentModelsNamePlaceholder": "例如：審查員",
   "settings.providers.agentModelsNameTaken": "已有同名的夥伴",
+  "settings.providers.agentModelsNameMissing": "填寫名稱後，才能用 @ 選擇，工作要求也才會生效",
+  "settings.providers.agentModelsModelMissing": "請選擇一個可用的模型",
   "settings.providers.agentModelsInstructions": "工作要求",
   "settings.providers.agentModelsInstructionsPlaceholder": "可以不填。例如：只提問題，不改程式碼；依嚴重程度排序。",
   "settings.providers.agentModelsExamples": "從一個範例開始",

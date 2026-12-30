@@ -137,9 +137,13 @@ func matchingProfiles(settings *c.ProviderApplicationSettings, query string) []c
 	return roles
 }
 
-// composerProfileAction is the row of a role.
+// composerProfileAction is the row of a role. It says so if the role can't work now.
 func (d *desktop) composerProfileAction(view *chatView, role c.AgentModel) chatComposerAction {
-	return chatComposerAction{id: "profile:" + role.Name, group: "profiles", label: role.Name, detail: role.UseFor,
+	detail := role.UseFor
+	if agentModelMissing(d.chatHostCatalog(view), role.Model) {
+		detail = d.tr.SettingsProvidersStatusUnavailable()
+	}
+	return chatComposerAction{id: "profile:" + role.Name, group: "profiles", label: role.Name, detail: detail,
 		portrait: role.Avatar, provider: d.providerInstanceKind(role.Model.InstanceID),
 		selectItem: func() {
 			reference := c.NewProfileReference(uuid.NewString(), role)
