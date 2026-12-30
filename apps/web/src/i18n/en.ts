@@ -101,11 +101,27 @@ const en = {
     left: "{amount} left",
     limit: "5-hour limit",
     reset: "Work resets in 1 hr 20 min",
-    extensions: "Hearth also manages your MCP servers and Skills in one place.",
+  },
+  hearthmates: {
+    title: "Regular work,\nregular helpers.",
+    text: "Reviewing contracts, translating, research: set up a Hearthmate for each. Give it a name and a few rules, then call it with @ in any chat.",
+    more: "About Hearthmates",
+    mates: [
+      { name: "Reviewer", use: "Checks dates, amounts and gaps" },
+      { name: "Translator", use: "Keeps terms consistent" },
+      { name: "Researcher", use: "Finds facts, with sources" },
+    ],
+    request: ["check this contract. ", "write a German version."],
+    work: [
+      { doing: "Checking the payment dates", done: "Found 2 problems" },
+      { doing: "Translating page 3", done: "German version ready" },
+    ],
+    result: "Two payment dates don’t match, and I marked them. The German version is ready too:",
+    file: "contract-de.docx",
   },
   parallel: {
     title: "Several tasks,\nall at once.",
-    text: "In the same project, let Codex fix the search while Claude Code adds a shortcut. Give each task its own Git worktree, so their changes stay apart.",
+    text: "In the same project, let Codex fix the search while Claude Code adds a shortcut. Give each task its own worktree, so their changes stay apart.",
     choose: "See the parallel tasks",
     tasks: [
       { title: "Fix search ranking", state: "Tests passed", result: "8 tests passed" },
@@ -175,6 +191,55 @@ const en = {
     welcome: "Hello, Jo",
     welcomeText: "Where to this weekend?",
   },
+  plugins: {
+    title: "Your services,\nright in the chat.",
+    text: "Connect them once, then ask Hearth to look things up, edit pages or put a site online. You decide what it may see and change.",
+    more: "About plugins",
+    choose: "Choose a service to see an example",
+    examples: {
+      notion: {
+        request: "Find last week’s meeting notes and list the to-dos.",
+        action: "Read “Weekly meeting”",
+        reply: "There are three things to do:",
+        items: [
+          { title: "Send the samples", note: "By Friday" },
+          { title: "Confirm the booth size", note: "Sam" },
+          { title: "Update the quote", note: "Next Monday" },
+        ],
+      },
+      github: {
+        request: "Which PRs are still open, and what are they waiting for?",
+        action: "Looked at 3 PRs",
+        reply: "Three PRs are open:",
+        items: [
+          { title: "Fix slow export", note: "Needs review" },
+          { title: "Update packages", note: "Tests failed" },
+          { title: "Add dark icons", note: "New comments" },
+        ],
+      },
+      cloudflare: {
+        request: "Put this site online.",
+        action: "Deployed to Workers",
+        reply: "The site is online:",
+        items: [
+          { title: "Build", note: "18 s" },
+          { title: "Deploy", note: "Done" },
+          { title: "atlas.example.com", note: "Reachable" },
+        ],
+      },
+      supabase: {
+        request: "How many people signed up this week?",
+        action: "Queried the users table",
+        reply: "A third more than last week:",
+        items: [
+          { title: "This week", note: "128" },
+          { title: "Last week", note: "96" },
+          { title: "From invitations", note: "41" },
+        ],
+      },
+    },
+    extensions: "Add other services through MCP. Hearth manages your Skills too.",
+  },
   tools: {
     title: "The little things.",
     resume: {
@@ -211,6 +276,28 @@ const en = {
       done: "Completed",
       awake: "Prevent sleep while running",
     },
+    folders: {
+      title: "Several folders, one project",
+      text: "Keep the site and its API apart, and change them together.",
+      project: "Atlas",
+      folders: [
+        { name: "website", changes: "3 files changed" },
+        { name: "api", changes: "1 file changed" },
+      ],
+    },
+    command: {
+      title: "Run commands",
+      text: "Click a command in a reply to run it. The agent gets the result.",
+      run: "Run command",
+      done: "8 tests passed",
+      handed: "The agent has the result",
+    },
+    plan: {
+      title: "See the plan first",
+      text: "For bigger tasks, read what the agent intends to do before it starts.",
+      steps: ["Read three interviews", "Outline the report", "Write a draft and check the numbers"],
+      accept: "Yes, implement this plan",
+    },
     simulator: {
       title: "iOS Simulator",
       text: "Preview and use your app next to the chat. Needs a Mac with Xcode.",
@@ -224,6 +311,11 @@ const en = {
         question: "How is it different from the official Codex and Claude apps?",
         answer:
           "The official apps center on their own agents. Hearth puts agents from different companies in one window, where they share your projects, files, terminals and changes. You can also switch to another agent within a chat.",
+      },
+      {
+        question: "Can I use it without writing code?",
+        answer:
+          "Yes. Write documents, sort through material or make spreadsheets. Add a folder, or just start a chat.",
       },
       {
         question: "Can I use my existing accounts and subscriptions?",

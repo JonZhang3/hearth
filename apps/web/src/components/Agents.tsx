@@ -83,7 +83,6 @@ export function Agents() {
           </div>
         </article>
       </div>
-      <p className="extensions-note">{messages.extensions}</p>
     </section>
   );
 }

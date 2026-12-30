@@ -28,8 +28,8 @@ Use **Manage service** on the host to see its status, restart, update or uninsta
 
 ## Add a project {#project}
 
-- **Open a project on the host**: when you add a project, choose the host and a folder on it.
-- **Connect the host to a project you have**: select **SSH host** in the menu of a local project, then choose a repository on the host or clone one there. When you start a chat, you can then choose whether it works on this computer or the host.
+- **The files are only on the host**: click **Add project**, choose **Add from a remote host** in the menu beside **Add from this computer**, then choose the host and a folder on it.
+- **You have the same project on this computer**: select **Add folder → Add from a remote host** in its menu and choose the repository on the host. When you start a chat, you can then choose whether it works on this computer or the host.
 
 ## If you can't connect {#failed}
 

@@ -15,17 +15,7 @@ The current agent hands out the work and continues when the results are in. The 
 
 In the `@` menu, press <kbd>↵</kbd> to use the agent with the model and reasoning effort from last time. Press <kbd>→</kbd> to choose another model, once more to choose the reasoning effort, and <kbd>←</kbd> to go back.
 
-## Say what each model is good at {#models}
-
-If you often give the same kind of work to the same model, write it down once and you won't have to ask every time.
-
-1. Open **Settings → Subagents** and click **Add model**.
-2. Choose a model on the left.
-3. On the right, say what it is good for, such as “Translate documents” or “Generate images”.
-
-![The Subagents page in Settings, with models on the left and what they are good for on the right](./agent-models.png)
-
-When such work comes up, the current agent hands it to that model without asking. What you say in a chat takes priority over this setting.
+> If you always give some kind of work to the same model, or always with the same rules, set up a [Hearthmate](/docs/chat/hearthmates).
 
 ## Follow the progress {#progress}
 
@@ -34,6 +24,8 @@ Each subagent has a line with its name, model, task and what it is doing. Click 
 When a subagent needs approval or has a question, the request appears on its own line, and you answer it there.
 
 ![Three subagents at work, one of them waiting for approval](./subagents.png)
+
+When all of them are done, their avatars appear above the reply. Click that line to unfold what they did.
 
 A subagent's menu has these options:
 

@@ -30,9 +30,10 @@ A message can have up to 100 files. Up to 8 of them can be images, each no large
 
 Type `@` and part of a name to search. You can refer to:
 
-- **Files**: files and folders in the current project. The agent reads them as needed.
+- **Files**: files and folders in the current project, in all of its folders. The agent reads them as needed.
 - **Chats**: other chats, including those in other projects. The agent reads them only when it needs to.
 - **Plugins**: services you have connected.
+- **Hearthmates**: call one for the work it is suited for. See [Hearthmates](/docs/chat/hearthmates).
 - **Agents**: hand part of the work to another agent. See [Subagents](/docs/chat/subagents).
 
 ![Typing @ lists agents, files and chats](./mention.png)

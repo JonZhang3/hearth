@@ -89,11 +89,27 @@ export default {
     left: "剩餘 {amount}",
     limit: "5 小時額度",
     reset: "工作帳戶將在 1 小時 20 分後重設",
-    extensions: "MCP 伺服器和 Skills 也在 Hearth 裡集中管理。",
+  },
+  hearthmates: {
+    title: "常做的事，\n交給固定的夥伴。",
+    text: "審合約、做翻譯、找資料，各找一個夥伴。取個名字，寫下要求，聊天時 @ 一下就來幫忙。",
+    more: "了解夥伴",
+    mates: [
+      { name: "審查員", use: "核對日期、金額和遺漏" },
+      { name: "翻譯", use: "翻譯文件，譯名前後一致" },
+      { name: "資料員", use: "找資料，附上來源" },
+    ],
+    request: ["看看這份合約，", "出一份英文版。"],
+    work: [
+      { doing: "正在核對付款日期", done: "找到 2 處問題" },
+      { doing: "正在翻譯第 3 頁", done: "英文版已寫好" },
+    ],
+    result: "付款日期有兩處對不上，我標出來了。英文版也寫好了：",
+    file: "合約-英文版.docx",
   },
   parallel: {
     title: "多個任務，\n同時推進。",
-    text: "同一個項目裡，讓 Codex 修正搜尋問題，讓 Claude Code 新增快捷鍵。為不同任務建立獨立的 Git Worktree，分別保留各自的變更。",
+    text: "同一個項目裡，讓 Codex 修正搜尋問題，讓 Claude Code 新增快捷鍵。為它們各建一個工作樹，變更互不影響。",
     choose: "查看並行任務",
     tasks: [
       { title: "修正搜尋結果排序", state: "測試通過", result: "8 個測試通過" },
@@ -145,6 +161,55 @@ export default {
     welcome: "你好，Jo",
     welcomeText: "週末去哪裡走走？",
   },
+  plugins: {
+    title: "常用的服務，\n直接讓它去用。",
+    text: "連上之後，找資料、改頁面、部署網站，說一聲就行。能看什麼、能改什麼，由你決定。",
+    more: "了解插件",
+    choose: "選擇服務，查看範例",
+    examples: {
+      notion: {
+        request: "找到上週的會議記錄，整理出待辦。",
+        action: "讀取了「週會記錄」",
+        reply: "有三件事要做：",
+        items: [
+          { title: "寄出樣品", note: "週五前" },
+          { title: "確認展位尺寸", note: "小林" },
+          { title: "更新報價單", note: "下週一" },
+        ],
+      },
+      github: {
+        request: "還有哪些 PR 沒處理？分別在等什麼？",
+        action: "查看了 3 個 PR",
+        reply: "三個 PR 都還開著：",
+        items: [
+          { title: "修正匯出卡頓", note: "等待審查" },
+          { title: "升級套件", note: "測試未通過" },
+          { title: "新增深色圖示", note: "有新評論" },
+        ],
+      },
+      cloudflare: {
+        request: "把這個網站部署上線。",
+        action: "部署到 Workers",
+        reply: "網站已經上線：",
+        items: [
+          { title: "建置", note: "18 秒" },
+          { title: "部署", note: "已完成" },
+          { title: "atlas.example.com", note: "可以瀏覽" },
+        ],
+      },
+      supabase: {
+        request: "這週新增了多少用戶？",
+        action: "查詢了 users 資料表",
+        reply: "比上週多了三分之一：",
+        items: [
+          { title: "本週", note: "128 人" },
+          { title: "上週", note: "96 人" },
+          { title: "來自邀請", note: "41 人" },
+        ],
+      },
+    },
+    extensions: "其他服務可以透過 MCP 新增，Skills 也在 Hearth 裡管理。",
+  },
   tools: {
     title: "用得順手。",
     resume: {
@@ -181,6 +246,28 @@ export default {
       done: "已完成",
       awake: "執行時防止自動睡眠",
     },
+    folders: {
+      title: "幾個資料夾，一個項目",
+      text: "網站和 API 分開放，也能一起改。",
+      project: "Atlas",
+      folders: [
+        { name: "website", changes: "改了 3 個檔案" },
+        { name: "api", changes: "改了 1 個檔案" },
+      ],
+    },
+    command: {
+      title: "直接執行命令",
+      text: "回覆裡的命令點一下就執行，結果自動交給智能體。",
+      run: "執行命令",
+      done: "8 個測試通過",
+      handed: "結果已交給智能體",
+    },
+    plan: {
+      title: "先看計畫",
+      text: "事情比較大，先看它打算怎麼做，同意了再動手。",
+      steps: ["讀完三份訪談", "列出報告大綱", "寫初稿並核對數字"],
+      accept: "是，實施此計畫",
+    },
     simulator: {
       title: "iOS 模擬器",
       text: "在對話旁預覽和操作 App。需要 Mac 和 Xcode。",
@@ -194,6 +281,10 @@ export default {
         question: "和 Codex、Claude 的官方桌面應用程式有什麼不同？",
         answer:
           "官方應用程式主要圍繞自家的智能體。Hearth 把不同廠商的智能體放在同一個視窗裡，共用項目、檔案、終端和變更，也可以在一個對話裡換另一個智能體接著做。",
+      },
+      {
+        question: "不寫程式也能用嗎？",
+        answer: "可以。寫文件、整理資料、做試算表都行，把資料夾加進來，或者直接開始聊天。",
       },
       {
         question: "能沿用已有的帳戶和訂閱嗎？",

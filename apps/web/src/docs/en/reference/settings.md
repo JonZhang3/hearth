@@ -17,7 +17,7 @@ Click **Settings** at the bottom left, or press <kbd>⌘</kbd> <kbd>,</kbd> (<kb
 | Git & Source Control | Commit-message model and prompt, default diff layout |
 | SSH Hosts | Remote hosts, passwordless login, port forwarding |
 | Plugins | Connect online services |
-| Subagents | What each model is good for |
+| Hearthmates | Who does the work you often need, and by which rules |
 | Agents | Installation, sign-in, accounts, usage, models and custom providers |
 | Skills | Turn Skills on, update and remove them |
 | MCP | Add and manage MCP servers |

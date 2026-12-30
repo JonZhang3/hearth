@@ -224,7 +224,7 @@ const (
 // them out. Opening the Agent shows them whole.
 const (
 	agentRowPicture   float32 = 56
-	agentPictureLimit         = 4
+	agentPictureLimit int     = 4
 )
 
 func agentRowInset(depth int) float32 { return 8 + float32(depth)*14 }

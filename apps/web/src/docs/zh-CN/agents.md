@@ -17,6 +17,8 @@ description: 六个智能体怎么安装、登录，各有什么不同。
 
 在**设置 → 智能体**中点击**安装**就能装。Codex、Claude Code、OpenCode 和 Pi 需要电脑上先有 npm 或 Bun，Antigravity 和 Grok Build 用的是官方安装脚本。如果是自己在终端里装的，装完点击**刷新**。
 
+> Grok Build 的安装脚本会占用 `agent` 这个命令。如果你在用 Cursor 的命令行，装完后 `agent` 打开的会是 Grok Build。
+
 ## 安装、更新和停用 {#manage}
 
 打开**设置 → 智能体**，点击一个智能体。

@@ -35,5 +35,8 @@ These features only work on your own computer for now:
 - Compacting the context.
 - Referring to other chats with `@`.
 - Resuming agent sessions.
+- Hearthmates.
 - Separate worktrees for subagents.
+- Several folders in one chat.
+- Choosing a folder again after it was moved.
 - A default account for a project.

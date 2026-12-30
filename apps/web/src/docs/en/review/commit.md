@@ -10,6 +10,8 @@ description: When the work is done, commit it, push it and create a PR.
 
 ![Staged files and a commit message in Source Control](./commit.png)
 
+If the project has several repositories, switch between them at the top and commit each one separately.
+
 The menu next to the button also has **Commit All**, **Commit & Push**, **Commit & Sync** and **Amend**.
 
 ## Generate a commit message {#message}

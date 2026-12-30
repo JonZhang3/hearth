@@ -8,7 +8,7 @@ description: Change agents in the middle of a chat without explaining everything
 - You want another agent to check or improve the result.
 - You started with the wrong agent.
 
-If you only want to hand over part of the work, [subagents](/docs/chat/subagents) are a better fit, because the current agent stays in charge.
+If you only want to hand over part of the work, [subagents](/docs/chat/subagents) or [Hearthmates](/docs/chat/hearthmates) are a better fit, because the current agent stays in charge.
 
 ## Switch {#switch}
 
