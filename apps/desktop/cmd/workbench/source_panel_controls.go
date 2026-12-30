@@ -218,11 +218,13 @@ func (d *desktop) sourceDivergence(ahead, behind int, target string) []sourceDiv
 	return items
 }
 
+// sourceDivergenceCount shows an arrow and a number, which a tooltip puts in words.
 func (d *desktop) sourceDivergenceCount(ctx *n.Context, item sourceDivergenceItem) n.Element {
-	return n.Row(ctx).Shrink(0).Gap(2).AlignItems(n.Center).TextColor(d.theme.Tokens.Color("muted-foreground")).Role(n.RoleImage).Label(item.label).Children(func() {
+	count := n.Row(ctx).Shrink(0).Gap(2).AlignItems(n.Center).TextColor(d.theme.Tokens.Color("muted-foreground")).Role(n.RoleImage).Label(item.label).Children(func() {
 		n.Icon(ctx, icons.Get(item.icon, false)).Size(14, 14)
 		n.Text(ctx, item.count).SingleLine().FontFeatures("tnum")
 	})
+	return d.theme.Tooltip(ctx, count, item.label)
 }
 
 func (d *desktop) selectSourceComparison(s *sourceWorktree, target string) {
