@@ -196,7 +196,7 @@ func (d *desktop) chatDetailsBranchRow(ctx *n.Context, p chatDetailsPanel, s *so
 		return append(actions, u.ContextMenuAction{ID: "terminal", Label: d.tr.ChatDetailsOpenTerminal(), Icon: "ComputerTerminal01Icon", Disabled: !d.canCreateTerminal()})
 	})
 	if action == "terminal" {
-		d.createTerminal()
+		d.createTerminalAt(d.terminalCwdIn(s.id))
 		return
 	}
 	b.run(action)

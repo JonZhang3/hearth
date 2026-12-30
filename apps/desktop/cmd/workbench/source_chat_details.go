@@ -216,7 +216,7 @@ func (d *desktop) sourceChatDetails(ctx *n.Context, worktree string, p chatDetai
 	if selected.Availability != "available" || remote && connection.Status != "connected" {
 		// Keep the rows of a live Worktree so the card reads the same; only the
 		// path stays actionable, and the last row says why nothing else is.
-		d.chatDetailsProjectMenu(ctx, *project, selected, "", remote)
+		d.chatDetailsPlace(ctx, d.projectName(*project), "Folder01Icon", selected, "", remote)
 		muted := t.Tokens.Color("muted-foreground")
 		if selected.Branch != nil && *selected.Branch != "" {
 			n.Row(ctx).FillWidth().Height(32).PaddingX(14).Gap(6).AlignItems(n.Center).TextColor(muted).Children(func() {
@@ -237,21 +237,11 @@ func (d *desktop) sourceChatDetails(ctx *n.Context, worktree string, p chatDetai
 	folders := d.foldersFrom(worktree)
 	var s *sourceWorktree
 	var repository string
-	var loadingGit bool
 	if folders == nil && d.explorerGitEnabled(worktree) {
-		s = d.sourceWorktreeFor(worktree)
-		d.loadSourceRemotes(s)
-		repository = sourceGitHubRepositoryURL(s.refs.remotes)
-		// Reveal Git rows together while the branch's next step is being resolved.
-		// Refreshes keep showing the last results for this worktree.
-		if s.status == nil {
-			loadingGit = s.statusFailure.Text == ""
-		} else {
-			loadingGit = s.status.Branch != nil && !s.refs.remotesReady
-		}
+		s, repository = d.chatDetailsRepository(worktree)
 	}
 	if folders == nil {
-		d.chatDetailsProjectMenu(ctx, *project, selected, repository, remote)
+		d.chatDetailsPlace(ctx, d.projectName(*project), "Folder01Icon", selected, repository, remote)
 	} else {
 		d.chatDetailsFolders(ctx.Key("folders"), worktree, p, folders)
 	}
@@ -265,7 +255,7 @@ func (d *desktop) sourceChatDetails(ctx *n.Context, worktree string, p chatDetai
 		}
 	}
 	if s != nil {
-		d.chatDetailsGitRows(ctx, worktree, p, s, repository, loadingGit)
+		d.chatDetailsGitRows(ctx, p, s, repository)
 	}
 	if !remote && p.chat != nil {
 		d.sideChatDetails(ctx.Key("side-chats"), worktree, p.chat)
@@ -285,11 +275,28 @@ func (d *desktop) sourceChatDetails(ctx *n.Context, worktree string, p chatDetai
 	}
 }
 
+// chatDetailsRepository returns what the details card shows of a Worktree's repository, and
+// its address on GitHub, if it has one.
+func (d *desktop) chatDetailsRepository(worktree string) (*sourceWorktree, string) {
+	s := d.sourceWorktreeFor(worktree)
+	d.loadSourceRemotes(s)
+	return s, sourceGitHubRepositoryURL(s.refs.remotes)
+}
+
+// chatDetailsGitLoading tells whether the Git rows still wait. They appear together, once the
+// branch's next step is known. Refreshes keep showing the last results.
+func chatDetailsGitLoading(s *sourceWorktree) bool {
+	if s.status == nil {
+		return s.statusFailure.Text == ""
+	}
+	return s.status.Branch != nil && !s.refs.remotesReady
+}
+
 // chatDetailsGitRows shows the branch and the changes, each with the one Git
 // action that is its next step.
-func (d *desktop) chatDetailsGitRows(ctx *n.Context, worktree string, p chatDetailsPanel, s *sourceWorktree, repository string, loadingGit bool) {
+func (d *desktop) chatDetailsGitRows(ctx *n.Context, p chatDetailsPanel, s *sourceWorktree, repository string) {
 	t, tr := d.theme, d.tr
-	if loadingGit {
+	if chatDetailsGitLoading(s) {
 		d.chatDetailsSkeletonRow(ctx.Key("branch-loading"), 70, tr.DiffViewerLoading())
 		d.chatDetailsSkeletonRow(ctx.Key("changes-loading"), 82, "")
 		return
@@ -302,17 +309,23 @@ func (d *desktop) chatDetailsGitRows(ctx *n.Context, worktree string, p chatDeta
 		return
 	}
 	d.chatDetailsBranchRow(ctx, p, s, repository)
+	d.chatDetailsChangesRow(ctx, p, s)
+}
+
+// chatDetailsChangesRow counts the changes and opens them in the Source Control panel.
+func (d *desktop) chatDetailsChangesRow(ctx *n.Context, p chatDetailsPanel, s *sourceWorktree) {
+	t := d.theme
 	count, added, deleted := sourceChangeTotals(s.status)
-	label := tr.ChatDetailsChanges()
+	label := d.tr.ChatDetailsChanges()
 	accessible := label
 	if count > 0 {
 		label += fmt.Sprintf(" %d", count)
 		accessible = label + fmt.Sprintf(" +%d −%d", added, deleted)
 	}
 	row := n.Row(ctx.Key("changes")).FillWidth().Height(chatDetailsRowHeight).PaddingX(14).Gap(6).AlignItems(n.Center)
-	if d.chatPressableRow(row, accessible) && d.data.Session != nil && d.data.Session.WorktreeID == worktree {
-		d.showPanelCheckout(worktree)
-		d.openViewTool(worktree, "source-control")
+	if d.chatPressableRow(row, accessible) && d.viewShows(s.id) {
+		d.showPanelCheckout(s.id)
+		d.openViewTool(d.data.Session.WorktreeID, "source-control")
 	}
 	row.Children(func() {
 		n.Icon(ctx, icons.Get("PlusMinusSquare01Icon", false)).Size(16, 16).Shrink(0).AccessHidden(true)
@@ -356,7 +369,9 @@ func (d *desktop) chatDetailsSkeletonRow(ctx *n.Context, width float32, status s
 	})
 }
 
-func (d *desktop) chatDetailsProjectMenu(ctx *n.Context, project c.ProjectWithWorktrees, w c.Worktree, repository string, remote bool) {
+// chatDetailsPlace shows the name and the path of the folder that a Worktree is in. The row
+// opens the menu with what can be done there.
+func (d *desktop) chatDetailsPlace(ctx *n.Context, name, icon string, w c.Worktree, repository string, remote bool) {
 	t, tr := d.theme, d.tr
 	displayPath := strings.TrimRight(w.Path, `/\`)
 	if displayPath == "" {
@@ -369,16 +384,16 @@ func (d *desktop) chatDetailsProjectMenu(ctx *n.Context, project c.ProjectWithWo
 	// Keep the separator with the leaf, so truncating the parent reads
 	// "~/.codex/wor…/hearth" rather than "…cod… hearth".
 	split := max(0, strings.LastIndexAny(displayPath, `/\`))
-	trigger := t.Button(ctx, u.ButtonOptions{Label: d.projectName(project) + " · " + w.Path, Variant: u.ButtonGhost, Children: func() {
-		n.Icon(ctx, icons.Get("Folder01Icon", false)).Size(16, 16).Shrink(0)
-		n.Text(ctx, d.projectName(project)).MaxWidthPercent(40).Shrink(0).SingleLine()
+	trigger := t.Button(ctx, u.ButtonOptions{Label: name + " · " + w.Path, Variant: u.ButtonGhost, Children: func() {
+		n.Icon(ctx, icons.Get(icon, false)).Size(16, 16).Shrink(0)
+		n.Text(ctx, name).MaxWidthPercent(40).Shrink(0).SingleLine()
 		n.Row(ctx).Grow(1).MinWidth(0).Justify(n.End).AlignItems(n.Center).Children(func() {
 			tone := t.Tokens.Color("faint-foreground")
 			n.Text(ctx, displayPath[:split]).MinWidth(0).SingleLine().TextColor(tone)
 			n.Text(ctx, displayPath[split:]).MaxWidthPercent(100).Shrink(0).SingleLine().TextColor(tone)
 		})
 	}}).FillWidth().Radius(u.RadiusLG).Justify(n.Start).FontWeight(400)
-	state := n.Local(trigger, "chat-project-menu", func() u.ContextMenuState { return u.ContextMenuState{MatchTriggerWidth: true} })
+	state := n.Local(trigger, "chat-place-menu", func() u.ContextMenuState { return u.ContextMenuState{MatchTriggerWidth: true} })
 	actions := []u.ContextMenuAction{}
 	if w.Availability != "available" {
 		actions = append(actions, u.ContextMenuAction{ID: "copy", Label: tr.FileExplorerCopyPath(), Icon: "CopyLinkIcon"})
@@ -400,7 +415,7 @@ func (d *desktop) chatDetailsProjectMenu(ctx *n.Context, project c.ProjectWithWo
 	case "repo":
 		d.openChatDetailURL(repository)
 	case "terminal":
-		d.createTerminal()
+		d.createTerminalAt(d.terminalCwdIn(w.ID))
 	default:
 		d.openWorktreeIn(w.ID, action, remote)
 	}
