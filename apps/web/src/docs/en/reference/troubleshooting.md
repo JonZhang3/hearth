@@ -31,7 +31,13 @@ Click the CPU and memory numbers at the bottom of the window to open the **Resou
 
 ## You moved a project's folder {#moved}
 
-Hearth looks for a project where it was. Move the folder back and its chats will work again.
+Click **Choose folder again** in the notice in the chat and select the folder where it is now. Your chats then work again. See [After you move or rename a folder](/docs/projects#moved).
+
+## The selected model is unavailable {#model}
+
+Right after Hearth starts, the agents are still getting ready. Wait a few seconds and send again. Your message is still in the message box.
+
+If it keeps happening, choose another model, or look for the reason in **Settings → Agents**.
 
 ## Report a problem {#report}
 

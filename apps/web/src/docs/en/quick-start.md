@@ -30,15 +30,11 @@ The model and permissions are below the message box. The defaults are fine to st
 
 To let an agent see your documents or code, add the folder they are in. Hearth calls this a project.
 
-Click **Add project** next to “Projects” on the left and choose one:
+1. Click **Add project** next to “Projects” on the left.
+2. Click **Add from this computer** and choose the folder.
+3. Click **Add project** at the bottom right.
 
-- **Local Folder**: the files are already on your computer.
-- **Git URL**: the code is on GitHub or a similar site, and you want to clone it.
-- **Create New Project**: start with an empty folder.
-
-![Add your first project: Local Folder, Git URL, Create New Project](./project.png)
-
-If Hearth says the folder isn't a Git repository, **Open as Folder** is all you need. To keep a record of every change, select **Initialize Git Repository** instead.
+If the code is on GitHub or a similar site, or you want to start with an empty folder, see [Add a project](/docs/projects#add).
 
 Then start a chat in the project and ask, for example:
 

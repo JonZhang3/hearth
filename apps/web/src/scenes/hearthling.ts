@@ -67,6 +67,8 @@ export function startHearthling(signal: AbortSignal) {
   const hardware = $(".hardware .art");
   const handoff = $(".handoff");
   const browser = $(".browser-window");
+  const hearthmates = $("#hearthmates .chat-window");
+  const plugins = $("#plugins .chat-window");
   const tools = [...document.querySelectorAll<HTMLElement>("#tools .sample")];
   const faq = $(".pondering");
   const logo = $("#download img");
@@ -170,6 +172,9 @@ export function startHearthling(signal: AbortSignal) {
         "hide" + tool,
       );
     }
+    const service = rect(plugins);
+    if (service.top < vh * 0.62)
+      return seat("browse", { x: mix(service.left, service.right, 0.16), y: service.top + 1 }, size, plugins);
     const page = rect(browser);
     if (page.top < vh * 0.62)
       return seat("browse", { x: mix(page.left, page.right, 0.2), y: page.top + 1 }, size);
@@ -204,6 +209,14 @@ export function startHearthling(signal: AbortSignal) {
     }
     if (rect(branches).top < (compact ? vh * 0.77 : vh * 0.68))
       return seat("pull", anchors(branches, 0.5, 108 / 390), (rect(branches).width * branchHeight) / 500);
+    const helpers = rect(hearthmates);
+    if (helpers.top < vh * 0.62)
+      return seat(
+        "browse",
+        { x: mix(helpers.left, helpers.right, 0.12), y: helpers.top + 1 },
+        size,
+        hearthmates,
+      );
     const card = rect(handoff);
     if (card.top < vh * 0.42)
       return seat("hide", { x: mix(card.left, card.right, 0.8), y: card.top + 1 }, size, "hide-handoff");

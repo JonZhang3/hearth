@@ -31,6 +31,8 @@ The options differ between agents:
 
 > If you're not sure, start with an option that asks you. **Full access**, **Bypass permissions** and **Always approve** don't ask again, so use them where a mistake can be undone, such as a Git project with everything committed.
 
+> Grok Build also follows the permission settings of Claude Code. If the default mode there accepts edits or skips permissions, Grok Build may change files without asking even in **Manual**.
+
 ## Answer a request {#approvals}
 
 When an agent needs your approval, a request appears in the chat with the command it wants to run or the file it wants to change.

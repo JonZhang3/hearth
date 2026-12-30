@@ -8,6 +8,8 @@ Open **Files** in the side panel to see all files of the current worktree. Right
 
 In **More Actions**, choose whether to show dotfiles and files that Git ignores.
 
+If the project has several folders, choose which one to show at the top.
+
 ## Edit and save {#edit}
 
 Edit right in the tab and press <kbd>⌘</kbd> <kbd>S</kbd> (<kbd>Ctrl</kbd> <kbd>S</kbd> on Windows and Linux) to save. If you don't want to save by hand, turn on **Auto Save** in **Settings → General**.

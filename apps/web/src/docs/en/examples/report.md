@@ -7,7 +7,7 @@ You have some interview notes, a spreadsheet and a few PDFs, and need a report. 
 ## Gather the material {#prepare}
 
 1. Put all the material in one folder.
-2. Click **Add project** in Hearth and select **Local Folder**. When told it isn't a Git repository, select **Open as Folder**.
+2. Click **Add project** in Hearth and then **Add from this computer**, and choose that folder.
 
 > Work on a copy, so that the originals stay as they are.
 
@@ -37,7 +37,7 @@ When it's done, click `report.md` in the reply to read the preview next to your 
 ## Check and revise {#review}
 
 - Switch to **Source**, select a passage you're not sure about, right-click and choose **Add to Chat**. Then ask: “How did you get this number?”
-- Have another agent check it: “@Codex compare report.md with the original material and list what isn't accurate.”
+- Have another agent check it: “@Codex compare report.md with the original material and list what isn't accurate.” If you do this often, set up a [Hearthmate](/docs/chat/hearthmates) for checking.
 - Edit the text yourself in **Source**, as in any editor.
 
 ## Export {#export}

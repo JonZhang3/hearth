@@ -22,10 +22,18 @@ export const groups = [
   { id: "start", pages: ["", "install", "quick-start", "concepts"] },
   {
     id: "chat",
-    pages: ["chat/messages", "chat/permissions", "chat/branches", "chat/switch-agent", "chat/subagents", "chat/history"],
+    pages: [
+      "chat/messages",
+      "chat/permissions",
+      "chat/branches",
+      "chat/switch-agent",
+      "chat/hearthmates",
+      "chat/subagents",
+      "chat/history",
+    ],
   },
   { id: "agents", pages: ["agents", "agents/accounts", "agents/models"] },
-  { id: "projects", pages: ["projects", "projects/worktrees"] },
+  { id: "projects", pages: ["projects", "projects/folders", "projects/worktrees"] },
   {
     id: "workspace",
     pages: [

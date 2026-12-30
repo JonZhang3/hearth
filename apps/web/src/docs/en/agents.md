@@ -17,6 +17,8 @@ One is enough to start, or use a different agent in each chat. You sign in with 
 
 You can install all six with **Install** in **Settings → Agents**. Codex, Claude Code, OpenCode and Pi need npm or Bun on your computer. Antigravity and Grok Build use their official install scripts. If you install an agent yourself in a terminal, click **Refresh** afterwards.
 
+> The Grok Build installer takes over the `agent` command. If you use Cursor's command line, `agent` opens Grok Build afterwards.
+
 ## Install, update and turn off {#manage}
 
 Open **Settings → Agents** and click an agent to see its status.

@@ -1134,12 +1134,6 @@
 .meter.low {
   background-image: linear-gradient(var(--accent) 0 0);
 }
-.extensions-note {
-  margin-top: 44px;
-  text-align: center;
-  font-size: 15px;
-  color: var(--muted);
-}
 .phone {
   align-self: start;
   width: 8.6em;
@@ -1322,6 +1316,158 @@
 .browser-demo[data-step="2"] .cursor {
   translate: -1em -7.6em;
 }
+/* The text of these two sections is on the right, so that the sides take turns. */
+.demo-first {
+  align-items: center;
+  grid-template-columns: 1.18fr 0.92fr;
+  padding-block: var(--space);
+}
+.mates {
+  list-style: none;
+  margin: 30px 0 0;
+  padding: 0;
+}
+.mates li {
+  display: grid;
+  grid-template-columns: 40px auto 1fr;
+  align-items: center;
+  gap: 14px;
+  padding: 12px 0;
+  border-top: 1px solid var(--line);
+}
+.mates img {
+  width: 40px;
+  border-radius: 50%;
+}
+.mates strong {
+  font-weight: 550;
+}
+.mates span {
+  font-size: 14px;
+  text-align: right;
+  color: var(--muted);
+}
+.services {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  margin-top: 30px;
+}
+.services button {
+  justify-content: start;
+  gap: 11px;
+  padding: 13px 15px;
+  border-radius: 12px;
+  box-shadow: inset 0 0 0 1px var(--line);
+  transition: box-shadow 0.2s;
+}
+.services button:hover {
+  box-shadow: inset 0 0 0 1px var(--dots);
+}
+.services button[aria-pressed="true"] {
+  background: var(--card);
+  box-shadow: inset 0 0 0 1.5px var(--accent);
+}
+.plugin-mark {
+  flex: none;
+  width: 1.3em;
+  height: 1.3em;
+  background: currentColor;
+  mask: var(--mark) center / contain no-repeat;
+}
+.pitch .aside {
+  max-width: none;
+  margin-top: 20px;
+  font-size: 14px;
+  color: var(--muted);
+}
+.pitch .more {
+  gap: 0.4em;
+  margin-top: 24px;
+  font-size: 15px;
+  color: var(--accent-text);
+}
+.chat-demo {
+  height: clamp(360px, 33vw, 420px);
+}
+.chat-window {
+  display: grid;
+  gap: 0.9em;
+  width: min(29em, 86%);
+  padding: 1.35em;
+}
+.said {
+  justify-self: end;
+  max-width: 96%;
+  padding: 0.65em 1em;
+  border-radius: 1em;
+  background: light-dark(#f3f1ec, #33312e);
+}
+.said b {
+  white-space: nowrap;
+  font-weight: 550;
+  color: var(--accent-text);
+}
+.mate,
+.used {
+  display: flex;
+  align-items: center;
+  gap: 0.65em;
+  transition: opacity 0.3s;
+}
+.mate img {
+  width: 2em;
+  border-radius: 50%;
+}
+.mate strong {
+  font-weight: 550;
+}
+.mate small,
+.used {
+  font-size: 0.93em;
+  color: var(--muted);
+}
+.mate .dot {
+  margin-left: auto;
+}
+.outcome {
+  transition: opacity 0.3s;
+}
+.outcome .file {
+  display: flex;
+  align-items: center;
+  gap: 0.55em;
+  width: fit-content;
+  margin-top: 0.7em;
+  padding: 0.5em 0.8em;
+  border-radius: 0.7em;
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+.chat-window .later {
+  opacity: 0;
+}
+.chat-window > :is(.said, .outcome, .found) {
+  display: block;
+}
+.found > div {
+  display: flex;
+  align-items: center;
+}
+.found {
+  border-radius: 0.8em;
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+.rows code {
+  font: 0.95em var(--mono);
+}
+.rows small.action {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35em;
+}
+.plan > div {
+  padding-block: 0.5em;
+}
 .faq-title {
   position: sticky;
   top: 14vh;
@@ -1477,6 +1623,14 @@
   .sample {
     height: 230px;
     font-size: clamp(12px, 3.5vw, 15px);
+  }
+  .demo-first {
+    align-items: stretch;
+    gap: 34px;
+  }
+  .chat-demo {
+    order: 0;
+    height: 360px;
   }
   /* The text comes first where the columns stack. */
   .browser-demo {

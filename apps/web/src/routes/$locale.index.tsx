@@ -7,7 +7,9 @@ import { Faq } from "../components/Faq";
 import { Header } from "../components/Header";
 import { Hearthling } from "../components/Hearthling";
 import { Hero } from "../components/Hero";
+import { Hearthmates } from "../components/Hearthmates";
 import { Parallel } from "../components/Parallel";
+import { Plugins } from "../components/Plugins";
 import { Tools } from "../components/Tools";
 import { Workbench } from "../components/Workbench";
 import { Workflow } from "../components/Workflow";
@@ -45,9 +47,11 @@ function Home() {
         <Hero installers={installers} />
         <Workbench />
         <Agents />
+        <Hearthmates />
         <Parallel />
         <Workflow />
         <BrowserRun />
+        <Plugins />
         <Tools />
         <Faq />
         <Download installers={installers} />
