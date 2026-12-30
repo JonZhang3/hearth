@@ -1517,6 +1517,49 @@ func TestWarmUpServesTheSendAndYieldsToMemoryPressure(t *testing.T) {
 	}
 }
 
+// Removing the locks left behind must not free a session another Runtime is
+// writing, nor delete what Hearth did not put there.
+func TestStaleChatWritersGoAndHeldOnesStay(t *testing.T) {
+	dir := t.TempDir()
+	previous := chatWriterDir
+	chatWriterDir = func() (string, error) { return dir, nil }
+	t.Cleanup(func() { chatWriterDir = previous })
+	cfg := c.ProviderInstanceConfig{Kind: "codex"}
+	held, err := acquireChatCursorWriter("held", cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = held.Close() }()
+	// Earlier versions, and a crash, leave the directory and its free lock file.
+	stale := filepath.Join(dir, strings.Repeat("a", 64))
+	other := filepath.Join(dir, "notes")
+	for _, path := range []string{stale, other} {
+		if err := os.Mkdir(path, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(stale, ".runtime.lock"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	RemoveStaleChatWriters()
+	if _, err := os.Stat(stale); !os.IsNotExist(err) {
+		t.Fatal("a stale lock was kept", err)
+	}
+	if _, err := os.Stat(other); err != nil {
+		t.Fatal("a foreign directory was removed", err)
+	}
+	if second, err := acquireChatCursorWriter("held", cfg); !chatWriterConflict(err) {
+		_ = second.Close()
+		t.Fatal("a session in use got a second writer", err)
+	}
+	if err := held.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 1 {
+		t.Fatal("a closed lock was kept", entries, err)
+	}
+}
+
 // After a crash, a server noted as kept is ended only when it is provably the
 // same process and orphaned. A PID now naming another process, or a server a
 // running Runtime still owns, must never be signalled.

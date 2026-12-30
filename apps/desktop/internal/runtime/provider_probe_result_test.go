@@ -961,7 +961,14 @@ func TestMain(m *testing.M) {
 			os.Exit(0)
 		}
 	}
-	os.Exit(m.Run())
+	// The tests' sessions are not the user's: keep their locks and server notes
+	// out of the folders the installed Hearth uses. Both create theirs on use.
+	shared := filepath.Join(os.TempDir(), fmt.Sprintf("hearth-runtime-test-%d", os.Getpid()))
+	chatWriterDir = func() (string, error) { return filepath.Join(shared, "chat-writers"), nil }
+	keptServerDir = func() string { return filepath.Join(shared, "kept-servers") }
+	code := m.Run()
+	_ = os.RemoveAll(shared)
+	os.Exit(code)
 }
 
 // Actual version/app-server processes must produce the original readiness
