@@ -226,11 +226,16 @@ func settlePlanHandOff(thread *c.ChatThread) {
 	}
 }
 
-// withUnfinishedPlan adds to a message, which the user wrote in answer to an agent that
-// did not finish a plan, what became of that: the Chat's agent has not seen it.
-func withUnfinishedPlan(document, pending json.RawMessage) (json.RawMessage, error) {
+// withUnfinishedPlan adds to the user's first message after an agent did not finish a
+// plan, whether it answers that or the user skipped the decision, what became of the
+// plan: the Chat's agent has not seen it.
+func withUnfinishedPlan(document json.RawMessage, thread *c.ChatThread) (json.RawMessage, error) {
+	unfinished := thread.SkippedPlan
 	var request c.ChatPlanRequest
-	if len(pending) == 0 || json.Unmarshal(pending, &request) != nil || request.Unfinished == nil {
+	if json.Unmarshal(thread.PendingPlanRequest, &request) == nil && request.Unfinished != nil {
+		unfinished = request.Unfinished
+	}
+	if unfinished == nil {
 		return document, nil
 	}
 	fields := map[string]json.RawMessage{}
@@ -239,7 +244,7 @@ func withUnfinishedPlan(document, pending json.RawMessage) (json.RawMessage, err
 			return nil, err
 		}
 	}
-	fields["unfinishedPlan"], _ = json.Marshal(request.Unfinished)
+	fields["unfinishedPlan"], _ = json.Marshal(unfinished)
 	return json.Marshal(fields)
 }
 

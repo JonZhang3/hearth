@@ -326,9 +326,10 @@ func (service *ChatService) startTurn(input c.ChatSendInput, browserRoute c.Brow
 			return sshPromptError("CHAT_TURN_RUNNING", "The Chat already has an active Turn.")
 		}
 		if resend == nil && !queued && !deferred {
-			if input.Document, err = withUnfinishedPlan(input.Document, thread.PendingPlanRequest); err != nil {
+			if input.Document, err = withUnfinishedPlan(input.Document, thread); err != nil {
 				return err
 			}
+			thread.SkippedPlan = nil
 		}
 		if sourcePlan != nil && resend == nil {
 			if input.ComposerDraft != nil || input.ExpectedDraftRevision != nil {

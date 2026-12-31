@@ -72,11 +72,14 @@ type ChatThread struct {
 	HistoryExcludedMessageKeys  []string        `json:"historyExcludedMessageKeys,omitempty"`
 	// Rewinds counts how often the end of the conversation was taken back.
 	// Rows read before a rewind may no longer belong to the Chat.
-	Rewinds                  int                      `json:"rewinds,omitempty"`
-	BranchRequestKey         string                   `json:"branchRequestKey,omitempty"`
-	PendingPlanRequest       json.RawMessage          `json:"pendingPlanRequest,omitempty"`
-	PlanExecution            json.RawMessage          `json:"planExecution,omitempty"`
-	PlanHandOff              *ChatPlanHandOff         `json:"planHandOff,omitempty"`
+	Rewinds            int              `json:"rewinds,omitempty"`
+	BranchRequestKey   string           `json:"branchRequestKey,omitempty"`
+	PendingPlanRequest json.RawMessage  `json:"pendingPlanRequest,omitempty"`
+	PlanExecution      json.RawMessage  `json:"planExecution,omitempty"`
+	PlanHandOff        *ChatPlanHandOff `json:"planHandOff,omitempty"`
+	// SkippedPlan is an unfinished plan about which the user decided nothing. The
+	// Chat's agent learns of it with the user's next message.
+	SkippedPlan              *ChatUnfinishedPlan      `json:"skippedPlan,omitempty"`
 	ImplementedPlans         json.RawMessage          `json:"implementedPlans,omitempty"`
 	DismissedPlanMessageIDs  []string                 `json:"dismissedPlanMessageIds,omitempty"`
 	Usage                    json.RawMessage          `json:"usage,omitempty"`

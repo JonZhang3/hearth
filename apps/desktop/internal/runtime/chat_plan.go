@@ -61,6 +61,9 @@ func (service *ChatService) dismissChatPlan(threadID, requestID string) (*c.Chat
 			}
 		}
 		thread.PendingPlanRequest = nil
+		if plan.Unfinished != nil {
+			thread.SkippedPlan = plan.Unfinished
+		}
 		return nil
 	})
 	if err != nil {

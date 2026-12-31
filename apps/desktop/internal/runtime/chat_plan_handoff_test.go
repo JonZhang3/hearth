@@ -127,6 +127,55 @@ func TestPlanGoesToAnotherAgent(t *testing.T) {
 		t.Fatalf("the Chat's agent should know who began: %+v", prompts[seen:])
 	}
 
+	// The agent fails, and the user skips the decision. The Chat's agent hears of it
+	// with the next message, sent or queued, and only with that.
+	seen = len(f.prompts(from))
+	for _, queued := range []bool{false, true} {
+		accept := f.mark(to, "refuse")
+		if _, err := give(plans(), false); err != nil {
+			t.Fatal(err)
+		}
+		skipped := returned()
+		accept()
+		send := func(text string) {
+			t.Helper()
+			if _, err := f.service.StartTurn(c.ChatSendInput{ThreadID: "chat", CommandID: uuid.NewString(), MessageID: uuid.NewString(), Content: text, Mode: c.ChatSendQueue, CreatedAt: chatNow()}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if queued {
+			if err := f.storage.mutateChat("chat", func(thread *c.ChatThread, _ *chatWrite) error {
+				thread.MessageQueue = &c.ChatMessageQueue{Items: []c.ChatQueuedMessage{{CommandID: uuid.NewString(), MessageID: uuid.NewString(), Content: "next", CreatedAt: chatNow()}}, Paused: true, Reason: "plan"}
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, err := f.service.dismissChatPlan("chat", skipped.ID); err != nil {
+			t.Fatal(err)
+		}
+		if queued {
+			if _, err := f.service.queueAction("chat", "resume", "", nil); err != nil {
+				t.Fatal(err)
+			}
+		} else {
+			send("next")
+		}
+		idle := func(s *c.ChatThreadSnapshot) bool {
+			return s.Thread.Status != "running" && !f.service.working("chat")
+		}
+		waitUntil(t, "the next message", func() bool { return len(f.prompts(from)) == seen+1 })
+		awaitChat(t, f.storage, "the reply", idle)
+		send("later")
+		waitUntil(t, "the message after it", func() bool { return len(f.prompts(from)) == seen+2 })
+		awaitChat(t, f.storage, "the second reply", idle)
+		prompts := f.prompts(from)[seen:]
+		if !strings.Contains(prompts[0].Text, skipped.Unfinished.AgentID) || strings.Contains(prompts[1].Text, "<unfinished_plan>") {
+			t.Fatalf("queued %v: the Chat's agent should hear once of the plan that was skipped: %+v", queued, prompts)
+		}
+		seen += 2
+	}
+
 	// The user stops the Chat while the agent works. Going back to before the plan
 	// takes the decision along.
 	defer f.mark(to, "hold")()

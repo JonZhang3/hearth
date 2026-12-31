@@ -132,12 +132,17 @@ func (service *ChatService) dispatchQueuedLocked(id string, stopped bool) {
 			return err
 		}
 		queued := queue.Items[0]
+		document, err := withUnfinishedPlan(queued.Document, thread)
+		if err != nil {
+			return err
+		}
+		queued.Document = document
 		item = &queued
 		next = &c.ChatSendInput{ThreadID: id, CommandID: queued.CommandID, MessageID: queued.MessageID, Content: queued.Content, Document: queued.Document, CreatedAt: queued.CreatedAt, Source: "user"}
 		// Older queues have only the item. Registered Composer submissions also
 		// own the untrimmed editor draft needed if Provider startup fails.
 		var raw []byte
-		err := service.storage.conn.QueryRowContext(context.Background(), `SELECT original_json FROM chat_composer_submissions WHERE thread_id=? AND command_id=? AND message_id=?`, id, queued.CommandID, queued.MessageID).Scan(&raw)
+		err = service.storage.conn.QueryRowContext(context.Background(), `SELECT original_json FROM chat_composer_submissions WHERE thread_id=? AND command_id=? AND message_id=?`, id, queued.CommandID, queued.MessageID).Scan(&raw)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}
@@ -240,6 +245,7 @@ func (service *ChatService) tryCommitChatDispatch(execution *chatExecution) erro
 			}
 		}
 		queue.Items = slices.Delete(queue.Items, 0, 1)
+		thread.SkippedPlan = nil // The message has it.
 		if err := service.storage.startAgentTaskLocked(id, item.CommandID); err != nil {
 			return err
 		}
