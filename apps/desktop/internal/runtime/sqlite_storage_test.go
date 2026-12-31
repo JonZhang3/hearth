@@ -7915,7 +7915,8 @@ func TestChatDirectSubmissionOwnsDispatchBeforeQueueCommit(t *testing.T) {
 // Referencing a Chat in a message lets that Chat's agent read it, wherever it
 // belongs, for as long as the message exists. A Provider that takes over learns
 // which Chat was meant. Nobody but the user can grant this: not an agent's
-// notification, and neither a side Chat nor a child agent gains anything by it.
+// notification, and a side Chat gains nothing by it. A child reads it as well, for
+// as long as its parent may.
 func TestReferencedChatIsReadableOnlyWhileTheUserReferencesIt(t *testing.T) {
 	t.Parallel()
 	storage := sqliteWorktreeFixture(t, "here", "elsewhere")
@@ -7962,8 +7963,15 @@ func TestReferencedChatIsReadableOnlyWhileTheUserReferencesIt(t *testing.T) {
 	if err != nil || !strings.Contains(prompt, `"Login fix", threadId: "target"`) || !strings.Contains(prompt, "read_thread") {
 		t.Fatalf("the agent is not told how to read the referenced Chat: %q %v", prompt, err)
 	}
-	if reads("target", "asking") || reads("side", "target") || reads("child", "target") {
+	if reads("target", "asking") || reads("side", "target") {
 		t.Fatal("a reference opened a Chat to more than the one it was made in")
+	}
+	// A child works on the user's request, so it reads what that is about.
+	if !reads("child", "asking") || !reads("child", "target") {
+		t.Fatal("a child can't read the Chat that made it, or one that the user referenced there")
+	}
+	if seedSQLiteThread(t, storage, "here", "neighbor", nil); !reads("asking", "neighbor") || reads("child", "neighbor") || reads("child", "side") {
+		t.Fatal("a child reads Chats that are not part of its task")
 	}
 	handoff, err := storage.earlierConversation(t.Context(), "asking", "", 0, 10_000)
 	if err != nil || !slices.ContainsFunc(handoff, func(message codex.HistoryMessage) bool {
@@ -7973,8 +7981,19 @@ func TestReferencedChatIsReadableOnlyWhileTheUserReferencesIt(t *testing.T) {
 	}
 	// Rewinding or editing a message removes it.
 	sqliteExec(t, storage, `DELETE FROM chat_messages WHERE message_id='question'`)
-	if reads("asking", "target") {
+	if reads("asking", "target") || reads("child", "target") {
 		t.Fatal("the Chat stayed readable after its reference was taken back")
+	}
+	// A task carries the references of the user's request. They grant nothing by
+	// themselves, also when the child has become a Chat of its own.
+	seedSQLiteThread(t, storage, "here", "detached", nil)
+	reference("detached-task", "detached", "user", "target")
+	if !reads("detached", "target") {
+		t.Fatal("the user's own reference in a detached Chat should count")
+	}
+	sqliteExec(t, storage, `UPDATE chat_messages SET snapshot_json=json_set(snapshot_json,'$.document.userMessages',json('{"items":[]}')) WHERE message_id='detached-task'`)
+	if reads("detached", "target") {
+		t.Fatal("a task from another agent let a detached Chat read what the user no longer references")
 	}
 }
 

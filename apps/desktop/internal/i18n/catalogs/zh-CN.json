@@ -236,6 +236,7 @@
   "chat.agents.attentionCommand": "想运行 {command}",
   "chat.agents.attentionMore": "另有 {count} 个",
   "chat.agents.round": "第 {count} 次",
+  "chat.agents.userWords": "已从主聊天转发 {count} 条消息",
   "chat.agents.group.canceled": "{count} 个已停止",
   "chat.agents.group.completed": "{count} 个已完成",
   "chat.agents.group.failed": "{count} 个失败",

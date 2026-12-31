@@ -35,6 +35,7 @@ type chatAreaState struct {
 	// agentListFocus is the status group an Agents list scrolls to when it
 	// next opens, by parent Chat; agentBusy holds Agents with an action pending.
 	agentListFocus map[string]string
+	forwarded      *forwardedWords // What a child's row asked to show; see takeForwarded.
 	agentBusy      map[string]bool
 	// sideOpening holds the parents whose side chat is being forked, so a
 	// repeated request does not fork twice.
@@ -122,6 +123,8 @@ type chatView struct {
 	messageCopied                map[string]time.Time
 	bubbles                      map[string]*u.MessageBubbleState
 	sentTexts                    map[string]sentChatText
+	lit                          chatLitMessages
+	sentWords                    map[string]c.AgentUserMessages // Of children, by message; see userWords.
 	markdown                     map[string]*chatMarkdownState
 	markdownInteraction          map[string]chatMarkdownInteraction
 	markdownMedia                *chatMarkdownMedia

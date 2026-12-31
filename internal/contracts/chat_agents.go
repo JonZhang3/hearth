@@ -183,3 +183,27 @@ func ReadCommandResult(content string) (CommandResult, bool) {
 	}
 	return result, ReadChatSystemMessage(content, &result) == nil && result.Kind == CommandResultKind
 }
+
+// AgentUserMessages is the document entry with which Hearth adds the user's own words
+// to a message that one agent writes to another. It is there even without any, as it
+// tells such a message from one the user wrote.
+type AgentUserMessages struct {
+	// ThreadID is the Chat the user wrote them in.
+	ThreadID string `json:"threadId,omitempty"`
+	// Items are in the order the user wrote them.
+	Items []AgentUserMessage `json:"items"`
+	// Omitted counts the earlier ones that did not fit.
+	Omitted int `json:"omitted,omitempty"`
+}
+
+// AgentUserMessage is something the user wrote in the main chat.
+type AgentUserMessage struct {
+	// ID is that of the message, or of the question the user answered.
+	ID string `json:"id"`
+	// Question is what the text answers, empty for a message.
+	Question string `json:"question,omitempty"`
+	Text     string `json:"text"`
+	// Attachments names the images and files of the message, also those that the
+	// agent does not get.
+	Attachments []string `json:"attachments,omitempty"`
+}
