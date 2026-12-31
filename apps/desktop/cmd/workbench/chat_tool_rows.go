@@ -797,7 +797,7 @@ func (d *desktop) chatToolActionRow(ctx *n.Context, root n.Element, view *chatVi
 	open := view.expanded[id] && hasDetails
 	disclosure := n.Local(root, "tool-details", func() u.AgentDisclosureState { return u.AgentDisclosureState{} })
 	root.Children(func() {
-		n.Row(ctx).FillWidth().MinWidth(0).Height(28).AlignItems(n.Center).Gap(3).TextColor(tone).Children(func() {
+		n.Row(ctx).FillWidth().MinWidth(0).Height(chatProcessRowHeight).AlignItems(n.Center).Gap(3).TextColor(tone).Children(func() {
 			if hasDetails {
 				label := tr.ChatResponseToggleToolDetails(strings.TrimSpace(line.lead + " " + line.name + " " + line.tail))
 				if action == "reasoning" {
@@ -1138,7 +1138,7 @@ func (d *desktop) chatToolGroup(ctx *n.Context, view *chatView, row chatTurnRow)
 			}
 
 			d.chatToolChevron(ctx, open)
-		}}).Height(28).FillWidth().MinWidth(0).Justify(n.Start).Padding(2, 4, 2, 2).Radius(u.RadiusMD).Gap(6).FontSize(t.UIFontSize).TextColor(t.Tokens.Color("faint-foreground")).Expanded(open)
+		}}).Height(chatProcessRowHeight).FillWidth().MinWidth(0).Justify(n.Start).Padding(2, 4, 2, 2).Radius(u.RadiusMD).Gap(6).FontSize(t.UIFontSize).TextColor(t.Tokens.Color("faint-foreground")).Expanded(open)
 		if visible {
 			trigger.Draw(func(p *n.Painter, r n.Rect) {
 				p.Line(r.X+14, r.Y+24, r.X+14, r.Y+r.H, 1, t.Tokens.Color("foreground").Alpha(.16))

@@ -20,6 +20,11 @@ import (
 // and inside the completed turn disclosure.
 const chatProcessGap = 4
 
+// chatProcessRowHeight is the height of every one-line process row: thinking,
+// reasoning, a tool and a tool group. They replace each other while a Turn
+// runs, so a different height would shake the timeline on each change.
+const chatProcessRowHeight = 28
+
 // chatFoldedGap separates a Turn's folded rows from the row after them.
 const chatFoldedGap = 8
 
@@ -858,9 +863,7 @@ func (d *desktop) renderChatTurnRow(ctx *n.Context, view *chatView, row chatTurn
 		case "waiting":
 			label = tr.ChatWaitingForAgents(activeAgents(view.snapshot.Agents))
 		}
-		n.Row(ctx).Children(func() {
-			t.ThinkingShimmer(ctx, label).Role(n.RoleStatus)
-		})
+		d.chatLiveStatus(ctx, label)
 	case "retrying":
 		attempt, total := 1, ""
 		if value, ok := row.retry.Payload["attempt"].(float64); ok && value >= 1 {
@@ -873,7 +876,7 @@ func (d *desktop) renderChatTurnRow(ctx *n.Context, view *chatView, row chatTurn
 		if total != "" {
 			label = tr.ChatResponseRetryAttemptOf(attempt, total)
 		}
-		n.Row(ctx).FillWidth().Gap(8).AlignItems(n.Center).Children(func() {
+		n.Row(ctx).Height(chatProcessRowHeight).FillWidth().Gap(8).AlignItems(n.Center).Children(func() {
 			t.ThinkingShimmer(ctx, label).FontFeatures("tnum").Role(n.RoleStatus).Shrink(0)
 			if detail := strings.TrimSpace(row.retry.Detail); detail != "" {
 				n.Text(ctx, detail).MinWidth(0).Shrink(1).SingleLine().Ellipsis("…").Selectable().
@@ -883,16 +886,13 @@ func (d *desktop) renderChatTurnRow(ctx *n.Context, view *chatView, row chatTurn
 	case "images": // drawn with the changes below
 	case "tools":
 		if row.thinking && !view.expanded[row.id] {
-			n.Row(ctx).Children(func() {
-				t.ThinkingShimmer(ctx, tr.ChatThinking()).Role(n.RoleStatus)
-			})
+			d.chatLiveStatus(ctx, tr.ChatThinking())
 			break
 		}
 		d.chatToolGroup(ctx, view, row)
 		if row.thinking {
-			n.Row(ctx).Padding(chatProcessGap, 0, 0, 0).Children(func() {
-				t.ThinkingShimmer(ctx, tr.ChatThinking()).Role(n.RoleStatus)
-			})
+			// Right below the open group, where its next tool's row appears.
+			d.chatLiveStatus(ctx, tr.ChatThinking())
 		}
 	case "working", "worked":
 		label := tr.ChatWorked()
@@ -1003,6 +1003,14 @@ func (d *desktop) renderChatTurnRow(ctx *n.Context, view *chatView, row chatTurn
 	changes()
 }
 
+// chatLiveStatus draws what the live Turn is doing, such as thinking, as one
+// process row.
+func (d *desktop) chatLiveStatus(ctx *n.Context, label string) {
+	n.Row(ctx).Height(chatProcessRowHeight).AlignItems(n.Center).Children(func() {
+		d.theme.ThinkingShimmer(ctx, label).Role(n.RoleStatus)
+	})
+}
+
 // enterDisclosure marks the disclosure whose content builds until the
 // returned func runs.
 func (view *chatView) enterDisclosure(id string) func() {
@@ -1090,8 +1098,12 @@ func (d *desktop) chatProcessDisclosure(ctx *n.Context, view *chatView, id, labe
 			}
 		})
 	}
+	height := float32(chatProcessRowHeight)
+	if elapsed {
+		height = 32 // the Turn's header stays in place and stands out from its rows
+	}
 	root.Children(func() {
-		n.Row(ctx).Height(32).FillWidth().Gap(12).AlignItems(n.Center).Children(func() {
+		n.Row(ctx).Height(height).FillWidth().Gap(12).AlignItems(n.Center).Children(func() {
 
 			tone := t.Tokens.Color("muted-foreground")
 			if elapsed {
