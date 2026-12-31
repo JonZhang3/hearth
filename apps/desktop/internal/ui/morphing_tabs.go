@@ -247,7 +247,7 @@ func (t *Theme) MorphingTabs(c *native.Context, v *MorphingTabsView, o MorphingT
 								if selected {
 									layer := native.Box(c.Key("tab-fill")).Absolute().Fill().PassThrough().AccessHidden(true)
 									if isDragging {
-										t.styleTabFill(layer, t.Tokens.Color("raised"), "floating")
+										t.styleTabFloating(layer)
 									} else {
 										// The token draws the tab's only edge: a fine outline, with a
 										// soft shadow in light themes. A border would double it.

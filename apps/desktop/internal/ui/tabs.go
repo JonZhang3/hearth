@@ -2,6 +2,7 @@ package ui
 
 import (
 	"slices"
+	"time"
 
 	n "github.com/egoist/mygo/ui"
 )
@@ -27,9 +28,21 @@ type TabsOptions struct {
 	OnValueChange func(string)
 }
 
+// tabIndicator slides the selected tab's fill from where it last showed. Its
+// boxes are relative to the track, so moving the track itself animates nothing.
+type tabIndicator struct {
+	value       string
+	started     time.Time
+	from, shown n.Rect
+}
+
 // Tabs switches between panels using MyGo's native tab keyboard and accessibility behavior.
+// Without any Content, as for a filter, it is only as wide as its tabs.
 func (t *Theme) Tabs(c *n.Context, value *string, items []TabItem, o TabsOptions) n.Element {
-	root := n.Column(c).FillWidth().MinWidth(0).Gap(16)
+	root := n.Column(c).MinWidth(0).MaxWidthPercent(100).Gap(16)
+	if slices.ContainsFunc(items, func(item TabItem) bool { return item.Content != nil }) {
+		root.FillWidth()
+	}
 	if len(items) == 0 {
 		return root
 	}
@@ -38,7 +51,7 @@ func (t *Theme) Tabs(c *n.Context, value *string, items []TabItem, o TabsOptions
 		*index = max(0, slices.IndexFunc(items, func(item TabItem) bool { return item.Value == *value }))
 		tabs := n.TabsBase(c.Key("list"), index, len(items))
 		triggers := make([]n.Element, len(items))
-		t.styleTabTrack(tabs.List).AlignSelf(n.Start).AlignItems(n.Center).Padding(tabTrackPadding).Label(o.Label).Children(func() {
+		t.styleTabTrack(tabs.List).Wrap().MaxWidthPercent(100).AlignSelf(n.Start).AlignItems(n.Center).Padding(tabTrackPadding).Label(o.Label).Children(func() {
 			for i, item := range items {
 				trigger := tabs.Tab(i).Height(tabTriggerHeight).Label(item.Label).Disabled(o.Disabled).Cursor(t.ActionCursor(o.Disabled))
 				triggers[i] = trigger
@@ -55,13 +68,11 @@ func (t *Theme) Tabs(c *n.Context, value *string, items []TabItem, o TabsOptions
 		for i, trigger := range triggers {
 			selected := i == *index
 			trigger.Border(1, n.Transparent)
-			if selected {
-				t.styleTabFill(trigger, t.Tokens.Color("raised"), "raised")
-			}
 			t.styleTabTrigger(trigger, selected, o.Disabled, trigger.Hovered())
 			t.focus(trigger, false)
 			trigger.Children(func() { n.Text(c, items[i].Label).MaxLines(1) })
 		}
+		t.slideTabFill(c, tabs.List, triggers[*index], active.Value, o.Disabled)
 		if active.Content != nil {
 			activeTab := triggers[*index]
 			ctx := c.Key("panel")
@@ -74,16 +85,50 @@ func (t *Theme) Tabs(c *n.Context, value *string, items []TabItem, o TabsOptions
 }
 
 func (t *Theme) styleTabTrack(e n.Element) n.Element {
-	return e.Height(tabTrackHeight).Radius(RadiusLG).Background(t.Tokens.Color("muted"))
+	return e.MinHeight(tabTrackHeight).Radius(RadiusLG).Background(t.Tokens.Color("muted"))
 }
 
-func (t *Theme) styleTabFill(e n.Element, fill n.Color, elevation string) {
-	edge := "edge"
-	if elevation == "floating" {
-		edge = "edge-strong"
+// slideTabFill paints the selected tab's fill on the track, under every label,
+// and slides it when the selection changes. A resize moves it at once.
+func (t *Theme) slideTabFill(c *n.Context, track, selected n.Element, value string, disabled bool) {
+	s := n.Local(track, "indicator", func() tabIndicator { return tabIndicator{value: value} })
+	if s.value != value {
+		s.value = value
+		s.started = time.Time{}
+		if s.shown.W > 0 && !c.Preferences().ReduceMotion {
+			s.from, s.started = s.shown, c.Now()
+		}
 	}
-	e.Radius(RadiusMD).Background(fill).Border(1, t.Tokens.Color(edge))
-	t.Tokens.Elevate(e, elevation)
+	motion := t.Tokens.Animation("motion-emphasis", "easing-standard")
+	fill, edge := t.Tokens.Color("raised"), t.Tokens.Color("edge")
+	if disabled {
+		fill, edge = fill.Alpha(.5), edge.Alpha(.5)
+	}
+	track.Draw(func(p *n.Painter, r n.Rect) {
+		// Layout is done when painting starts, so this is the tab's place in this frame.
+		tab := selected.LayoutBounds()
+		box := n.Rect{X: tab.X - r.X, Y: tab.Y - r.Y, W: tab.W, H: tab.H}
+		if elapsed := p.Now().Sub(s.started); !s.started.IsZero() && elapsed < motion.Duration {
+			progress := motion.Ease(float32(elapsed) / float32(motion.Duration))
+			box.X = s.from.X + (box.X-s.from.X)*progress
+			box.Y = s.from.Y + (box.Y-s.from.Y)*progress
+			box.W = s.from.W + (box.W-s.from.W)*progress
+			p.AnimationFrameRate(120)
+		}
+		s.shown = box
+		box.X, box.Y = box.X+r.X, box.Y+r.Y
+		if !disabled {
+			t.Tokens.PaintElevation(p, box, RadiusMD, "raised")
+		}
+		p.Fill(box, fill, RadiusMD)
+		p.Stroke(box, edge, RadiusMD, 1)
+	})
+}
+
+// styleTabFloating is the fill of a tab lifted by a drag.
+func (t *Theme) styleTabFloating(e n.Element) {
+	e.Radius(RadiusMD).Background(t.Tokens.Color("raised")).Border(1, t.Tokens.Color("edge-strong"))
+	t.Tokens.Elevate(e, "floating")
 }
 
 func (t *Theme) styleTabTrigger(e n.Element, active, disabled, hovered bool) {
