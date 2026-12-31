@@ -992,31 +992,48 @@ func readServiceUser(ctx context.Context, service plugins.Service, token *oauth2
 	if err != nil {
 		return "", "", err
 	}
-	if result.IsError || len(result.Content) == 0 {
+	if result.IsError {
 		return "", "", errors.New("the service did not tell the account")
 	}
-	text, _ := result.Content[0].(*mcp.TextContent)
-	if text == nil {
-		return "", "", errors.New("the service did not tell the account")
+	// Some services answer the model in words, and programs in the structured part.
+	var answers [][]byte
+	if len(result.Content) > 0 {
+		if text, ok := result.Content[0].(*mcp.TextContent); ok {
+			answers = append(answers, []byte(text.Text))
+		}
 	}
+	if structured, err := json.Marshal(result.StructuredContent); err == nil {
+		answers = append(answers, structured)
+	}
+	for _, answer := range answers {
+		if id, name := readServiceIdentity(answer); id != "" {
+			return id, name, nil
+		}
+	}
+	return "", "", errors.New("the service told the account in an unknown form")
+}
+
+// readServiceIdentity reads the account from an answer of readServiceUser's tool.
+// The ID is empty if the answer has another form.
+func readServiceIdentity(raw []byte) (id, name string) {
 	type identity struct{ ID, Email, Name string }
 	var answer struct {
 		identity
 		User, Workspace json.RawMessage
 	}
-	if err := json.Unmarshal([]byte(text.Text), &answer); err != nil {
-		return "", "", err
+	if json.Unmarshal(raw, &answer) != nil {
+		return "", ""
 	}
 	// Only an object is the workspace of the sign-in. Railway answers with the user
 	// and gives a plain text under the same name.
 	var user, workspace identity
 	if json.Unmarshal(answer.Workspace, &workspace) == nil && workspace.ID != "" {
 		_ = json.Unmarshal(answer.User, &user)
-		return workspace.ID + " " + user.ID, cmp.Or(workspace.Name, user.Email, user.Name), nil
+		return workspace.ID + " " + user.ID, cmp.Or(workspace.Name, user.Email, user.Name)
 	}
 	user = answer.identity
 	// People can have the same name, or several accounts under one.
-	return user.ID, mcpFirst(user.Email, user.Name), nil
+	return user.ID, mcpFirst(user.Email, user.Name)
 }
 
 // List describes every plugin Hearth offers.

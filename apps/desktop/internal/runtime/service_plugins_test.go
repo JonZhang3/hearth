@@ -71,6 +71,8 @@ type servicePluginFixture struct {
 	secret string
 	// workspaces tells that a sign-in is for one of the workspaces of one person.
 	workspaces bool
+	// words tells that the account's data is only in the structured part of an answer.
+	words bool
 }
 
 const testPluginSkill = "---\nname: demo-skill\ndescription: how to use the demo\n---\n"
@@ -207,7 +209,11 @@ func (f *servicePluginFixture) server(readOnly bool) *mcp.Server {
 			if f.workspaces {
 				return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: fmt.Sprintf(`{"workspace":{"id":"workspace-%s","name":%q},"user":{"type":"person","id":"user","name":"Sam","email":"sam@example.com"}}`, account, account)}}}, nil
 			}
-			return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: fmt.Sprintf(`{"id":"user:%s","email":"%s@example.com","workspace":"Personal"}`, account, account)}}}, nil
+			profile := fmt.Sprintf(`{"id":"user:%s","email":"%s@example.com","workspace":"Personal"}`, account, account)
+			if f.words {
+				return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: "Signed in as " + account}}, StructuredContent: json.RawMessage(profile)}, nil
+			}
+			return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: profile}}}, nil
 		})
 	}
 	add("list", true, nil)
@@ -804,7 +810,17 @@ func TestServicePluginAsksForMissingPermission(t *testing.T) {
 // accounts apart, and signing out withdraws the sign-in there too.
 func TestServicePluginAccountFromToolAndRevocation(t *testing.T) {
 	t.Parallel()
+	for name, words := range map[string]bool{"text": false, "structured": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			testServicePluginAccountFromToolAndRevocation(t, words)
+		})
+	}
+}
+
+func testServicePluginAccountFromToolAndRevocation(t *testing.T, words bool) {
 	f := newServicePluginFixture(t)
+	f.words = words
 	f.secret = "fixture-secret"
 	service := &f.plugins.services[0]
 	service.AccountURL, service.AccountTool = "", "whoami"
