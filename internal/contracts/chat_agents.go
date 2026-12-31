@@ -188,6 +188,8 @@ func ReadCommandResult(content string) (CommandResult, bool) {
 // to a message that one agent writes to another. It is there even without any, as it
 // tells such a message from one the user wrote.
 type AgentUserMessages struct {
+	// ThreadID is the Chat the user wrote them in.
+	ThreadID string `json:"threadId,omitempty"`
 	// Items are in the order the user wrote them.
 	Items []AgentUserMessage `json:"items"`
 	// Omitted counts the earlier ones that did not fit.

@@ -226,6 +226,7 @@ func chatTimelineFade(ctx *n.Context, geometry chatTimelineGeometry, composerHei
 func (d *desktop) chatTimeline(ctx *n.Context, view *chatView, detailsWidth, composerHeight, gutter float32) {
 	t, tr := d.theme, d.tr
 	d.refreshChatQuestions(ctx, view)
+	d.takeForwarded(ctx, view)
 	projection := view.timelineLayoutProjection()
 	rows, footers, historyRows := projection.rows, projection.footers, projection.historyRows
 	history := &view.history
@@ -559,7 +560,7 @@ func (d *desktop) chatMessagePart(ctx *n.Context, view *chatView, message c.Chat
 					if chatMessageInBubble(message) {
 						variant = u.BubbleUser
 					}
-					t.MessageBubbleContent(ctx, scope, u.MessageBubbleOptions{Variant: variant}, func() {
+					bubble := t.MessageBubbleContent(ctx, scope, u.MessageBubbleOptions{Variant: variant}, func() {
 						body := func() { d.chatMarkdownPart(ctx, view, message, block) }
 						if message.Role == "user" && chatUserBubbleCollapses(message.Content) {
 							t.MessageBubbleCollapsible(ctx, view.bubbleState(message.ID), tr.ChatShowFullMessage(), tr.ChatShowLess(), view.holdChatBubble, body)
@@ -567,6 +568,7 @@ func (d *desktop) chatMessagePart(ctx *n.Context, view *chatView, message c.Chat
 							body()
 						}
 					})
+					d.lightMessage(ctx, view, message.ID, bubble)
 				})
 			}
 			if block == nil || block.last() {

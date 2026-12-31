@@ -236,7 +236,7 @@
   "chat.agents.attentionCommand": "{command} を実行したい",
   "chat.agents.attentionMore": "ほか {count} 件",
   "chat.agents.round": "{count} 回目",
-  "chat.agents.userWords": "あなたのメッセージ {count} 件を添付",
+  "chat.agents.userWords": "メインチャットから {count} 件のメッセージを転送しました",
   "chat.agents.group.canceled": "{count} 件が停止",
   "chat.agents.group.completed": "{count} 件が完了",
   "chat.agents.group.failed": "{count} 件が失敗",

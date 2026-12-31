@@ -72,6 +72,7 @@ func (s *ChatService) agentDocument(parent, child string, instance, model *strin
 	if !s.modelSeesImages(instance, model) {
 		brief.Images = nil
 	}
+	brief.UserMessages.ThreadID = source
 	copied := func(item c.ChatAttachment) bool {
 		err := s.copyVersionAttachment(source, child, item)
 		if err != nil {

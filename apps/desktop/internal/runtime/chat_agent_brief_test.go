@@ -138,6 +138,9 @@ func TestChildGetsWhatTheUserWrote(t *testing.T) {
 	if size := len([]rune(userMessagesPrompt(&brief.UserMessages))); size > userMessagesLimit+1_500 {
 		t.Fatalf("the user's words take %d characters", size)
 	}
+	if brief.UserMessages.ThreadID != "main" {
+		t.Fatalf("the words should name the Chat the user wrote them in: %q", brief.UserMessages.ThreadID)
+	}
 	if !strings.Contains(prompt, "end3") || !strings.Contains(prompt, "end2") || strings.Contains(prompt, "end1") || !strings.Contains(prompt, "characters omitted") || brief.UserMessages.Omitted != 6 {
 		t.Fatalf("a grandchild should get the newest words of the user, and how many are missing: %d", brief.UserMessages.Omitted)
 	}

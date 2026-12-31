@@ -236,7 +236,7 @@
   "chat.agents.attentionCommand": "Wants to run {command}",
   "chat.agents.attentionMore": "{count} more",
   "chat.agents.round": "run {count}",
-  "chat.agents.userWords": "{count, plural, one {Sent with {count} message of yours} other {Sent with {count} messages of yours}}",
+  "chat.agents.userWords": "{count, plural, one {Forwarded {count} message from the main chat} other {Forwarded {count} messages from the main chat}}",
   "chat.agents.group.canceled": "{count} stopped",
   "chat.agents.group.completed": "{count} completed",
   "chat.agents.group.failed": "{count} failed",
