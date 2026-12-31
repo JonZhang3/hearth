@@ -142,6 +142,7 @@ type chatTimelineScroll struct {
 	pointerDown, inputPending bool
 	direction                 int
 	inputAt                   time.Time
+	inputFollowing            bool // the list showed its end, followed, when the pending input began
 	tailID, source, parsed    string
 	active, advancing         bool
 	planCollapse              *chatPlanCollapse
@@ -385,7 +386,12 @@ func (v *chatView) noteTimelineInput(event n.InputEvent) {
 	}
 }
 
+// awaitTimelineMovement waits for the layout to show whether input moved the
+// list in direction, and remembers whether the reader was following the end.
 func (s *chatTimelineScroll) awaitTimelineMovement(direction int, at time.Time) {
+	if !s.inputPending {
+		s.inputFollowing = !s.held && s.geometry.ready && s.geometry.list.AtEnd()
+	}
 	s.inputPending, s.direction, s.inputAt = true, direction, at
 }
 
@@ -402,6 +408,11 @@ func (v *chatView) acceptTimelineMovement(ctx *n.Context, current chatTimelineGe
 		remaining := 300*time.Millisecond - ctx.Now().Sub(s.inputAt)
 		if remaining <= 0 {
 			s.inputPending = false
+			// Upward input that moved nothing, as over a nested scroll, leaves the
+			// reader at the end, which may have grown while following paused.
+			if s.inputFollowing && !s.held && v.minimap.window == nil {
+				v.timeline.ScrollToEnd()
+			}
 		} else {
 			ctx.After(remaining)
 		}
@@ -451,7 +462,9 @@ func (v *chatView) acceptTimelineMovement(ctx *n.Context, current chatTimelineGe
 
 func (v *chatView) updateTimelineFollow(ctx *n.Context, list n.Element, g chatTimelineGeometry, p *chatTimelineProjection) {
 	s := &v.scroll
-	follow := p.window == nil && !s.held && !s.inputPending
+	// Only input upward can leave the end. Pausing for input toward it would let
+	// go of an end that grows meanwhile, as at the tail of a trackpad's momentum.
+	follow := p.window == nil && !s.held && (!s.inputPending || s.direction > 0)
 	// Keep the List eligible to follow during a reflow. ListReading
 	// holds the current position during selection and until reply text
 	// overflows, without losing MyGo's eligibility to follow on release.
