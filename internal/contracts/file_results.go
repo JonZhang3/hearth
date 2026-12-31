@@ -12,7 +12,7 @@ import (
 // Native shell targets intentionally remain unavailable on an SSH Worktree.
 func IsFileRelayMethod(method string) bool {
 	switch method {
-	case "files.listDirectory", "files.search", "files.searchChatPaths", "files.read", "files.writeTextConditional", "files.createEntry", "files.renameEntry", "files.copyEntry", "files.deleteEntry", "files.watch", "files.unwatch", "git.decorations", "git.watch", "git.unwatch", "files.preview.open", "files.preview.read", "files.preview.close", "files.preview.closeOwner":
+	case "files.listDirectory", "files.search", "files.searchChatPaths", "files.read", "files.writeTextConditional", "files.createEntry", "files.renameEntry", "files.copyEntry", "files.deleteEntry", "files.watch", "files.unwatch", "git.decorations", "git.watch", "git.unwatch", "files.preview.open", "files.preview.read", "files.preview.close":
 		return true
 	}
 	return false
@@ -129,7 +129,7 @@ func ParseFileResult(method string, raw []byte) (any, error) {
 			return nil, fmt.Errorf("Invalid preview binary encoding")
 		}
 		return result, nil
-	case "files.watch", "files.unwatch", "git.watch", "git.unwatch", "files.preview.close", "files.preview.closeOwner":
+	case "files.watch", "files.unwatch", "git.watch", "git.unwatch", "files.preview.close":
 		if !bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
 			return nil, fmt.Errorf("Invalid file lifecycle result")
 		}

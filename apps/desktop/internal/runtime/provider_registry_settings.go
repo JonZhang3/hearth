@@ -1,10 +1,8 @@
 package runtime
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	c "github.com/JonZhang3/hearth/internal/contracts"
 )
 
@@ -47,13 +45,6 @@ func (state *ProviderRegistryState) captureSettings(allowInactive bool) (*provid
 		return nil, err
 	}
 	return &detached, nil
-}
-
-// ListSettings returns every configured instance using the current ordered view,
-// hidden configuration projection and generation-gated Terminal readiness. It
-// requires the real maintenance owner instead of supplying placeholder metadata.
-func (state *ProviderRegistryState) ListSettings() ([]c.ProviderSettingsEntry, error) {
-	return state.listSettings(false)
 }
 
 // ListNativeSettings retains configured providers whose Native adapter is not
@@ -99,18 +90,6 @@ func (state *ProviderRegistryState) listSettings(allowInactive bool) ([]c.Provid
 		entries = append(entries, *entry)
 	}
 	return entries, nil
-}
-
-// HandleList returns the provider.list envelope without resolving
-// secret values or instantiating an adapter merely to serve a settings read.
-func (state *ProviderRegistryState) HandleList(_ context.Context, request c.Request) (any, error) {
-	if request.Method != "provider.list" {
-		return nil, fmt.Errorf("unsupported Provider list method: %s", request.Method)
-	}
-	if _, err := c.ParseProviderListRequest(request.Params); err != nil {
-		return nil, err
-	}
-	return state.ListSettings()
 }
 
 // ComposerCatalog captures only non-secret selection metadata under one Registry

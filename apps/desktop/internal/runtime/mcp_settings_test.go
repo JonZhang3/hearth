@@ -44,7 +44,7 @@ func mcpFixture(t *testing.T, home string, definitions ...c.ProviderInstanceConf
 			t.Fatal(err)
 		}
 	}
-	registry, err := NewProviderRegistryState(storage, definitions, "en")
+	registry, err := newProviderRegistryState(storage, definitions, "en", nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -47,9 +47,6 @@ func EffortLevels(model *c.ProviderModel) (option string, levels []string) {
 	return ReasoningEffortOptionID, model.ReasoningEfforts
 }
 
-func ModelHasReasoningEffort(model *c.ProviderModel) bool {
-	return model != nil && len(model.ReasoningEfforts) > 0
-}
 func ModelHasFastMode(model *c.ProviderModel) bool {
 	return model != nil && len(model.ServiceTiers) > 0
 }

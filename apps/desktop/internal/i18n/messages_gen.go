@@ -10,9 +10,6 @@ func (t Translator) AgentNotificationActionsPermission() string {
 func (t Translator) AgentNotificationActionsQuestion() string {
 	return catalog.Format(t.Locale, "agentNotification.actions.question", map[string]any{})
 }
-func (t Translator) AnnotationAdd() string {
-	return catalog.Format(t.Locale, "annotation.add", map[string]any{})
-}
 func (t Translator) AnnotationAdjust() string {
 	return catalog.Format(t.Locale, "annotation.adjust", map[string]any{})
 }
@@ -70,9 +67,6 @@ func (t Translator) AnnotationLine() string {
 func (t Translator) AnnotationMoveToolbar() string {
 	return catalog.Format(t.Locale, "annotation.moveToolbar", map[string]any{})
 }
-func (t Translator) AnnotationNext() string {
-	return catalog.Format(t.Locale, "annotation.next", map[string]any{})
-}
 func (t Translator) AnnotationOriginal() string {
 	return catalog.Format(t.Locale, "annotation.original", map[string]any{})
 }
@@ -81,9 +75,6 @@ func (t Translator) AnnotationPageDetails() string {
 }
 func (t Translator) AnnotationPen() string {
 	return catalog.Format(t.Locale, "annotation.pen", map[string]any{})
-}
-func (t Translator) AnnotationPrevious() string {
-	return catalog.Format(t.Locale, "annotation.previous", map[string]any{})
 }
 func (t Translator) AnnotationRect() string {
 	return catalog.Format(t.Locale, "annotation.rect", map[string]any{})
@@ -186,9 +177,6 @@ func (t Translator) AnnotationStyleWidth() string {
 }
 func (t Translator) AnnotationText() string {
 	return catalog.Format(t.Locale, "annotation.text", map[string]any{})
-}
-func (t Translator) AnnotationTextOnly() string {
-	return catalog.Format(t.Locale, "annotation.textOnly", map[string]any{})
 }
 func (t Translator) AnnotationTooLong() string {
 	return catalog.Format(t.Locale, "annotation.tooLong", map[string]any{})
@@ -331,20 +319,8 @@ func (t Translator) BrowserAddressPlaceholder() string {
 func (t Translator) BrowserAgentStatus(status string) string {
 	return catalog.Format(t.Locale, "browser.agentStatus", map[string]any{"status": status})
 }
-func (t Translator) BrowserAnnotationCopied() string {
-	return catalog.Format(t.Locale, "browser.annotationCopied", map[string]any{})
-}
-func (t Translator) BrowserAnnotationCopyFailed() string {
-	return catalog.Format(t.Locale, "browser.annotationCopyFailed", map[string]any{})
-}
-func (t Translator) BrowserAnnotationEditUnavailable() string {
-	return catalog.Format(t.Locale, "browser.annotationEditUnavailable", map[string]any{})
-}
 func (t Translator) BrowserAnnotationNoActiveAgent() string {
 	return catalog.Format(t.Locale, "browser.annotationNoActiveAgent", map[string]any{})
-}
-func (t Translator) BrowserAnnotationScreenshotFailed() string {
-	return catalog.Format(t.Locale, "browser.annotationScreenshotFailed", map[string]any{})
 }
 func (t Translator) BrowserAnnotationScreenshotRequired() string {
 	return catalog.Format(t.Locale, "browser.annotationScreenshotRequired", map[string]any{})
@@ -352,32 +328,11 @@ func (t Translator) BrowserAnnotationScreenshotRequired() string {
 func (t Translator) BrowserAnnotationSendFailed() string {
 	return catalog.Format(t.Locale, "browser.annotationSendFailed", map[string]any{})
 }
-func (t Translator) BrowserAnnotationTargets(count int) string {
-	return catalog.Format(t.Locale, "browser.annotationTargets", map[string]any{"count": count})
-}
-func (t Translator) BrowserAnnotationsFilledTerminal() string {
-	return catalog.Format(t.Locale, "browser.annotationsFilledTerminal", map[string]any{})
-}
-func (t Translator) BrowserAppearance() string {
-	return catalog.Format(t.Locale, "browser.appearance", map[string]any{})
-}
 func (t Translator) BrowserBack() string {
 	return catalog.Format(t.Locale, "browser.back", map[string]any{})
 }
-func (t Translator) BrowserCancelPicker() string {
-	return catalog.Format(t.Locale, "browser.cancelPicker", map[string]any{})
-}
-func (t Translator) BrowserCaptureScreenshot() string {
-	return catalog.Format(t.Locale, "browser.captureScreenshot", map[string]any{})
-}
-func (t Translator) BrowserClearCache() string {
-	return catalog.Format(t.Locale, "browser.clearCache", map[string]any{})
-}
 func (t Translator) BrowserClearChatDataDescription() string {
 	return catalog.Format(t.Locale, "browser.clearChatDataDescription", map[string]any{})
-}
-func (t Translator) BrowserClearCookies() string {
-	return catalog.Format(t.Locale, "browser.clearCookies", map[string]any{})
 }
 func (t Translator) BrowserClearData() string {
 	return catalog.Format(t.Locale, "browser.clearData", map[string]any{})
@@ -399,12 +354,6 @@ func (t Translator) BrowserClearSharedDataDescription() string {
 }
 func (t Translator) BrowserClearTemporaryDataDescription() string {
 	return catalog.Format(t.Locale, "browser.clearTemporaryDataDescription", map[string]any{})
-}
-func (t Translator) BrowserCloseFloatingPreview() string {
-	return catalog.Format(t.Locale, "browser.closeFloatingPreview", map[string]any{})
-}
-func (t Translator) BrowserCloseSeparatePreview() string {
-	return catalog.Format(t.Locale, "browser.closeSeparatePreview", map[string]any{})
 }
 func (t Translator) BrowserContextAddToDictionary() string {
 	return catalog.Format(t.Locale, "browser.contextAddToDictionary", map[string]any{})
@@ -436,21 +385,6 @@ func (t Translator) BrowserCookieUntilExit() string {
 func (t Translator) BrowserCookieUntilExitDescription() string {
 	return catalog.Format(t.Locale, "browser.cookieUntilExitDescription", map[string]any{})
 }
-func (t Translator) BrowserCopyAllAnnotations() string {
-	return catalog.Format(t.Locale, "browser.copyAllAnnotations", map[string]any{})
-}
-func (t Translator) BrowserCopyAnnotation() string {
-	return catalog.Format(t.Locale, "browser.copyAnnotation", map[string]any{})
-}
-func (t Translator) BrowserDark() string {
-	return catalog.Format(t.Locale, "browser.dark", map[string]any{})
-}
-func (t Translator) BrowserDeleteAllAnnotations() string {
-	return catalog.Format(t.Locale, "browser.deleteAllAnnotations", map[string]any{})
-}
-func (t Translator) BrowserDesktop() string {
-	return catalog.Format(t.Locale, "browser.desktop", map[string]any{})
-}
 func (t Translator) BrowserDeviceLaptop() string {
 	return catalog.Format(t.Locale, "browser.deviceLaptop", map[string]any{})
 }
@@ -472,23 +406,11 @@ func (t Translator) BrowserDialogSiteSays(site string) string {
 func (t Translator) BrowserDialogStay() string {
 	return catalog.Format(t.Locale, "browser.dialogStay", map[string]any{})
 }
-func (t Translator) BrowserElementPickerFailed() string {
-	return catalog.Format(t.Locale, "browser.elementPickerFailed", map[string]any{})
-}
-func (t Translator) BrowserElementReady() string {
-	return catalog.Format(t.Locale, "browser.elementReady", map[string]any{})
-}
 func (t Translator) BrowserEngineRestartRequired() string {
 	return catalog.Format(t.Locale, "browser.engineRestartRequired", map[string]any{})
 }
 func (t Translator) BrowserFindMatches(current string, total string) string {
 	return catalog.Format(t.Locale, "browser.findMatches", map[string]any{"current": current, "total": total})
-}
-func (t Translator) BrowserFloatPreview() string {
-	return catalog.Format(t.Locale, "browser.floatPreview", map[string]any{})
-}
-func (t Translator) BrowserFloatingPreview() string {
-	return catalog.Format(t.Locale, "browser.floatingPreview", map[string]any{})
 }
 func (t Translator) BrowserForward() string {
 	return catalog.Format(t.Locale, "browser.forward", map[string]any{})
@@ -502,26 +424,11 @@ func (t Translator) BrowserHideDeviceToolbar() string {
 func (t Translator) BrowserKeepCookies() string {
 	return catalog.Format(t.Locale, "browser.keepCookies", map[string]any{})
 }
-func (t Translator) BrowserLight() string {
-	return catalog.Format(t.Locale, "browser.light", map[string]any{})
-}
-func (t Translator) BrowserLocalServer() string {
-	return catalog.Format(t.Locale, "browser.localServer", map[string]any{})
-}
 func (t Translator) BrowserLocalServers() string {
 	return catalog.Format(t.Locale, "browser.localServers", map[string]any{})
 }
-func (t Translator) BrowserLocalServersDescription() string {
-	return catalog.Format(t.Locale, "browser.localServersDescription", map[string]any{})
-}
-func (t Translator) BrowserMobile() string {
-	return catalog.Format(t.Locale, "browser.mobile", map[string]any{})
-}
 func (t Translator) BrowserMore() string {
 	return catalog.Format(t.Locale, "browser.more", map[string]any{})
-}
-func (t Translator) BrowserNavigation() string {
-	return catalog.Format(t.Locale, "browser.navigation", map[string]any{})
 }
 func (t Translator) BrowserNoPreviewDescription() string {
 	return catalog.Format(t.Locale, "browser.noPreviewDescription", map[string]any{})
@@ -529,23 +436,11 @@ func (t Translator) BrowserNoPreviewDescription() string {
 func (t Translator) BrowserNoPreviewTitle() string {
 	return catalog.Format(t.Locale, "browser.noPreviewTitle", map[string]any{})
 }
-func (t Translator) BrowserOpenDevTools() string {
-	return catalog.Format(t.Locale, "browser.openDevTools", map[string]any{})
-}
 func (t Translator) BrowserOpenInSystemBrowser() string {
 	return catalog.Format(t.Locale, "browser.openInSystemBrowser", map[string]any{})
 }
-func (t Translator) BrowserOpenSeparatePreview() string {
-	return catalog.Format(t.Locale, "browser.openSeparatePreview", map[string]any{})
-}
-func (t Translator) BrowserPageIsFloating() string {
-	return catalog.Format(t.Locale, "browser.pageIsFloating", map[string]any{})
-}
 func (t Translator) BrowserPageLoadFailed() string {
 	return catalog.Format(t.Locale, "browser.pageLoadFailed", map[string]any{})
-}
-func (t Translator) BrowserPendingAnnotations() string {
-	return catalog.Format(t.Locale, "browser.pendingAnnotations", map[string]any{})
 }
 func (t Translator) BrowserPickElement() string {
 	return catalog.Format(t.Locale, "browser.pickElement", map[string]any{})
@@ -589,9 +484,6 @@ func (t Translator) BrowserRemoveRecent() string {
 func (t Translator) BrowserResetZoom() string {
 	return catalog.Format(t.Locale, "browser.resetZoom", map[string]any{})
 }
-func (t Translator) BrowserResizeFloatingPreview() string {
-	return catalog.Format(t.Locale, "browser.resizeFloatingPreview", map[string]any{})
-}
 func (t Translator) BrowserResizeViewportBottomLeft() string {
 	return catalog.Format(t.Locale, "browser.resizeViewportBottomLeft", map[string]any{})
 }
@@ -601,44 +493,17 @@ func (t Translator) BrowserResizeViewportBottomRight() string {
 func (t Translator) BrowserResponsive() string {
 	return catalog.Format(t.Locale, "browser.responsive", map[string]any{})
 }
-func (t Translator) BrowserRestoreFloatingPreview() string {
-	return catalog.Format(t.Locale, "browser.restoreFloatingPreview", map[string]any{})
-}
-func (t Translator) BrowserReturnHere() string {
-	return catalog.Format(t.Locale, "browser.returnHere", map[string]any{})
-}
 func (t Translator) BrowserRotateViewport() string {
 	return catalog.Format(t.Locale, "browser.rotateViewport", map[string]any{})
 }
-func (t Translator) BrowserScreenshotCopied() string {
-	return catalog.Format(t.Locale, "browser.screenshotCopied", map[string]any{})
-}
-func (t Translator) BrowserScreenshotCopyFailed() string {
-	return catalog.Format(t.Locale, "browser.screenshotCopyFailed", map[string]any{})
-}
 func (t Translator) BrowserScreenshotFailed() string {
 	return catalog.Format(t.Locale, "browser.screenshotFailed", map[string]any{})
-}
-func (t Translator) BrowserScreenshotSaved() string {
-	return catalog.Format(t.Locale, "browser.screenshotSaved", map[string]any{})
-}
-func (t Translator) BrowserSendAllAnnotations() string {
-	return catalog.Format(t.Locale, "browser.sendAllAnnotations", map[string]any{})
-}
-func (t Translator) BrowserSendAnnotationToAgent() string {
-	return catalog.Format(t.Locale, "browser.sendAnnotationToAgent", map[string]any{})
 }
 func (t Translator) BrowserShowDeviceToolbar() string {
 	return catalog.Format(t.Locale, "browser.showDeviceToolbar", map[string]any{})
 }
 func (t Translator) BrowserStop() string {
 	return catalog.Format(t.Locale, "browser.stop", map[string]any{})
-}
-func (t Translator) BrowserSystem() string {
-	return catalog.Format(t.Locale, "browser.system", map[string]any{})
-}
-func (t Translator) BrowserTablet() string {
-	return catalog.Format(t.Locale, "browser.tablet", map[string]any{})
 }
 func (t Translator) BrowserUploadFileTo(site string) string {
 	return catalog.Format(t.Locale, "browser.uploadFileTo", map[string]any{"site": site})
@@ -697,9 +562,6 @@ func (t Translator) ChatAccountsExhaustedUnknown() string {
 func (t Translator) ChatAgentsActions() string {
 	return catalog.Format(t.Locale, "chat.agents.actions", map[string]any{})
 }
-func (t Translator) ChatAgentsActiveCount(count int) string {
-	return catalog.Format(t.Locale, "chat.agents.activeCount", map[string]any{"count": count})
-}
 func (t Translator) ChatAgentsAll() string {
 	return catalog.Format(t.Locale, "chat.agents.all", map[string]any{})
 }
@@ -739,9 +601,6 @@ func (t Translator) ChatAgentsBranchUncommitted(count int) string {
 func (t Translator) ChatAgentsCancel() string {
 	return catalog.Format(t.Locale, "chat.agents.cancel", map[string]any{})
 }
-func (t Translator) ChatAgentsClearFinished() string {
-	return catalog.Format(t.Locale, "chat.agents.clearFinished", map[string]any{})
-}
 func (t Translator) ChatAgentsDetach() string {
 	return catalog.Format(t.Locale, "chat.agents.detach", map[string]any{})
 }
@@ -750,12 +609,6 @@ func (t Translator) ChatAgentsDetachDescription(name string) string {
 }
 func (t Translator) ChatAgentsDetachTitle() string {
 	return catalog.Format(t.Locale, "chat.agents.detachTitle", map[string]any{})
-}
-func (t Translator) ChatAgentsDetailTitle() string {
-	return catalog.Format(t.Locale, "chat.agents.detailTitle", map[string]any{})
-}
-func (t Translator) ChatAgentsFinishedCount(count int) string {
-	return catalog.Format(t.Locale, "chat.agents.finishedCount", map[string]any{"count": count})
 }
 func (t Translator) ChatAgentsGroupCanceled(count int) string {
 	return catalog.Format(t.Locale, "chat.agents.group.canceled", map[string]any{"count": count})
@@ -781,14 +634,8 @@ func (t Translator) ChatAgentsLoadingDetails() string {
 func (t Translator) ChatAgentsNoDetails() string {
 	return catalog.Format(t.Locale, "chat.agents.noDetails", map[string]any{})
 }
-func (t Translator) ChatAgentsNotification() string {
-	return catalog.Format(t.Locale, "chat.agents.notification", map[string]any{})
-}
 func (t Translator) ChatAgentsReadOnly() string {
 	return catalog.Format(t.Locale, "chat.agents.readOnly", map[string]any{})
-}
-func (t Translator) ChatAgentsReasoning() string {
-	return catalog.Format(t.Locale, "chat.agents.reasoning", map[string]any{})
 }
 func (t Translator) ChatAgentsRound(count int) string {
 	return catalog.Format(t.Locale, "chat.agents.round", map[string]any{"count": count})
@@ -828,9 +675,6 @@ func (t Translator) ChatAgentsSubagents() string {
 }
 func (t Translator) ChatAgentsSummaryOnly() string {
 	return catalog.Format(t.Locale, "chat.agents.summaryOnly", map[string]any{})
-}
-func (t Translator) ChatAttachmentsDeferred() string {
-	return catalog.Format(t.Locale, "chat.attachmentsDeferred", map[string]any{})
 }
 func (t Translator) ChatAttachmentsMoveBlocked() string {
 	return catalog.Format(t.Locale, "chat.attachmentsMoveBlocked", map[string]any{})
@@ -874,17 +718,11 @@ func (t Translator) ChatBranchingRewindTitle() string {
 func (t Translator) ChatBranchingRun() string {
 	return catalog.Format(t.Locale, "chat.branching.run", map[string]any{})
 }
-func (t Translator) ChatBranchingStarting() string {
-	return catalog.Format(t.Locale, "chat.branching.starting", map[string]any{})
-}
 func (t Translator) ChatBranchingStopFirst() string {
 	return catalog.Format(t.Locale, "chat.branching.stopFirst", map[string]any{})
 }
 func (t Translator) ChatBranchingUnavailable() string {
 	return catalog.Format(t.Locale, "chat.branching.unavailable", map[string]any{})
-}
-func (t Translator) ChatBuildMode() string {
-	return catalog.Format(t.Locale, "chat.buildMode", map[string]any{})
 }
 func (t Translator) ChatChangeProject() string {
 	return catalog.Format(t.Locale, "chat.changeProject", map[string]any{})
@@ -976,9 +814,6 @@ func (t Translator) ChatElapsedPair(major string, minor string) string {
 func (t Translator) ChatElapsedSeconds(count int) string {
 	return catalog.Format(t.Locale, "chat.elapsed.seconds", map[string]any{"count": count})
 }
-func (t Translator) ChatEmptyDescription() string {
-	return catalog.Format(t.Locale, "chat.emptyDescription", map[string]any{})
-}
 func (t Translator) ChatEmptyTitle() string {
 	return catalog.Format(t.Locale, "chat.emptyTitle", map[string]any{})
 }
@@ -1039,9 +874,6 @@ func (t Translator) ChatFailureUsageLimit() string {
 func (t Translator) ChatFolderMissingTitle() string {
 	return catalog.Format(t.Locale, "chat.folderMissingTitle", map[string]any{})
 }
-func (t Translator) ChatFullAccess() string {
-	return catalog.Format(t.Locale, "chat.fullAccess", map[string]any{})
-}
 func (t Translator) ChatHistoryFilesSaveAs() string {
 	return catalog.Format(t.Locale, "chat.historyFiles.saveAs", map[string]any{})
 }
@@ -1066,9 +898,6 @@ func (t Translator) ChatLandingUnavailable() string {
 func (t Translator) ChatLinkCopyLink() string {
 	return catalog.Format(t.Locale, "chat.link.copyLink", map[string]any{})
 }
-func (t Translator) ChatLinkModifierClick(modifier string) string {
-	return catalog.Format(t.Locale, "chat.link.modifierClick", map[string]any{"modifier": modifier})
-}
 func (t Translator) ChatLinkOpenInAppBrowser() string {
 	return catalog.Format(t.Locale, "chat.link.openInAppBrowser", map[string]any{})
 }
@@ -1087,9 +916,6 @@ func (t Translator) ChatModel() string {
 }
 func (t Translator) ChatModelChanged(previous string, current string) string {
 	return catalog.Format(t.Locale, "chat.modelChanged", map[string]any{"previous": previous, "current": current})
-}
-func (t Translator) ChatMoreControls() string {
-	return catalog.Format(t.Locale, "chat.moreControls", map[string]any{})
 }
 func (t Translator) ChatNewWorktree() string {
 	return catalog.Format(t.Locale, "chat.newWorktree", map[string]any{})
@@ -1199,35 +1025,8 @@ func (t Translator) ChatPermissionOpenCodeRules() string {
 func (t Translator) ChatPermissionOpenCodeScope() string {
 	return catalog.Format(t.Locale, "chat.permission.openCode.scope", map[string]any{})
 }
-func (t Translator) ChatPermissionOpencodeAsk() string {
-	return catalog.Format(t.Locale, "chat.permission.opencode.ask", map[string]any{})
-}
-func (t Translator) ChatPermissionOpencodeAskDescription() string {
-	return catalog.Format(t.Locale, "chat.permission.opencode.askDescription", map[string]any{})
-}
-func (t Translator) ChatPermissionOpencodeAutoEdit() string {
-	return catalog.Format(t.Locale, "chat.permission.opencode.autoEdit", map[string]any{})
-}
-func (t Translator) ChatPermissionOpencodeAutoEditDescription() string {
-	return catalog.Format(t.Locale, "chat.permission.opencode.autoEditDescription", map[string]any{})
-}
-func (t Translator) ChatPermissionOpencodeFull() string {
-	return catalog.Format(t.Locale, "chat.permission.opencode.full", map[string]any{})
-}
-func (t Translator) ChatPermissionOpencodeFullDescription() string {
-	return catalog.Format(t.Locale, "chat.permission.opencode.fullDescription", map[string]any{})
-}
 func (t Translator) ChatPermissionPiFull() string {
 	return catalog.Format(t.Locale, "chat.permission.pi.full", map[string]any{})
-}
-func (t Translator) ChatPermissionPiFullDescription() string {
-	return catalog.Format(t.Locale, "chat.permission.pi.fullDescription", map[string]any{})
-}
-func (t Translator) ChatPermissionPiReadOnly() string {
-	return catalog.Format(t.Locale, "chat.permission.pi.readOnly", map[string]any{})
-}
-func (t Translator) ChatPermissionPiReadOnlyDescription() string {
-	return catalog.Format(t.Locale, "chat.permission.pi.readOnlyDescription", map[string]any{})
 }
 func (t Translator) ChatPlaceholder() string {
 	return catalog.Format(t.Locale, "chat.placeholder", map[string]any{})
@@ -1308,9 +1107,6 @@ func (t Translator) ChatShowFullMessage() string {
 func (t Translator) ChatShowLess() string {
 	return catalog.Format(t.Locale, "chat.showLess", map[string]any{})
 }
-func (t Translator) ChatSideAskInSide() string {
-	return catalog.Format(t.Locale, "chat.side.askInSide", map[string]any{})
-}
 func (t Translator) ChatSideBackToList() string {
 	return catalog.Format(t.Locale, "chat.side.backToList", map[string]any{})
 }
@@ -1337,9 +1133,6 @@ func (t Translator) ChatSideNumberedTitle(index string) string {
 }
 func (t Translator) ChatSideParentRunning() string {
 	return catalog.Format(t.Locale, "chat.side.parentRunning", map[string]any{})
-}
-func (t Translator) ChatSideStarting() string {
-	return catalog.Format(t.Locale, "chat.side.starting", map[string]any{})
 }
 func (t Translator) ChatSideTitle() string {
 	return catalog.Format(t.Locale, "chat.side.title", map[string]any{})
@@ -1414,9 +1207,6 @@ func (t Translator) ChatWaitingForAgents(count int) string {
 func (t Translator) ChatWorked() string {
 	return catalog.Format(t.Locale, "chat.worked", map[string]any{})
 }
-func (t Translator) ChatWorkedFor(duration string) string {
-	return catalog.Format(t.Locale, "chat.workedFor", map[string]any{"duration": duration})
-}
 func (t Translator) ChatWorkingFor(duration string) string {
 	return catalog.Format(t.Locale, "chat.workingFor", map[string]any{"duration": duration})
 }
@@ -1464,9 +1254,6 @@ func (t Translator) ChatComposerAccountUnavailable() string {
 }
 func (t Translator) ChatComposerAddContext() string {
 	return catalog.Format(t.Locale, "chatComposer.addContext", map[string]any{})
-}
-func (t Translator) ChatComposerAnnotationCount(count int) string {
-	return catalog.Format(t.Locale, "chatComposer.annotationCount", map[string]any{"count": count})
 }
 func (t Translator) ChatComposerAutoReasoning() string {
 	return catalog.Format(t.Locale, "chatComposer.autoReasoning", map[string]any{})
@@ -1573,12 +1360,6 @@ func (t Translator) ChatComposerGroupSkills() string {
 func (t Translator) ChatComposerImageLimit() string {
 	return catalog.Format(t.Locale, "chatComposer.imageLimit", map[string]any{})
 }
-func (t Translator) ChatComposerImplement() string {
-	return catalog.Format(t.Locale, "chatComposer.implement", map[string]any{})
-}
-func (t Translator) ChatComposerImplementNew() string {
-	return catalog.Format(t.Locale, "chatComposer.implementNew", map[string]any{})
-}
 func (t Translator) ChatComposerInit() string {
 	return catalog.Format(t.Locale, "chatComposer.init", map[string]any{})
 }
@@ -1633,20 +1414,11 @@ func (t Translator) ChatComposerOpenActions() string {
 func (t Translator) ChatComposerPastedText() string {
 	return catalog.Format(t.Locale, "chatComposer.pastedText", map[string]any{})
 }
-func (t Translator) ChatComposerPending() string {
-	return catalog.Format(t.Locale, "chatComposer.pending", map[string]any{})
-}
 func (t Translator) ChatComposerPlanModeDescription() string {
 	return catalog.Format(t.Locale, "chatComposer.planModeDescription", map[string]any{})
 }
-func (t Translator) ChatComposerProviderResourcesFailed() string {
-	return catalog.Format(t.Locale, "chatComposer.providerResourcesFailed", map[string]any{})
-}
 func (t Translator) ChatComposerReasoningEffortDescription() string {
 	return catalog.Format(t.Locale, "chatComposer.reasoningEffortDescription", map[string]any{})
-}
-func (t Translator) ChatComposerRefine() string {
-	return catalog.Format(t.Locale, "chatComposer.refine", map[string]any{})
 }
 func (t Translator) ChatComposerRemove() string {
 	return catalog.Format(t.Locale, "chatComposer.remove", map[string]any{})
@@ -1696,17 +1468,8 @@ func (t Translator) ChatComposerSkillScopesPlugin() string {
 func (t Translator) ChatComposerSkillScopesProject() string {
 	return catalog.Format(t.Locale, "chatComposer.skillScopes.project", map[string]any{})
 }
-func (t Translator) ChatComposerStatus() string {
-	return catalog.Format(t.Locale, "chatComposer.status", map[string]any{})
-}
-func (t Translator) ChatComposerStatusDescription() string {
-	return catalog.Format(t.Locale, "chatComposer.statusDescription", map[string]any{})
-}
 func (t Translator) ChatComposerSuggestions() string {
 	return catalog.Format(t.Locale, "chatComposer.suggestions", map[string]any{})
-}
-func (t Translator) ChatComposerThreadId() string {
-	return catalog.Format(t.Locale, "chatComposer.threadId", map[string]any{})
 }
 func (t Translator) ChatComposerUploadAttachment() string {
 	return catalog.Format(t.Locale, "chatComposer.uploadAttachment", map[string]any{})
@@ -1717,17 +1480,11 @@ func (t Translator) ChatComposerUploadAttachmentDescription() string {
 func (t Translator) ChatComposerUseAgent() string {
 	return catalog.Format(t.Locale, "chatComposer.useAgent", map[string]any{})
 }
-func (t Translator) ChatComposerVariant() string {
-	return catalog.Format(t.Locale, "chatComposer.variant", map[string]any{})
-}
 func (t Translator) ChatComposerWebAnnotations(count int) string {
 	return catalog.Format(t.Locale, "chatComposer.webAnnotations", map[string]any{"count": count})
 }
 func (t Translator) ChatDetailsAgentWorking() string {
 	return catalog.Format(t.Locale, "chatDetails.agentWorking", map[string]any{})
-}
-func (t Translator) ChatDetailsAvailable() string {
-	return catalog.Format(t.Locale, "chatDetails.available", map[string]any{})
 }
 func (t Translator) ChatDetailsBackgroundTasks() string {
 	return catalog.Format(t.Locale, "chatDetails.backgroundTasks", map[string]any{})
@@ -1737,9 +1494,6 @@ func (t Translator) ChatDetailsChanges() string {
 }
 func (t Translator) ChatDetailsCopyBranch() string {
 	return catalog.Format(t.Locale, "chatDetails.copyBranch", map[string]any{})
-}
-func (t Translator) ChatDetailsLocal() string {
-	return catalog.Format(t.Locale, "chatDetails.local", map[string]any{})
 }
 func (t Translator) ChatDetailsNewBranch() string {
 	return catalog.Format(t.Locale, "chatDetails.newBranch", map[string]any{})
@@ -1756,9 +1510,6 @@ func (t Translator) ChatDetailsPlugins() string {
 func (t Translator) ChatDetailsRemoved() string {
 	return catalog.Format(t.Locale, "chatDetails.removed", map[string]any{})
 }
-func (t Translator) ChatDetailsRunning(count int) string {
-	return catalog.Format(t.Locale, "chatDetails.running", map[string]any{"count": count})
-}
 func (t Translator) ChatDetailsSwitchBranch() string {
 	return catalog.Format(t.Locale, "chatDetails.switchBranch", map[string]any{})
 }
@@ -1767,9 +1518,6 @@ func (t Translator) ChatDetailsTitle() string {
 }
 func (t Translator) ChatDetailsUnavailable() string {
 	return catalog.Format(t.Locale, "chatDetails.unavailable", map[string]any{})
-}
-func (t Translator) ChatFileLinkAccessCancelled() string {
-	return catalog.Format(t.Locale, "chatFileLink.accessCancelled", map[string]any{})
 }
 func (t Translator) ChatFileLinkCopyFullPath() string {
 	return catalog.Format(t.Locale, "chatFileLink.copyFullPath", map[string]any{})
@@ -1782,12 +1530,6 @@ func (t Translator) ChatFileLinkNotFound() string {
 }
 func (t Translator) ChatFileLinkReadOnly() string {
 	return catalog.Format(t.Locale, "chatFileLink.readOnly", map[string]any{})
-}
-func (t Translator) ChatFileLinkRetry() string {
-	return catalog.Format(t.Locale, "chatFileLink.retry", map[string]any{})
-}
-func (t Translator) ChatFileLinkUnsupportedBinary() string {
-	return catalog.Format(t.Locale, "chatFileLink.unsupportedBinary", map[string]any{})
 }
 func (t Translator) ChatFileLinkViewPreview() string {
 	return catalog.Format(t.Locale, "chatFileLink.viewPreview", map[string]any{})
@@ -1830,9 +1572,6 @@ func (t Translator) ChatQueueCount(count int) string {
 }
 func (t Translator) ChatQueueEdit() string {
 	return catalog.Format(t.Locale, "chatQueue.edit", map[string]any{})
-}
-func (t Translator) ChatQueueEditUnavailable() string {
-	return catalog.Format(t.Locale, "chatQueue.editUnavailable", map[string]any{})
 }
 func (t Translator) ChatQueueFileMarker() string {
 	return catalog.Format(t.Locale, "chatQueue.fileMarker", map[string]any{})
@@ -1969,9 +1708,6 @@ func (t Translator) ChatResponseAllowNetwork() string {
 func (t Translator) ChatResponseAllowRule() string {
 	return catalog.Format(t.Locale, "chatResponse.allowRule", map[string]any{})
 }
-func (t Translator) ChatResponseAnswered() string {
-	return catalog.Format(t.Locale, "chatResponse.answered", map[string]any{})
-}
 func (t Translator) ChatResponseApproval() string {
 	return catalog.Format(t.Locale, "chatResponse.approval", map[string]any{})
 }
@@ -2023,9 +1759,6 @@ func (t Translator) ChatResponseCurrentDirectory() string {
 func (t Translator) ChatResponseCustomAnswer() string {
 	return catalog.Format(t.Locale, "chatResponse.customAnswer", map[string]any{})
 }
-func (t Translator) ChatResponseCustomResponse() string {
-	return catalog.Format(t.Locale, "chatResponse.customResponse", map[string]any{})
-}
 func (t Translator) ChatResponseDecline() string {
 	return catalog.Format(t.Locale, "chatResponse.decline", map[string]any{})
 }
@@ -2041,15 +1774,6 @@ func (t Translator) ChatResponseDone() string {
 func (t Translator) ChatResponseDownload() string {
 	return catalog.Format(t.Locale, "chatResponse.download", map[string]any{})
 }
-func (t Translator) ChatResponseEdit() string {
-	return catalog.Format(t.Locale, "chatResponse.edit", map[string]any{})
-}
-func (t Translator) ChatResponseEdited() string {
-	return catalog.Format(t.Locale, "chatResponse.edited", map[string]any{})
-}
-func (t Translator) ChatResponseError() string {
-	return catalog.Format(t.Locale, "chatResponse.error", map[string]any{})
-}
 func (t Translator) ChatResponseExitCode() string {
 	return catalog.Format(t.Locale, "chatResponse.exitCode", map[string]any{})
 }
@@ -2058,9 +1782,6 @@ func (t Translator) ChatResponseExpandPlan() string {
 }
 func (t Translator) ChatResponseFailed() string {
 	return catalog.Format(t.Locale, "chatResponse.failed", map[string]any{})
-}
-func (t Translator) ChatResponseFileExists() string {
-	return catalog.Format(t.Locale, "chatResponse.fileExists", map[string]any{})
 }
 func (t Translator) ChatResponseImageUnavailable() string {
 	return catalog.Format(t.Locale, "chatResponse.imageUnavailable", map[string]any{})
@@ -2080,26 +1801,8 @@ func (t Translator) ChatResponseOpenFilePath(path string) string {
 func (t Translator) ChatResponseOutputLines(count int) string {
 	return catalog.Format(t.Locale, "chatResponse.outputLines", map[string]any{"count": count})
 }
-func (t Translator) ChatResponsePending() string {
-	return catalog.Format(t.Locale, "chatResponse.pending", map[string]any{})
-}
-func (t Translator) ChatResponsePlan() string {
-	return catalog.Format(t.Locale, "chatResponse.plan", map[string]any{})
-}
-func (t Translator) ChatResponsePlanActions() string {
-	return catalog.Format(t.Locale, "chatResponse.planActions", map[string]any{})
-}
-func (t Translator) ChatResponsePlanFollowUp() string {
-	return catalog.Format(t.Locale, "chatResponse.planFollowUp", map[string]any{})
-}
 func (t Translator) ChatResponsePlanGenerating() string {
 	return catalog.Format(t.Locale, "chatResponse.planGenerating", map[string]any{})
-}
-func (t Translator) ChatResponsePlanImplemented() string {
-	return catalog.Format(t.Locale, "chatResponse.planImplemented", map[string]any{})
-}
-func (t Translator) ChatResponsePlanReady() string {
-	return catalog.Format(t.Locale, "chatResponse.planReady", map[string]any{})
 }
 func (t Translator) ChatResponsePreviewImage() string {
 	return catalog.Format(t.Locale, "chatResponse.previewImage", map[string]any{})
@@ -2128,15 +1831,6 @@ func (t Translator) ChatResponseProviderRestore() string {
 func (t Translator) ChatResponseProviderRestoreFailed() string {
 	return catalog.Format(t.Locale, "chatResponse.providerRestoreFailed", map[string]any{})
 }
-func (t Translator) ChatResponseQuestion() string {
-	return catalog.Format(t.Locale, "chatResponse.question", map[string]any{})
-}
-func (t Translator) ChatResponseRan() string {
-	return catalog.Format(t.Locale, "chatResponse.ran", map[string]any{})
-}
-func (t Translator) ChatResponseRead() string {
-	return catalog.Format(t.Locale, "chatResponse.read", map[string]any{})
-}
 func (t Translator) ChatResponseReasoningSummary() string {
 	return catalog.Format(t.Locale, "chatResponse.reasoningSummary", map[string]any{})
 }
@@ -2149,9 +1843,6 @@ func (t Translator) ChatResponseRequestExpired() string {
 func (t Translator) ChatResponseResetComputerUse() string {
 	return catalog.Format(t.Locale, "chatResponse.resetComputerUse", map[string]any{})
 }
-func (t Translator) ChatResponseResolved() string {
-	return catalog.Format(t.Locale, "chatResponse.resolved", map[string]any{})
-}
 func (t Translator) ChatResponseRetryAttempt(count int) string {
 	return catalog.Format(t.Locale, "chatResponse.retryAttempt", map[string]any{"count": count})
 }
@@ -2160,18 +1851,6 @@ func (t Translator) ChatResponseRetryAttemptOf(count int, total string) string {
 }
 func (t Translator) ChatResponseRun() string {
 	return catalog.Format(t.Locale, "chatResponse.run", map[string]any{})
-}
-func (t Translator) ChatResponseRunning() string {
-	return catalog.Format(t.Locale, "chatResponse.running", map[string]any{})
-}
-func (t Translator) ChatResponseSave() string {
-	return catalog.Format(t.Locale, "chatResponse.save", map[string]any{})
-}
-func (t Translator) ChatResponseSavePath() string {
-	return catalog.Format(t.Locale, "chatResponse.savePath", map[string]any{})
-}
-func (t Translator) ChatResponseSaved() string {
-	return catalog.Format(t.Locale, "chatResponse.saved", map[string]any{})
 }
 func (t Translator) ChatResponseScopeFindActive(path string, query string) string {
 	return catalog.Format(t.Locale, "chatResponse.scope.find.active", map[string]any{"path": path, "query": query})
@@ -2200,12 +1879,6 @@ func (t Translator) ChatResponseScopeSearchComplete(path string, query string) s
 func (t Translator) ChatResponseScopeSearchIdle(path string, query string) string {
 	return catalog.Format(t.Locale, "chatResponse.scope.search.idle", map[string]any{"path": path, "query": query})
 }
-func (t Translator) ChatResponseSearch() string {
-	return catalog.Format(t.Locale, "chatResponse.search", map[string]any{})
-}
-func (t Translator) ChatResponseSelected() string {
-	return catalog.Format(t.Locale, "chatResponse.selected", map[string]any{})
-}
 func (t Translator) ChatResponseShownOutputLines(count int) string {
 	return catalog.Format(t.Locale, "chatResponse.shownOutputLines", map[string]any{"count": count})
 }
@@ -2230,9 +1903,6 @@ func (t Translator) ChatResponseTaskPending() string {
 func (t Translator) ChatResponseTasks() string {
 	return catalog.Format(t.Locale, "chatResponse.tasks", map[string]any{})
 }
-func (t Translator) ChatResponseThinking() string {
-	return catalog.Format(t.Locale, "chatResponse.thinking", map[string]any{})
-}
 func (t Translator) ChatResponseThought() string {
 	return catalog.Format(t.Locale, "chatResponse.thought", map[string]any{})
 }
@@ -2241,9 +1911,6 @@ func (t Translator) ChatResponseTimedOut() string {
 }
 func (t Translator) ChatResponseToggleToolDetails(tool string) string {
 	return catalog.Format(t.Locale, "chatResponse.toggleToolDetails", map[string]any{"tool": tool})
-}
-func (t Translator) ChatResponseTool() string {
-	return catalog.Format(t.Locale, "chatResponse.tool", map[string]any{})
 }
 func (t Translator) ChatResponseToolSummaryBrowse() string {
 	return catalog.Format(t.Locale, "chatResponse.toolSummary.browse", map[string]any{})
@@ -2275,35 +1942,11 @@ func (t Translator) ChatResponseToolSummarySearch(count int) string {
 func (t Translator) ChatResponseToolSummaryTool(count int) string {
 	return catalog.Format(t.Locale, "chatResponse.toolSummary.tool", map[string]any{"count": count})
 }
-func (t Translator) ChatResponseToolSummaryActiveEdit(count int) string {
-	return catalog.Format(t.Locale, "chatResponse.toolSummaryActive.edit", map[string]any{"count": count})
-}
-func (t Translator) ChatResponseToolSummaryActiveRead(count int) string {
-	return catalog.Format(t.Locale, "chatResponse.toolSummaryActive.read", map[string]any{"count": count})
-}
-func (t Translator) ChatResponseToolSummaryActiveRun(count int) string {
-	return catalog.Format(t.Locale, "chatResponse.toolSummaryActive.run", map[string]any{"count": count})
-}
-func (t Translator) ChatResponseToolSummaryActiveSearch(count int) string {
-	return catalog.Format(t.Locale, "chatResponse.toolSummaryActive.search", map[string]any{"count": count})
-}
-func (t Translator) ChatResponseToolSummaryActiveTool(count int) string {
-	return catalog.Format(t.Locale, "chatResponse.toolSummaryActive.tool", map[string]any{"count": count})
-}
-func (t Translator) ChatResponseToolsLess() string {
-	return catalog.Format(t.Locale, "chatResponse.toolsLess", map[string]any{})
-}
-func (t Translator) ChatResponseToolsMore(count int) string {
-	return catalog.Format(t.Locale, "chatResponse.toolsMore", map[string]any{"count": count})
-}
 func (t Translator) ChatResponseTruncated() string {
 	return catalog.Format(t.Locale, "chatResponse.truncated", map[string]any{})
 }
 func (t Translator) ChatResponseUnavailable() string {
 	return catalog.Format(t.Locale, "chatResponse.unavailable", map[string]any{})
-}
-func (t Translator) ChatResponseWaitingForAnswer() string {
-	return catalog.Format(t.Locale, "chatResponse.waitingForAnswer", map[string]any{})
 }
 func (t Translator) ChatResponseWarning() string {
 	return catalog.Format(t.Locale, "chatResponse.warning", map[string]any{})
@@ -2359,9 +2002,6 @@ func (t Translator) ChatResponseWriterTitle() string {
 func (t Translator) ChatTimelineJumpFailed() string {
 	return catalog.Format(t.Locale, "chatTimeline.jumpFailed", map[string]any{})
 }
-func (t Translator) ChatTimelineJumpToUserMessage() string {
-	return catalog.Format(t.Locale, "chatTimeline.jumpToUserMessage", map[string]any{})
-}
 func (t Translator) ChatTimelineLoadNewer() string {
 	return catalog.Format(t.Locale, "chatTimeline.loadNewer", map[string]any{})
 }
@@ -2373,9 +2013,6 @@ func (t Translator) ChatTimelineOverview() string {
 }
 func (t Translator) ChatTimelineQuestion(number string) string {
 	return catalog.Format(t.Locale, "chatTimeline.question", map[string]any{"number": number})
-}
-func (t Translator) ChatTimelineQuestionGroup(count int) string {
-	return catalog.Format(t.Locale, "chatTimeline.questionGroup", map[string]any{"count": count})
 }
 func (t Translator) ClonePhaseCheckingOutFiles() string {
 	return catalog.Format(t.Locale, "clonePhase.checking-out-files", map[string]any{})
@@ -2443,32 +2080,14 @@ func (t Translator) CommonRefresh() string {
 func (t Translator) CommonSave() string {
 	return catalog.Format(t.Locale, "common.save", map[string]any{})
 }
-func (t Translator) DetachedCloseWindow() string {
-	return catalog.Format(t.Locale, "detached.closeWindow", map[string]any{})
-}
-func (t Translator) DetachedFloating() string {
-	return catalog.Format(t.Locale, "detached.floating", map[string]any{})
-}
-func (t Translator) DetachedFocus() string {
-	return catalog.Format(t.Locale, "detached.focus", map[string]any{})
-}
-func (t Translator) DetachedMinimizeWindow() string {
-	return catalog.Format(t.Locale, "detached.minimizeWindow", map[string]any{})
-}
 func (t Translator) DetachedOpen() string {
 	return catalog.Format(t.Locale, "detached.open", map[string]any{})
 }
 func (t Translator) DetachedReturnToMain() string {
 	return catalog.Format(t.Locale, "detached.returnToMain", map[string]any{})
 }
-func (t Translator) DetachedReturnToTab() string {
-	return catalog.Format(t.Locale, "detached.returnToTab", map[string]any{})
-}
 func (t Translator) DiffViewerCollapseAll() string {
 	return catalog.Format(t.Locale, "diffViewer.collapseAll", map[string]any{})
-}
-func (t Translator) DiffViewerCollapseFile() string {
-	return catalog.Format(t.Locale, "diffViewer.collapseFile", map[string]any{})
 }
 func (t Translator) DiffViewerCollapseFolders() string {
 	return catalog.Format(t.Locale, "diffViewer.collapseFolders", map[string]any{})
@@ -2490,9 +2109,6 @@ func (t Translator) DiffViewerEmpty() string {
 }
 func (t Translator) DiffViewerExpandAll() string {
 	return catalog.Format(t.Locale, "diffViewer.expandAll", map[string]any{})
-}
-func (t Translator) DiffViewerExpandFile() string {
-	return catalog.Format(t.Locale, "diffViewer.expandFile", map[string]any{})
 }
 func (t Translator) DiffViewerExpandFolders() string {
 	return catalog.Format(t.Locale, "diffViewer.expandFolders", map[string]any{})
@@ -2584,17 +2200,11 @@ func (t Translator) DiffViewerScopeUncommitted() string {
 func (t Translator) DiffViewerScopeUnstaged() string {
 	return catalog.Format(t.Locale, "diffViewer.scope.unstaged", map[string]any{})
 }
-func (t Translator) DiffViewerSelectLines() string {
-	return catalog.Format(t.Locale, "diffViewer.selectLines", map[string]any{})
-}
 func (t Translator) DiffViewerSplit() string {
 	return catalog.Format(t.Locale, "diffViewer.split", map[string]any{})
 }
 func (t Translator) DiffViewerStatsUnavailable() string {
 	return catalog.Format(t.Locale, "diffViewer.statsUnavailable", map[string]any{})
-}
-func (t Translator) DiffViewerToolbar() string {
-	return catalog.Format(t.Locale, "diffViewer.toolbar", map[string]any{})
 }
 func (t Translator) DiffViewerTurn() string {
 	return catalog.Format(t.Locale, "diffViewer.turn", map[string]any{})
@@ -2710,26 +2320,14 @@ func (t Translator) EditorDiskChanged() string {
 func (t Translator) EditorDiskComparison() string {
 	return catalog.Format(t.Locale, "editor.diskComparison", map[string]any{})
 }
-func (t Translator) EditorDiskReloaded() string {
-	return catalog.Format(t.Locale, "editor.diskReloaded", map[string]any{})
-}
 func (t Translator) EditorFind() string {
 	return catalog.Format(t.Locale, "editor.find", map[string]any{})
 }
 func (t Translator) EditorFindInSelection() string {
 	return catalog.Format(t.Locale, "editor.findInSelection", map[string]any{})
 }
-func (t Translator) EditorFindOptions() string {
-	return catalog.Format(t.Locale, "editor.findOptions", map[string]any{})
-}
 func (t Translator) EditorHideReplace() string {
 	return catalog.Format(t.Locale, "editor.hideReplace", map[string]any{})
-}
-func (t Translator) EditorKeepDraft() string {
-	return catalog.Format(t.Locale, "editor.keepDraft", map[string]any{})
-}
-func (t Translator) EditorKeepMyEdits() string {
-	return catalog.Format(t.Locale, "editor.keepMyEdits", map[string]any{})
 }
 func (t Translator) EditorMatchCase() string {
 	return catalog.Format(t.Locale, "editor.matchCase", map[string]any{})
@@ -2748,12 +2346,6 @@ func (t Translator) EditorOverwriteConflict() string {
 }
 func (t Translator) EditorPaste() string {
 	return catalog.Format(t.Locale, "editor.paste", map[string]any{})
-}
-func (t Translator) EditorPasteReadFailed() string {
-	return catalog.Format(t.Locale, "editor.pasteReadFailed", map[string]any{})
-}
-func (t Translator) EditorPasteTooLarge() string {
-	return catalog.Format(t.Locale, "editor.pasteTooLarge", map[string]any{})
 }
 func (t Translator) EditorPreserveCase() string {
 	return catalog.Format(t.Locale, "editor.preserveCase", map[string]any{})
@@ -3079,12 +2671,6 @@ func (t Translator) FileExplorerCopyAbsolutePath() string {
 func (t Translator) FileExplorerCopyPath() string {
 	return catalog.Format(t.Locale, "fileExplorer.copyPath", map[string]any{})
 }
-func (t Translator) FileExplorerCreate() string {
-	return catalog.Format(t.Locale, "fileExplorer.create", map[string]any{})
-}
-func (t Translator) FileExplorerCreateDescription() string {
-	return catalog.Format(t.Locale, "fileExplorer.createDescription", map[string]any{})
-}
 func (t Translator) FileExplorerDelete() string {
 	return catalog.Format(t.Locale, "fileExplorer.delete", map[string]any{})
 }
@@ -3127,9 +2713,6 @@ func (t Translator) FileExplorerMoveToTrash() string {
 func (t Translator) FileExplorerMovedToTrash() string {
 	return catalog.Format(t.Locale, "fileExplorer.movedToTrash", map[string]any{})
 }
-func (t Translator) FileExplorerName() string {
-	return catalog.Format(t.Locale, "fileExplorer.name", map[string]any{})
-}
 func (t Translator) FileExplorerNewFile() string {
 	return catalog.Format(t.Locale, "fileExplorer.newFile", map[string]any{})
 }
@@ -3144,9 +2727,6 @@ func (t Translator) FileExplorerOpenIn() string {
 }
 func (t Translator) FileExplorerOpenInApplication(application string) string {
 	return catalog.Format(t.Locale, "fileExplorer.openInApplication", map[string]any{"application": application})
-}
-func (t Translator) FileExplorerOpenInFailed(application string) string {
-	return catalog.Format(t.Locale, "fileExplorer.openInFailed", map[string]any{"application": application})
 }
 func (t Translator) FileExplorerPaste() string {
 	return catalog.Format(t.Locale, "fileExplorer.paste", map[string]any{})
@@ -3168,9 +2748,6 @@ func (t Translator) FileExplorerRenamed() string {
 }
 func (t Translator) FileExplorerRevealExplorer() string {
 	return catalog.Format(t.Locale, "fileExplorer.revealExplorer", map[string]any{})
-}
-func (t Translator) FileExplorerRevealFileExplorer() string {
-	return catalog.Format(t.Locale, "fileExplorer.revealFileExplorer", map[string]any{})
 }
 func (t Translator) FileExplorerRevealFileManager() string {
 	return catalog.Format(t.Locale, "fileExplorer.revealFileManager", map[string]any{})
@@ -3199,320 +2776,8 @@ func (t Translator) FileExplorerTrashOpenDescription(count int) string {
 func (t Translator) FileExplorerTrashTitle(name string) string {
 	return catalog.Format(t.Locale, "fileExplorer.trashTitle", map[string]any{"name": name})
 }
-func (t Translator) GithubAbout() string {
-	return catalog.Format(t.Locale, "github.about", map[string]any{})
-}
-func (t Translator) GithubAccountActions() string {
-	return catalog.Format(t.Locale, "github.accountActions", map[string]any{})
-}
-func (t Translator) GithubAllProjects() string {
-	return catalog.Format(t.Locale, "github.allProjects", map[string]any{})
-}
-func (t Translator) GithubAnyState() string {
-	return catalog.Format(t.Locale, "github.anyState", map[string]any{})
-}
-func (t Translator) GithubAuthorizationMethod() string {
-	return catalog.Format(t.Locale, "github.authorizationMethod", map[string]any{})
-}
-func (t Translator) GithubBackToPlugins() string {
-	return catalog.Format(t.Locale, "github.backToPlugins", map[string]any{})
-}
-func (t Translator) GithubBase() string {
-	return catalog.Format(t.Locale, "github.base", map[string]any{})
-}
-func (t Translator) GithubBody() string {
-	return catalog.Format(t.Locale, "github.body", map[string]any{})
-}
-func (t Translator) GithubBranchOptional() string {
-	return catalog.Format(t.Locale, "github.branchOptional", map[string]any{})
-}
-func (t Translator) GithubCategory() string {
-	return catalog.Format(t.Locale, "github.category", map[string]any{})
-}
-func (t Translator) GithubChooseFork() string {
-	return catalog.Format(t.Locale, "github.chooseFork", map[string]any{})
-}
-func (t Translator) GithubChooseRepository() string {
-	return catalog.Format(t.Locale, "github.chooseRepository", map[string]any{})
-}
-func (t Translator) GithubClosed() string {
-	return catalog.Format(t.Locale, "github.closed", map[string]any{})
-}
-func (t Translator) GithubCommaSeparated() string {
-	return catalog.Format(t.Locale, "github.commaSeparated", map[string]any{})
-}
-func (t Translator) GithubConfigureOnGitHub() string {
-	return catalog.Format(t.Locale, "github.configureOnGitHub", map[string]any{})
-}
-func (t Translator) GithubConnect() string {
-	return catalog.Format(t.Locale, "github.connect", map[string]any{})
-}
-func (t Translator) GithubConnectedAccounts() string {
-	return catalog.Format(t.Locale, "github.connectedAccounts", map[string]any{})
-}
-func (t Translator) GithubConnectedAt() string {
-	return catalog.Format(t.Locale, "github.connectedAt", map[string]any{})
-}
-func (t Translator) GithubCopy() string {
-	return catalog.Format(t.Locale, "github.copy", map[string]any{})
-}
-func (t Translator) GithubCreate() string {
-	return catalog.Format(t.Locale, "github.create", map[string]any{})
-}
-func (t Translator) GithubCreateFork() string {
-	return catalog.Format(t.Locale, "github.createFork", map[string]any{})
-}
-func (t Translator) GithubCreateIssue() string {
-	return catalog.Format(t.Locale, "github.createIssue", map[string]any{})
-}
 func (t Translator) GithubCreatePR() string {
 	return catalog.Format(t.Locale, "github.createPR", map[string]any{})
-}
-func (t Translator) GithubCreated() string {
-	return catalog.Format(t.Locale, "github.created", map[string]any{})
-}
-func (t Translator) GithubDescription() string {
-	return catalog.Format(t.Locale, "github.description", map[string]any{})
-}
-func (t Translator) GithubDetails() string {
-	return catalog.Format(t.Locale, "github.details", map[string]any{})
-}
-func (t Translator) GithubDetectFork() string {
-	return catalog.Format(t.Locale, "github.detectFork", map[string]any{})
-}
-func (t Translator) GithubDeveloper() string {
-	return catalog.Format(t.Locale, "github.developer", map[string]any{})
-}
-func (t Translator) GithubDeveloperTools() string {
-	return catalog.Format(t.Locale, "github.developerTools", map[string]any{})
-}
-func (t Translator) GithubDevelopment() string {
-	return catalog.Format(t.Locale, "github.development", map[string]any{})
-}
-func (t Translator) GithubDirty() string {
-	return catalog.Format(t.Locale, "github.dirty", map[string]any{})
-}
-func (t Translator) GithubDisconnect() string {
-	return catalog.Format(t.Locale, "github.disconnect", map[string]any{})
-}
-func (t Translator) GithubDisconnected() string {
-	return catalog.Format(t.Locale, "github.disconnected", map[string]any{})
-}
-func (t Translator) GithubEmpty() string {
-	return catalog.Format(t.Locale, "github.empty", map[string]any{})
-}
-func (t Translator) GithubEnable() string {
-	return catalog.Format(t.Locale, "github.enable", map[string]any{})
-}
-func (t Translator) GithubEnterCode() string {
-	return catalog.Format(t.Locale, "github.enterCode", map[string]any{})
-}
-func (t Translator) GithubErrorsGITHUBAUTHEXPIRED() string {
-	return catalog.Format(t.Locale, "github.errors.GITHUB_AUTH_EXPIRED", map[string]any{})
-}
-func (t Translator) GithubErrorsGITHUBAUTHFAILED() string {
-	return catalog.Format(t.Locale, "github.errors.GITHUB_AUTH_FAILED", map[string]any{})
-}
-func (t Translator) GithubErrorsGITHUBBRANCHCHANGED() string {
-	return catalog.Format(t.Locale, "github.errors.GITHUB_BRANCH_CHANGED", map[string]any{})
-}
-func (t Translator) GithubErrorsGITHUBCANCELLED() string {
-	return catalog.Format(t.Locale, "github.errors.GITHUB_CANCELLED", map[string]any{})
-}
-func (t Translator) GithubErrorsGITHUBDISABLED() string {
-	return catalog.Format(t.Locale, "github.errors.GITHUB_DISABLED", map[string]any{})
-}
-func (t Translator) GithubErrorsGITHUBINVALIDBRANCH() string {
-	return catalog.Format(t.Locale, "github.errors.GITHUB_INVALID_BRANCH", map[string]any{})
-}
-func (t Translator) GithubErrorsGITHUBINVALIDQUERY() string {
-	return catalog.Format(t.Locale, "github.errors.GITHUB_INVALID_QUERY", map[string]any{})
-}
-func (t Translator) GithubErrorsGITHUBNOTACCESSIBLE() string {
-	return catalog.Format(t.Locale, "github.errors.GITHUB_NOT_ACCESSIBLE", map[string]any{})
-}
-func (t Translator) GithubErrorsGITHUBNOTCONFIGURED() string {
-	return catalog.Format(t.Locale, "github.errors.GITHUB_NOT_CONFIGURED", map[string]any{})
-}
-func (t Translator) GithubErrorsGITHUBNOCOMMITS() string {
-	return catalog.Format(t.Locale, "github.errors.GITHUB_NO_COMMITS", map[string]any{})
-}
-func (t Translator) GithubErrorsGITHUBOPERATIONPENDING() string {
-	return catalog.Format(t.Locale, "github.errors.GITHUB_OPERATION_PENDING", map[string]any{})
-}
-func (t Translator) GithubErrorsGITHUBPERMISSIONORRATELIMIT() string {
-	return catalog.Format(t.Locale, "github.errors.GITHUB_PERMISSION_OR_RATE_LIMIT", map[string]any{})
-}
-func (t Translator) GithubErrorsGITHUBPUSHNOTALLOWED() string {
-	return catalog.Format(t.Locale, "github.errors.GITHUB_PUSH_NOT_ALLOWED", map[string]any{})
-}
-func (t Translator) GithubErrorsGITHUBQUERYOUTSIDEPROJECT() string {
-	return catalog.Format(t.Locale, "github.errors.GITHUB_QUERY_OUTSIDE_PROJECT", map[string]any{})
-}
-func (t Translator) GithubErrorsGITHUBRATELIMIT() string {
-	return catalog.Format(t.Locale, "github.errors.GITHUB_RATE_LIMIT", map[string]any{})
-}
-func (t Translator) GithubErrorsGITHUBREAUTHORIZE() string {
-	return catalog.Format(t.Locale, "github.errors.GITHUB_REAUTHORIZE", map[string]any{})
-}
-func (t Translator) GithubErrorsGITHUBREQUESTFAILED() string {
-	return catalog.Format(t.Locale, "github.errors.GITHUB_REQUEST_FAILED", map[string]any{})
-}
-func (t Translator) GithubErrorsGITHUBSELECTFORK() string {
-	return catalog.Format(t.Locale, "github.errors.GITHUB_SELECT_FORK", map[string]any{})
-}
-func (t Translator) GithubErrorsGITHUBSELECTREPOSITORY() string {
-	return catalog.Format(t.Locale, "github.errors.GITHUB_SELECT_REPOSITORY", map[string]any{})
-}
-func (t Translator) GithubErrorsGITHUBUNRELATEDREPOSITORY() string {
-	return catalog.Format(t.Locale, "github.errors.GITHUB_UNRELATED_REPOSITORY", map[string]any{})
-}
-func (t Translator) GithubErrorsGITHUBVALIDATIONFAILED() string {
-	return catalog.Format(t.Locale, "github.errors.GITHUB_VALIDATION_FAILED", map[string]any{})
-}
-func (t Translator) GithubErrorsGITHUBWORKTREEMISSING() string {
-	return catalog.Format(t.Locale, "github.errors.GITHUB_WORKTREE_MISSING", map[string]any{})
-}
-func (t Translator) GithubExplicitTarget() string {
-	return catalog.Format(t.Locale, "github.explicitTarget", map[string]any{})
-}
-func (t Translator) GithubFilterAssignee() string {
-	return catalog.Format(t.Locale, "github.filter.assignee", map[string]any{})
-}
-func (t Translator) GithubFilterAuthor() string {
-	return catalog.Format(t.Locale, "github.filter.author", map[string]any{})
-}
-func (t Translator) GithubFilterLabel() string {
-	return catalog.Format(t.Locale, "github.filter.label", map[string]any{})
-}
-func (t Translator) GithubFilterReviewRequested() string {
-	return catalog.Format(t.Locale, "github.filter.review-requested", map[string]any{})
-}
-func (t Translator) GithubFilterHelp() string {
-	return catalog.Format(t.Locale, "github.filterHelp", map[string]any{})
-}
-func (t Translator) GithubFilters() string {
-	return catalog.Format(t.Locale, "github.filters", map[string]any{})
-}
-func (t Translator) GithubIncomplete() string {
-	return catalog.Format(t.Locale, "github.incomplete", map[string]any{})
-}
-func (t Translator) GithubInstall() string {
-	return catalog.Format(t.Locale, "github.install", map[string]any{})
-}
-func (t Translator) GithubIssues() string {
-	return catalog.Format(t.Locale, "github.issues", map[string]any{})
-}
-func (t Translator) GithubManageAccess() string {
-	return catalog.Format(t.Locale, "github.manageAccess", map[string]any{})
-}
-func (t Translator) GithubMerged() string {
-	return catalog.Format(t.Locale, "github.merged", map[string]any{})
-}
-func (t Translator) GithubMine() string {
-	return catalog.Format(t.Locale, "github.mine", map[string]any{})
-}
-func (t Translator) GithubMore() string {
-	return catalog.Format(t.Locale, "github.more", map[string]any{})
-}
-func (t Translator) GithubNext() string {
-	return catalog.Format(t.Locale, "github.next", map[string]any{})
-}
-func (t Translator) GithubNoAvailableRepositories() string {
-	return catalog.Format(t.Locale, "github.noAvailableRepositories", map[string]any{})
-}
-func (t Translator) GithubNoRepository() string {
-	return catalog.Format(t.Locale, "github.noRepository", map[string]any{})
-}
-func (t Translator) GithubNotConfigured() string {
-	return catalog.Format(t.Locale, "github.notConfigured", map[string]any{})
-}
-func (t Translator) GithubOpen() string {
-	return catalog.Format(t.Locale, "github.open", map[string]any{})
-}
-func (t Translator) GithubOpenGitHub() string {
-	return catalog.Format(t.Locale, "github.openGitHub", map[string]any{})
-}
-func (t Translator) GithubOpenSourceControl() string {
-	return catalog.Format(t.Locale, "github.openSourceControl", map[string]any{})
-}
-func (t Translator) GithubPatchUnavailable() string {
-	return catalog.Format(t.Locale, "github.patchUnavailable", map[string]any{})
-}
-func (t Translator) GithubPluginSummary() string {
-	return catalog.Format(t.Locale, "github.pluginSummary", map[string]any{})
-}
-func (t Translator) GithubPrevious() string {
-	return catalog.Format(t.Locale, "github.previous", map[string]any{})
-}
-func (t Translator) GithubProject() string {
-	return catalog.Format(t.Locale, "github.project", map[string]any{})
-}
-func (t Translator) GithubPushCreate() string {
-	return catalog.Format(t.Locale, "github.pushCreate", map[string]any{})
-}
-func (t Translator) GithubPushFirst() string {
-	return catalog.Format(t.Locale, "github.pushFirst", map[string]any{})
-}
-func (t Translator) GithubQuery() string {
-	return catalog.Format(t.Locale, "github.query", map[string]any{})
-}
-func (t Translator) GithubReconnect() string {
-	return catalog.Format(t.Locale, "github.reconnect", map[string]any{})
-}
-func (t Translator) GithubRefresh() string {
-	return catalog.Format(t.Locale, "github.refresh", map[string]any{})
-}
-func (t Translator) GithubRepositoryAccess() string {
-	return catalog.Format(t.Locale, "github.repositoryAccess", map[string]any{})
-}
-func (t Translator) GithubRepositoryAttention() string {
-	return catalog.Format(t.Locale, "github.repositoryAttention", map[string]any{})
-}
-func (t Translator) GithubRepositoryHelp() string {
-	return catalog.Format(t.Locale, "github.repositoryHelp", map[string]any{})
-}
-func (t Translator) GithubReviewRequested() string {
-	return catalog.Format(t.Locale, "github.reviewRequested", map[string]any{})
-}
-func (t Translator) GithubScope() string {
-	return catalog.Format(t.Locale, "github.scope", map[string]any{})
-}
-func (t Translator) GithubStartWork() string {
-	return catalog.Format(t.Locale, "github.startWork", map[string]any{})
-}
-func (t Translator) GithubState() string {
-	return catalog.Format(t.Locale, "github.state", map[string]any{})
-}
-func (t Translator) GithubTarget() string {
-	return catalog.Format(t.Locale, "github.target", map[string]any{})
-}
-func (t Translator) GithubTasks() string {
-	return catalog.Format(t.Locale, "github.tasks", map[string]any{})
-}
-func (t Translator) GithubTitle() string {
-	return catalog.Format(t.Locale, "github.title", map[string]any{})
-}
-func (t Translator) GithubType() string {
-	return catalog.Format(t.Locale, "github.type", map[string]any{})
-}
-func (t Translator) GithubUninstall() string {
-	return catalog.Format(t.Locale, "github.uninstall", map[string]any{})
-}
-func (t Translator) GithubUnpushed() string {
-	return catalog.Format(t.Locale, "github.unpushed", map[string]any{})
-}
-func (t Translator) GithubUpstream() string {
-	return catalog.Format(t.Locale, "github.upstream", map[string]any{})
-}
-func (t Translator) GithubViewPR() string {
-	return catalog.Format(t.Locale, "github.viewPR", map[string]any{})
-}
-func (t Translator) GithubWebsite() string {
-	return catalog.Format(t.Locale, "github.website", map[string]any{})
-}
-func (t Translator) GithubWorktree() string {
-	return catalog.Format(t.Locale, "github.worktree", map[string]any{})
 }
 func (t Translator) MediaPreviewExitFullScreen() string {
 	return catalog.Format(t.Locale, "mediaPreview.exitFullScreen", map[string]any{})
@@ -3589,9 +2854,6 @@ func (t Translator) NavigationAgentActivityDone() string {
 func (t Translator) NavigationAgentActivityFailed() string {
 	return catalog.Format(t.Locale, "navigation.agentActivity.failed", map[string]any{})
 }
-func (t Translator) NavigationAgentActivityIdle() string {
-	return catalog.Format(t.Locale, "navigation.agentActivity.idle", map[string]any{})
-}
 func (t Translator) NavigationAgentActivityInterrupted() string {
 	return catalog.Format(t.Locale, "navigation.agentActivity.interrupted", map[string]any{})
 }
@@ -3609,9 +2871,6 @@ func (t Translator) NavigationAgentActivityWaitingPermission() string {
 }
 func (t Translator) NavigationAgentActivityWorking() string {
 	return catalog.Format(t.Locale, "navigation.agentActivity.working", map[string]any{})
-}
-func (t Translator) NavigationAgentCount(count int) string {
-	return catalog.Format(t.Locale, "navigation.agentCount", map[string]any{"count": count})
 }
 func (t Translator) NavigationAgentListUnavailable() string {
 	return catalog.Format(t.Locale, "navigation.agentListUnavailable", map[string]any{})
@@ -3640,17 +2899,11 @@ func (t Translator) NavigationAgentTimeJustNow() string {
 func (t Translator) NavigationAgentTimeMinutes(count int) string {
 	return catalog.Format(t.Locale, "navigation.agentTime.minutes", map[string]any{"count": count})
 }
-func (t Translator) NavigationAgentTimeNoResponse() string {
-	return catalog.Format(t.Locale, "navigation.agentTime.noResponse", map[string]any{})
-}
 func (t Translator) NavigationAgentTitle() string {
 	return catalog.Format(t.Locale, "navigation.agentTitle", map[string]any{})
 }
 func (t Translator) NavigationArchiveChat() string {
 	return catalog.Format(t.Locale, "navigation.archiveChat", map[string]any{})
-}
-func (t Translator) NavigationArchivedAnnouncement(title string) string {
-	return catalog.Format(t.Locale, "navigation.archivedAnnouncement", map[string]any{"title": title})
 }
 func (t Translator) NavigationBlockerDirtyDraft() string {
 	return catalog.Format(t.Locale, "navigation.blockerDirtyDraft", map[string]any{})
@@ -3688,9 +2941,6 @@ func (t Translator) NavigationCreateFrom() string {
 func (t Translator) NavigationCreateWorktree() string {
 	return catalog.Format(t.Locale, "navigation.createWorktree", map[string]any{})
 }
-func (t Translator) NavigationDefaultBase() string {
-	return catalog.Format(t.Locale, "navigation.defaultBase", map[string]any{})
-}
 func (t Translator) NavigationDeleteLocalBranch() string {
 	return catalog.Format(t.Locale, "navigation.deleteLocalBranch", map[string]any{})
 }
@@ -3726,9 +2976,6 @@ func (t Translator) NavigationLoadingAgents() string {
 }
 func (t Translator) NavigationLoadingReferences() string {
 	return catalog.Format(t.Locale, "navigation.loadingReferences", map[string]any{})
-}
-func (t Translator) NavigationMergeStatus() string {
-	return catalog.Format(t.Locale, "navigation.mergeStatus", map[string]any{})
 }
 func (t Translator) NavigationMoveDown() string {
 	return catalog.Format(t.Locale, "navigation.moveDown", map[string]any{})
@@ -3795,9 +3042,6 @@ func (t Translator) NavigationProjectIconEmoji() string {
 }
 func (t Translator) NavigationProjectIconIcons() string {
 	return catalog.Format(t.Locale, "navigation.projectIcon.icons", map[string]any{})
-}
-func (t Translator) NavigationProjectIconLoading() string {
-	return catalog.Format(t.Locale, "navigation.projectIcon.loading", map[string]any{})
 }
 func (t Translator) NavigationProjectIconNamesAnalytics() string {
 	return catalog.Format(t.Locale, "navigation.projectIcon.names.analytics", map[string]any{})
@@ -3964,9 +3208,6 @@ func (t Translator) NavigationRemoveWorktreeDeleteDescription() string {
 func (t Translator) NavigationRemoveWorktreeDescription() string {
 	return catalog.Format(t.Locale, "navigation.removeWorktreeDescription", map[string]any{})
 }
-func (t Translator) NavigationRemovedAnnouncement(title string) string {
-	return catalog.Format(t.Locale, "navigation.removedAnnouncement", map[string]any{"title": title})
-}
 func (t Translator) NavigationRenameAgent() string {
 	return catalog.Format(t.Locale, "navigation.renameAgent", map[string]any{})
 }
@@ -3997,23 +3238,11 @@ func (t Translator) NavigationSearchReferences() string {
 func (t Translator) NavigationSettings() string {
 	return catalog.Format(t.Locale, "navigation.settings", map[string]any{})
 }
-func (t Translator) NavigationSettingsUnavailable() string {
-	return catalog.Format(t.Locale, "navigation.settingsUnavailable", map[string]any{})
-}
 func (t Translator) NavigationShowAgentGroup(count int) string {
 	return catalog.Format(t.Locale, "navigation.showAgentGroup", map[string]any{"count": count})
 }
 func (t Translator) NavigationSidebarUpdateFailed() string {
 	return catalog.Format(t.Locale, "navigation.sidebarUpdateFailed", map[string]any{})
-}
-func (t Translator) NavigationSortCanceled() string {
-	return catalog.Format(t.Locale, "navigation.sortCanceled", map[string]any{})
-}
-func (t Translator) NavigationSortEnded() string {
-	return catalog.Format(t.Locale, "navigation.sortEnded", map[string]any{})
-}
-func (t Translator) NavigationSortStarted(title string) string {
-	return catalog.Format(t.Locale, "navigation.sortStarted", map[string]any{"title": title})
 }
 func (t Translator) NavigationToggleSidebar() string {
 	return catalog.Format(t.Locale, "navigation.toggleSidebar", map[string]any{})
@@ -4023,9 +3252,6 @@ func (t Translator) NavigationUnmergedBranchWarning() string {
 }
 func (t Translator) NavigationUnpin() string {
 	return catalog.Format(t.Locale, "navigation.unpin", map[string]any{})
-}
-func (t Translator) NavigationUnreadAgent() string {
-	return catalog.Format(t.Locale, "navigation.unreadAgent", map[string]any{})
 }
 func (t Translator) NavigationWorktreeDetached(name string) string {
 	return catalog.Format(t.Locale, "navigation.worktreeDetached", map[string]any{"name": name})
@@ -4078,20 +3304,8 @@ func (t Translator) NotificationsPermissionAlertUnknownTitle() string {
 func (t Translator) NotificationsRequestPermission() string {
 	return catalog.Format(t.Locale, "notifications.requestPermission", map[string]any{})
 }
-func (t Translator) NotificationsStatusAlertsDisabled() string {
-	return catalog.Format(t.Locale, "notifications.status.alerts-disabled", map[string]any{})
-}
-func (t Translator) NotificationsStatusAuthorized() string {
-	return catalog.Format(t.Locale, "notifications.status.authorized", map[string]any{})
-}
-func (t Translator) NotificationsStatusChecking() string {
-	return catalog.Format(t.Locale, "notifications.status.checking", map[string]any{})
-}
 func (t Translator) NotificationsStatusDenied() string {
 	return catalog.Format(t.Locale, "notifications.status.denied", map[string]any{})
-}
-func (t Translator) NotificationsStatusNotDetermined() string {
-	return catalog.Format(t.Locale, "notifications.status.not-determined", map[string]any{})
 }
 func (t Translator) NotificationsStatusUnknown() string {
 	return catalog.Format(t.Locale, "notifications.status.unknown", map[string]any{})
@@ -4191,9 +3405,6 @@ func (t Translator) PanelFolderOriginal() string {
 }
 func (t Translator) PlanUiFeedbackPlaceholder() string {
 	return catalog.Format(t.Locale, "planUi.feedbackPlaceholder", map[string]any{})
-}
-func (t Translator) PlanUiGenerating() string {
-	return catalog.Format(t.Locale, "planUi.generating", map[string]any{})
 }
 func (t Translator) PlanUiImplementCurrent() string {
 	return catalog.Format(t.Locale, "planUi.implementCurrent", map[string]any{})
@@ -4441,9 +3652,6 @@ func (t Translator) ProviderHistoryAgentRole() string {
 func (t Translator) ProviderHistoryAllAgents() string {
 	return catalog.Format(t.Locale, "providerHistory.allAgents", map[string]any{})
 }
-func (t Translator) ProviderHistoryConverted() string {
-	return catalog.Format(t.Locale, "providerHistory.converted", map[string]any{})
-}
 func (t Translator) ProviderHistoryDescription() string {
 	return catalog.Format(t.Locale, "providerHistory.description", map[string]any{})
 }
@@ -4486,12 +3694,6 @@ func (t Translator) ProviderHistoryRetry() string {
 func (t Translator) ProviderHistorySearch() string {
 	return catalog.Format(t.Locale, "providerHistory.search", map[string]any{})
 }
-func (t Translator) ProviderHistorySyncingDescription() string {
-	return catalog.Format(t.Locale, "providerHistory.syncingDescription", map[string]any{})
-}
-func (t Translator) ProviderHistorySyncingTitle() string {
-	return catalog.Format(t.Locale, "providerHistory.syncingTitle", map[string]any{})
-}
 func (t Translator) ProviderHistoryTitle() string {
 	return catalog.Format(t.Locale, "providerHistory.title", map[string]any{})
 }
@@ -4500,9 +3702,6 @@ func (t Translator) ProviderHistoryUserRole() string {
 }
 func (t Translator) ProviderModelsAvailable(count int) string {
 	return catalog.Format(t.Locale, "providerModels.available", map[string]any{"count": count})
-}
-func (t Translator) ProviderModelsCachedCatalog() string {
-	return catalog.Format(t.Locale, "providerModels.cachedCatalog", map[string]any{})
 }
 func (t Translator) ProviderModelsCachedCount(count int) string {
 	return catalog.Format(t.Locale, "providerModels.cachedCount", map[string]any{"count": count})
@@ -4566,9 +3765,6 @@ func (t Translator) ProviderUsageNotRead() string {
 }
 func (t Translator) ProviderUsageNotStarted() string {
 	return catalog.Format(t.Locale, "providerUsage.notStarted", map[string]any{})
-}
-func (t Translator) ProviderUsageNotStartedShort() string {
-	return catalog.Format(t.Locale, "providerUsage.notStartedShort", map[string]any{})
 }
 func (t Translator) ProviderUsageRefreshAll() string {
 	return catalog.Format(t.Locale, "providerUsage.refreshAll", map[string]any{})
@@ -4642,23 +3838,11 @@ func (t Translator) ProviderUsageResetCreditUse() string {
 func (t Translator) ProviderUsageResetCreditUsing() string {
 	return catalog.Format(t.Locale, "providerUsage.resetCreditUsing", map[string]any{})
 }
-func (t Translator) ProviderUsageResetCredits(count int) string {
-	return catalog.Format(t.Locale, "providerUsage.resetCredits", map[string]any{"count": count})
-}
 func (t Translator) ProviderUsageResetCreditsAvailable(count int) string {
 	return catalog.Format(t.Locale, "providerUsage.resetCreditsAvailable", map[string]any{"count": count})
 }
 func (t Translator) ProviderUsageResetsAt(time string) string {
 	return catalog.Format(t.Locale, "providerUsage.resetsAt", map[string]any{"time": time})
-}
-func (t Translator) ProviderUsageResetsInDaysHours(days string, hours string) string {
-	return catalog.Format(t.Locale, "providerUsage.resetsInDaysHours", map[string]any{"days": days, "hours": hours})
-}
-func (t Translator) ProviderUsageResetsInHoursMinutes(hours string, minutes string) string {
-	return catalog.Format(t.Locale, "providerUsage.resetsInHoursMinutes", map[string]any{"hours": hours, "minutes": minutes})
-}
-func (t Translator) ProviderUsageResetsInMinutes(minutes string) string {
-	return catalog.Format(t.Locale, "providerUsage.resetsInMinutes", map[string]any{"minutes": minutes})
 }
 func (t Translator) ProviderUsageSessionLimit() string {
 	return catalog.Format(t.Locale, "providerUsage.sessionLimit", map[string]any{})
@@ -4807,17 +3991,8 @@ func (t Translator) ResourcesKindsMain() string {
 func (t Translator) ResourcesKindsOther() string {
 	return catalog.Format(t.Locale, "resources.kinds.other", map[string]any{})
 }
-func (t Translator) ResourcesKindsRenderer() string {
-	return catalog.Format(t.Locale, "resources.kinds.renderer", map[string]any{})
-}
-func (t Translator) ResourcesKindsRuntime() string {
-	return catalog.Format(t.Locale, "resources.kinds.runtime", map[string]any{})
-}
 func (t Translator) ResourcesKindsScript() string {
 	return catalog.Format(t.Locale, "resources.kinds.script", map[string]any{})
-}
-func (t Translator) ResourcesKindsService() string {
-	return catalog.Format(t.Locale, "resources.kinds.service", map[string]any{})
 }
 func (t Translator) ResourcesKindsTerminal() string {
 	return catalog.Format(t.Locale, "resources.kinds.terminal", map[string]any{})
@@ -4837,17 +4012,8 @@ func (t Translator) ResourcesMemoryRss() string {
 func (t Translator) ResourcesMemoryWorkingSet() string {
 	return catalog.Format(t.Locale, "resources.memoryWorkingSet", map[string]any{})
 }
-func (t Translator) ResourcesMetrics(metric string) string {
-	return catalog.Format(t.Locale, "resources.metrics", map[string]any{"metric": metric})
-}
-func (t Translator) ResourcesNoProcesses() string {
-	return catalog.Format(t.Locale, "resources.noProcesses", map[string]any{})
-}
 func (t Translator) ResourcesProcess() string {
 	return catalog.Format(t.Locale, "resources.process", map[string]any{})
-}
-func (t Translator) ResourcesSharedExplanation() string {
-	return catalog.Format(t.Locale, "resources.sharedExplanation", map[string]any{})
 }
 func (t Translator) ResourcesStale() string {
 	return catalog.Format(t.Locale, "resources.stale", map[string]any{})
@@ -4860,9 +4026,6 @@ func (t Translator) ResourcesUnavailable() string {
 }
 func (t Translator) ResourcesUnsupported() string {
 	return catalog.Format(t.Locale, "resources.unsupported", map[string]any{})
-}
-func (t Translator) ResourcesUpdated(time string) string {
-	return catalog.Format(t.Locale, "resources.updated", map[string]any{"time": time})
 }
 func (t Translator) ScriptsAdd() string {
 	return catalog.Format(t.Locale, "scripts.add", map[string]any{})
@@ -4939,21 +4102,6 @@ func (t Translator) ScriptsDiscover() string {
 func (t Translator) ScriptsDiscoveryDescription() string {
 	return catalog.Format(t.Locale, "scripts.discoveryDescription", map[string]any{})
 }
-func (t Translator) ScriptsDiscoveryDiagnosticsLimit() string {
-	return catalog.Format(t.Locale, "scripts.discoveryDiagnostics.limit", map[string]any{})
-}
-func (t Translator) ScriptsDiscoveryDiagnosticsOutside() string {
-	return catalog.Format(t.Locale, "scripts.discoveryDiagnostics.outside", map[string]any{})
-}
-func (t Translator) ScriptsDiscoveryDiagnosticsParse() string {
-	return catalog.Format(t.Locale, "scripts.discoveryDiagnostics.parse", map[string]any{})
-}
-func (t Translator) ScriptsDiscoveryDiagnosticsUnreadable() string {
-	return catalog.Format(t.Locale, "scripts.discoveryDiagnostics.unreadable", map[string]any{})
-}
-func (t Translator) ScriptsDiscoveryDiagnosticsUnsupported() string {
-	return catalog.Format(t.Locale, "scripts.discoveryDiagnostics.unsupported", map[string]any{})
-}
 func (t Translator) ScriptsDiscoveryFailed() string {
 	return catalog.Format(t.Locale, "scripts.discoveryFailed", map[string]any{})
 }
@@ -4971,9 +4119,6 @@ func (t Translator) ScriptsDiscoveryNotesParameters() string {
 }
 func (t Translator) ScriptsDiscoveryNotesPlatform() string {
 	return catalog.Format(t.Locale, "scripts.discoveryNotes.platform", map[string]any{})
-}
-func (t Translator) ScriptsDiscoverySaveFailed() string {
-	return catalog.Format(t.Locale, "scripts.discoverySaveFailed", map[string]any{})
 }
 func (t Translator) ScriptsEdit() string {
 	return catalog.Format(t.Locale, "scripts.edit", map[string]any{})
@@ -5050,12 +4195,6 @@ func (t Translator) ScriptsRunningCount(count int) string {
 func (t Translator) ScriptsSave() string {
 	return catalog.Format(t.Locale, "scripts.save", map[string]any{})
 }
-func (t Translator) ScriptsScanPartial() string {
-	return catalog.Format(t.Locale, "scripts.scanPartial", map[string]any{})
-}
-func (t Translator) ScriptsScanTruncated() string {
-	return catalog.Format(t.Locale, "scripts.scanTruncated", map[string]any{})
-}
 func (t Translator) ScriptsScanWorktree() string {
 	return catalog.Format(t.Locale, "scripts.scanWorktree", map[string]any{})
 }
@@ -5073,9 +4212,6 @@ func (t Translator) ScriptsShowOutput(name string) string {
 }
 func (t Translator) ScriptsStateRunning() string {
 	return catalog.Format(t.Locale, "scripts.state.running", map[string]any{})
-}
-func (t Translator) ScriptsStateStarting() string {
-	return catalog.Format(t.Locale, "scripts.state.starting", map[string]any{})
 }
 func (t Translator) ScriptsStateStopped() string {
 	return catalog.Format(t.Locale, "scripts.state.stopped", map[string]any{})
@@ -5284,9 +4420,6 @@ func (t Translator) SettingsDefaultOpenApplicationLoading() string {
 func (t Translator) SettingsDefaultOpenApplicationTitle() string {
 	return catalog.Format(t.Locale, "settings.defaultOpenApplication.title", map[string]any{})
 }
-func (t Translator) SettingsFontFamiliesAdd() string {
-	return catalog.Format(t.Locale, "settings.fontFamilies.add", map[string]any{})
-}
 func (t Translator) SettingsFontFamiliesAddName(font string) string {
 	return catalog.Format(t.Locale, "settings.fontFamilies.addName", map[string]any{"font": font})
 }
@@ -5302,17 +4435,11 @@ func (t Translator) SettingsFontFamiliesDragCancel() string {
 func (t Translator) SettingsFontFamiliesDragEnd(font string) string {
 	return catalog.Format(t.Locale, "settings.fontFamilies.dragEnd", map[string]any{"font": font})
 }
-func (t Translator) SettingsFontFamiliesDragOver(position string) string {
-	return catalog.Format(t.Locale, "settings.fontFamilies.dragOver", map[string]any{"position": position})
-}
 func (t Translator) SettingsFontFamiliesDragStart(font string) string {
 	return catalog.Format(t.Locale, "settings.fontFamilies.dragStart", map[string]any{"font": font})
 }
 func (t Translator) SettingsFontFamiliesEmpty() string {
 	return catalog.Format(t.Locale, "settings.fontFamilies.empty", map[string]any{})
-}
-func (t Translator) SettingsFontFamiliesFailed() string {
-	return catalog.Format(t.Locale, "settings.fontFamilies.failed", map[string]any{})
 }
 func (t Translator) SettingsFontFamiliesKeyboardInstructions() string {
 	return catalog.Format(t.Locale, "settings.fontFamilies.keyboardInstructions", map[string]any{})
@@ -5332,14 +4459,8 @@ func (t Translator) SettingsFontFamiliesReorder(font string) string {
 func (t Translator) SettingsFontFamiliesReset() string {
 	return catalog.Format(t.Locale, "settings.fontFamilies.reset", map[string]any{})
 }
-func (t Translator) SettingsFontFamiliesRetry() string {
-	return catalog.Format(t.Locale, "settings.fontFamilies.retry", map[string]any{})
-}
 func (t Translator) SettingsFontFamiliesSearch() string {
 	return catalog.Format(t.Locale, "settings.fontFamilies.search", map[string]any{})
-}
-func (t Translator) SettingsFontFamiliesSystemFonts() string {
-	return catalog.Format(t.Locale, "settings.fontFamilies.systemFonts", map[string]any{})
 }
 func (t Translator) SettingsGitSourceControlCommitMessageModel() string {
 	return catalog.Format(t.Locale, "settings.gitSourceControl.commitMessageModel", map[string]any{})
@@ -5389,9 +4510,6 @@ func (t Translator) SettingsMcpAdd() string {
 func (t Translator) SettingsMcpAddArgument() string {
 	return catalog.Format(t.Locale, "settings.mcp.addArgument", map[string]any{})
 }
-func (t Translator) SettingsMcpAddDescription(provider string) string {
-	return catalog.Format(t.Locale, "settings.mcp.addDescription", map[string]any{"provider": provider})
-}
 func (t Translator) SettingsMcpAddEntry() string {
 	return catalog.Format(t.Locale, "settings.mcp.addEntry", map[string]any{})
 }
@@ -5412,9 +4530,6 @@ func (t Translator) SettingsMcpAdopt() string {
 }
 func (t Translator) SettingsMcpArgs() string {
 	return catalog.Format(t.Locale, "settings.mcp.args", map[string]any{})
-}
-func (t Translator) SettingsMcpArgument(index string) string {
-	return catalog.Format(t.Locale, "settings.mcp.argument", map[string]any{"index": index})
 }
 func (t Translator) SettingsMcpAuthNeeded(name string) string {
 	return catalog.Format(t.Locale, "settings.mcp.authNeeded", map[string]any{"name": name})
@@ -5467,9 +4582,6 @@ func (t Translator) SettingsMcpClaudeToggleUnavailable() string {
 func (t Translator) SettingsMcpCommand() string {
 	return catalog.Format(t.Locale, "settings.mcp.command", map[string]any{})
 }
-func (t Translator) SettingsMcpConfigured() string {
-	return catalog.Format(t.Locale, "settings.mcp.configured", map[string]any{})
-}
 func (t Translator) SettingsMcpConfirmRemove() string {
 	return catalog.Format(t.Locale, "settings.mcp.confirmRemove", map[string]any{})
 }
@@ -5485,14 +4597,8 @@ func (t Translator) SettingsMcpCwdMixed() string {
 func (t Translator) SettingsMcpDescription() string {
 	return catalog.Format(t.Locale, "settings.mcp.description", map[string]any{})
 }
-func (t Translator) SettingsMcpDetails(name string) string {
-	return catalog.Format(t.Locale, "settings.mcp.details", map[string]any{"name": name})
-}
 func (t Translator) SettingsMcpDisabled() string {
 	return catalog.Format(t.Locale, "settings.mcp.disabled", map[string]any{})
-}
-func (t Translator) SettingsMcpEdit() string {
-	return catalog.Format(t.Locale, "settings.mcp.edit", map[string]any{})
 }
 func (t Translator) SettingsMcpEditLabel(name string) string {
 	return catalog.Format(t.Locale, "settings.mcp.editLabel", map[string]any{"name": name})
@@ -5511,9 +4617,6 @@ func (t Translator) SettingsMcpEnv() string {
 }
 func (t Translator) SettingsMcpEnvHeaders() string {
 	return catalog.Format(t.Locale, "settings.mcp.envHeaders", map[string]any{})
-}
-func (t Translator) SettingsMcpEnvHeadersHint() string {
-	return catalog.Format(t.Locale, "settings.mcp.envHeadersHint", map[string]any{})
 }
 func (t Translator) SettingsMcpEnvVars() string {
 	return catalog.Format(t.Locale, "settings.mcp.envVars", map[string]any{})
@@ -5590,9 +4693,6 @@ func (t Translator) SettingsMcpHideValue() string {
 func (t Translator) SettingsMcpJson() string {
 	return catalog.Format(t.Locale, "settings.mcp.json", map[string]any{})
 }
-func (t Translator) SettingsMcpJsonHint() string {
-	return catalog.Format(t.Locale, "settings.mcp.jsonHint", map[string]any{})
-}
 func (t Translator) SettingsMcpKey() string {
 	return catalog.Format(t.Locale, "settings.mcp.key", map[string]any{})
 }
@@ -5656,9 +4756,6 @@ func (t Translator) SettingsMcpOauthClientSecret() string {
 func (t Translator) SettingsMcpOauthScope() string {
 	return catalog.Format(t.Locale, "settings.mcp.oauthScope", map[string]any{})
 }
-func (t Translator) SettingsMcpOpenSettings() string {
-	return catalog.Format(t.Locale, "settings.mcp.openSettings", map[string]any{})
-}
 func (t Translator) SettingsMcpPlaintextHeaders() string {
 	return catalog.Format(t.Locale, "settings.mcp.plaintextHeaders", map[string]any{})
 }
@@ -5677,23 +4774,14 @@ func (t Translator) SettingsMcpRemove() string {
 func (t Translator) SettingsMcpRemoveHint() string {
 	return catalog.Format(t.Locale, "settings.mcp.removeHint", map[string]any{})
 }
-func (t Translator) SettingsMcpRemoved() string {
-	return catalog.Format(t.Locale, "settings.mcp.removed", map[string]any{})
-}
 func (t Translator) SettingsMcpRetry() string {
 	return catalog.Format(t.Locale, "settings.mcp.retry", map[string]any{})
 }
 func (t Translator) SettingsMcpRetryFailed() string {
 	return catalog.Format(t.Locale, "settings.mcp.retryFailed", map[string]any{})
 }
-func (t Translator) SettingsMcpRetryRemove() string {
-	return catalog.Format(t.Locale, "settings.mcp.retryRemove", map[string]any{})
-}
 func (t Translator) SettingsMcpSave() string {
 	return catalog.Format(t.Locale, "settings.mcp.save", map[string]any{})
-}
-func (t Translator) SettingsMcpSaved() string {
-	return catalog.Format(t.Locale, "settings.mcp.saved", map[string]any{})
 }
 func (t Translator) SettingsMcpSaving() string {
 	return catalog.Format(t.Locale, "settings.mcp.saving", map[string]any{})
@@ -5707,20 +4795,11 @@ func (t Translator) SettingsMcpSelectedAgents(count int) string {
 func (t Translator) SettingsMcpShowValue() string {
 	return catalog.Format(t.Locale, "settings.mcp.showValue", map[string]any{})
 }
-func (t Translator) SettingsMcpState() string {
-	return catalog.Format(t.Locale, "settings.mcp.state", map[string]any{})
-}
 func (t Translator) SettingsMcpSyncPending() string {
 	return catalog.Format(t.Locale, "settings.mcp.syncPending", map[string]any{})
 }
-func (t Translator) SettingsMcpTarget() string {
-	return catalog.Format(t.Locale, "settings.mcp.target", map[string]any{})
-}
 func (t Translator) SettingsMcpTransport() string {
 	return catalog.Format(t.Locale, "settings.mcp.transport", map[string]any{})
-}
-func (t Translator) SettingsMcpUnrecorded() string {
-	return catalog.Format(t.Locale, "settings.mcp.unrecorded", map[string]any{})
 }
 func (t Translator) SettingsMcpUpdateTitle(name string) string {
 	return catalog.Format(t.Locale, "settings.mcp.updateTitle", map[string]any{"name": name})
@@ -6178,56 +5257,17 @@ func (t Translator) SettingsPowerErrorsUnavailable() string {
 func (t Translator) SettingsPowerLidTitle() string {
 	return catalog.Format(t.Locale, "settings.power.lidTitle", map[string]any{})
 }
-func (t Translator) SettingsPowerLoading() string {
-	return catalog.Format(t.Locale, "settings.power.loading", map[string]any{})
-}
-func (t Translator) SettingsPowerPlatformDarwin() string {
-	return catalog.Format(t.Locale, "settings.power.platform.darwin", map[string]any{})
-}
 func (t Translator) SettingsPowerPlatformLinux() string {
 	return catalog.Format(t.Locale, "settings.power.platform.linux", map[string]any{})
 }
-func (t Translator) SettingsPowerPlatformOther() string {
-	return catalog.Format(t.Locale, "settings.power.platform.other", map[string]any{})
-}
-func (t Translator) SettingsPowerPlatformWin32() string {
-	return catalog.Format(t.Locale, "settings.power.platform.win32", map[string]any{})
-}
-func (t Translator) SettingsPowerRetry() string {
-	return catalog.Format(t.Locale, "settings.power.retry", map[string]any{})
-}
-func (t Translator) SettingsPowerStatesFailed() string {
-	return catalog.Format(t.Locale, "settings.power.states.failed", map[string]any{})
-}
-func (t Translator) SettingsPowerStatesOff() string {
-	return catalog.Format(t.Locale, "settings.power.states.off", map[string]any{})
-}
-func (t Translator) SettingsPowerStatesRequested() string {
-	return catalog.Format(t.Locale, "settings.power.states.requested", map[string]any{})
-}
-func (t Translator) SettingsPowerStatesRequesting() string {
-	return catalog.Format(t.Locale, "settings.power.states.requesting", map[string]any{})
-}
-func (t Translator) SettingsPowerStatesUnsupported() string {
-	return catalog.Format(t.Locale, "settings.power.states.unsupported", map[string]any{})
-}
-func (t Translator) SettingsPowerStatesWaiting() string {
-	return catalog.Format(t.Locale, "settings.power.states.waiting", map[string]any{})
-}
 func (t Translator) SettingsPowerTitle() string {
 	return catalog.Format(t.Locale, "settings.power.title", map[string]any{})
-}
-func (t Translator) SettingsProviderAccountsAccountCount(count int) string {
-	return catalog.Format(t.Locale, "settings.providerAccounts.accountCount", map[string]any{"count": count})
 }
 func (t Translator) SettingsProviderAccountsActive() string {
 	return catalog.Format(t.Locale, "settings.providerAccounts.active", map[string]any{})
 }
 func (t Translator) SettingsProviderAccountsAdd() string {
 	return catalog.Format(t.Locale, "settings.providerAccounts.add", map[string]any{})
-}
-func (t Translator) SettingsProviderAccountsAdded() string {
-	return catalog.Format(t.Locale, "settings.providerAccounts.added", map[string]any{})
 }
 func (t Translator) SettingsProviderAccountsApiKey() string {
 	return catalog.Format(t.Locale, "settings.providerAccounts.apiKey", map[string]any{})
@@ -6369,9 +5409,6 @@ func (t Translator) SettingsProviderAccountsSharedUse() string {
 }
 func (t Translator) SettingsProviderAccountsSignIn() string {
 	return catalog.Format(t.Locale, "settings.providerAccounts.signIn", map[string]any{})
-}
-func (t Translator) SettingsProviderAccountsSwitched() string {
-	return catalog.Format(t.Locale, "settings.providerAccounts.switched", map[string]any{})
 }
 func (t Translator) SettingsProviderAccountsSystemDefault() string {
 	return catalog.Format(t.Locale, "settings.providerAccounts.systemDefault", map[string]any{})
@@ -6556,9 +5593,6 @@ func (t Translator) SettingsProvidersAgentModelsUseForPlaceholder() string {
 func (t Translator) SettingsProvidersAvailability() string {
 	return catalog.Format(t.Locale, "settings.providers.availability", map[string]any{})
 }
-func (t Translator) SettingsProvidersAvailabilityDescription() string {
-	return catalog.Format(t.Locale, "settings.providers.availabilityDescription", map[string]any{})
-}
 func (t Translator) SettingsProvidersBinaryPath() string {
 	return catalog.Format(t.Locale, "settings.providers.binaryPath", map[string]any{})
 }
@@ -6733,9 +5767,6 @@ func (t Translator) SettingsProvidersDeleteDescription(name string) string {
 func (t Translator) SettingsProvidersDeleteTitle() string {
 	return catalog.Format(t.Locale, "settings.providers.deleteTitle", map[string]any{})
 }
-func (t Translator) SettingsProvidersDescription() string {
-	return catalog.Format(t.Locale, "settings.providers.description", map[string]any{})
-}
 func (t Translator) SettingsProvidersDisplayName() string {
 	return catalog.Format(t.Locale, "settings.providers.displayName", map[string]any{})
 }
@@ -6745,17 +5776,11 @@ func (t Translator) SettingsProvidersEmpty() string {
 func (t Translator) SettingsProvidersEnabled() string {
 	return catalog.Format(t.Locale, "settings.providers.enabled", map[string]any{})
 }
-func (t Translator) SettingsProvidersEnabledDescription() string {
-	return catalog.Format(t.Locale, "settings.providers.enabledDescription", map[string]any{})
-}
 func (t Translator) SettingsProvidersEnvironment() string {
 	return catalog.Format(t.Locale, "settings.providers.environment", map[string]any{})
 }
 func (t Translator) SettingsProvidersEnvironmentDescription() string {
 	return catalog.Format(t.Locale, "settings.providers.environmentDescription", map[string]any{})
-}
-func (t Translator) SettingsProvidersFavorite() string {
-	return catalog.Format(t.Locale, "settings.providers.favorite", map[string]any{})
 }
 func (t Translator) SettingsProvidersGeneral() string {
 	return catalog.Format(t.Locale, "settings.providers.general", map[string]any{})
@@ -6793,35 +5818,17 @@ func (t Translator) SettingsProvidersLoading() string {
 func (t Translator) SettingsProvidersManualUpdate() string {
 	return catalog.Format(t.Locale, "settings.providers.manualUpdate", map[string]any{})
 }
-func (t Translator) SettingsProvidersManualUpdateCopied() string {
-	return catalog.Format(t.Locale, "settings.providers.manualUpdateCopied", map[string]any{})
-}
 func (t Translator) SettingsProvidersManualUpdateDescription() string {
 	return catalog.Format(t.Locale, "settings.providers.manualUpdateDescription", map[string]any{})
 }
 func (t Translator) SettingsProvidersModelId() string {
 	return catalog.Format(t.Locale, "settings.providers.modelId", map[string]any{})
 }
-func (t Translator) SettingsProvidersModelName() string {
-	return catalog.Format(t.Locale, "settings.providers.modelName", map[string]any{})
-}
 func (t Translator) SettingsProvidersModels() string {
 	return catalog.Format(t.Locale, "settings.providers.models", map[string]any{})
 }
-func (t Translator) SettingsProvidersModelsDescription() string {
-	return catalog.Format(t.Locale, "settings.providers.modelsDescription", map[string]any{})
-}
-func (t Translator) SettingsProvidersMoveDown() string {
-	return catalog.Format(t.Locale, "settings.providers.moveDown", map[string]any{})
-}
-func (t Translator) SettingsProvidersMoveUp() string {
-	return catalog.Format(t.Locale, "settings.providers.moveUp", map[string]any{})
-}
 func (t Translator) SettingsProvidersNoModels() string {
 	return catalog.Format(t.Locale, "settings.providers.noModels", map[string]any{})
-}
-func (t Translator) SettingsProvidersNoVersion() string {
-	return catalog.Format(t.Locale, "settings.providers.noVersion", map[string]any{})
 }
 func (t Translator) SettingsProvidersOpenCodeProvidersConflict() string {
 	return catalog.Format(t.Locale, "settings.providers.openCodeProviders.conflict", map[string]any{})
@@ -6880,47 +5887,17 @@ func (t Translator) SettingsProvidersPromptSuggestions() string {
 func (t Translator) SettingsProvidersPromptSuggestionsDescription() string {
 	return catalog.Format(t.Locale, "settings.providers.promptSuggestionsDescription", map[string]any{})
 }
-func (t Translator) SettingsProvidersReasoning() string {
-	return catalog.Format(t.Locale, "settings.providers.reasoning", map[string]any{})
-}
 func (t Translator) SettingsProvidersRefresh() string {
 	return catalog.Format(t.Locale, "settings.providers.refresh", map[string]any{})
 }
 func (t Translator) SettingsProvidersRefreshAll() string {
 	return catalog.Format(t.Locale, "settings.providers.refreshAll", map[string]any{})
 }
-func (t Translator) SettingsProvidersSavedOnBlur() string {
-	return catalog.Format(t.Locale, "settings.providers.savedOnBlur", map[string]any{})
-}
-func (t Translator) SettingsProvidersSaving() string {
-	return catalog.Format(t.Locale, "settings.providers.saving", map[string]any{})
-}
 func (t Translator) SettingsProvidersServerUrl() string {
 	return catalog.Format(t.Locale, "settings.providers.serverUrl", map[string]any{})
 }
 func (t Translator) SettingsProvidersServerUrlDescription() string {
 	return catalog.Format(t.Locale, "settings.providers.serverUrlDescription", map[string]any{})
-}
-func (t Translator) SettingsProvidersShowHidden(count int) string {
-	return catalog.Format(t.Locale, "settings.providers.showHidden", map[string]any{"count": count})
-}
-func (t Translator) SettingsProvidersStatusChecking() string {
-	return catalog.Format(t.Locale, "settings.providers.status.checking", map[string]any{})
-}
-func (t Translator) SettingsProvidersStatusDisabled() string {
-	return catalog.Format(t.Locale, "settings.providers.status.disabled", map[string]any{})
-}
-func (t Translator) SettingsProvidersStatusError() string {
-	return catalog.Format(t.Locale, "settings.providers.status.error", map[string]any{})
-}
-func (t Translator) SettingsProvidersStatusIncompatible() string {
-	return catalog.Format(t.Locale, "settings.providers.status.incompatible", map[string]any{})
-}
-func (t Translator) SettingsProvidersStatusReady() string {
-	return catalog.Format(t.Locale, "settings.providers.status.ready", map[string]any{})
-}
-func (t Translator) SettingsProvidersStatusUnauthenticated() string {
-	return catalog.Format(t.Locale, "settings.providers.status.unauthenticated", map[string]any{})
 }
 func (t Translator) SettingsProvidersStatusUnavailable() string {
 	return catalog.Format(t.Locale, "settings.providers.status.unavailable", map[string]any{})
@@ -6969,9 +5946,6 @@ func (t Translator) SettingsProvidersVariableSensitive() string {
 }
 func (t Translator) SettingsProvidersVariableValue() string {
 	return catalog.Format(t.Locale, "settings.providers.variableValue", map[string]any{})
-}
-func (t Translator) SettingsProvidersVersion(version string) string {
-	return catalog.Format(t.Locale, "settings.providers.version", map[string]any{"version": version})
 }
 func (t Translator) SettingsReasoningEffort() string {
 	return catalog.Format(t.Locale, "settings.reasoningEffort", map[string]any{})
@@ -7048,9 +6022,6 @@ func (t Translator) SettingsSectionsSsh() string {
 func (t Translator) SettingsShowHearthlingTitle() string {
 	return catalog.Format(t.Locale, "settings.showHearthling.title", map[string]any{})
 }
-func (t Translator) SettingsSkillsAdd() string {
-	return catalog.Format(t.Locale, "settings.skills.add", map[string]any{})
-}
 func (t Translator) SettingsSkillsBuiltinSource(provider string) string {
 	return catalog.Format(t.Locale, "settings.skills.builtinSource", map[string]any{"provider": provider})
 }
@@ -7066,15 +6037,6 @@ func (t Translator) SettingsSkillsCopySucceeded() string {
 func (t Translator) SettingsSkillsCount(count int) string {
 	return catalog.Format(t.Locale, "settings.skills.count", map[string]any{"count": count})
 }
-func (t Translator) SettingsSkillsCreate() string {
-	return catalog.Format(t.Locale, "settings.skills.create", map[string]any{})
-}
-func (t Translator) SettingsSkillsCreateDescription() string {
-	return catalog.Format(t.Locale, "settings.skills.createDescription", map[string]any{})
-}
-func (t Translator) SettingsSkillsCreateTitle() string {
-	return catalog.Format(t.Locale, "settings.skills.createTitle", map[string]any{})
-}
 func (t Translator) SettingsSkillsDescription() string {
 	return catalog.Format(t.Locale, "settings.skills.description", map[string]any{})
 }
@@ -7083,9 +6045,6 @@ func (t Translator) SettingsSkillsDescriptionLimit(limit string) string {
 }
 func (t Translator) SettingsSkillsDisabled() string {
 	return catalog.Format(t.Locale, "settings.skills.disabled", map[string]any{})
-}
-func (t Translator) SettingsSkillsDiscovered(count int) string {
-	return catalog.Format(t.Locale, "settings.skills.discovered", map[string]any{"count": count})
 }
 func (t Translator) SettingsSkillsEmpty() string {
 	return catalog.Format(t.Locale, "settings.skills.empty", map[string]any{})
@@ -7150,12 +6109,6 @@ func (t Translator) SettingsSkillsLoadingContent() string {
 func (t Translator) SettingsSkillsMoreActions() string {
 	return catalog.Format(t.Locale, "settings.skills.moreActions", map[string]any{})
 }
-func (t Translator) SettingsSkillsName() string {
-	return catalog.Format(t.Locale, "settings.skills.name", map[string]any{})
-}
-func (t Translator) SettingsSkillsNamePlaceholder() string {
-	return catalog.Format(t.Locale, "settings.skills.namePlaceholder", map[string]any{})
-}
 func (t Translator) SettingsSkillsNeverUsed() string {
 	return catalog.Format(t.Locale, "settings.skills.neverUsed", map[string]any{})
 }
@@ -7203,9 +6156,6 @@ func (t Translator) SettingsSkillsReveal() string {
 }
 func (t Translator) SettingsSkillsRevealFailed() string {
 	return catalog.Format(t.Locale, "settings.skills.revealFailed", map[string]any{})
-}
-func (t Translator) SettingsSkillsRevealNamed(name string) string {
-	return catalog.Format(t.Locale, "settings.skills.revealNamed", map[string]any{"name": name})
 }
 func (t Translator) SettingsSkillsTitle() string {
 	return catalog.Format(t.Locale, "settings.skills.title", map[string]any{})
@@ -7285,14 +6235,8 @@ func (t Translator) SettingsSkillsUpdatesStatusAvailable() string {
 func (t Translator) SettingsSkillsUpdatesStatusCurrent() string {
 	return catalog.Format(t.Locale, "settings.skills.updates.status.current", map[string]any{})
 }
-func (t Translator) SettingsSkillsUpdatesStatusError() string {
-	return catalog.Format(t.Locale, "settings.skills.updates.status.error", map[string]any{})
-}
 func (t Translator) SettingsSkillsUpdatesStatusIdle() string {
 	return catalog.Format(t.Locale, "settings.skills.updates.status.idle", map[string]any{})
-}
-func (t Translator) SettingsSkillsUpdatesStatusUnsupported() string {
-	return catalog.Format(t.Locale, "settings.skills.updates.status.unsupported", map[string]any{})
 }
 func (t Translator) SettingsSkillsUpdatesUnknownSource() string {
 	return catalog.Format(t.Locale, "settings.skills.updates.unknownSource", map[string]any{})
@@ -7317,9 +6261,6 @@ func (t Translator) SettingsThemeSystem() string {
 }
 func (t Translator) SettingsThemeTitle() string {
 	return catalog.Format(t.Locale, "settings.theme.title", map[string]any{})
-}
-func (t Translator) SettingsTitle() string {
-	return catalog.Format(t.Locale, "settings.title", map[string]any{})
 }
 func (t Translator) SettingsUiFontDescription() string {
 	return catalog.Format(t.Locale, "settings.uiFont.description", map[string]any{})
@@ -7420,36 +6361,6 @@ func (t Translator) ShortcutsCommandsFileSave() string {
 func (t Translator) ShortcutsCommandsFileSaveAll() string {
 	return catalog.Format(t.Locale, "shortcuts.commands.file_saveAll", map[string]any{})
 }
-func (t Translator) ShortcutsCommandsGroupFocusDown() string {
-	return catalog.Format(t.Locale, "shortcuts.commands.group_focusDown", map[string]any{})
-}
-func (t Translator) ShortcutsCommandsGroupFocusLeft() string {
-	return catalog.Format(t.Locale, "shortcuts.commands.group_focusLeft", map[string]any{})
-}
-func (t Translator) ShortcutsCommandsGroupFocusRight() string {
-	return catalog.Format(t.Locale, "shortcuts.commands.group_focusRight", map[string]any{})
-}
-func (t Translator) ShortcutsCommandsGroupFocusUp() string {
-	return catalog.Format(t.Locale, "shortcuts.commands.group_focusUp", map[string]any{})
-}
-func (t Translator) ShortcutsCommandsGroupMoveDown() string {
-	return catalog.Format(t.Locale, "shortcuts.commands.group_moveDown", map[string]any{})
-}
-func (t Translator) ShortcutsCommandsGroupMoveLeft() string {
-	return catalog.Format(t.Locale, "shortcuts.commands.group_moveLeft", map[string]any{})
-}
-func (t Translator) ShortcutsCommandsGroupMoveRight() string {
-	return catalog.Format(t.Locale, "shortcuts.commands.group_moveRight", map[string]any{})
-}
-func (t Translator) ShortcutsCommandsGroupMoveUp() string {
-	return catalog.Format(t.Locale, "shortcuts.commands.group_moveUp", map[string]any{})
-}
-func (t Translator) ShortcutsCommandsGroupSplitDown() string {
-	return catalog.Format(t.Locale, "shortcuts.commands.group_splitDown", map[string]any{})
-}
-func (t Translator) ShortcutsCommandsGroupSplitRight() string {
-	return catalog.Format(t.Locale, "shortcuts.commands.group_splitRight", map[string]any{})
-}
 func (t Translator) ShortcutsCommandsInterfaceZoomIn() string {
 	return catalog.Format(t.Locale, "shortcuts.commands.interface_zoomIn", map[string]any{})
 }
@@ -7518,33 +6429,6 @@ func (t Translator) ShortcutsCommandsTerminalOpenLinkInSystem() string {
 }
 func (t Translator) ShortcutsCommandsTerminalPaste() string {
 	return catalog.Format(t.Locale, "shortcuts.commands.terminal_paste", map[string]any{})
-}
-func (t Translator) ShortcutsCommandsTerminalProtocolCtrlEnter() string {
-	return catalog.Format(t.Locale, "shortcuts.commands.terminal_protocolCtrlEnter", map[string]any{})
-}
-func (t Translator) ShortcutsCommandsTerminalProtocolDeleteLine() string {
-	return catalog.Format(t.Locale, "shortcuts.commands.terminal_protocolDeleteLine", map[string]any{})
-}
-func (t Translator) ShortcutsCommandsTerminalProtocolDeleteToEnd() string {
-	return catalog.Format(t.Locale, "shortcuts.commands.terminal_protocolDeleteToEnd", map[string]any{})
-}
-func (t Translator) ShortcutsCommandsTerminalProtocolDeleteWord() string {
-	return catalog.Format(t.Locale, "shortcuts.commands.terminal_protocolDeleteWord", map[string]any{})
-}
-func (t Translator) ShortcutsCommandsTerminalProtocolLineEnd() string {
-	return catalog.Format(t.Locale, "shortcuts.commands.terminal_protocolLineEnd", map[string]any{})
-}
-func (t Translator) ShortcutsCommandsTerminalProtocolLineStart() string {
-	return catalog.Format(t.Locale, "shortcuts.commands.terminal_protocolLineStart", map[string]any{})
-}
-func (t Translator) ShortcutsCommandsTerminalProtocolShiftEnter() string {
-	return catalog.Format(t.Locale, "shortcuts.commands.terminal_protocolShiftEnter", map[string]any{})
-}
-func (t Translator) ShortcutsCommandsTerminalProtocolWordLeft() string {
-	return catalog.Format(t.Locale, "shortcuts.commands.terminal_protocolWordLeft", map[string]any{})
-}
-func (t Translator) ShortcutsCommandsTerminalProtocolWordRight() string {
-	return catalog.Format(t.Locale, "shortcuts.commands.terminal_protocolWordRight", map[string]any{})
 }
 func (t Translator) ShortcutsCommandsTerminalSelectAll() string {
 	return catalog.Format(t.Locale, "shortcuts.commands.terminal_selectAll", map[string]any{})
@@ -7648,17 +6532,11 @@ func (t Translator) SimulatorActualSize() string {
 func (t Translator) SimulatorAppearance() string {
 	return catalog.Format(t.Locale, "simulator.appearance", map[string]any{})
 }
-func (t Translator) SimulatorAttached() string {
-	return catalog.Format(t.Locale, "simulator.attached", map[string]any{})
-}
 func (t Translator) SimulatorAvailable() string {
 	return catalog.Format(t.Locale, "simulator.available", map[string]any{})
 }
 func (t Translator) SimulatorAvailableDeviceCount(count int) string {
 	return catalog.Format(t.Locale, "simulator.availableDeviceCount", map[string]any{"count": count})
-}
-func (t Translator) SimulatorBack() string {
-	return catalog.Format(t.Locale, "simulator.back", map[string]any{})
 }
 func (t Translator) SimulatorBoot() string {
 	return catalog.Format(t.Locale, "simulator.boot", map[string]any{})
@@ -7669,26 +6547,14 @@ func (t Translator) SimulatorBootDevice() string {
 func (t Translator) SimulatorBooting() string {
 	return catalog.Format(t.Locale, "simulator.booting", map[string]any{})
 }
-func (t Translator) SimulatorBusy() string {
-	return catalog.Format(t.Locale, "simulator.busy", map[string]any{})
-}
 func (t Translator) SimulatorCheckingEnvironment() string {
 	return catalog.Format(t.Locale, "simulator.checkingEnvironment", map[string]any{})
-}
-func (t Translator) SimulatorChoose() string {
-	return catalog.Format(t.Locale, "simulator.choose", map[string]any{})
 }
 func (t Translator) SimulatorClipboard() string {
 	return catalog.Format(t.Locale, "simulator.clipboard", map[string]any{})
 }
-func (t Translator) SimulatorClose() string {
-	return catalog.Format(t.Locale, "simulator.close", map[string]any{})
-}
 func (t Translator) SimulatorClosing() string {
 	return catalog.Format(t.Locale, "simulator.closing", map[string]any{})
-}
-func (t Translator) SimulatorCollapse() string {
-	return catalog.Format(t.Locale, "simulator.collapse", map[string]any{})
 }
 func (t Translator) SimulatorConnect() string {
 	return catalog.Format(t.Locale, "simulator.connect", map[string]any{})
@@ -7708,14 +6574,8 @@ func (t Translator) SimulatorDark() string {
 func (t Translator) SimulatorDelete() string {
 	return catalog.Format(t.Locale, "simulator.delete", map[string]any{})
 }
-func (t Translator) SimulatorDetach() string {
-	return catalog.Format(t.Locale, "simulator.detach", map[string]any{})
-}
 func (t Translator) SimulatorDevice() string {
 	return catalog.Format(t.Locale, "simulator.device", map[string]any{})
-}
-func (t Translator) SimulatorDeviceStopped() string {
-	return catalog.Format(t.Locale, "simulator.deviceStopped", map[string]any{})
 }
 func (t Translator) SimulatorDeviceSummaryVersionCount(count int, versionCount string) string {
 	return catalog.Format(t.Locale, "simulator.deviceSummaryVersionCount", map[string]any{"count": count, "versionCount": versionCount})
@@ -7729,12 +6589,6 @@ func (t Translator) SimulatorDisconnect() string {
 func (t Translator) SimulatorEdit() string {
 	return catalog.Format(t.Locale, "simulator.edit", map[string]any{})
 }
-func (t Translator) SimulatorEmpty() string {
-	return catalog.Format(t.Locale, "simulator.empty", map[string]any{})
-}
-func (t Translator) SimulatorEmptyDescription() string {
-	return catalog.Format(t.Locale, "simulator.emptyDescription", map[string]any{})
-}
 func (t Translator) SimulatorEnvironmentCheckFailed() string {
 	return catalog.Format(t.Locale, "simulator.environmentCheckFailed", map[string]any{})
 }
@@ -7747,17 +6601,8 @@ func (t Translator) SimulatorEnvironmentNoDevices() string {
 func (t Translator) SimulatorEnvironmentNoRuntime() string {
 	return catalog.Format(t.Locale, "simulator.environmentNoRuntime", map[string]any{})
 }
-func (t Translator) SimulatorExpand() string {
-	return catalog.Format(t.Locale, "simulator.expand", map[string]any{})
-}
 func (t Translator) SimulatorFit() string {
 	return catalog.Format(t.Locale, "simulator.fit", map[string]any{})
-}
-func (t Translator) SimulatorFrame() string {
-	return catalog.Format(t.Locale, "simulator.frame", map[string]any{})
-}
-func (t Translator) SimulatorFrameRate() string {
-	return catalog.Format(t.Locale, "simulator.frameRate", map[string]any{})
 }
 func (t Translator) SimulatorHingeAngle() string {
 	return catalog.Format(t.Locale, "simulator.hingeAngle", map[string]any{})
@@ -7783,32 +6628,8 @@ func (t Translator) SimulatorInputBusy() string {
 func (t Translator) SimulatorLight() string {
 	return catalog.Format(t.Locale, "simulator.light", map[string]any{})
 }
-func (t Translator) SimulatorLimit() string {
-	return catalog.Format(t.Locale, "simulator.limit", map[string]any{})
-}
-func (t Translator) SimulatorLoadingDevices() string {
-	return catalog.Format(t.Locale, "simulator.loadingDevices", map[string]any{})
-}
 func (t Translator) SimulatorLock() string {
 	return catalog.Format(t.Locale, "simulator.lock", map[string]any{})
-}
-func (t Translator) SimulatorLongPressButton(button string) string {
-	return catalog.Format(t.Locale, "simulator.longPressButton", map[string]any{"button": button})
-}
-func (t Translator) SimulatorMore() string {
-	return catalog.Format(t.Locale, "simulator.more", map[string]any{})
-}
-func (t Translator) SimulatorNoDevices() string {
-	return catalog.Format(t.Locale, "simulator.noDevices", map[string]any{})
-}
-func (t Translator) SimulatorNoVideo() string {
-	return catalog.Format(t.Locale, "simulator.noVideo", map[string]any{})
-}
-func (t Translator) SimulatorNothing() string {
-	return catalog.Format(t.Locale, "simulator.nothing", map[string]any{})
-}
-func (t Translator) SimulatorOccupied() string {
-	return catalog.Format(t.Locale, "simulator.occupied", map[string]any{})
 }
 func (t Translator) SimulatorOpenSimulator() string {
 	return catalog.Format(t.Locale, "simulator.openSimulator", map[string]any{})
@@ -7819,15 +6640,6 @@ func (t Translator) SimulatorOpenXcode() string {
 func (t Translator) SimulatorPaste() string {
 	return catalog.Format(t.Locale, "simulator.paste", map[string]any{})
 }
-func (t Translator) SimulatorPaused() string {
-	return catalog.Format(t.Locale, "simulator.paused", map[string]any{})
-}
-func (t Translator) SimulatorPhysical() string {
-	return catalog.Format(t.Locale, "simulator.physical", map[string]any{})
-}
-func (t Translator) SimulatorPhysicalUnavailable() string {
-	return catalog.Format(t.Locale, "simulator.physicalUnavailable", map[string]any{})
-}
 func (t Translator) SimulatorPreviewUnavailable() string {
 	return catalog.Format(t.Locale, "simulator.previewUnavailable", map[string]any{})
 }
@@ -7837,17 +6649,8 @@ func (t Translator) SimulatorQuitNow() string {
 func (t Translator) SimulatorRecentDevices() string {
 	return catalog.Format(t.Locale, "simulator.recentDevices", map[string]any{})
 }
-func (t Translator) SimulatorRecents() string {
-	return catalog.Format(t.Locale, "simulator.recents", map[string]any{})
-}
-func (t Translator) SimulatorRecheck() string {
-	return catalog.Format(t.Locale, "simulator.recheck", map[string]any{})
-}
 func (t Translator) SimulatorRecheckEnvironment() string {
 	return catalog.Format(t.Locale, "simulator.recheckEnvironment", map[string]any{})
-}
-func (t Translator) SimulatorReconnect() string {
-	return catalog.Format(t.Locale, "simulator.reconnect", map[string]any{})
 }
 func (t Translator) SimulatorRecord() string {
 	return catalog.Format(t.Locale, "simulator.record", map[string]any{})
@@ -7867,23 +6670,11 @@ func (t Translator) SimulatorRedo() string {
 func (t Translator) SimulatorRefresh() string {
 	return catalog.Format(t.Locale, "simulator.refresh", map[string]any{})
 }
-func (t Translator) SimulatorResize() string {
-	return catalog.Format(t.Locale, "simulator.resize", map[string]any{})
-}
-func (t Translator) SimulatorResolution() string {
-	return catalog.Format(t.Locale, "simulator.resolution", map[string]any{})
-}
-func (t Translator) SimulatorRetry() string {
-	return catalog.Format(t.Locale, "simulator.retry", map[string]any{})
-}
 func (t Translator) SimulatorRotate() string {
 	return catalog.Format(t.Locale, "simulator.rotate", map[string]any{})
 }
 func (t Translator) SimulatorRunning() string {
 	return catalog.Format(t.Locale, "simulator.running", map[string]any{})
-}
-func (t Translator) SimulatorSaved() string {
-	return catalog.Format(t.Locale, "simulator.saved", map[string]any{})
 }
 func (t Translator) SimulatorSavingRecording() string {
 	return catalog.Format(t.Locale, "simulator.savingRecording", map[string]any{})
@@ -7903,29 +6694,11 @@ func (t Translator) SimulatorScreenshot() string {
 func (t Translator) SimulatorScreenshotAs() string {
 	return catalog.Format(t.Locale, "simulator.screenshotAs", map[string]any{})
 }
-func (t Translator) SimulatorSearch() string {
-	return catalog.Format(t.Locale, "simulator.search", map[string]any{})
-}
 func (t Translator) SimulatorSelectAll() string {
 	return catalog.Format(t.Locale, "simulator.selectAll", map[string]any{})
 }
-func (t Translator) SimulatorSelectConversation() string {
-	return catalog.Format(t.Locale, "simulator.selectConversation", map[string]any{})
-}
 func (t Translator) SimulatorSelectDevice() string {
 	return catalog.Format(t.Locale, "simulator.selectDevice", map[string]any{})
-}
-func (t Translator) SimulatorSend() string {
-	return catalog.Format(t.Locale, "simulator.send", map[string]any{})
-}
-func (t Translator) SimulatorSetup() string {
-	return catalog.Format(t.Locale, "simulator.setup", map[string]any{})
-}
-func (t Translator) SimulatorSetupAndroid() string {
-	return catalog.Format(t.Locale, "simulator.setupAndroid", map[string]any{})
-}
-func (t Translator) SimulatorSetupIos() string {
-	return catalog.Format(t.Locale, "simulator.setupIos", map[string]any{})
 }
 func (t Translator) SimulatorShutdown() string {
 	return catalog.Format(t.Locale, "simulator.shutdown", map[string]any{})
@@ -7945,12 +6718,6 @@ func (t Translator) SimulatorStarted() string {
 func (t Translator) SimulatorStopRecording() string {
 	return catalog.Format(t.Locale, "simulator.stopRecording", map[string]any{})
 }
-func (t Translator) SimulatorText() string {
-	return catalog.Format(t.Locale, "simulator.text", map[string]any{})
-}
-func (t Translator) SimulatorTextDropped(count int) string {
-	return catalog.Format(t.Locale, "simulator.textDropped", map[string]any{"count": count})
-}
 func (t Translator) SimulatorTextPasteReady() string {
 	return catalog.Format(t.Locale, "simulator.textPasteReady", map[string]any{})
 }
@@ -7966,9 +6733,6 @@ func (t Translator) SimulatorToggle() string {
 func (t Translator) SimulatorToolchainUnavailable() string {
 	return catalog.Format(t.Locale, "simulator.toolchainUnavailable", map[string]any{})
 }
-func (t Translator) SimulatorUnavailable() string {
-	return catalog.Format(t.Locale, "simulator.unavailable", map[string]any{})
-}
 func (t Translator) SimulatorUndo() string {
 	return catalog.Format(t.Locale, "simulator.undo", map[string]any{})
 }
@@ -7983,9 +6747,6 @@ func (t Translator) SimulatorVolumeUp() string {
 }
 func (t Translator) SimulatorWaitForRecording() string {
 	return catalog.Format(t.Locale, "simulator.waitForRecording", map[string]any{})
-}
-func (t Translator) SimulatorWaiting() string {
-	return catalog.Format(t.Locale, "simulator.waiting", map[string]any{})
 }
 func (t Translator) SimulatorWaitingForScreen() string {
 	return catalog.Format(t.Locale, "simulator.waitingForScreen", map[string]any{})
@@ -8028,9 +6789,6 @@ func (t Translator) SourceControlBranchAhead(count int, formattedCount string, u
 }
 func (t Translator) SourceControlBranchBehind(count int, formattedCount string, upstream string) string {
 	return catalog.Format(t.Locale, "sourceControl.branchBehind", map[string]any{"count": count, "formattedCount": formattedCount, "upstream": upstream})
-}
-func (t Translator) SourceControlBranchComparisonHint() string {
-	return catalog.Format(t.Locale, "sourceControl.branchComparisonHint", map[string]any{})
 }
 func (t Translator) SourceControlBranchInUseDescription() string {
 	return catalog.Format(t.Locale, "sourceControl.branchInUseDescription", map[string]any{})
@@ -8092,44 +6850,14 @@ func (t Translator) SourceControlCommitPlaceholder() string {
 func (t Translator) SourceControlCommitPush() string {
 	return catalog.Format(t.Locale, "sourceControl.commitPush", map[string]any{})
 }
-func (t Translator) SourceControlCommitStagedChanges() string {
-	return catalog.Format(t.Locale, "sourceControl.commitStagedChanges", map[string]any{})
-}
 func (t Translator) SourceControlCommitSync() string {
 	return catalog.Format(t.Locale, "sourceControl.commitSync", map[string]any{})
 }
 func (t Translator) SourceControlCommits() string {
 	return catalog.Format(t.Locale, "sourceControl.commits", map[string]any{})
 }
-func (t Translator) SourceControlComparisonAdditions(count int) string {
-	return catalog.Format(t.Locale, "sourceControl.comparisonAdditions", map[string]any{"count": count})
-}
 func (t Translator) SourceControlComparisonAgainst(target string) string {
 	return catalog.Format(t.Locale, "sourceControl.comparisonAgainst", map[string]any{"target": target})
-}
-func (t Translator) SourceControlComparisonAhead(count int) string {
-	return catalog.Format(t.Locale, "sourceControl.comparisonAhead", map[string]any{"count": count})
-}
-func (t Translator) SourceControlComparisonBehind(count int) string {
-	return catalog.Format(t.Locale, "sourceControl.comparisonBehind", map[string]any{"count": count})
-}
-func (t Translator) SourceControlComparisonDeletions(count int) string {
-	return catalog.Format(t.Locale, "sourceControl.comparisonDeletions", map[string]any{"count": count})
-}
-func (t Translator) SourceControlComparisonLines(summary string) string {
-	return catalog.Format(t.Locale, "sourceControl.comparisonLines", map[string]any{"summary": summary})
-}
-func (t Translator) SourceControlComparisonLinesUnavailable() string {
-	return catalog.Format(t.Locale, "sourceControl.comparisonLinesUnavailable", map[string]any{})
-}
-func (t Translator) SourceControlComparisonNoDifference() string {
-	return catalog.Format(t.Locale, "sourceControl.comparisonNoDifference", map[string]any{})
-}
-func (t Translator) SourceControlComparisonSeparator() string {
-	return catalog.Format(t.Locale, "sourceControl.comparisonSeparator", map[string]any{})
-}
-func (t Translator) SourceControlComparisonUnavailable() string {
-	return catalog.Format(t.Locale, "sourceControl.comparisonUnavailable", map[string]any{})
 }
 func (t Translator) SourceControlContinue() string {
 	return catalog.Format(t.Locale, "sourceControl.continue", map[string]any{})
@@ -8179,9 +6907,6 @@ func (t Translator) SourceControlDetachedHead() string {
 func (t Translator) SourceControlDiffBinaryDescription() string {
 	return catalog.Format(t.Locale, "sourceControl.diff.binary.description", map[string]any{})
 }
-func (t Translator) SourceControlDiffBinaryTitle() string {
-	return catalog.Format(t.Locale, "sourceControl.diff.binary.title", map[string]any{})
-}
 func (t Translator) SourceControlDiffExpiredDescription() string {
 	return catalog.Format(t.Locale, "sourceControl.diff.expired.description", map[string]any{})
 }
@@ -8191,14 +6916,8 @@ func (t Translator) SourceControlDiffLfsMissing() string {
 func (t Translator) SourceControlDiffLoadFailedDescription() string {
 	return catalog.Format(t.Locale, "sourceControl.diff.loadFailed.description", map[string]any{})
 }
-func (t Translator) SourceControlDiffLoadFailedTitle() string {
-	return catalog.Format(t.Locale, "sourceControl.diff.loadFailed.title", map[string]any{})
-}
 func (t Translator) SourceControlDiffMissingDescription() string {
 	return catalog.Format(t.Locale, "sourceControl.diff.missing.description", map[string]any{})
-}
-func (t Translator) SourceControlDiffMissingTitle() string {
-	return catalog.Format(t.Locale, "sourceControl.diff.missing.title", map[string]any{})
 }
 func (t Translator) SourceControlDiffNew() string {
 	return catalog.Format(t.Locale, "sourceControl.diff.new", map[string]any{})
@@ -8230,9 +6949,6 @@ func (t Translator) SourceControlDiffSyncScroll() string {
 func (t Translator) SourceControlDiffTooLargeDescription() string {
 	return catalog.Format(t.Locale, "sourceControl.diff.too-large.description", map[string]any{})
 }
-func (t Translator) SourceControlDiffTooLargeTitle() string {
-	return catalog.Format(t.Locale, "sourceControl.diff.too-large.title", map[string]any{})
-}
 func (t Translator) SourceControlDiffUnsyncScroll() string {
 	return catalog.Format(t.Locale, "sourceControl.diff.unsyncScroll", map[string]any{})
 }
@@ -8257,12 +6973,6 @@ func (t Translator) SourceControlDiffToolbarOpenFile() string {
 func (t Translator) SourceControlDiffToolbarPreviousChange() string {
 	return catalog.Format(t.Locale, "sourceControl.diffToolbar.previousChange", map[string]any{})
 }
-func (t Translator) SourceControlDiffToolbarSwitchInline() string {
-	return catalog.Format(t.Locale, "sourceControl.diffToolbar.switchInline", map[string]any{})
-}
-func (t Translator) SourceControlDiffToolbarSwitchSideBySide() string {
-	return catalog.Format(t.Locale, "sourceControl.diffToolbar.switchSideBySide", map[string]any{})
-}
 func (t Translator) SourceControlDiscardAllChanges() string {
 	return catalog.Format(t.Locale, "sourceControl.discardAllChanges", map[string]any{})
 }
@@ -8275,9 +6985,6 @@ func (t Translator) SourceControlDiscardTitle() string {
 func (t Translator) SourceControlEditRemote() string {
 	return catalog.Format(t.Locale, "sourceControl.editRemote", map[string]any{})
 }
-func (t Translator) SourceControlEnterCommitMessageToCommit() string {
-	return catalog.Format(t.Locale, "sourceControl.enterCommitMessageToCommit", map[string]any{})
-}
 func (t Translator) SourceControlFastForward() string {
 	return catalog.Format(t.Locale, "sourceControl.fastForward", map[string]any{})
 }
@@ -8289,12 +6996,6 @@ func (t Translator) SourceControlFetchAfterAdd() string {
 }
 func (t Translator) SourceControlFetchAll() string {
 	return catalog.Format(t.Locale, "sourceControl.fetchAll", map[string]any{})
-}
-func (t Translator) SourceControlFetchPartialFailure(remotes string) string {
-	return catalog.Format(t.Locale, "sourceControl.fetchPartialFailure", map[string]any{"remotes": remotes})
-}
-func (t Translator) SourceControlFirstCommitRequired() string {
-	return catalog.Format(t.Locale, "sourceControl.firstCommitRequired", map[string]any{})
 }
 func (t Translator) SourceControlForcePush() string {
 	return catalog.Format(t.Locale, "sourceControl.forcePush", map[string]any{})
@@ -8347,12 +7048,6 @@ func (t Translator) SourceControlHistoryFilters() string {
 func (t Translator) SourceControlHistoryFollowComparison() string {
 	return catalog.Format(t.Locale, "sourceControl.historyFollowComparison", map[string]any{})
 }
-func (t Translator) SourceControlHistoryFollowingComparison() string {
-	return catalog.Format(t.Locale, "sourceControl.historyFollowingComparison", map[string]any{})
-}
-func (t Translator) SourceControlHistoryFollowingCurrent() string {
-	return catalog.Format(t.Locale, "sourceControl.historyFollowingCurrent", map[string]any{})
-}
 func (t Translator) SourceControlHistoryHiddenCommits() string {
 	return catalog.Format(t.Locale, "sourceControl.historyHiddenCommits", map[string]any{})
 }
@@ -8374,9 +7069,6 @@ func (t Translator) SourceControlHistoryNoRefs() string {
 func (t Translator) SourceControlHistoryNoResults() string {
 	return catalog.Format(t.Locale, "sourceControl.historyNoResults", map[string]any{})
 }
-func (t Translator) SourceControlHistoryNoResultsDescription() string {
-	return catalog.Format(t.Locale, "sourceControl.historyNoResultsDescription", map[string]any{})
-}
 func (t Translator) SourceControlHistoryOutgoingChanges() string {
 	return catalog.Format(t.Locale, "sourceControl.historyOutgoingChanges", map[string]any{})
 }
@@ -8388,18 +7080,6 @@ func (t Translator) SourceControlHistoryRangeAll() string {
 }
 func (t Translator) SourceControlHistoryRangeAuto() string {
 	return catalog.Format(t.Locale, "sourceControl.historyRangeAuto", map[string]any{})
-}
-func (t Translator) SourceControlHistoryRangeControlled() string {
-	return catalog.Format(t.Locale, "sourceControl.historyRangeControlled", map[string]any{})
-}
-func (t Translator) SourceControlHistoryRefGroupLocal() string {
-	return catalog.Format(t.Locale, "sourceControl.historyRefGroup.local", map[string]any{})
-}
-func (t Translator) SourceControlHistoryRefGroupRemote() string {
-	return catalog.Format(t.Locale, "sourceControl.historyRefGroup.remote", map[string]any{})
-}
-func (t Translator) SourceControlHistoryRefGroupTag() string {
-	return catalog.Format(t.Locale, "sourceControl.historyRefGroup.tag", map[string]any{})
 }
 func (t Translator) SourceControlHistoryRefSearch() string {
 	return catalog.Format(t.Locale, "sourceControl.historyRefSearch", map[string]any{})
@@ -8416,9 +7096,6 @@ func (t Translator) SourceControlHistoryWorktreeChanges() string {
 func (t Translator) SourceControlIncludeUnstagedChanges() string {
 	return catalog.Format(t.Locale, "sourceControl.includeUnstagedChanges", map[string]any{})
 }
-func (t Translator) SourceControlLeaveUrlUnchanged() string {
-	return catalog.Format(t.Locale, "sourceControl.leaveUrlUnchanged", map[string]any{})
-}
 func (t Translator) SourceControlListView() string {
 	return catalog.Format(t.Locale, "sourceControl.listView", map[string]any{})
 }
@@ -8427,9 +7104,6 @@ func (t Translator) SourceControlLoadMore() string {
 }
 func (t Translator) SourceControlLocalBranchName() string {
 	return catalog.Format(t.Locale, "sourceControl.localBranchName", map[string]any{})
-}
-func (t Translator) SourceControlLocalBranchRequired() string {
-	return catalog.Format(t.Locale, "sourceControl.localBranchRequired", map[string]any{})
 }
 func (t Translator) SourceControlLocalBranches() string {
 	return catalog.Format(t.Locale, "sourceControl.localBranches", map[string]any{})
@@ -8452,9 +7126,6 @@ func (t Translator) SourceControlNotificationsAuthFailure() string {
 func (t Translator) SourceControlNotificationsChangedTags(count int, formattedCount string) string {
 	return catalog.Format(t.Locale, "sourceControl.notifications.changedTags", map[string]any{"count": count, "formattedCount": formattedCount})
 }
-func (t Translator) SourceControlNotificationsConflicts(count int, formattedCount string) string {
-	return catalog.Format(t.Locale, "sourceControl.notifications.conflicts", map[string]any{"count": count, "formattedCount": formattedCount})
-}
 func (t Translator) SourceControlNotificationsFastForwardFailed() string {
 	return catalog.Format(t.Locale, "sourceControl.notifications.fastForwardFailed", map[string]any{})
 }
@@ -8470,32 +7141,14 @@ func (t Translator) SourceControlNotificationsFetchPartial() string {
 func (t Translator) SourceControlNotificationsFetchUnchanged() string {
 	return catalog.Format(t.Locale, "sourceControl.notifications.fetchUnchanged", map[string]any{})
 }
-func (t Translator) SourceControlNotificationsForcedBranches(count int, formattedCount string) string {
-	return catalog.Format(t.Locale, "sourceControl.notifications.forcedBranches", map[string]any{"count": count, "formattedCount": formattedCount})
-}
 func (t Translator) SourceControlNotificationsNetworkFailure() string {
 	return catalog.Format(t.Locale, "sourceControl.notifications.networkFailure", map[string]any{})
-}
-func (t Translator) SourceControlNotificationsNewCommits(count int, formattedCount string) string {
-	return catalog.Format(t.Locale, "sourceControl.notifications.newCommits", map[string]any{"count": count, "formattedCount": formattedCount})
-}
-func (t Translator) SourceControlNotificationsNoRemotes() string {
-	return catalog.Format(t.Locale, "sourceControl.notifications.noRemotes", map[string]any{})
-}
-func (t Translator) SourceControlNotificationsNotPushed() string {
-	return catalog.Format(t.Locale, "sourceControl.notifications.notPushed", map[string]any{})
 }
 func (t Translator) SourceControlNotificationsNothingToPush() string {
 	return catalog.Format(t.Locale, "sourceControl.notifications.nothingToPush", map[string]any{})
 }
 func (t Translator) SourceControlNotificationsPolicyRejected() string {
 	return catalog.Format(t.Locale, "sourceControl.notifications.policyRejected", map[string]any{})
-}
-func (t Translator) SourceControlNotificationsPullConflict() string {
-	return catalog.Format(t.Locale, "sourceControl.notifications.pullConflict", map[string]any{})
-}
-func (t Translator) SourceControlNotificationsPullDone() string {
-	return catalog.Format(t.Locale, "sourceControl.notifications.pullDone", map[string]any{})
 }
 func (t Translator) SourceControlNotificationsPullDonePushFailed() string {
 	return catalog.Format(t.Locale, "sourceControl.notifications.pullDonePushFailed", map[string]any{})
@@ -8509,12 +7162,6 @@ func (t Translator) SourceControlNotificationsPullUnchanged() string {
 func (t Translator) SourceControlNotificationsPulled(count int, formattedCount string) string {
 	return catalog.Format(t.Locale, "sourceControl.notifications.pulled", map[string]any{"count": count, "formattedCount": formattedCount})
 }
-func (t Translator) SourceControlNotificationsPulledPushFailed(count int, formattedCount string) string {
-	return catalog.Format(t.Locale, "sourceControl.notifications.pulledPushFailed", map[string]any{"count": count, "formattedCount": formattedCount})
-}
-func (t Translator) SourceControlNotificationsPushDone() string {
-	return catalog.Format(t.Locale, "sourceControl.notifications.pushDone", map[string]any{})
-}
 func (t Translator) SourceControlNotificationsPushRejected() string {
 	return catalog.Format(t.Locale, "sourceControl.notifications.pushRejected", map[string]any{})
 }
@@ -8527,14 +7174,8 @@ func (t Translator) SourceControlNotificationsRefreshFailed() string {
 func (t Translator) SourceControlNotificationsRemoteNotFound() string {
 	return catalog.Format(t.Locale, "sourceControl.notifications.remoteNotFound", map[string]any{})
 }
-func (t Translator) SourceControlNotificationsRemotesSucceeded(count int, formattedCount string) string {
-	return catalog.Format(t.Locale, "sourceControl.notifications.remotesSucceeded", map[string]any{"count": count, "formattedCount": formattedCount})
-}
 func (t Translator) SourceControlNotificationsRemovedBranches(count int, formattedCount string) string {
 	return catalog.Format(t.Locale, "sourceControl.notifications.removedBranches", map[string]any{"count": count, "formattedCount": formattedCount})
-}
-func (t Translator) SourceControlNotificationsSyncConflict() string {
-	return catalog.Format(t.Locale, "sourceControl.notifications.syncConflict", map[string]any{})
 }
 func (t Translator) SourceControlNotificationsSyncDone() string {
 	return catalog.Format(t.Locale, "sourceControl.notifications.syncDone", map[string]any{})
@@ -8590,9 +7231,6 @@ func (t Translator) SourceControlRebaseFrom(branch string) string {
 func (t Translator) SourceControlRefreshing() string {
 	return catalog.Format(t.Locale, "sourceControl.refreshing", map[string]any{})
 }
-func (t Translator) SourceControlRemoteAddedFetchFailed(remotes string) string {
-	return catalog.Format(t.Locale, "sourceControl.remoteAddedFetchFailed", map[string]any{"remotes": remotes})
-}
 func (t Translator) SourceControlRemoteBranch() string {
 	return catalog.Format(t.Locale, "sourceControl.remoteBranch", map[string]any{})
 }
@@ -8626,9 +7264,6 @@ func (t Translator) SourceControlRename() string {
 func (t Translator) SourceControlRenameBranch() string {
 	return catalog.Format(t.Locale, "sourceControl.renameBranch", map[string]any{})
 }
-func (t Translator) SourceControlRenameBranchDescription() string {
-	return catalog.Format(t.Locale, "sourceControl.renameBranchDescription", map[string]any{})
-}
 func (t Translator) SourceControlRenameRemote() string {
 	return catalog.Format(t.Locale, "sourceControl.renameRemote", map[string]any{})
 }
@@ -8649,9 +7284,6 @@ func (t Translator) SourceControlSelectedChanges(count int) string {
 }
 func (t Translator) SourceControlSetUpstream() string {
 	return catalog.Format(t.Locale, "sourceControl.setUpstream", map[string]any{})
-}
-func (t Translator) SourceControlSetUpstreamDescription(branch string) string {
-	return catalog.Format(t.Locale, "sourceControl.setUpstreamDescription", map[string]any{"branch": branch})
 }
 func (t Translator) SourceControlSignoff() string {
 	return catalog.Format(t.Locale, "sourceControl.signoff", map[string]any{})
@@ -8683,9 +7315,6 @@ func (t Translator) SourceControlSwitchDetached() string {
 func (t Translator) SourceControlSync() string {
 	return catalog.Format(t.Locale, "sourceControl.sync", map[string]any{})
 }
-func (t Translator) SourceControlTagMessage() string {
-	return catalog.Format(t.Locale, "sourceControl.tagMessage", map[string]any{})
-}
 func (t Translator) SourceControlTagName() string {
 	return catalog.Format(t.Locale, "sourceControl.tagName", map[string]any{})
 }
@@ -8703,9 +7332,6 @@ func (t Translator) SourceControlUnsetUpstream() string {
 }
 func (t Translator) SourceControlUnstageChanges() string {
 	return catalog.Format(t.Locale, "sourceControl.unstageChanges", map[string]any{})
-}
-func (t Translator) SourceControlUseFetchUrl() string {
-	return catalog.Format(t.Locale, "sourceControl.useFetchUrl", map[string]any{})
 }
 func (t Translator) SshAdd() string { return catalog.Format(t.Locale, "ssh.add", map[string]any{}) }
 func (t Translator) SshAdvanced() string {
@@ -9089,9 +7715,6 @@ func (t Translator) TabSwitcherTitle() string {
 func (t Translator) TabSwitcherUnsaved() string {
 	return catalog.Format(t.Locale, "tabSwitcher.unsaved", map[string]any{})
 }
-func (t Translator) TabSwitcherWindow() string {
-	return catalog.Format(t.Locale, "tabSwitcher.window", map[string]any{})
-}
 func (t Translator) TabsNewBrowser() string {
 	return catalog.Format(t.Locale, "tabs.newBrowser", map[string]any{})
 }
@@ -9101,9 +7724,6 @@ func (t Translator) TabsNewChat() string {
 func (t Translator) TabsNewTerminal() string {
 	return catalog.Format(t.Locale, "tabs.newTerminal", map[string]any{})
 }
-func (t Translator) TabsOpenFile() string {
-	return catalog.Format(t.Locale, "tabs.openFile", map[string]any{})
-}
 func (t Translator) TerminalAccountChanged(previous string, current string) string {
 	return catalog.Format(t.Locale, "terminal.accountChanged", map[string]any{"previous": previous, "current": current})
 }
@@ -9112,9 +7732,6 @@ func (t Translator) TerminalAccountLimited(account string) string {
 }
 func (t Translator) TerminalAccountLimitedNext(account string, next string) string {
 	return catalog.Format(t.Locale, "terminal.accountLimitedNext", map[string]any{"account": account, "next": next})
-}
-func (t Translator) TerminalClearScreen() string {
-	return catalog.Format(t.Locale, "terminal.clearScreen", map[string]any{})
 }
 func (t Translator) TerminalCloseDescription() string {
 	return catalog.Format(t.Locale, "terminal.closeDescription", map[string]any{})
@@ -9140,14 +7757,8 @@ func (t Translator) TerminalLinkInAppBrowser() string {
 func (t Translator) TerminalLinkSystemBrowser() string {
 	return catalog.Format(t.Locale, "terminal.linkSystemBrowser", map[string]any{})
 }
-func (t Translator) TerminalMissingPane() string {
-	return catalog.Format(t.Locale, "terminal.missingPane", map[string]any{})
-}
 func (t Translator) TerminalName() string {
 	return catalog.Format(t.Locale, "terminal.name", map[string]any{})
-}
-func (t Translator) TerminalOpenBrowserInApp() string {
-	return catalog.Format(t.Locale, "terminal.openBrowserInApp", map[string]any{})
 }
 func (t Translator) TerminalOpenFileInApp() string {
 	return catalog.Format(t.Locale, "terminal.openFileInApp", map[string]any{})
@@ -9164,9 +7775,6 @@ func (t Translator) TerminalOpenLink() string {
 func (t Translator) TerminalOpenNew() string {
 	return catalog.Format(t.Locale, "terminal.openNew", map[string]any{})
 }
-func (t Translator) TerminalOpenWithSystemBrowser() string {
-	return catalog.Format(t.Locale, "terminal.openWithSystemBrowser", map[string]any{})
-}
 func (t Translator) TerminalOutsideChatWorktree() string {
 	return catalog.Format(t.Locale, "terminal.outsideChatWorktree", map[string]any{})
 }
@@ -9179,17 +7787,8 @@ func (t Translator) TerminalProcessLocation(process string, location string) str
 func (t Translator) TerminalProjectAccountChanged(previous string, current string) string {
 	return catalog.Format(t.Locale, "terminal.projectAccountChanged", map[string]any{"previous": previous, "current": current})
 }
-func (t Translator) TerminalRecoveryFailed() string {
-	return catalog.Format(t.Locale, "terminal.recoveryFailed", map[string]any{})
-}
 func (t Translator) TerminalSelectAll() string {
 	return catalog.Format(t.Locale, "terminal.selectAll", map[string]any{})
-}
-func (t Translator) TerminalSetTitle() string {
-	return catalog.Format(t.Locale, "terminal.setTitle", map[string]any{})
-}
-func (t Translator) TerminalSetTitleDescription() string {
-	return catalog.Format(t.Locale, "terminal.setTitleDescription", map[string]any{})
 }
 func (t Translator) TerminalStarting() string {
 	return catalog.Format(t.Locale, "terminal.starting", map[string]any{})
@@ -9200,38 +7799,14 @@ func (t Translator) TerminalStopAndClose() string {
 func (t Translator) TerminalSwitchAndContinue() string {
 	return catalog.Format(t.Locale, "terminal.switchAndContinue", map[string]any{})
 }
-func (t Translator) TerminalSwitchWorktree() string {
-	return catalog.Format(t.Locale, "terminal.switchWorktree", map[string]any{})
-}
-func (t Translator) TerminalTitle() string {
-	return catalog.Format(t.Locale, "terminal.title", map[string]any{})
-}
-func (t Translator) TerminalErrorsClearFailed() string {
-	return catalog.Format(t.Locale, "terminalErrors.clearFailed", map[string]any{})
-}
-func (t Translator) TerminalErrorsClipboardFailed() string {
-	return catalog.Format(t.Locale, "terminalErrors.clipboardFailed", map[string]any{})
-}
 func (t Translator) TerminalErrorsClosed() string {
 	return catalog.Format(t.Locale, "terminalErrors.closed", map[string]any{})
-}
-func (t Translator) TerminalErrorsConnectFailed() string {
-	return catalog.Format(t.Locale, "terminalErrors.connectFailed", map[string]any{})
 }
 func (t Translator) TerminalErrorsDirectoryUnavailable() string {
 	return catalog.Format(t.Locale, "terminalErrors.directoryUnavailable", map[string]any{})
 }
-func (t Translator) TerminalErrorsDisplayFailed() string {
-	return catalog.Format(t.Locale, "terminalErrors.displayFailed", map[string]any{})
-}
-func (t Translator) TerminalErrorsInputFailed() string {
-	return catalog.Format(t.Locale, "terminalErrors.inputFailed", map[string]any{})
-}
 func (t Translator) TerminalErrorsNotWritable() string {
 	return catalog.Format(t.Locale, "terminalErrors.notWritable", map[string]any{})
-}
-func (t Translator) TerminalErrorsResizeFailed() string {
-	return catalog.Format(t.Locale, "terminalErrors.resizeFailed", map[string]any{})
 }
 func (t Translator) TerminalErrorsSessionMissing() string {
 	return catalog.Format(t.Locale, "terminalErrors.sessionMissing", map[string]any{})
@@ -9348,9 +7923,6 @@ func (t Translator) ToolDetailsResult() string {
 func (t Translator) ToolDetailsUrl() string {
 	return catalog.Format(t.Locale, "toolDetails.url", map[string]any{})
 }
-func (t Translator) ToolDetailsWaitingForWebDetails() string {
-	return catalog.Format(t.Locale, "toolDetails.waitingForWebDetails", map[string]any{})
-}
 func (t Translator) UserErrorsAgentProfileMissing() string {
 	return catalog.Format(t.Locale, "userErrors.agentProfileMissing", map[string]any{})
 }
@@ -9452,9 +8024,6 @@ func (t Translator) UserErrorsCommitMessage() string {
 }
 func (t Translator) UserErrorsCopy() string {
 	return catalog.Format(t.Locale, "userErrors.copy", map[string]any{})
-}
-func (t Translator) UserErrorsDiagram() string {
-	return catalog.Format(t.Locale, "userErrors.diagram", map[string]any{})
 }
 func (t Translator) UserErrorsDirectoryInvalid() string {
 	return catalog.Format(t.Locale, "userErrors.directoryInvalid", map[string]any{})
@@ -9639,9 +8208,6 @@ func (t Translator) UserErrorsSimulatorLimit() string {
 func (t Translator) UserErrorsSimulatorOutcomeUnknown() string {
 	return catalog.Format(t.Locale, "userErrors.simulatorOutcomeUnknown", map[string]any{})
 }
-func (t Translator) UserErrorsSimulatorPreview() string {
-	return catalog.Format(t.Locale, "userErrors.simulatorPreview", map[string]any{})
-}
 func (t Translator) UserErrorsSimulatorUnsupported() string {
 	return catalog.Format(t.Locale, "userErrors.simulatorUnsupported", map[string]any{})
 }
@@ -9745,17 +8311,8 @@ func (t Translator) ViewCloseTab() string {
 func (t Translator) ViewDiscard() string {
 	return catalog.Format(t.Locale, "view.discard", map[string]any{})
 }
-func (t Translator) ViewEmptyDescription() string {
-	return catalog.Format(t.Locale, "view.emptyDescription", map[string]any{})
-}
-func (t Translator) ViewEmptyTitle() string {
-	return catalog.Format(t.Locale, "view.emptyTitle", map[string]any{})
-}
 func (t Translator) ViewExpandSidebar() string {
 	return catalog.Format(t.Locale, "view.expandSidebar", map[string]any{})
-}
-func (t Translator) ViewFileEditing() string {
-	return catalog.Format(t.Locale, "view.fileEditing", map[string]any{})
 }
 func (t Translator) ViewFiles() string {
 	return catalog.Format(t.Locale, "view.files", map[string]any{})
@@ -9763,35 +8320,8 @@ func (t Translator) ViewFiles() string {
 func (t Translator) ViewHideSidebar() string {
 	return catalog.Format(t.Locale, "view.hideSidebar", map[string]any{})
 }
-func (t Translator) ViewLoadingDescription() string {
-	return catalog.Format(t.Locale, "view.loadingDescription", map[string]any{})
-}
-func (t Translator) ViewLoadingTitle() string {
-	return catalog.Format(t.Locale, "view.loadingTitle", map[string]any{})
-}
-func (t Translator) ViewMoveToMain() string {
-	return catalog.Format(t.Locale, "view.moveToMain", map[string]any{})
-}
-func (t Translator) ViewMoveToSidebar() string {
-	return catalog.Format(t.Locale, "view.moveToSidebar", map[string]any{})
-}
-func (t Translator) ViewMoveToSplit() string {
-	return catalog.Format(t.Locale, "view.moveToSplit", map[string]any{})
-}
-func (t Translator) ViewNoActiveDescription() string {
-	return catalog.Format(t.Locale, "view.noActiveDescription", map[string]any{})
-}
-func (t Translator) ViewNoActiveTitle() string {
-	return catalog.Format(t.Locale, "view.noActiveTitle", map[string]any{})
-}
 func (t Translator) ViewOpenInSidebar() string {
 	return catalog.Format(t.Locale, "view.openInSidebar", map[string]any{})
-}
-func (t Translator) ViewPinTab() string {
-	return catalog.Format(t.Locale, "view.pinTab", map[string]any{})
-}
-func (t Translator) ViewPlaceholderDescription(resource string) string {
-	return catalog.Format(t.Locale, "view.placeholderDescription", map[string]any{"resource": resource})
 }
 func (t Translator) ViewResizeTools() string {
 	return catalog.Format(t.Locale, "view.resizeTools", map[string]any{})
@@ -9806,31 +8336,7 @@ func (t Translator) ViewShowSidebar() string {
 func (t Translator) ViewSourceControl() string {
 	return catalog.Format(t.Locale, "view.sourceControl", map[string]any{})
 }
-func (t Translator) ViewSourceControlUnavailable() string {
-	return catalog.Format(t.Locale, "view.sourceControlUnavailable", map[string]any{})
-}
-func (t Translator) ViewSourceControlUnavailableDescription() string {
-	return catalog.Format(t.Locale, "view.sourceControlUnavailableDescription", map[string]any{})
-}
-func (t Translator) ViewSourceControlUnavailableReason() string {
-	return catalog.Format(t.Locale, "view.sourceControlUnavailableReason", map[string]any{})
-}
-func (t Translator) ViewSplitDown() string {
-	return catalog.Format(t.Locale, "view.splitDown", map[string]any{})
-}
-func (t Translator) ViewSplitLeft() string {
-	return catalog.Format(t.Locale, "view.splitLeft", map[string]any{})
-}
-func (t Translator) ViewSplitRight() string {
-	return catalog.Format(t.Locale, "view.splitRight", map[string]any{})
-}
-func (t Translator) ViewSplitUp() string {
-	return catalog.Format(t.Locale, "view.splitUp", map[string]any{})
-}
 func (t Translator) ViewTabs() string { return catalog.Format(t.Locale, "view.tabs", map[string]any{}) }
-func (t Translator) ViewToolReserved() string {
-	return catalog.Format(t.Locale, "view.toolReserved", map[string]any{})
-}
 func (t Translator) ViewTools() string {
 	return catalog.Format(t.Locale, "view.tools", map[string]any{})
 }
@@ -9849,71 +8355,17 @@ func (t Translator) WindowHeaderApplicationMenu() string {
 func (t Translator) WindowHeaderCommandsClose() string {
 	return catalog.Format(t.Locale, "windowHeader.commands.close", map[string]any{})
 }
-func (t Translator) WindowHeaderCommandsCopy() string {
-	return catalog.Format(t.Locale, "windowHeader.commands.copy", map[string]any{})
-}
-func (t Translator) WindowHeaderCommandsCut() string {
-	return catalog.Format(t.Locale, "windowHeader.commands.cut", map[string]any{})
-}
-func (t Translator) WindowHeaderCommandsDelete() string {
-	return catalog.Format(t.Locale, "windowHeader.commands.delete", map[string]any{})
-}
-func (t Translator) WindowHeaderCommandsForceReload() string {
-	return catalog.Format(t.Locale, "windowHeader.commands.forceReload", map[string]any{})
-}
-func (t Translator) WindowHeaderCommandsMinimize() string {
-	return catalog.Format(t.Locale, "windowHeader.commands.minimize", map[string]any{})
-}
-func (t Translator) WindowHeaderCommandsPaste() string {
-	return catalog.Format(t.Locale, "windowHeader.commands.paste", map[string]any{})
-}
 func (t Translator) WindowHeaderCommandsQuit() string {
 	return catalog.Format(t.Locale, "windowHeader.commands.quit", map[string]any{})
 }
 func (t Translator) WindowHeaderCommandsRedo() string {
 	return catalog.Format(t.Locale, "windowHeader.commands.redo", map[string]any{})
 }
-func (t Translator) WindowHeaderCommandsReload() string {
-	return catalog.Format(t.Locale, "windowHeader.commands.reload", map[string]any{})
-}
-func (t Translator) WindowHeaderCommandsResetZoom() string {
-	return catalog.Format(t.Locale, "windowHeader.commands.resetZoom", map[string]any{})
-}
 func (t Translator) WindowHeaderCommandsSelectAll() string {
 	return catalog.Format(t.Locale, "windowHeader.commands.selectAll", map[string]any{})
 }
-func (t Translator) WindowHeaderCommandsToggleDevTools() string {
-	return catalog.Format(t.Locale, "windowHeader.commands.toggleDevTools", map[string]any{})
-}
-func (t Translator) WindowHeaderCommandsTogglefullscreen() string {
-	return catalog.Format(t.Locale, "windowHeader.commands.togglefullscreen", map[string]any{})
-}
 func (t Translator) WindowHeaderCommandsUndo() string {
 	return catalog.Format(t.Locale, "windowHeader.commands.undo", map[string]any{})
-}
-func (t Translator) WindowHeaderCommandsZoom() string {
-	return catalog.Format(t.Locale, "windowHeader.commands.zoom", map[string]any{})
-}
-func (t Translator) WindowHeaderCommandsZoomIn() string {
-	return catalog.Format(t.Locale, "windowHeader.commands.zoomIn", map[string]any{})
-}
-func (t Translator) WindowHeaderCommandsZoomOut() string {
-	return catalog.Format(t.Locale, "windowHeader.commands.zoomOut", map[string]any{})
-}
-func (t Translator) WindowHeaderEdit() string {
-	return catalog.Format(t.Locale, "windowHeader.edit", map[string]any{})
-}
-func (t Translator) WindowHeaderFile() string {
-	return catalog.Format(t.Locale, "windowHeader.file", map[string]any{})
-}
-func (t Translator) WindowHeaderToggleWidth() string {
-	return catalog.Format(t.Locale, "windowHeader.toggleWidth", map[string]any{})
-}
-func (t Translator) WindowHeaderView() string {
-	return catalog.Format(t.Locale, "windowHeader.view", map[string]any{})
-}
-func (t Translator) WindowHeaderWindow() string {
-	return catalog.Format(t.Locale, "windowHeader.window", map[string]any{})
 }
 func (t Translator) WorktreeMissingTerminalsClosed(count int) string {
 	return catalog.Format(t.Locale, "worktree.missingTerminalsClosed", map[string]any{"count": count})

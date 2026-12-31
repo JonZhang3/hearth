@@ -262,9 +262,6 @@ func hostManaged(request c.Request) bool {
 
 // Handle returns handled=false for Chats the desktop itself owns.
 func (e *RemoteChatExecution) Handle(ctx context.Context, request c.Request) (any, bool, error) {
-	if request.Method == "chat.thread.states" {
-		return e.states(ctx, request)
-	}
 	if request.Method == c.ChatSkillsListMethod {
 		return e.skills(ctx, request)
 	}
@@ -687,76 +684,6 @@ func (e *RemoteChatExecution) forwardWithin(ctx context.Context, timeout time.Du
 func relaySupports(client *RemoteRPCClient, capability string) bool {
 	hello := client.Hello()
 	return hello != nil && slices.Contains(hello.Capabilities, capability)
-}
-
-// states answers desktop-held Threads locally and asks each host for the rest,
-// preserving the requested order.
-func (e *RemoteChatExecution) states(ctx context.Context, request c.Request) (any, bool, error) {
-	var input struct {
-		ThreadIDs []string `json:"threadIds"`
-	}
-	if err := json.Unmarshal(request.Params, &input); err != nil {
-		return nil, false, nil
-	}
-	remote := map[archiveOwner][]string{}
-	hosted := map[string]bool{}
-	for _, id := range input.ThreadIDs {
-		worktree, err := e.local.storage.chatThreadWorktree(ctx, id)
-		if err != nil {
-			return nil, true, err
-		}
-		if worktree != "" {
-			continue
-		}
-		owner, err := e.archive.threadOwner(id, "")
-		if err != nil {
-			return nil, true, err
-		}
-		if owner.host != "" {
-			remote[owner] = append(remote[owner], id)
-			hosted[id] = true
-		}
-	}
-	if len(remote) == 0 {
-		return nil, false, nil
-	}
-	values := map[string]c.ChatThread{}
-	var localIDs []string
-	for _, id := range input.ThreadIDs {
-		if !hosted[id] {
-			localIDs = append(localIDs, id)
-		}
-	}
-	if len(localIDs) > 0 {
-		params, _ := json.Marshal(map[string][]string{"threadIds": localIDs})
-		value, err := e.local.Handle(ctx, c.Request{Kind: "request", ID: request.ID, Method: request.Method, Params: params})
-		if err != nil {
-			return nil, true, err
-		}
-		for _, thread := range value.([]c.ChatThread) {
-			values[thread.ID] = thread
-		}
-	}
-	for owner, ids := range remote {
-		params, _ := json.Marshal(map[string][]string{"threadIds": ids})
-		value, err := e.forward(ctx, owner, request.ID+":"+owner.host, request.Method, params, "")
-		if err != nil {
-			return nil, true, err
-		}
-		for _, thread := range value.([]c.ChatThread) {
-			if thread.WorktreeID != owner.worktree || !slices.Contains(ids, thread.ID) {
-				return nil, true, sshPromptError("WORKTREE_HOST_MISMATCH", "The SSH host returned a different Chat.")
-			}
-			values[thread.ID] = thread
-		}
-	}
-	result := make([]c.ChatThread, 0, len(input.ThreadIDs))
-	for _, id := range input.ThreadIDs {
-		if thread, ok := values[id]; ok {
-			result = append(result, thread)
-		}
-	}
-	return result, true, nil
 }
 
 // hostOwns reports whether host runs the Chat: its Worktree is bound to that

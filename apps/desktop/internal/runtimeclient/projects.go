@@ -19,13 +19,6 @@ func (client *Client) ListProjects(ctx context.Context) ([]c.ProjectWithWorktree
 	}
 	return c.ParseProjectList(raw)
 }
-func (owner *Connection) ListProjects(ctx context.Context) ([]c.ProjectWithWorktrees, error) {
-	client, err := owner.Require(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return client.ListProjects(ctx)
-}
 
 // AddProject waits for the accepted mutation; UI dismissal cannot imply cancellation.
 func (client *Client) AddProject(ctx context.Context, input c.ProjectAddInput) (*c.ProjectAddResult, error) {

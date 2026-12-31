@@ -12,7 +12,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/JonZhang3/hearth/apps/desktop/internal/app"
 	r "github.com/JonZhang3/hearth/apps/desktop/internal/runtime"
 	c "github.com/JonZhang3/hearth/internal/contracts"
 )
@@ -44,9 +43,17 @@ func providerSettingsRuntimeFixture(args []string) int {
 		}
 		return nil, nil
 	}, func(c.ProviderInstanceConfig) (*r.ProviderMaintenanceCommand, error) { return nil, nil }, nil)
-	probes := r.NewProviderProbeTasks(0, func(string) *c.ProviderSnapshot { return nil }, func(_ *r.ProviderProbeAdapter, _ uint64, snapshot c.ProviderSnapshot) (c.ProviderSnapshot, error) {
-		return snapshot, nil
+	bus, err := r.NewRuntimeEventBus("provider-settings")
+	if err != nil {
+		return 2
+	}
+	defer bus.Close()
+	registry, err := r.NewPublishingProviderRegistryState(storage, nil, "en", bus, func(c.ProviderInstanceConfig, *string) (*c.ProviderMaintenanceInfo, error) {
+		return &c.ProviderMaintenanceInfo{}, nil
 	})
+	if err != nil {
+		return 2
+	}
 	record := func(suffix, id string) error {
 		file, err := os.OpenFile(path+suffix, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
 		if err != nil {
@@ -56,7 +63,7 @@ func providerSettingsRuntimeFixture(args []string) int {
 		_, err = file.WriteString(id + "\n")
 		return err
 	}
-	maintenance := r.NewProviderMaintenanceService(operations, probes, r.ProviderMaintenanceExecutionEffects{
+	maintenance := r.NewProviderMaintenanceService(operations, registry.ProbeTasks(), r.ProviderMaintenanceExecutionEffects{
 		RunCommand: func(_ r.ProviderMaintenanceCommand, config c.ProviderInstanceConfig, _ r.ProviderMaintenanceCommandOptions) (r.ProviderMaintenanceOutput, error) {
 			if err := record(".executed", config.InstanceID); err != nil {
 				return r.ProviderMaintenanceOutput{}, err
@@ -196,36 +203,6 @@ func TestProviderMaintenanceRPCConfirmationAndReconciliation(t *testing.T) {
 	}
 }
 
-// A stale Runtime must not replace current model availability, and one consumer
-// must not mutate another consumer's Provider snapshot.
-func TestProviderEventsPreserveRuntimeAndSnapshotOwnership(t *testing.T) {
-	owner := NewConnection()
-	defer owner.Close()
-	old, current := &Client{}, &Client{}
-	owner.client = current
-	event := c.ProviderChangedEvent{ProviderInstanceID: "chosen", Payload: c.ProviderChangedPayload{Snapshot: c.ProviderSnapshot{Models: []c.ProviderModel{{ID: "supported"}}}}}
-	stopMutator := owner.OnProviderChanged(func(value c.ProviderChangedEvent) {
-		value.Payload.Snapshot.Models[0].ID = "wrong-model"
-	})
-	var received []string
-	stop := owner.OnProviderChanged(func(value c.ProviderChangedEvent) {
-		received = append(received, value.Payload.Snapshot.Models[0].ID)
-	})
-	owner.notifyProviderChanged(old, event)
-	owner.notifyProviderChanged(current, event)
-	stopMutator()
-	stop()
-	owner.notifyProviderChanged(current, event)
-	if len(received) != 1 || received[0] != "supported" || event.Payload.Snapshot.Models[0].ID != "supported" {
-		t.Fatalf("Provider snapshot ownership lost: %v", received)
-	}
-	owner.OnProviderChanged(func(c.ProviderChangedEvent) { owner.Disconnect(current) })
-	owner.OnProviderChanged(func(c.ProviderChangedEvent) { t.Fatal("disconnected Runtime delivered to a later listener") })
-	owner.notifyProviderChanged(current, event)
-	owner.Close()
-	owner.notifyProviderChanged(current, event)
-}
-
 func providerHostRuntimeFixture([]string) int {
 	return serveRuntimeFixture(nil, func(_ context.Context, request c.Request) (any, error) {
 		raw, _ := json.Marshal(request)
@@ -305,15 +282,18 @@ func providerHostRuntimeFixture([]string) int {
 // account list cannot be treated as an empty or successful account selection.
 func TestProviderHostRPCPreservesOwnership(t *testing.T) {
 	client := requireRuntimeFixture(t, "provider-host")
-	owner := NewConnection()
-	defer owner.Close()
-	if err := owner.Ready(client); err != nil {
-		t.Fatal(err)
+	// The settings page sends these account methods through the same envelope.
+	account := func(ctx context.Context, host c.ExecutionHost, method string, input, result any) error {
+		raw, err := client.RequestHostProvider(ctx, host, method, input)
+		if err != nil {
+			return err
+		}
+		return json.Unmarshal(raw, result)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	for _, id := range []string{"remote-a", "remote-b"} {
-		values, err := owner.ListHostProviderAccounts(ctx, c.ExecutionHost{Kind: "ssh", ConnectionProfileID: &id})
+		values, err := client.ListHostProviderAccounts(ctx, c.ExecutionHost{Kind: "ssh", ConnectionProfileID: &id})
 		if err != nil || len(values) != 1 || values[0].ProviderInstanceID != id {
 			t.Fatalf("host %s lost: %v %v", id, values, err)
 		}
@@ -324,22 +304,24 @@ func TestProviderHostRPCPreservesOwnership(t *testing.T) {
 
 		host := c.ExecutionHost{Kind: "ssh", ConnectionProfileID: &id}
 		input := c.ProviderAccountMutationInput{ProviderInstanceID: id}
-		login, err := owner.AddHostProviderAccount(ctx, host, c.ProviderAccountAddInput{ProviderInstanceID: id})
+		var login c.ProviderAccountLoginResult
+		err = account(ctx, host, "provider.accounts.add", c.ProviderAccountAddInput{ProviderInstanceID: id}, &login)
 		if err != nil || login.Status != "completed" || login.State.ProviderInstanceID != id {
 			t.Fatal("remote login changed host", err)
 		}
-		login, err = owner.ReauthenticateHostProviderAccount(ctx, host, c.ProviderAccountTargetInput{ProviderInstanceID: id, AccountID: "12345678-1234-4234-8234-123456789abc"})
+		login = c.ProviderAccountLoginResult{}
+		err = account(ctx, host, "provider.accounts.reauthenticate", c.ProviderAccountTargetInput{ProviderInstanceID: id, AccountID: "12345678-1234-4234-8234-123456789abc"}, &login)
 		if err != nil || login.State.ProviderInstanceID != id {
 			t.Fatal("remote reauthentication changed host", err)
 		}
-		progress, err := owner.HostProviderAccountLoginProgress(ctx, host, input)
+		progress, err := client.HostProviderAccountLoginProgress(ctx, host, input)
 		if err != nil || progress.Text != id || !progress.Active {
 			t.Fatal("remote login progress changed host", err)
 		}
-		if err := owner.SendHostProviderAccountLoginInput(ctx, host, c.ProviderAccountLoginInput{ProviderInstanceID: id, Value: id}); err != nil {
+		if err := client.SendHostProviderAccountLoginInput(ctx, host, c.ProviderAccountLoginInput{ProviderInstanceID: id, Value: id}); err != nil {
 			t.Fatal(err)
 		}
-		cancelled, err := owner.CancelHostProviderAccountLogin(ctx, host, input)
+		cancelled, err := client.CancelHostProviderAccountLogin(ctx, host, input)
 		if err != nil || !cancelled.Cancelled {
 			t.Fatal("remote cancellation lost", err)
 		}
@@ -347,44 +329,36 @@ func TestProviderHostRPCPreservesOwnership(t *testing.T) {
 
 	remoteID := "remote-a"
 	selectedID := "12345678-1234-4234-8234-123456789abc"
-	selectedState, err := owner.SelectHostProviderAccount(ctx, c.ExecutionHost{Kind: "ssh", ConnectionProfileID: &remoteID}, c.ProviderAccountSelectionInput{ProviderInstanceID: remoteID, AccountID: &selectedID})
+	remoteHost := c.ExecutionHost{Kind: "ssh", ConnectionProfileID: &remoteID}
+	var selectedState c.ProviderAccountState
+	err := account(ctx, remoteHost, "provider.accounts.select", c.ProviderAccountSelectionInput{ProviderInstanceID: remoteID, AccountID: &selectedID}, &selectedState)
 	if err != nil || selectedState.ActiveAccountID == nil || *selectedState.ActiveAccountID != selectedID {
 		t.Fatal("host-scoped account selection lost", err)
 	}
-	selectedState, err = owner.SelectHostProviderAccount(ctx, c.ExecutionHost{Kind: "ssh", ConnectionProfileID: &remoteID}, c.ProviderAccountSelectionInput{ProviderInstanceID: remoteID})
+	selectedState = c.ProviderAccountState{}
+	err = account(ctx, remoteHost, "provider.accounts.select", c.ProviderAccountSelectionInput{ProviderInstanceID: remoteID}, &selectedState)
 	if err != nil || selectedState.ActiveAccountID != nil {
 		t.Fatal("explicit remote system selection lost", err)
 	}
 
-	removedState, err := owner.RemoveHostProviderAccount(ctx, c.ExecutionHost{Kind: "ssh", ConnectionProfileID: &remoteID}, c.ProviderAccountTargetInput{ProviderInstanceID: remoteID, AccountID: selectedID})
+	var removedState c.ProviderAccountState
+	err = account(ctx, remoteHost, "provider.accounts.remove", c.ProviderAccountTargetInput{ProviderInstanceID: remoteID, AccountID: selectedID}, &removedState)
 	if err != nil || removedState.ProviderInstanceID != remoteID || removedState.ActiveAccountID != nil {
 		t.Fatal("remote removal response lost", err)
 	}
-	if _, err = owner.ListHostProviderAccounts(ctx, c.ExecutionHost{Kind: "ssh"}); err == nil {
+	if _, err = client.ListHostProviderAccounts(ctx, c.ExecutionHost{Kind: "ssh"}); err == nil {
 		t.Fatal("missing SSH owner accepted")
 	}
 	malformed := "malformed"
-	if _, err = owner.ListHostProviderAccounts(ctx, c.ExecutionHost{Kind: "ssh", ConnectionProfileID: &malformed}); err == nil {
+	if _, err = client.ListHostProviderAccounts(ctx, c.ExecutionHost{Kind: "ssh", ConnectionProfileID: &malformed}); err == nil {
 		t.Fatal("malformed account selection accepted")
 	}
-	values, err := owner.ListHostProviderAccounts(ctx, c.ExecutionHost{Kind: "local"})
+	values, err := client.ListHostProviderAccounts(ctx, c.ExecutionHost{Kind: "local"})
 	if err != nil || len(values) != 1 || values[0].ProviderInstanceID != "local" {
 		t.Fatalf("explicit local request failed: %v", err)
 	}
 
-	remote, binding := "worktree-host", "worktree-binding"
-	worktree := c.Worktree{ID: "worktree", ProjectID: "project", BindingID: &binding}
-	state := app.NewHostProviderState(ctx, owner, func() []c.ProjectWithWorktrees {
-		return []c.ProjectWithWorktrees{{Project: c.Project{ID: "project"}, Worktrees: []c.Worktree{worktree}, HostBindings: &[]c.ProjectHostBinding{{ID: binding, Host: c.ExecutionHost{Kind: "ssh", ConnectionProfileID: &remote}}}}}
-	})
-	if err := state.Load(ctx, worktree); err != nil {
-		t.Fatal(err)
-	}
-	snapshot, accounts := state.Snapshot()
-	if snapshot.WorktreeEntries[worktree.ID] == nil || len(accounts[worktree.ID]) != 1 || accounts[worktree.ID][0].ProviderInstanceID != remote {
-		t.Fatal("Worktree loader did not retain explicit remote account ownership")
-	}
-	entries, err := owner.ListHostProviders(ctx, c.ExecutionHost{Kind: "local"})
+	entries, err := client.ListHostProviders(ctx, c.ExecutionHost{Kind: "local"})
 	if err != nil || entries == nil || len(entries) != 0 {
 		t.Fatalf("empty Provider list lost: %v", err)
 	}
@@ -476,11 +450,11 @@ printf '%s' '{"email":"rpc-login@example.com","account_id":"rpc-worktree"}' > "$
 	if err != nil || progress.Active || progress.Text != "" {
 		t.Fatal("completed RPC login retained progress", err)
 	}
-	cancelled, err := client.CancelProviderAccountLogin(ctx, mutation)
+	cancelled, err := client.CancelHostProviderAccountLogin(ctx, c.ExecutionHost{Kind: "local"}, mutation)
 	if err != nil || cancelled.Cancelled {
 		t.Fatal("completed RPC login remained cancellable", err)
 	}
-	if err := client.SendProviderAccountLoginInput(ctx, c.ProviderAccountLoginInput{ProviderInstanceID: config.InstanceID, Value: "late"}); err == nil {
+	if err := client.SendHostProviderAccountLoginInput(ctx, c.ExecutionHost{Kind: "local"}, c.ProviderAccountLoginInput{ProviderInstanceID: config.InstanceID, Value: "late"}); err == nil {
 		t.Fatal("completed RPC login accepted input")
 	}
 	if _, err := client.RemoveProviderAccount(ctx, c.ProviderAccountTargetInput{ProviderInstanceID: config.InstanceID, AccountID: added}); err != nil {
@@ -515,7 +489,7 @@ printf '%s' '{"email":"rpc-login@example.com","account_id":"rpc-worktree"}' > "$
 		t.Fatal("failed teardown removed account directory", err)
 	}
 	host := "unexpected-remote"
-	if _, err := client.RemoveHostProviderAccount(ctx, c.ExecutionHost{Kind: "ssh", ConnectionProfileID: &host}, c.ProviderAccountTargetInput{ProviderInstanceID: config.InstanceID, AccountID: id}); err == nil {
+	if _, err := client.RequestHostProvider(ctx, c.ExecutionHost{Kind: "ssh", ConnectionProfileID: &host}, "provider.accounts.remove", c.ProviderAccountTargetInput{ProviderInstanceID: config.InstanceID, AccountID: id}); err == nil {
 		t.Fatal("unrouted remote deletion executed locally")
 	}
 	if err := os.Remove(filepath.Join(root, "fail-teardown")); err != nil {

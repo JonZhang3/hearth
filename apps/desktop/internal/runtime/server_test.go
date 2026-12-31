@@ -32,7 +32,7 @@ func TestRuntimeIndependentRequestsAndDrain(t *testing.T) {
 	}()
 	done := make(chan error, 1)
 	go func() {
-		done <- serveRequests(context.Background(), input, receive, func(ctx context.Context, r contracts.Request) (any, error) {
+		done <- serveRequestsWithEvents(context.Background(), input, receive, func(ctx context.Context, r contracts.Request) (any, error) {
 			if r.ID == "slow" {
 				select {
 				case <-slow:
@@ -41,7 +41,7 @@ func TestRuntimeIndependentRequestsAndDrain(t *testing.T) {
 				}
 			}
 			return r.ID, nil
-		})
+		}, nil)
 	}()
 	go func() {
 		encoder := json.NewEncoder(send)
@@ -103,11 +103,11 @@ func TestRuntimeTerminationCancelsActiveWork(t *testing.T) {
 	started := make(chan struct{})
 	done := make(chan error, 1)
 	go func() {
-		done <- serveRequests(ctx, input, io.Discard, func(ctx context.Context, _ contracts.Request) (any, error) {
+		done <- serveRequestsWithEvents(ctx, input, io.Discard, func(ctx context.Context, _ contracts.Request) (any, error) {
 			close(started)
 			<-ctx.Done()
 			return nil, ctx.Err()
-		})
+		}, nil)
 	}()
 	if err := json.NewEncoder(send).Encode(contracts.Request{Kind: "request", ID: "active"}); err != nil {
 		t.Fatal(err)
@@ -151,7 +151,7 @@ func TestRuntimeTerminationWithStalledOutput(t *testing.T) {
 	defer cancel()
 	done := make(chan error, 1)
 	go func() {
-		done <- serveRequests(ctx, input, output, func(context.Context, contracts.Request) (any, error) { return "reply", nil })
+		done <- serveRequestsWithEvents(ctx, input, output, func(context.Context, contracts.Request) (any, error) { return "reply", nil }, nil)
 	}()
 	if err := json.NewEncoder(send).Encode(contracts.Request{Kind: "request", ID: "blocked-output"}); err != nil {
 		t.Fatal(err)

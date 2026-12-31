@@ -487,7 +487,7 @@ func TestChatMovesToTheNextAccountAtItsLimit(t *testing.T) {
 			// A switch by hand is noted once a message runs on that account,
 			// and tells itself from the one a limit made.
 			interaction := "default"
-			if _, err := service.UpdateConfiguration(c.ChatThreadConfigurationInput{ThreadID: "chat", ProviderInstanceID: kind, ModelID: *done.Thread.ModelID, InteractionMode: &interaction, ProviderAccountID: json.RawMessage("null")}); err != nil {
+			if _, err := service.updateConfiguration(context.Background(), c.ChatThreadConfigurationInput{ThreadID: "chat", ProviderInstanceID: kind, ModelID: *done.Thread.ModelID, InteractionMode: &interaction, ProviderAccountID: json.RawMessage("null")}); err != nil {
 				t.Fatal(err)
 			}
 			replies := len(assistantReplies(done))
@@ -579,7 +579,7 @@ func TestAccountChosenDuringATurnStartsWithTheNext(t *testing.T) {
 				return native != nil && snapshot.Thread.LastAcceptedAccountID != nil
 			})
 			interaction := "default"
-			chosen, err := service.UpdateConfiguration(c.ChatThreadConfigurationInput{ThreadID: "chat", ProviderInstanceID: kind, ModelID: *running.Thread.ModelID, InteractionMode: &interaction, ProviderAccountID: json.RawMessage("null")})
+			chosen, err := service.updateConfiguration(context.Background(), c.ChatThreadConfigurationInput{ThreadID: "chat", ProviderInstanceID: kind, ModelID: *running.Thread.ModelID, InteractionMode: &interaction, ProviderAccountID: json.RawMessage("null")})
 			if err != nil || chosen.Thread.Status != "running" {
 				t.Fatal("an account could not be chosen during a Turn", err)
 			}

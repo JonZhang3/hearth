@@ -39,6 +39,3 @@ func (t *Theme) BreadcrumbSeparator(ctx *n.Context, content func()) n.Element {
 	})
 	return e
 }
-func (t *Theme) BreadcrumbEllipsis(ctx *n.Context) n.Element {
-	return n.Box(ctx).Size(20, 20).Center().AccessHidden(true).IgnoreInput(true).Children(func() { n.Icon(ctx, icons.Get("MoreHorizontalCircle01Icon", true)).Size(16, 16) })
-}

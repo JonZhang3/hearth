@@ -125,32 +125,6 @@ func DiscoverSSHHostsInExpandedConfig(contents, home, defaultUsername string, ex
 	}
 	return result
 }
-func FilterSSHConfigHosts(discovered []c.SSHConfigHostSummary, query string) (*c.SSHConfigHostListResult, error) {
-	query = strings.ToLower(strings.Trim(query, sshWhitespace))
-	result := c.SSHConfigHostListResult{Hosts: []c.SSHConfigHostSummary{}, TotalHostCount: len(discovered)}
-	for _, host := range discovered {
-		if query != "" && !strings.Contains(strings.ToLower(host.Alias), query) && !strings.Contains(strings.ToLower(host.Hostname), query) && !strings.Contains(strings.ToLower(host.Username), query) {
-			continue
-		}
-		result.MatchCount++
-		if len(result.Hosts) < 100 {
-			result.Hosts = append(result.Hosts, host)
-		}
-	}
-	result.HasMore = result.MatchCount > len(result.Hosts)
-	raw, err := json.Marshal(result)
-	if err != nil {
-		return nil, err
-	}
-	return c.ParseSSHConfigHostListResult(raw)
-}
-
-// ImportDiscoveredConfig applies the original explicit-import policy. Discovery
-// must complete first; parse/read failures must not turn into an empty success.
-// Import incrementally updates or adds hosts.
-func (m *SSHTargetManager) ImportDiscoveredConfig(hosts []c.SSHConfigHostSummary, aliases []string) (*c.SSHTargetImportResult, error) {
-	return m.importDiscoveredConfig(hosts, aliases, nil)
-}
 func (m *SSHTargetManager) importDiscoveredConfig(hosts []c.SSHConfigHostSummary, aliases []string, reserve func(string) (func(), error)) (*c.SSHTargetImportResult, error) {
 	// Serialize alias lookup and upsert so overlapping imports retain a single profile ID.
 	m.mu.Lock()

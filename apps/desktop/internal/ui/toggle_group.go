@@ -48,19 +48,6 @@ func (t *Theme) ToggleGroupSingle(c *n.Context, value *string, items []ToggleGro
 	})
 }
 
-// ToggleGroupMultiple changes only the selected item; keyboard navigation moves
-// focus without silently enabling another formatting or filtering action.
-func (t *Theme) ToggleGroupMultiple(c *n.Context, values *[]string, items []ToggleGroupItem, o ToggleGroupOptions) n.Element {
-	return t.toggleGroup(c, *values, items, o, true, func(next []string) {
-		if !o.Controlled {
-			*values = slices.Clone(next)
-		}
-		if o.OnValueChange != nil {
-			o.OnValueChange(next)
-		}
-	})
-}
-
 func (t *Theme) toggleGroup(c *n.Context, values []string, items []ToggleGroupItem, o ToggleGroupOptions, multiple bool, change func([]string)) n.Element {
 	spacing := float32(2)
 	if o.Spacing != nil {

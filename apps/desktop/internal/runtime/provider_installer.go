@@ -12,12 +12,6 @@ import (
 	c "github.com/JonZhang3/hearth/internal/contracts"
 )
 
-// RunProviderInstaller is the confirmed operation's script runner. It
-// completes bounded download before preparing environment or starting the process.
-// The caller owns method allowlisting, confirmation and post-install probing.
-func RunProviderInstaller(command ProviderMaintenanceCommand, config c.ProviderInstanceConfig) (ProviderMaintenanceOutput, error) {
-	return runProviderInstaller(nil, command, config)
-}
 func runProviderInstaller(client *http.Client, command ProviderMaintenanceCommand, config c.ProviderInstanceConfig) (ProviderMaintenanceOutput, error) {
 	if command.ScriptURL == nil || *command.ScriptURL == "" {
 		return ProviderMaintenanceOutput{}, errors.New("installer script URL is required")

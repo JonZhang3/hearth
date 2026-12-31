@@ -52,20 +52,3 @@ type SSHConfigHostSummary struct {
 	ProxyJump       *string `json:"proxyJump,omitempty"`
 	AlreadyImported bool    `json:"alreadyImported"`
 }
-type SSHConfigHostListResult struct {
-	Hosts          []SSHConfigHostSummary `json:"hosts"`
-	MatchCount     int                    `json:"matchCount"`
-	TotalHostCount int                    `json:"totalHostCount"`
-	HasMore        bool                   `json:"hasMore"`
-}
-
-func ParseSSHConfigHostListResult(data []byte) (*SSHConfigHostListResult, error) {
-	o := readSchemaObject(data)
-	result := &SSHConfigHostListResult{Hosts: []SSHConfigHostSummary{}, MatchCount: int(o.number("matchCount", 0, 9007199254740991, true)), TotalHostCount: int(o.number("totalHostCount", 0, 9007199254740991, true)), HasMore: o.boolean("hasMore")}
-	for index, raw := range o.array("hosts", 0, 100) {
-		host := readSchemaObject(raw)
-		result.Hosts = append(result.Hosts, SSHConfigHostSummary{Alias: host.safeSSHText("alias"), Hostname: host.safeSSHText("hostname"), Port: int(host.number("port", 1, 65535, true)), Username: host.safeSSHText("username"), IdentityFile: host.optionalSafeSSHText("identityFile"), ProxyCommand: host.optionalSafeSSHText("proxyCommand"), ProxyJump: host.optionalSafeSSHText("proxyJump"), AlreadyImported: host.boolean("alreadyImported")})
-		o.acceptIndex("hosts", index, host.err)
-	}
-	return result, o.err
-}

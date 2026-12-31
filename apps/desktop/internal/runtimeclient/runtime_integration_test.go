@@ -72,7 +72,7 @@ func TestRuntimeOwnsHostPolicyProtocol(t *testing.T) {
 	t.Setenv("CODEX_HOME", filepath.Join(home, ".codex"))
 	t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(home, ".claude"))
 	t.Setenv("PATH", t.TempDir())
-	client, err := Start(executable, "--data-root", data)
+	client, err := start(executable, nil, nil, "--data-root", data)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -106,12 +106,15 @@ func TestRuntimeOwnsHostPolicyProtocol(t *testing.T) {
 	if err != nil || len(accounts) != len(c.ProviderAccountKinds) {
 		t.Fatalf("production account inventory: %v (%d supported Providers)", err, len(accounts))
 	}
-	state, err := client.SelectHostProviderAccount(ctx, local, c.ProviderAccountSelectionInput{ProviderInstanceID: accounts[0].ProviderInstanceID})
-	if err != nil || state.ActiveAccountID != nil {
+	selected, err := client.RequestHostProvider(ctx, local, "provider.accounts.select", c.ProviderAccountSelectionInput{ProviderInstanceID: accounts[0].ProviderInstanceID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state, err := c.ParseProviderAccountState(selected); err != nil || state.ActiveAccountID != nil {
 		t.Fatalf("system account selection: %v", err)
 	}
 	foreign := uuid.NewString()
-	if _, err = client.SelectHostProviderAccount(ctx, local, c.ProviderAccountSelectionInput{ProviderInstanceID: accounts[0].ProviderInstanceID, AccountID: &foreign}); err == nil {
+	if _, err = client.RequestHostProvider(ctx, local, "provider.accounts.select", c.ProviderAccountSelectionInput{ProviderInstanceID: accounts[0].ProviderInstanceID, AccountID: &foreign}); err == nil {
 		t.Fatal("accepted an account with no local ownership")
 	}
 	remote := c.ExecutionHost{Kind: "ssh", ConnectionProfileID: &foreign}
@@ -192,13 +195,13 @@ func TestRuntimeRecoversCommittedChatAndRejectsInvalidStorage(t *testing.T) {
 			t.Fatalf("fresh database is not private: %v", err)
 		}
 	}
-	client, err := StartSupervisedWithMcpHost(executable, nil, "--data-root", data)
+	client, err := StartSupervisedWithHosts(executable, nil, nil, "--data-root", data)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(client.Close)
 	project := addTestFolder(t, client, filepath.Join(t.TempDir(), "storage"), true)
-	active, err := app.NewProjectActivation(client).ActivateProject(ctx, project.Project.ID)
+	active, err := app.NewProjectActivation(client).ActivateProjectWhileCurrent(ctx, project.Project.ID, func() bool { return true })
 	if err != nil || active == nil || active.Session == nil {
 		t.Fatalf("Worktree activation failed: %v", err)
 	}
@@ -272,7 +275,7 @@ func TestRuntimeRecoversCommittedChatAndRejectsInvalidStorage(t *testing.T) {
 			if err := os.WriteFile(filename, []byte(scenario.contents), 0600); err != nil {
 				t.Fatal(err)
 			}
-			child, err := StartSupervisedWithMcpHost(executable, nil, "--data-root", root)
+			child, err := StartSupervisedWithHosts(executable, nil, nil, "--data-root", root)
 			if child != nil {
 				child.Close()
 			}
@@ -313,7 +316,7 @@ func TestRuntimeRecoversCommittedChatAndRejectsInvalidStorage(t *testing.T) {
 			if err := errors.Join(err, db.Close()); err != nil {
 				t.Fatal(err)
 			}
-			child, err := StartSupervisedWithMcpHost(executable, nil, "--data-root", root)
+			child, err := StartSupervisedWithHosts(executable, nil, nil, "--data-root", root)
 			if child != nil {
 				child.Close()
 			}
@@ -337,7 +340,7 @@ func TestRuntimeRecoversCommittedChatAndRejectsInvalidStorage(t *testing.T) {
 		if err := errors.Join(err, db.Close()); err != nil {
 			t.Fatal(err)
 		}
-		child, err := StartSupervisedWithMcpHost(executable, nil, "--data-root", root)
+		child, err := StartSupervisedWithHosts(executable, nil, nil, "--data-root", root)
 		if child != nil {
 			child.Close()
 		}
@@ -364,7 +367,7 @@ func TestRuntimeRecoversCommittedChatAndRejectsInvalidStorage(t *testing.T) {
 				t.Fatal(err)
 			}
 			t.Cleanup(func() { _ = os.Chmod(filename, 0600) })
-			child, err := StartSupervisedWithMcpHost(executable, nil, "--data-root", root)
+			child, err := StartSupervisedWithHosts(executable, nil, nil, "--data-root", root)
 			if child != nil {
 				child.Close()
 			}
@@ -453,11 +456,11 @@ esac
 			}
 		}
 		if code == "" {
-			cancelled, err := client.CancelProviderAccountLogin(ctx, input)
+			cancelled, err := client.CancelHostProviderAccountLogin(ctx, c.ExecutionHost{Kind: "local"}, input)
 			if err != nil || !cancelled.Cancelled {
 				t.Fatalf("login did not cancel: %v", err)
 			}
-		} else if err := client.SendProviderAccountLoginInput(ctx, c.ProviderAccountLoginInput{ProviderInstanceID: instance, Value: code}); err != nil {
+		} else if err := client.SendHostProviderAccountLoginInput(ctx, c.ExecutionHost{Kind: "local"}, c.ProviderAccountLoginInput{ProviderInstanceID: instance, Value: code}); err != nil {
 			t.Fatal(err)
 		}
 		select {
@@ -537,7 +540,7 @@ func TestRuntimeProjectCreationCloneAndActivation(t *testing.T) {
 	t.Setenv("USERPROFILE", os.Getenv("HOME"))
 	t.Setenv("SHELL", "/bin/sh")
 	data := t.TempDir()
-	client, err := Start(executable, "--data-root", data)
+	client, err := start(executable, nil, nil, "--data-root", data)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -574,7 +577,7 @@ func TestRuntimeProjectCreationCloneAndActivation(t *testing.T) {
 	}
 activated:
 	owner := app.NewProjectActivation(client)
-	result, err := owner.ActivateProject(ctx, cloned.Project.ID)
+	result, err := owner.ActivateProjectWhileCurrent(ctx, cloned.Project.ID, func() bool { return true })
 	if err != nil || result == nil || result.Session == nil {
 		t.Fatal("activation unavailable", err)
 	}
@@ -699,7 +702,7 @@ activated:
 		t.Fatal("removing from the sidebar deleted the checkout", err)
 	}
 	client.Close()
-	restarted, err := Start(executable, "--data-root", data)
+	restarted, err := start(executable, nil, nil, "--data-root", data)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -727,7 +730,7 @@ func verifyNavigationRetainsResources(t *testing.T, ctx context.Context, client 
 	if runtime.GOOS == "windows" {
 		return
 	}
-	first, err := owner.ActivateProject(ctx, firstProject)
+	first, err := owner.ActivateProjectWhileCurrent(ctx, firstProject, func() bool { return true })
 	if err != nil {
 		t.Fatal(err)
 	}

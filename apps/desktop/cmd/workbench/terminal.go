@@ -272,12 +272,6 @@ func (s *terminalStream) Write(p []byte) (int, error) {
 	return written, nil
 }
 
-func (s *terminalStream) ResizePixels(cols, rows, cellWidth, cellHeight int) error {
-	input := s.input
-	input.Cols, input.Rows, input.CellWidth, input.CellHeight = cols, rows, cellWidth, cellHeight
-	return s.request("resize", input, nil)
-}
-
 func terminalColors(theme *terminal.Theme) *c.TerminalColors {
 	rgb := func(color n.Color) [3]uint8 { return [3]uint8{color.R, color.G, color.B} }
 	colors := &c.TerminalColors{
@@ -287,12 +281,6 @@ func terminalColors(theme *terminal.Theme) *c.TerminalColors {
 		colors.Palette[i] = rgb(color)
 	}
 	return colors
-}
-
-func (s *terminalStream) UseTheme(theme *terminal.Theme) error {
-	input := s.input
-	input.Colors = terminalColors(theme)
-	return s.request("theme", input, nil)
 }
 
 func (s *terminalStream) Close() error {

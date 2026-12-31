@@ -47,9 +47,6 @@ func (r *FileHostRouter) Handle(ctx context.Context, request c.Request) (any, er
 	if err != nil {
 		return nil, err
 	}
-	if request.Method == "files.preview.closeOwner" {
-		return nil, r.closeOwner(ctx, input.OwnerID)
-	}
 	profile := ""
 	var previous remoteFilePreview
 	var retained bool
@@ -327,22 +324,6 @@ func (r *FileHostRouter) releasePreview(ctx context.Context, id string, grant re
 	}
 	r.forgetPreview(id, grant)
 	return nil
-}
-func (r *FileHostRouter) closeOwner(ctx context.Context, owner string) error {
-	r.local.ClosePreviewOwner(owner)
-	r.mu.Lock()
-	grants := map[string]remoteFilePreview{}
-	for id, p := range r.previews {
-		if p.owner == owner {
-			grants[id] = p
-		}
-	}
-	r.mu.Unlock()
-	var failure error
-	for id, p := range grants {
-		failure = errors.Join(failure, r.releasePreview(ctx, id, p))
-	}
-	return failure
 }
 func (r *FileHostRouter) releaseWatch(ctx context.Context, key string, watch *remoteFileWatch) error {
 	done, err := r.changeWatches(ctx, watch.profile)

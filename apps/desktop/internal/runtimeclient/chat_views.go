@@ -100,41 +100,6 @@ func (client *Client) ListDirtyDrafts(ctx context.Context) ([]c.FileDraftRef, er
 	}
 	return c.ParseDirtyDraftRefs(raw)
 }
-func (owner *Connection) GetChatView(ctx context.Context, id string) (*c.ChatView, error) {
-	client, err := owner.Require(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return client.GetChatView(ctx, id)
-}
-func (owner *Connection) UpdateChatView(ctx context.Context, session *c.ChatView) (*c.ChatView, error) {
-	client, err := owner.Require(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return client.UpdateChatView(ctx, session)
-}
-func (owner *Connection) GetApplicationSession(ctx context.Context) (*c.ApplicationSession, error) {
-	client, err := owner.Require(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return client.GetApplicationSession(ctx)
-}
-func (owner *Connection) UpdateApplicationSession(ctx context.Context, session *c.ApplicationSession) (*c.ApplicationSession, error) {
-	client, err := owner.Require(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return client.UpdateApplicationSession(ctx, session)
-}
-func (owner *Connection) ListDirtyDrafts(ctx context.Context) ([]c.FileDraftRef, error) {
-	client, err := owner.Require(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return client.ListDirtyDrafts(ctx)
-}
 
 // InspectChatEnding lists what goes away when a Chat's view does: unsaved
 // files, running Terminals and the services it started.

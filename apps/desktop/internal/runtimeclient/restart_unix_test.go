@@ -68,7 +68,12 @@ func managedRuntimeFixture(args []string) int {
 	sessionAPI := hearthruntime.NewSessionService(sessions, &hearthruntime.RetiredTerminalTabs{})
 	var hostPower c.ProviderHostPowerState
 	var powerMu sync.Mutex
-	err = hearthruntime.ServeContext(ctx, os.Stdin, os.Stdout, func(_ context.Context, request c.Request) (any, error) {
+	bus, err := hearthruntime.NewRuntimeEventBus("fixture")
+	if err != nil {
+		return 6
+	}
+	defer bus.Close()
+	err = hearthruntime.ServeContextWithEvents(ctx, os.Stdin, os.Stdout, bus, func(_ context.Context, request c.Request) (any, error) {
 		switch request.Method {
 		case "provider.hostPower.update":
 			power, err := c.ParseProviderHostPowerState(request.Params)

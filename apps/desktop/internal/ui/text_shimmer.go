@@ -26,13 +26,6 @@ func ColorEffect(pos vec2, color vec4) vec4 {
  return vec4(tint.rgb * tint.a * color.a, tint.a * color.a)
 }`)
 
-// TextShimmer draws a repeating 110-degree gradient at twice the text width.
-// Zero duration uses its 2.5-second default. The caller can style the returned
-// text normally; the effect changes only painted glyph colors.
-func (t *Theme) TextShimmer(ctx *n.Context, label string, duration time.Duration) n.Element {
-	return t.textShimmer(ctx, label, duration, t.Tokens.Color("muted-foreground"), t.Tokens.Color("foreground"))
-}
-
 var (
 	textShimmerPhase      = textShimmerEffect.Uniform("Phase")
 	textShimmerMuted      = textShimmerEffect.Uniform("Muted")

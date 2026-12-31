@@ -360,7 +360,7 @@ func TestRegistrySettingsListUsesOwnedCapturedState(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = state.ListSettings(); err == nil {
+	if _, err = state.listSettings(false); err == nil {
 		t.Fatal("missing active adapter replaced with synthetic readiness")
 	}
 	adapter := &ProviderProbeAdapter{InstanceID: "custom", Checking: func() c.ProviderSnapshot { return *checking }, Probe: func(context.Context) (c.ProviderSnapshot, error) {
@@ -370,11 +370,10 @@ func TestRegistrySettingsListUsesOwnedCapturedState(t *testing.T) {
 	if err = state.ReplaceAdapter(configs[0], adapter, nil); err != nil {
 		t.Fatal(err)
 	}
-	result, err := state.HandleList(context.Background(), c.Request{Method: "provider.list", Params: json.RawMessage(`{}`)})
+	entries, err := state.listSettings(false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	entries := result.([]c.ProviderSettingsEntry)
 	if len(entries) != 2 || entries[1].Snapshot == nil || len(entries[1].Config.EnvironmentVariables) != 1 {
 		t.Fatal("settings lost the configured instance", entries)
 	}
@@ -384,7 +383,7 @@ func TestRegistrySettingsListUsesOwnedCapturedState(t *testing.T) {
 	}
 	entries[1].Snapshot.Models[0].ID = "caller-mutated"
 	entries[1].Config.EnvironmentVariables[0].Name = "CALLER_NAME"
-	again, err := state.ListSettings()
+	again, err := state.listSettings(false)
 	if err != nil || again[1].Snapshot.Models[0].ID != "known" || again[1].Config.EnvironmentVariables[0].Name != "API_KEY" {
 		t.Fatal("returned settings aliased Runtime data", again, err)
 	}
@@ -413,7 +412,7 @@ func TestRegistryDeleteRecreateRevokesOldInstanceAuthority(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	state, err := NewProviderRegistryState(storage, []c.ProviderInstanceConfig{*config}, "en-US")
+	state, err := newProviderRegistryState(storage, []c.ProviderInstanceConfig{*config}, "en-US", nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -444,9 +443,7 @@ func TestRegistryDeleteRecreateRevokesOldInstanceAuthority(t *testing.T) {
 	oldDone := make(chan struct{})
 	go func() { _, _ = state.ProbeTasks().Probe(context.Background(), old); close(oldDone) }()
 	<-entered
-	state.RevokeAdapterState("custom")
-	obsoleteInstall, err := state.PreparedAdapterGeneration("custom")
-	if err != nil {
+	if err = state.ReplaceAdapter(*config, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	retained, err := state.Config("custom")
@@ -459,7 +456,7 @@ func TestRegistryDeleteRecreateRevokesOldInstanceAuthority(t *testing.T) {
 	if err = state.ForgetConfiguration("custom"); err != nil {
 		t.Fatal(err)
 	}
-	if selected, err := state.FirstOperationalSelection(); err != nil || selected != nil {
+	if selected, err := firstOperationalSelection(state); err != nil || selected != nil {
 		t.Fatal("removed instance selected as fallback", selected, err)
 	}
 	recreated := *config
@@ -474,21 +471,10 @@ func TestRegistryDeleteRecreateRevokesOldInstanceAuthority(t *testing.T) {
 	freshSnapshot.DisplayName = "Recreated"
 	freshSnapshot.Models[0].ID = "fresh"
 	fresh := &ProviderProbeAdapter{InstanceID: "custom", Checking: checking, Probe: func(context.Context) (c.ProviderSnapshot, error) { return freshSnapshot, nil }}
-	state.AdvanceDisposedGeneration("custom")
-	currentInstall, err := state.PreparedAdapterGeneration("custom")
-	if err != nil {
+	if err := state.ReplaceAdapter(recreated, fresh, nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := state.InstallPreparedAdapter(*config, old, nil, obsoleteInstall); err == nil {
-		t.Fatal("old factory work replaced recreated instance")
-	}
-	if err := state.InstallPreparedAdapter(recreated, fresh, nil, currentInstall); err != nil {
-		t.Fatal(err)
-	}
-	if err := state.InstallPreparedAdapter(*config, old, nil, currentInstall); err == nil {
-		t.Fatal("reused install token replaced live adapter")
-	}
-	if selected, err := state.FirstOperationalSelection(); err != nil || selected != nil {
+	if selected, err := firstOperationalSelection(state); err != nil || selected != nil {
 		t.Fatal("recreated instance inherited execution proof", selected, err)
 	}
 	if _, err = state.ProbeTasks().Probe(context.Background(), fresh); err != nil {
@@ -497,7 +483,7 @@ func TestRegistryDeleteRecreateRevokesOldInstanceAuthority(t *testing.T) {
 	close(release)
 	<-exited
 	<-oldDone
-	selected, err := state.FirstOperationalSelection()
+	selected, err := firstOperationalSelection(state)
 	if err != nil || selected == nil || selected.Model != "fresh" {
 		t.Fatal("old result replaced new instance authority", selected, err)
 	}
@@ -579,7 +565,7 @@ func TestRegistryStopBackgroundRejectsLateProbeCommit(t *testing.T) {
 	if err != nil || cache == nil || cache.Snapshot.Models[0].ID != "verified" {
 		t.Fatal("shutdown probe replaced durable model", cache, err)
 	}
-	selection, err := state.FirstOperationalSelection()
+	selection, err := firstOperationalSelection(state)
 	if err != nil || selection == nil || selection.Model != "verified" {
 		t.Fatal("shutdown erased established proof", selection, err)
 	}
@@ -587,119 +573,6 @@ func TestRegistryStopBackgroundRejectsLateProbeCommit(t *testing.T) {
 	if err != nil || settings.DefaultChatModel != nil {
 		t.Fatal("a probe wrote the default model", settings, err)
 	}
-}
-
-// Cached models cannot establish execution proof during installation; only a
-// live probe after event subscription can. Cache failure retains the
-// installed adapter for subsequent recovery rather than silently replacing it.
-func TestRegistryInstallerRequiresLiveProbeForExecutionProof(t *testing.T) {
-	t.Parallel()
-	storage, _ := sqliteFixture(t)
-	config, err := c.ParseProviderInstanceConfig([]byte(`{"instanceId":"install","kind":"codex","displayName":"Current","enabled":true,"binaryPath":"codex","homePath":"~/.codex-install"}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := storage.UpsertProvider(*config); err != nil {
-		t.Fatal(err)
-	}
-	cached, err := c.ParseProviderSnapshot([]byte(`{"instanceId":"install","kind":"codex","displayName":"Cached","status":"ready","installed":true,"auth":{"status":"authenticated"},"version":null,"models":[{"id":"cached","name":"Cached"}],"capabilities":{"provider":"codex","resume":true,"features":[]},"checkedAt":"2026-11-07T00:00:00Z"}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	fingerprint, err := ProviderModelCatalogFingerprint(*config)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := storage.SaveProviderSnapshotCache(c.ProviderSnapshotCache{InstanceID: config.InstanceID, Kind: config.Kind, ConfigFingerprint: fingerprint, Snapshot: *cached, CheckedAt: cached.CheckedAt}); err != nil {
-		t.Fatal(err)
-	}
-	state, err := NewProviderRegistryState(storage, []c.ProviderInstanceConfig{*config}, "en-US")
-	if err != nil {
-		t.Fatal(err)
-	}
-	state.AdvanceDisposedGeneration(config.InstanceID)
-	generation, err := state.PreparedAdapterGeneration(config.InstanceID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	subscribed := false
-	live, _ := cloneRegistrySnapshot(*cached)
-	live.DisplayName = "Current"
-	live.Models[0].ID = "live"
-	adapter := &ProviderProbeAdapter{InstanceID: config.InstanceID, Checking: func() c.ProviderSnapshot {
-		copy := *cached
-		copy.DisplayName = "Current"
-		copy.Status = "checking"
-		return copy
-	}, Probe: func(context.Context) (c.ProviderSnapshot, error) {
-		if !subscribed {
-			t.Error("probe ran before event subscription")
-		}
-		return live, nil
-	}}
-	installer, err := NewProviderRegistryInstaller(state, storage, func(c.ProviderInstanceConfig) (*ProviderProbeAdapter, error) { return adapter, nil }, func(*ProviderProbeAdapter) error {
-		view, err := state.Capture()
-		if err != nil {
-			return err
-		}
-		if len(view) != 1 {
-			t.Error("installed instance missing from registry")
-		}
-		selected, err := state.FirstOperationalSelection()
-		if err != nil {
-			return err
-		}
-		if selected != nil {
-			t.Error("cached models became executable before live probe")
-		}
-		subscribed = true
-		return nil
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := installer.Install(*config, generation); err != nil {
-		t.Fatal(err)
-	}
-	selected, err := state.FirstOperationalSelection()
-	if err != nil || selected == nil || selected.Model != "live" {
-		t.Fatal("fresh probe did not establish execution proof", err)
-	}
-	state.ClearDisposedAdapter(config.InstanceID)
-	state.AdvanceDisposedGeneration(config.InstanceID)
-	generation, err = state.PreparedAdapterGeneration(config.InstanceID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	failure := errors.New("cache unavailable")
-	failed, err := NewProviderRegistryInstaller(state, failedInstallCache{ProviderCacheReader: storage, err: failure}, func(c.ProviderInstanceConfig) (*ProviderProbeAdapter, error) { return adapter, nil }, func(*ProviderProbeAdapter) error { t.Error("cache failure continued into subscription"); return nil })
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := failed.Install(*config, generation); !errors.Is(err, failure) {
-		t.Fatal("cache failure hidden", err)
-	}
-	if selected, err := state.FirstOperationalSelection(); err != nil || selected != nil {
-		t.Fatal("failed hydration retained prior execution proof", err)
-	}
-	if _, err := state.PreparedAdapterGeneration(config.InstanceID); err == nil {
-		t.Fatal("cache failure discarded installed adapter ownership")
-	}
-	if _, err := state.ProbeTasks().Probe(context.Background(), adapter); err != nil {
-		t.Fatal(err)
-	}
-	if selected, err := state.FirstOperationalSelection(); err != nil || selected == nil {
-		t.Fatal("installed adapter could not recover by live probe", err)
-	}
-}
-
-type failedInstallCache struct {
-	ProviderCacheReader
-	err error
-}
-
-func (f failedInstallCache) GetProviderSnapshotCache(string) (*c.ProviderSnapshotCache, error) {
-	return nil, f.err
 }
 
 // fakeCLI installs a stand-in for a Provider's CLI and returns its path. It is
@@ -1097,4 +970,13 @@ func TestProviderIsReadAsItsDefaultAccount(t *testing.T) {
 			t.Fatalf("%s was read in %q", kind, raw)
 		}
 	}
+}
+
+// firstOperationalSelection reads the model a new Chat gets without a choice.
+func firstOperationalSelection(state *ProviderRegistryState) (*c.ModelSelection, error) {
+	view, err := state.Capture()
+	if err != nil {
+		return nil, err
+	}
+	return view.FirstOperationalSelection(false), nil
 }

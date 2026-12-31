@@ -219,7 +219,7 @@ func TestSSHImportPreservesExistingProfileAndExplicitSelection(t *testing.T) {
 		t.Fatal(err)
 	}
 	discovered := DiscoverSSHHostsInExpandedConfig("Host prod\n HostName new.example\n User new-user\nHost other\n HostName other.example\n", "/isolated", "fallback", []c.SSHTarget{*original, *manual})
-	result, err := manager.ImportDiscoveredConfig(discovered, []string{"PROD"})
+	result, err := manager.importDiscoveredConfig(discovered, []string{"PROD"}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -321,10 +321,10 @@ func TestSSHImportReportsAnUnreadableConfig(t *testing.T) {
 	storage, _ := sqliteFixture(t)
 	manager := NewSSHTargetManager(storage)
 	dir := t.TempDir()
-	if result, err := manager.ImportConfig(NewSSHConfigDiscovery(filepath.Join(dir, "missing")), nil); err != nil || len(result.Targets) != 0 {
+	if result, err := manager.ImportConfigWithReservation(NewSSHConfigDiscovery(filepath.Join(dir, "missing")), nil, nil); err != nil || len(result.Targets) != 0 {
 		t.Fatal("a missing config is not empty", err)
 	}
-	_, err := manager.ImportConfig(NewSSHConfigDiscovery(dir), nil)
+	_, err := manager.ImportConfigWithReservation(NewSSHConfigDiscovery(dir), nil, nil)
 	requireSSHCode(t, err, "SSH_CONFIG_UNREADABLE")
 }
 

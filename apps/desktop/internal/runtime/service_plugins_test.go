@@ -223,7 +223,7 @@ func (f *servicePluginFixture) server(readOnly bool) *mcp.Server {
 // start does what the Runtime does when it starts, on the same data.
 func (f *servicePluginFixture) start(configs []c.ProviderInstanceConfig) {
 	f.t.Helper()
-	registry, err := NewProviderRegistryState(f.storage, configs, "en")
+	registry, err := newProviderRegistryState(f.storage, configs, "en", nil, nil)
 	if err != nil {
 		f.t.Fatal(err)
 	}
@@ -1446,7 +1446,7 @@ esac
 		t.Fatal(err)
 	}
 	cfg := c.ProviderInstanceConfig{InstanceID: "opencode", Kind: "opencode", DisplayName: "OpenCode", BinaryPath: binary, Enabled: true, LaunchArgs: []string{}, EnvironmentVariables: []c.ProviderEnvironmentVariable{}}
-	registry, err := NewProviderRegistryState(f.storage, []c.ProviderInstanceConfig{cfg}, "en")
+	registry, err := newProviderRegistryState(f.storage, []c.ProviderInstanceConfig{cfg}, "en", nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

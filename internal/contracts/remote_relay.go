@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 )
 
-const RemoteRelayProtocolVersion = 1
 const RemoteChatDeltaCapability = "chat-delta"
 const RemoteProviderLoginTimeoutMS = 620000
 const RemoteRequestMaxTimeoutMS = RemoteProviderLoginTimeoutMS

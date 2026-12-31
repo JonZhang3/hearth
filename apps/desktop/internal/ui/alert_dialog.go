@@ -41,12 +41,6 @@ func (t *Theme) AlertDialogTrigger(ctx *n.Context, open *bool, o ButtonOptions) 
 	return t.DialogTrigger(ctx, open, o)
 }
 
-// AlertDialogPortal and Overlay remain in the presenting native window.
-func (t *Theme) AlertDialogPortal(ctx *n.Context, content func()) { t.DialogPortal(ctx, content) }
-func (t *Theme) AlertDialogOverlay(ctx *n.Context, opacity float32) n.Element {
-	return t.DialogOverlay(ctx, opacity)
-}
-
 // AlertDialogHeader supports the source media column on desktop default alerts.
 func (t *Theme) AlertDialogHeader(ctx *n.Context, o AlertDialogOptions, media func(), content func()) n.Element {
 	width, _ := ctx.Size()

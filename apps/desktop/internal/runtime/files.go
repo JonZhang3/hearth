@@ -580,9 +580,6 @@ func (f *FileService) Handle(ctx context.Context, r c.Request) (result any, fail
 	case "files.preview.close":
 		f.ClosePreview(p.OwnerID, p.ResourceID)
 		return nil, nil
-	case "files.preview.closeOwner":
-		f.ClosePreviewOwner(p.OwnerID)
-		return nil, nil
 	case "files.read":
 		result, err := f.read(p.WorktreeID, p.RelativePath, p.RecoverText)
 		if errors.Is(err, os.ErrNotExist) {

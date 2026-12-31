@@ -37,15 +37,6 @@ func LanguageID(filename string) string {
 	return catalog.Languages["EXTENSIONS"][strings.TrimPrefix(strings.ToLower(path.Ext(base)), ".")]
 }
 
-// FenceLanguage resolves an explicit code-block language and its aliases.
-func FenceLanguage(name string) *editor.Language {
-	id := strings.ToLower(strings.TrimSpace(name))
-	if canonical := catalog.Languages["LANGUAGE_ALIASES"][id]; canonical != "" {
-		id = canonical
-	}
-	return language(id)
-}
-
 // FileLanguage keeps unknown filenames in plain text.
 func FileLanguage(filename string) *editor.Language {
 	return language(LanguageID(filename))

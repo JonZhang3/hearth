@@ -22,13 +22,6 @@ type ProviderRegistryState struct {
 	maintenance       func(c.ProviderInstanceConfig, *string) (*c.ProviderMaintenanceInfo, error)
 }
 
-// NewProviderRegistryState orders configurations using the original Registry
-// rules and the Runtime collation locale. Hydration and adapter installation are explicit subsequent
-// operations; persisted catalogs never establish live readiness by themselves.
-func NewProviderRegistryState(storage ProviderProbeStorage, ordered []c.ProviderInstanceConfig, locale string) (*ProviderRegistryState, error) {
-	return newProviderRegistryState(storage, ordered, locale, nil, nil)
-}
-
 // NewPublishingProviderRegistryState connects admitted durable probes to ordered
 // Runtime events. Maintenance must read its own cache without reentering this
 // state owner. Listeners run only after releasing the probe admission lock.
@@ -118,40 +111,6 @@ func (state *ProviderRegistryState) ProbeTasks() *ProviderProbeTasks { return st
 // A nil adapter represents the generation after removal/disable. Hydrated state
 // is presentation-only and must have been resolved for the supplied config.
 func (state *ProviderRegistryState) ReplaceAdapter(config c.ProviderInstanceConfig, adapter *ProviderProbeAdapter, hydrated *c.ProviderSnapshot) error {
-	return state.replaceAdapter(config, adapter, hydrated, nil, nil)
-}
-
-// PreparedAdapterGeneration captures the already advanced generation before
-// asynchronous factory/cache work. A later configuration change invalidates it.
-func (state *ProviderRegistryState) PreparedAdapterGeneration(instance string) (uint64, error) {
-	state.probes.mu.Lock()
-	defer state.probes.mu.Unlock()
-	slot := state.probes.slots[instance]
-	if _, exists := state.configs[instance]; !exists || slot == nil || slot.authority != nil || slot.adapterGeneration == 0 {
-		return 0, errors.New("Provider installation requires a prepared inactive generation")
-	}
-	return slot.adapterGeneration, nil
-}
-
-// InstallPreparedAdapter admits factory work only into its original prepared
-// generation. It never advances again or replaces an already installed adapter.
-func (state *ProviderRegistryState) InstallPreparedAdapter(config c.ProviderInstanceConfig, adapter *ProviderProbeAdapter, hydrated *c.ProviderSnapshot, generation uint64) error {
-	if adapter == nil {
-		return errors.New("prepared Provider installation requires an adapter")
-	}
-	return state.replaceAdapter(config, adapter, hydrated, &generation, nil)
-}
-
-// InstallPreparedAdapterFromCache installs authority before reading cached data.
-// Cache reads share the probe admission lock so stale data cannot overwrite a probe.
-func (state *ProviderRegistryState) InstallPreparedAdapterFromCache(config c.ProviderInstanceConfig, adapter *ProviderProbeAdapter, generation uint64, cache ProviderCacheReader) error {
-	if adapter == nil || cache == nil {
-		return errors.New("cached Provider installation requires adapter and storage")
-	}
-	return state.replaceAdapter(config, adapter, nil, &generation, cache)
-}
-
-func (state *ProviderRegistryState) replaceAdapter(config c.ProviderInstanceConfig, adapter *ProviderProbeAdapter, hydrated *c.ProviderSnapshot, expected *uint64, cache ProviderCacheReader) error {
 	raw, err := json.Marshal(config)
 	if err != nil {
 		return err
@@ -185,42 +144,13 @@ func (state *ProviderRegistryState) replaceAdapter(config c.ProviderInstanceConf
 		return errors.New("Provider configuration is not registered")
 	}
 	slot := state.probes.slot(validated.InstanceID)
-	if expected != nil && (*expected == 0 || slot.adapterGeneration != *expected || slot.authority != nil) {
-		return errors.New("Provider installation generation is no longer current")
-	}
 	state.probes.invalidate(slot)
 	slot.authority = adapter
-	if expected == nil {
-		slot.adapterGeneration++
-	}
+	slot.adapterGeneration++
 	generation := slot.adapterGeneration
 	state.configs[validated.InstanceID] = *validated
 	*entry = ProviderSelectionEntry{InstanceID: validated.InstanceID, Enabled: validated.Enabled, Snapshot: snapshot, AdapterGeneration: &generation}
-	if err := state.reorderLocked(); err != nil {
-		return err
-	}
-	if cache != nil {
-		fingerprint, err := ProviderModelCatalogFingerprint(*validated)
-		if err != nil {
-			return err
-		}
-		checking := adapter.Checking()
-		if checking.InstanceID != validated.InstanceID || checking.Kind != validated.Kind {
-			return errors.New("checking snapshot does not belong to installed Provider")
-		}
-		hydrated, err := HydrateProviderSnapshot(cache, checking, fingerprint)
-		if err != nil {
-			return err
-		}
-		if hydrated != nil {
-			detached, err := cloneRegistrySnapshot(*hydrated)
-			if err != nil {
-				return err
-			}
-			state.view.find(validated.InstanceID).Snapshot = &detached
-		}
-	}
-	return nil
+	return state.reorderLocked()
 }
 
 // Capture returns detached selection state. UI, settings and selection readers
@@ -380,25 +310,6 @@ func (state *ProviderRegistryState) RegisterConfiguration(config c.ProviderInsta
 	return state.reorderLocked()
 }
 
-// RevokeAdapterState runs after adapter/account disposal. It clears snapshots
-// and execution proof and advances generation even for an already absent adapter,
-// matching deleteSettings. Persisted configuration remains until cleanup succeeds.
-func (state *ProviderRegistryState) RevokeAdapterState(instanceID string) {
-	state.probes.mu.Lock()
-	defer state.probes.mu.Unlock()
-	slot := state.probes.slot(instanceID)
-	state.probes.invalidate(slot)
-	slot.authority = nil
-	slot.adapterGeneration++
-	if entry := state.view.find(instanceID); entry != nil {
-		generation := slot.adapterGeneration
-		entry.Snapshot = nil
-		entry.AdapterGeneration = &generation
-		entry.SettledGeneration = nil
-		entry.VerifiedGeneration = nil
-	}
-}
-
 // ForgetConfiguration follows successful persistent deletion, before selecting a
 // replacement model. It refuses to orphan a live adapter and retains generation
 // tombstones so delete/recreate cannot admit work belonging to the old instance.
@@ -411,16 +322,6 @@ func (state *ProviderRegistryState) ForgetConfiguration(instanceID string) error
 	}
 	delete(state.configs, instanceID)
 	return state.reorderLocked()
-}
-
-// FirstOperationalSelection excludes removed, disabled and unverified instances;
-// returned model options are detached together with the selection view.
-func (state *ProviderRegistryState) FirstOperationalSelection() (*c.ModelSelection, error) {
-	view, err := state.Capture()
-	if err != nil {
-		return nil, err
-	}
-	return view.FirstOperationalSelection(false), nil
 }
 
 // StopBackground revokes in-flight probes during host shutdown without deleting
@@ -441,56 +342,4 @@ func (state *ProviderRegistryState) BackgroundStopped() bool {
 	state.probes.mu.Lock()
 	defer state.probes.mu.Unlock()
 	return state.backgroundStopped
-}
-
-// ClearDisposedAdapter removes execution authority after disposal without yet
-// advancing the adapter generation; configuration lifecycle controls that order.
-func (state *ProviderRegistryState) ClearDisposedAdapter(instance string) {
-	state.probes.mu.Lock()
-	defer state.probes.mu.Unlock()
-	slot := state.probes.slot(instance)
-	state.probes.invalidate(slot)
-	slot.authority = nil
-	if entry := state.view.find(instance); entry != nil {
-		entry.Snapshot = nil
-		entry.SettledGeneration = nil
-		entry.VerifiedGeneration = nil
-	}
-}
-
-// AdvanceDisposedGeneration follows maintenance invalidation on deletion.
-func (state *ProviderRegistryState) AdvanceDisposedGeneration(instance string) {
-	state.probes.mu.Lock()
-	defer state.probes.mu.Unlock()
-	slot := state.probes.slot(instance)
-	slot.adapterGeneration++
-	if entry := state.view.find(instance); entry != nil {
-		generation := slot.adapterGeneration
-		entry.AdapterGeneration = &generation
-		entry.SettledGeneration = nil
-		entry.VerifiedGeneration = nil
-	}
-}
-
-// SyncDisposedConfiguration updates the persisted disabled configuration without
-// installing an adapter or advancing the generation for a second time.
-func (state *ProviderRegistryState) SyncDisposedConfiguration(config c.ProviderInstanceConfig) error {
-	raw, err := json.Marshal(config)
-	if err != nil {
-		return err
-	}
-	checked, err := c.ParseProviderInstanceConfig(raw)
-	if err != nil {
-		return err
-	}
-	state.probes.mu.Lock()
-	defer state.probes.mu.Unlock()
-	slot := state.probes.slot(checked.InstanceID)
-	entry := state.view.find(checked.InstanceID)
-	if slot.authority != nil || entry == nil {
-		return errors.New("disposed Provider configuration requires registered inactive authority")
-	}
-	state.configs[checked.InstanceID] = *checked
-	entry.Enabled = checked.Enabled
-	return state.reorderLocked()
 }

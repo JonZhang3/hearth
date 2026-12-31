@@ -6,7 +6,6 @@ type SSHTargetParams struct {
 	ID      string
 	Target  SSHTargetFields
 	Patch   SSHTargetUpdate
-	Query   string
 	Aliases []string
 }
 
@@ -24,12 +23,8 @@ func ParseSSHTargetParams(method string, data []byte) (SSHTargetParams, error) {
 		patch, err := ParseSSHTargetUpdate(o.fields["patch"])
 		o.accept("patch", err)
 		value.Patch = patch
-	case "sshTarget.remove", "sshTarget.resolve":
+	case "sshTarget.remove":
 		value.ID = o.text("id", 1, -1)
-	case "sshTarget.listConfigHosts":
-		if query := o.optionalText("query", 0, 256); query != nil {
-			value.Query = *query
-		}
 	case "sshTarget.importConfig":
 		if _, exists := o.fields["aliases"]; exists {
 			value.Aliases = []string{}

@@ -44,7 +44,7 @@ func TestRemoteRPCEventReplayOwnership(t *testing.T) {
 	client, peer, hello := remoteClientFixture(t)
 	delivered := make(chan uint64, 8)
 	var gaps atomic.Int32
-	client.OnEvent(func(event c.RuntimeEventEnvelope) { delivered <- event.Sequence })
+	client.OnEventChecked(func(event c.RuntimeEventEnvelope) error { delivered <- event.Sequence; return nil })
 	if err := client.ResumeEvents(&RemoteEventCursor{Incarnation: hello.Incarnation, Sequence: 3}, func() { gaps.Add(1) }); err != nil {
 		t.Fatal(err)
 	}
@@ -88,7 +88,7 @@ func TestRemoteRPCWrongIncarnationRejectsPendingWork(t *testing.T) {
 	client, peer, _ := remoteClientFixture(t)
 	var delivered atomic.Int32
 	closed := make(chan struct{}, 1)
-	client.OnEvent(func(c.RuntimeEventEnvelope) { delivered.Add(1) })
+	client.OnEventChecked(func(c.RuntimeEventEnvelope) error { delivered.Add(1); return nil })
 	client.OnClose(func() { closed <- struct{}{} })
 	done := make(chan error, 1)
 	go func() {
@@ -250,95 +250,6 @@ func TestRemoteRPCFormalCodecRejectsInvalidPolicyBeforeSend(t *testing.T) {
 		t.Fatal(err)
 	case <-ctx.Done():
 		t.Fatal("valid request failed after policy rejection")
-	}
-}
-
-// Remote discovery must be attributed to its authenticated connection, never
-// the event's claimed host, and use the desktop sequence consumed by UI stores.
-func TestRemoteProviderEventsPreserveDesktopOwnership(t *testing.T) {
-	t.Parallel()
-	local, peer := net.Pipe()
-	defer func() { _ = peer.Close() }()
-	client := NewRemoteRPCClient(local, RelayRPCCodec{}, time.Second)
-	defer client.Close()
-	hello := relayTestHello()
-	relayTestWrite(t, peer, hello)
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	if _, err := client.Ready(ctx); err != nil {
-		t.Fatal(err)
-	}
-	desktop, _ := NewRuntimeEventBus("desktop")
-	if _, err := desktop.Publish(c.RuntimeEvent{Type: "sidebar.changed"}); err != nil {
-		t.Fatal(err)
-	}
-	owner := NewRemoteProviderEvents(desktop)
-	defer owner.Close()
-	detach, err := owner.Bind("connected-host", client)
-	if err != nil {
-		t.Fatal(err)
-	}
-	oldBinding := owner.bindings["connected-host"]
-	snapshot, err := c.ParseProviderSnapshot([]byte(`{"instanceId":"p","kind":"codex","displayName":"P","status":"ready","installed":true,"auth":{"status":"authenticated"},"version":null,"models":[{"id":"fresh","name":"Fresh"}],"capabilities":{"provider":"codex","resume":true,"features":[]},"checkedAt":"2026-11-07T00:00:00Z"}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	remote, _ := NewRuntimeEventBus(hello.Incarnation)
-	envelope, err := PublishProviderProbe(remote, c.ProviderInstanceConfig{InstanceID: "p", Kind: "codex"}, CommittedProviderProbe{Snapshot: *snapshot, ApplicationSettings: c.ProviderApplicationSettings{DisabledSkillIDs: []string{}}}, c.ProviderMaintenanceInfo{Methods: []c.ProviderMaintenanceMethod{}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	spoof := "wrong-host"
-	envelope.Event.ProviderChanged.Host = &c.ExecutionHost{Kind: "ssh", ConnectionProfileID: &spoof}
-	envelope.Sequence = 100
-	received := make(chan c.RuntimeEventEnvelope, 2)
-	desktop.On(func(value c.RuntimeEventEnvelope) {
-		_ = desktop.Watermark()
-		// Rebinding during local delivery must not replay the in-flight remote event.
-		if _, err := owner.Bind("connected-host", client); err != nil {
-			t.Error(err)
-		}
-		received <- value
-	})
-	relayTestWrite(t, peer, envelope)
-	relayTestControl(t, peer)
-	select {
-	case event := <-received:
-		changed := event.Event.ProviderChanged
-		if event.RuntimeInstanceID != "desktop" || event.Sequence != 2 || changed == nil || changed.Host == nil || *changed.Host.ConnectionProfileID != "connected-host" || changed.EventID != envelope.Event.ProviderChanged.EventID {
-			t.Fatal("remote identity/sequence escaped into desktop", event)
-		}
-	case <-ctx.Done():
-		t.Fatal(ctx.Err())
-	}
-	// Rebinding the same transport still replaces subscription authority. A saved
-	// callback from the old subscription cannot emit again or detach the new one.
-	detachNew, err := owner.Bind("connected-host", client)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer detachNew()
-	detach()
-	if err = owner.receive("connected-host", oldBinding, envelope); err != nil {
-		t.Fatal(err)
-	}
-	if desktop.Watermark().Sequence != 2 {
-		t.Fatal("replaced subscription published stale discovery")
-	}
-	envelope.Sequence = 101
-	relayTestWrite(t, peer, envelope)
-	relayTestControl(t, peer)
-	select {
-	case event := <-received:
-		if event.Sequence != 3 {
-			t.Fatal("new subscription was detached by stale owner")
-		}
-	case <-ctx.Done():
-		t.Fatal(ctx.Err())
-	}
-	owner.Close()
-	if _, err = owner.Bind("connected-host", client); err == nil {
-		t.Fatal("closed bridge accepted new binding")
 	}
 }
 

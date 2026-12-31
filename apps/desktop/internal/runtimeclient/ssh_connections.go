@@ -65,31 +65,3 @@ func (client *Client) DisconnectSSH(ctx context.Context, id string) error {
 	}
 	return nil
 }
-func (owner *Connection) ListSSHConnections(ctx context.Context) ([]c.SSHConnectionState, error) {
-	client, err := owner.Require(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return client.ListSSHConnections(ctx)
-}
-func (owner *Connection) ConnectSSH(ctx context.Context, id string) (*c.SSHConnectionState, error) {
-	client, err := owner.Require(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return client.ConnectSSH(ctx, id)
-}
-func (owner *Connection) TrustSSHHostKey(ctx context.Context, id string) (*c.SSHConnectionState, error) {
-	client, err := owner.Require(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return client.TrustSSHHostKey(ctx, id)
-}
-func (owner *Connection) DisconnectSSH(ctx context.Context, id string) error {
-	client, err := owner.Require(ctx)
-	if err != nil {
-		return err
-	}
-	return client.DisconnectSSH(ctx, id)
-}

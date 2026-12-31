@@ -15,13 +15,6 @@ func executionHostKey(host c.ExecutionHost) string {
 	return host.Kind
 }
 
-// SaveProjectHostBinding preserves the immutable Project and host identity.
-// Metadata/path updates cannot silently redirect existing Worktree operations.
-func (s *SQLiteStorage) SaveProjectHostBinding(binding c.ProjectHostBinding) (*c.ProjectHostBinding, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.saveProjectHostBindingLocked(binding)
-}
 func (s *SQLiteStorage) saveProjectHostBindingLocked(binding c.ProjectHostBinding) (*c.ProjectHostBinding, error) {
 	raw, err := json.Marshal(binding)
 	if err != nil {
@@ -94,26 +87,6 @@ func (s *SQLiteStorage) getLocalProjectBindingLocked(projectID string) (*c.Proje
 	return nil, nil
 }
 
-// DeleteProjectHostBinding only removes application metadata. Active Worktree
-// records must be removed first, independently of remote host availability.
-func (s *SQLiteStorage) DeleteProjectHostBinding(id string) (bool, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	var found int
-	err := s.conn.QueryRowContext(context.Background(), `SELECT 1 FROM worktrees WHERE binding_id=? LIMIT 1`, id).Scan(&found)
-	if err == nil {
-		return false, sshPromptError("PROJECT_HOST_REMOVE_BLOCKED", "Remove the host worktrees before unbinding this host.")
-	}
-	if !errors.Is(err, sql.ErrNoRows) {
-		return false, err
-	}
-	result, err := s.conn.ExecContext(context.Background(), `DELETE FROM project_host_bindings WHERE id=?`, id)
-	if err != nil {
-		return false, err
-	}
-	count, err := result.RowsAffected()
-	return count > 0, err
-}
 func (s *SQLiteStorage) GetWorktree(id string) (*c.Worktree, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

@@ -208,10 +208,6 @@ func (service *ChatService) ReadChatSnapshotEvent(id string) (c.RuntimeEvent, er
 	return chatSnapshotEvent(snapshot), nil
 }
 
-func (service *ChatService) CreateTab(input c.ChatTabCreateInput) (*c.ChatTabCreateResult, error) {
-	return service.createTab(context.Background(), input)
-}
-
 func (service *ChatService) createTab(ctx context.Context, input c.ChatTabCreateInput) (*c.ChatTabCreateResult, error) {
 	if input.WorktreeID == "" || !input.Landing && (input.TabID == "" || input.TargetGroupID == "") {
 		return nil, errors.New("Chat requires Worktree, Tab and group identities")
@@ -514,12 +510,12 @@ func (service *ChatService) Handle(ctx context.Context, request c.Request) (any,
 		return service.suggestMessage(ctx, input)
 	case "chat.thread.compact":
 		return service.startComposerCompaction(identity.ThreadID)
-	case "chat.history.readFile", "chat.history.listFiles":
+	case "chat.history.readFile":
 		var input c.HistoryFileRequest
 		if err := json.Unmarshal(request.Params, &input); err != nil {
 			return nil, err
 		}
-		return service.historyFiles(ctx, input, request.Method == "chat.history.listFiles")
+		return service.historyFile(ctx, input)
 	case "chat.history.readToolImage":
 		var input c.ChatToolImageRead
 		if err := json.Unmarshal(request.Params, &input); err != nil {
@@ -803,25 +799,6 @@ func (service *ChatService) Handle(ctx context.Context, request c.Request) (any,
 			return nil, err
 		}
 		return service.publish(thread.ID)
-	case "chat.thread.states":
-		var input struct {
-			ThreadIDs []string `json:"threadIds"`
-		}
-		if err := json.Unmarshal(request.Params, &input); err != nil {
-			return nil, err
-		}
-		if len(input.ThreadIDs) > 200 {
-			return nil, errors.New("too many Threads")
-		}
-		values := []c.ChatThread{}
-		for _, id := range input.ThreadIDs {
-			snapshot, err := service.storage.ReadChatSnapshot(id, 1, nil)
-			if err != nil {
-				return nil, err
-			}
-			values = append(values, snapshot.Thread)
-		}
-		return values, nil
 	case "chat.branch.create":
 		var input chatForkInput
 		if err := json.Unmarshal(request.Params, &input); err != nil {
@@ -834,11 +811,6 @@ func (service *ChatService) Handle(ctx context.Context, request c.Request) (any,
 			return nil, err
 		}
 		return service.CreateSideChat(ctx, input)
-	case c.ChatSideDetachMethod:
-		if identity.ThreadID == "" {
-			return nil, errors.New("side chat identity required")
-		}
-		return service.DetachSideChat(identity.ThreadID)
 	case c.ChatRewindMethod:
 		var input c.ChatRewindInput
 		if err := json.Unmarshal(request.Params, &input); err != nil {

@@ -126,18 +126,6 @@ func (catalog *BundledPluginCatalog) AssertAvailable(ctx context.Context, policy
 	return nil
 }
 
-// Expand parses only the original user prompt. Already-expanded resource text
-// cannot trigger an additional plugin invocation.
-func (catalog *BundledPluginCatalog) Expand(ctx context.Context, policy *PluginPolicyState, prompt string, expanded *string) (string, error) {
-	if err := catalog.AssertAvailable(ctx, policy, prompt); err != nil {
-		return "", err
-	}
-	body := prompt
-	if expanded != nil {
-		body = *expanded
-	}
-	return catalog.ExpandCalls(ctx, policy, catalog.Calls(prompt), body)
-}
 func (catalog *BundledPluginCatalog) ExpandCalls(ctx context.Context, policy *PluginPolicyState, calls []PluginCall, prompt string) (string, error) {
 	selected := map[string]bool{}
 	blocks := []string{}

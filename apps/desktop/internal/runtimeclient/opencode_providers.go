@@ -53,14 +53,6 @@ func (client *Client) OpenCodeProvidersCatalog(ctx context.Context, instanceID s
 	return &result, nil
 }
 
-func (owner *Connection) OpenCodeProvidersCatalog(ctx context.Context, instanceID string) (*c.OpenCodeProvidersCatalog, error) {
-	client, err := owner.Require(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return client.OpenCodeProvidersCatalog(ctx, instanceID)
-}
-
 func (client *Client) openCodeProvidersRequest(ctx context.Context, method string, input any) (*c.OpenCodeProvidersDocument, error) {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
@@ -73,28 +65,4 @@ func (client *Client) openCodeProvidersRequest(ctx context.Context, method strin
 		return nil, err
 	}
 	return &document, nil
-}
-
-func (owner *Connection) GetOpenCodeProviders(ctx context.Context, instanceID string) (*c.OpenCodeProvidersDocument, error) {
-	client, err := owner.Require(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return client.GetOpenCodeProviders(ctx, instanceID)
-}
-
-func (owner *Connection) SaveOpenCodeProvider(ctx context.Context, instanceID, revision, editID string, provider *c.CustomProvider) (*c.OpenCodeProvidersDocument, error) {
-	client, err := owner.Require(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return client.SaveOpenCodeProvider(ctx, instanceID, revision, editID, provider)
-}
-
-func (owner *Connection) TestOpenCodeProvider(ctx context.Context, instanceID string, provider c.CustomProvider) (*c.ProviderConnectionTestResult, error) {
-	client, err := owner.Require(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return client.TestOpenCodeProvider(ctx, instanceID, provider)
 }
