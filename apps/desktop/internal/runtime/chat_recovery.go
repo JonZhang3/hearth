@@ -139,6 +139,7 @@ func (service *ChatService) RecoverStartup() error {
 						thread.LatestTurn.State = "interrupted"
 						thread.LatestTurn.CompletedAt = &now
 					}
+					settlePlanHandOff(thread)
 					// Reconcile every in-flight message, including unloaded pages.
 					rows, err := service.storage.conn.QueryContext(context.Background(), `SELECT snapshot_json FROM chat_messages WHERE thread_id=? AND json_extract(snapshot_json,'$.status') IN ('pending','streaming')`, thread.ID)
 					if err != nil {

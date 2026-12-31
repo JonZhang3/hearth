@@ -216,6 +216,16 @@ func (s *SQLiteStorage) enqueueAgentResultLocked(child *c.ChatThread) error {
 		}
 		// The child's Turn names the notification, so it reaches the parent once.
 		if task.parent == *child.ParentThreadID {
+			plan, done, err := s.holdPlanResultLocked(task, child, status, run)
+			if err != nil {
+				return err
+			}
+			if plan && !done {
+				continue // The user decides how to go on, not the parent's agent.
+			}
+			if plan {
+				result.PlanNote = agentPlanNote
+			}
 			if _, err := s.notifyAgentOwnerLocked(task, "child:"+child.ID+":"+turn, result); err != nil {
 				return err
 			}
@@ -336,6 +346,8 @@ type agentResult struct {
 	ImagesNote string `json:"imagesNote,omitempty"`
 	// Workspace is there for a child that worked in a Worktree of its own.
 	Workspace *agentResultWorkspace `json:"workspace,omitempty"`
+	// PlanNote is there for a child to which the user gave the parent's plan.
+	PlanNote string `json:"planNote,omitempty"`
 	// ReplyNote goes with the last of the results a parent gets at once.
 	ReplyNote string `json:"replyNote,omitempty"`
 }
@@ -536,6 +548,7 @@ func (s *SQLiteStorage) settleAgentTurnLocked(thread *c.ChatThread, turn string,
 	}
 	if !waiting {
 		thread.AgentTurn = nil
+		settlePlanHandOff(thread)
 		if !done {
 			// The Turn ended; its Agents keep working but report to no one.
 			return false, s.settleAgentCommandsLocked(thread.ID, turn, "", "", "canceled")
@@ -644,6 +657,7 @@ func (s *ChatService) advanceAgentTurn(id string) (input *c.ChatSendInput, finis
 		now := chatNow()
 		thread.Status, thread.ActiveTurnID, thread.AgentTurn = "idle", nil, nil
 		thread.LatestTurn.State, thread.LatestTurn.CompletedAt = "done", &now
+		settlePlanHandOff(thread)
 		finished, child = turn, thread.CreatedBy == "agent"
 		return nil
 	})
@@ -675,6 +689,7 @@ func (s *ChatService) stopAgentTurn(id string) ([]string, error) {
 		now := chatNow()
 		thread.Status, thread.ActiveTurnID, thread.AgentTurn = "interrupted", nil, nil
 		thread.LatestTurn.State, thread.LatestTurn.CompletedAt = "interrupted", &now
+		settlePlanHandOff(thread)
 		if thread.MessageQueue != nil {
 			thread.MessageQueue.Paused, thread.MessageQueue.Reason = true, "stopped"
 		}

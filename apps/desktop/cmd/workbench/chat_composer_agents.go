@@ -255,6 +255,13 @@ func (d *desktop) retypeComposerTrigger(view *chatView, text, query, selected st
 // pickComposerAgent puts the reference to an agent into the message. It names a
 // model and an effort only if they were chosen, now or the last time.
 func (d *desktop) pickComposerAgent(view *chatView, entry c.ChatConfigurationProvider, model *c.ProviderModel, effort string) {
+	reference := d.agentReference(entry, model, effort)
+	d.replaceComposerSuggestion(view, "@"+reference.Label+" ", &reference, "", "")
+}
+
+// agentReference makes the document entry for an agent, with a model and an effort if
+// they were chosen.
+func (d *desktop) agentReference(entry c.ChatConfigurationProvider, model *c.ProviderModel, effort string) c.ChatFileContext {
 	id, label := "", entry.DisplayName
 	if model != nil {
 		id, label = model.ID, label+" "+model.Name
@@ -262,8 +269,7 @@ func (d *desktop) pickComposerAgent(view *chatView, entry c.ChatConfigurationPro
 			label += " · " + d.tr.ReasoningEffortLabel(effort)
 		}
 	}
-	reference := c.NewAgentReference(uuid.NewString(), entry.InstanceID, id, effort, label)
-	d.replaceComposerSuggestion(view, "@"+label+" ", &reference, "", "")
+	return c.NewAgentReference(uuid.NewString(), entry.InstanceID, id, effort, label)
 }
 
 // composerAgentAction is the row of an agent, or of a model found by its name.

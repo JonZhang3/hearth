@@ -145,7 +145,7 @@ func (s *ChatService) discardAgentAttachments(child string) {
 
 // agentBriefLocked collects what the user wrote in the Chat they started, whose ID it
 // returns, that a child of parent has not been given. The first message to a child has
-// the attachments of the user's current Turn, a later one those of all it adds.
+// the attachments of the user's request at hand, a later one those of all it adds.
 func (s *SQLiteStorage) agentBriefLocked(parent, child string) (string, agentBrief, error) {
 	brief := agentBrief{UserMessages: c.AgentUserMessages{Items: []c.AgentUserMessage{}}}
 	started, err := s.startedChatLocked(parent)
@@ -156,10 +156,11 @@ func (s *SQLiteStorage) agentBriefLocked(parent, child string) (string, agentBri
 	if err != nil {
 		return "", brief, err
 	}
-	// What another agent wrote, in a Chat that was once its child, is not the user's.
+	// What another agent wrote, in a Chat that was once its child, is not the user's, nor
+	// is the message that Hearth writes when the user hands a plan over.
 	rows, err := s.conn.QueryContext(context.Background(), `SELECT kind,id,snapshot_json FROM (
 		SELECT 'message' AS kind,message_id AS id,snapshot_json FROM chat_messages WHERE thread_id=?1 AND json_extract(snapshot_json,'$.role')='user' AND json_extract(snapshot_json,'$.source')='user'
-			AND json_extract(snapshot_json,'$.status')<>'failed' AND json_type(snapshot_json,'$.document.userMessages') IS NULL
+			AND json_extract(snapshot_json,'$.status')<>'failed' AND json_type(snapshot_json,'$.document.userMessages') IS NULL AND json_type(snapshot_json,'$.document.planHandOff') IS NULL
 		UNION ALL SELECT 'answer',activity_id,snapshot_json FROM chat_activities WHERE thread_id=?1 AND json_extract(snapshot_json,'$.kind')='user-input' AND json_extract(snapshot_json,'$.status')='resolved')
 		ORDER BY CAST(json_extract(snapshot_json,'$.ordinal') AS INTEGER) DESC`, started.ID)
 	if err != nil {
@@ -167,6 +168,9 @@ func (s *SQLiteStorage) agentBriefLocked(parent, child string) (string, agentBri
 	}
 	defer func() { _ = rows.Close() }()
 	turn, left := chatOwnerTurn(started), userMessagesLimit
+	// The user's request at hand is the current Turn. A plan that is handed over came of
+	// all the messages since the planning began.
+	planning := len(started.PendingPlanRequest) > 0
 	for rows.Next() {
 		var kind, id string
 		var raw []byte
@@ -214,7 +218,8 @@ func (s *SQLiteStorage) agentBriefLocked(parent, child string) (string, agentBri
 		for _, attachment := range slices.Concat(document.Images, document.Files) {
 			item.Attachments = append(item.Attachments, attachment.Name)
 		}
-		if len(given) > 0 || turn != "" && message.LogicalTurnID == turn {
+		planning = planning && message.InteractionMode == "plan"
+		if len(given) > 0 || planning || turn != "" && message.LogicalTurnID == turn {
 			brief.attach(document.Images, document.Files, document.Contexts)
 		} else {
 			// The user's notes on a page are words too.

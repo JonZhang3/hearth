@@ -107,6 +107,7 @@ type chatView struct {
 	worktreeID                   string
 	worktreeTitle                worktreeTitleState
 	planBusy                     bool
+	planChoice                   planChoiceState
 	planDisclosures              map[string]*chatPlanDisclosure
 	taskOpen                     map[string]bool
 	messageEdit                  messageEditState

@@ -216,6 +216,8 @@ type chatAgentRequest struct {
 	// Confirmed tells that the user agreed to an agent whose permissions don't
 	// match the parent's.
 	Confirmed bool
+	// opens is run with the creation of the child, for the Turn that waits for it.
+	opens func(parent *c.ChatThread, write *chatWrite, child string) error
 }
 
 func (s *ChatService) handleAgent(ctx context.Context, req c.Request) (any, error) {
@@ -553,6 +555,11 @@ func (s *ChatService) createAgent(ctx context.Context, parent c.ChatThread, q ch
 		}
 		if err := s.storage.checkAgentLimitLocked(parent.ID, ""); err != nil {
 			return err
+		}
+		if q.opens != nil {
+			if err := q.opens(current, write, childID); err != nil {
+				return err
+			}
 		}
 		err = s.storage.insertChatThreadLocked(ctx, &thread, string(raw), stamp)
 		if err != nil {
