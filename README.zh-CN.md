@@ -83,7 +83,7 @@ cp .env.example .env
 go run ./apps/desktop/scripts dev
 ```
 
-`.env` 保存构建使用的域名、插件公钥和应用 ID。[.env.example](.env.example) 中是官方版本的值；如需使用自己部署的官网和[后台服务](apps/server/README.md)，请在 `.env` 中修改。
+`.env` 保存构建使用的域名、插件公钥和应用 ID。开发时直接复制即可；发布自己的版本时，请填写自己部署的官网和[后台服务](apps/server/README.md)的域名。
 
 测试、代码检查和平台环境见[开发指南](apps/desktop/README.md)，打包和发布见[发布指南](docs/desktop-updates.md)。
 

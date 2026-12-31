@@ -4,7 +4,7 @@ The official website, built with [TanStack Start](https://tanstack.com/start) (R
 
 ## Commands
 
-Needs Node.js 22.18 or later and pnpm, which switches to the version in `package.json` by itself. Copy `.env.example` at the root of the repository to `.env` and run `pnpm install` first.
+Needs Node.js 22.18 or later and pnpm, which switches to the version in `package.json` by itself. Copy `.env.example` at the root of the repository to `.env`, set `HEARTH_SITE_URL` there, and run `pnpm install` first.
 
 | Task | Command |
 | ---- | ------- |

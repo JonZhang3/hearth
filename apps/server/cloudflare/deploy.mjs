@@ -11,7 +11,7 @@ if (existsSync(file)) process.loadEnvFile(file);
 
 const address = process.env.HEARTH_API_URL ?? "";
 if (!URL.canParse(address) || address !== `https://${new URL(address).host}`) {
-	throw new Error("Set HEARTH_API_URL to an address such as https://example.com, without a path: copy .env.example to .env");
+	throw new Error("Set HEARTH_API_URL to an address such as https://example.com, without a path, in .env or the environment. See .env.example.");
 }
 
 const wrangler = resolve(import.meta.dirname, "node_modules/wrangler/bin/wrangler.js");

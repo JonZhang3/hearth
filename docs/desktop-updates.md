@@ -39,6 +39,7 @@ An administrator sets them once in the repository settings, or with
 | Name | Kind | Value |
 | ---- | ---- | ----- |
 | `HEARTH_UPDATE_PUBLIC_KEY` | Variable | Public half of the update signing pair |
+| `HEARTH_SITE_URL`, `HEARTH_API_URL`, `HEARTH_PLUGIN_KEY`, `HEARTH_APP_ID` | Variable | What the build belongs to, see [.env.example](../.env.example) |
 | `MYGO_UPDATER_PRIVATE_KEY` | Secret | Private half of the update signing pair |
 | `MAC_CERTIFICATE_BASE64` | Secret | Developer ID Application certificate with its key, as base64 PKCS#12 |
 | `MAC_CERTIFICATE_PASSWORD` | Secret | Password of that PKCS#12 file |
@@ -56,10 +57,9 @@ with Ed25519.
 Without `WIN_CSC_LINK` the Windows installer is unsigned: it installs, but
 SmartScreen warns about it. The workflow run shows a warning.
 
-The addresses, the plugin key and the app ID come from
-[.env.example](../.env.example). A repository variable of the same name, such as
-`HEARTH_SITE_URL`, comes before the value there: set them to release a build of
-your own from a fork, together with a signing pair of your own.
+Released apps keep the addresses, the plugin key and the app ID that they were
+built with, and sign-ins belong to them, so do not change these either. A pull
+request build makes up its own.
 
 For a private source repository, set the repository variable
 `HEARTH_RELEASE_REPOSITORY` to the public distribution repository
@@ -90,7 +90,8 @@ Linux release builds use `dpkg-deb` to add these Debian maintainer scripts.
 
 `go run ./apps/desktop/scripts release` builds for the current machine without
 uploading; on macOS, add `arm64` or `amd64` to choose the architecture. Outputs
-are under `.build/release`. It needs `.env`, a copy of [.env.example](../.env.example).
+are under `.build/release`. It needs `.env`, a copy of
+[.env.example](../.env.example) with every value filled in.
 Set the update signing pair in
 `HEARTH_UPDATE_PUBLIC_KEY` and `MYGO_UPDATER_PRIVATE_KEY`, plus
 `HEARTH_SIGN_IDENTITY` and `HEARTH_NOTARY_PROFILE` on macOS, or

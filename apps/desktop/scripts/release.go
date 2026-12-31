@@ -41,6 +41,10 @@ func runRelease(root string, args []string) error {
 }
 
 func buildRelease(root string, r releaseBuild) error {
+	target, err := readDeployment(false)
+	if err != nil {
+		return err
+	}
 	key, err := base64.StdEncoding.DecodeString(r.publicKey)
 	if err != nil || len(key) != 32 || os.Getenv("MYGO_UPDATER_PRIVATE_KEY") == "" {
 		return errors.New("set HEARTH_UPDATE_PUBLIC_KEY and MYGO_UPDATER_PRIVATE_KEY to the MyGo update signing pair")
@@ -64,10 +68,6 @@ func buildRelease(root string, r releaseBuild) error {
 		}
 	}
 	err = stageDesktopResources(root, resources, r.localFeed != "")
-	if err != nil {
-		return err
-	}
-	target, err := readDeployment()
 	if err != nil {
 		return err
 	}

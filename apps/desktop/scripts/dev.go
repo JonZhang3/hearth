@@ -99,7 +99,7 @@ func executable(name string) string {
 }
 
 func buildDevelopment(root, dataRoot string, update *updateBuild) (string, error) {
-	target, err := readDeployment()
+	target, err := readDeployment(true)
 	if err != nil {
 		return "", err
 	}

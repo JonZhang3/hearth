@@ -27,7 +27,7 @@ func runPublish(root string, args []string) error {
 	if err != nil {
 		return err
 	}
-	settings, err := readDeployment()
+	settings, err := readDeployment(false)
 	if err != nil {
 		return err
 	}

@@ -10,5 +10,5 @@ if (existsSync(file)) process.loadEnvFile(file);
 export const siteURL = process.env.HEARTH_SITE_URL ?? "";
 
 if (!URL.canParse(siteURL) || siteURL !== `https://${new URL(siteURL).host}`) {
-  throw new Error("Set HEARTH_SITE_URL to an address such as https://example.com, without a path: copy .env.example to .env");
+  throw new Error("Set HEARTH_SITE_URL to an address such as https://example.com, without a path, in .env or the environment. See .env.example.");
 }

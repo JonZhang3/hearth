@@ -54,24 +54,26 @@ func loadEnvironment(root string) error {
 	return nil
 }
 
-// readDeployment reads and checks the values that loadEnvironment provided. The
-// checks also keep spaces out of them, which would split the linker flags.
-func readDeployment() (deployment, error) {
+// readDeployment reads and checks the values that loadEnvironment provided. A
+// development build can do without the addresses and the plugin key. The checks also
+// keep spaces out of the values, which would split the linker flags.
+func readDeployment(development bool) (deployment, error) {
 	d := deployment{
 		siteURL: os.Getenv("HEARTH_SITE_URL"), apiURL: os.Getenv("HEARTH_API_URL"), pluginKey: os.Getenv("HEARTH_PLUGIN_KEY"),
 		appID: os.Getenv("HEARTH_APP_ID"), repository: os.Getenv("HEARTH_RELEASE_REPOSITORY"),
 	}
-	for _, value := range []string{d.siteURL, d.apiURL, d.pluginKey, d.appID, d.repository} {
-		if value == "" {
-			return d, errors.New("the HEARTH_ variables of .env.example are not all set: copy it to .env")
-		}
+	if d.appID == "" || d.repository == "" {
+		return d, errors.New("HEARTH_APP_ID and HEARTH_RELEASE_REPOSITORY are not set: copy .env.example to .env")
 	}
 	for name, value := range map[string]string{"HEARTH_SITE_URL": d.siteURL, "HEARTH_API_URL": d.apiURL} {
+		if development && value == "" {
+			continue
+		}
 		if address, err := url.Parse(value); err != nil || address.Host == "" || value != "https://"+address.Host {
 			return d, fmt.Errorf("%s must be an address such as https://example.com, without a path", name)
 		}
 	}
-	if key, err := base64.StdEncoding.DecodeString(d.pluginKey); err != nil || len(key) != ed25519.PublicKeySize {
+	if key, err := base64.StdEncoding.DecodeString(d.pluginKey); (err != nil || len(key) != ed25519.PublicKeySize) && (!development || d.pluginKey != "") {
 		return d, errors.New("HEARTH_PLUGIN_KEY must be the content of plugin-catalog.pub")
 	}
 	if !appIDPattern.MatchString(d.appID) {
