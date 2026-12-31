@@ -41,6 +41,15 @@ func TestWorktreeRenamePreservesOwnership(t *testing.T) {
 	if **saved.DisplayName != "新名称" {
 		t.Fatal("invalid request changed name")
 	}
+	// A Project folder goes by its directory. A name that an older version gave its main
+	// checkout can't be changed any more, so it must not be shown anywhere.
+	sqliteExec(t, storage, `UPDATE worktrees SET is_main_worktree=1 WHERE id='worktree'`)
+	saved, _ = storage.GetWorktree("worktree")
+	projects, err := storage.ListProjects()
+	if err != nil || *saved.DisplayName != nil || *projects[0].Worktrees[0].DisplayName != nil {
+		t.Fatal("old name of a Project folder shown", saved, projects, err)
+	}
+	sqliteExec(t, storage, `UPDATE worktrees SET is_main_worktree=0 WHERE id='worktree'`)
 	failure := errors.New("remote disconnected")
 	service.router = worktreeUpdateRouterFixture(func(context.Context, c.Request) (*c.Worktree, bool, error) { return nil, true, failure })
 	if _, err := service.Handle(context.Background(), c.Request{Method: "worktree.update", Params: json.RawMessage(`{"worktreeId":"worktree","displayName":"remote"}`)}); !errors.Is(err, failure) {

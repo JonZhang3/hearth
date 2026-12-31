@@ -185,17 +185,24 @@ func localFolders(project c.ProjectWithWorktrees) []c.ProjectHostBinding {
 }
 
 // worktreeFolderName names the main checkout of a Project with several folders by its
-// folder, as all of them may be on the same branch. It is empty for any other Worktree.
+// folder, as all of them may be on the same branch. Folders called the same differ by the
+// directory above. It is empty for any other Worktree.
 func worktreeFolderName(project c.ProjectWithWorktrees, w c.Worktree) string {
-	if !w.IsMainWorktree || len(localFolders(project)) < 2 {
+	folders := localFolders(project)
+	if !w.IsMainWorktree || len(folders) < 2 {
 		return ""
+	}
+	if w.BindingID != nil {
+		if name := folderNames(folders)[*w.BindingID]; name != "" {
+			return name
+		}
 	}
 	return filepath.Base(w.Path)
 }
 
 // projectWorktreeName is worktreeName where a Project's Worktrees are told apart.
 func projectWorktreeName(project c.ProjectWithWorktrees, w c.Worktree) string {
-	if folder := worktreeFolderName(project, w); folder != "" && (w.DisplayName == nil || *w.DisplayName == nil || **w.DisplayName == "") {
+	if folder := worktreeFolderName(project, w); folder != "" {
 		return folder
 	}
 	return worktreeName(w)

@@ -3613,7 +3613,7 @@ func TestSQLiteWorktreeSyncPreservesOwnersAndDrafts(t *testing.T) {
 		t.Fatal(err)
 	}
 	current, err := storage.GetWorktree("original")
-	if err != nil || current == nil || current.Branch == nil || *current.Branch != branch || !current.IsMainWorktree || current.DisplayName == nil || *current.DisplayName == nil || **current.DisplayName != "My checkout" {
+	if err != nil || current == nil || current.Branch == nil || *current.Branch != branch || !current.IsMainWorktree || sqliteCount(t, storage, `SELECT COUNT(*) FROM worktrees WHERE id='original' AND display_name='My checkout'`) != 1 {
 		t.Fatal("checkout metadata or identity lost", current, err)
 	}
 	if created, err := storage.GetWorktree(input.ID); err != nil || created != nil {
@@ -4322,7 +4322,6 @@ func TestProjectAddConfirmationAndDurableWorktreeOwnership(t *testing.T) {
 	if _, err := storage.UpdateProjectPresentation(c.ProjectUpdateInput{ProjectID: projectID, Name: "My project"}); err != nil {
 		t.Fatal(err)
 	}
-	sqliteExec(t, storage, "UPDATE worktrees SET display_name='My worktree' WHERE id=?", worktreeID)
 	if err := storage.SaveChatViewSnapshots([]*c.ChatView{sessionDraft(t, worktreeID, "unsaved work")}); err != nil {
 		t.Fatal(err)
 	}
@@ -4340,10 +4339,6 @@ func TestProjectAddConfirmationAndDurableWorktreeOwnership(t *testing.T) {
 	}
 	if projects[0].Project.IconPreference != icon {
 		t.Fatal("name-only update or restart lost selected icon")
-	}
-	w := projects[0].Worktrees[0]
-	if w.DisplayName == nil || *w.DisplayName == nil || **w.DisplayName != "My worktree" {
-		t.Fatal("duplicate add overwrote worktree presentation")
 	}
 	var draft string
 	if err := storage.conn.QueryRowContext(context.Background(), "SELECT json_extract(snapshot_json,'$.dirtyDraftContent') FROM worktree_file_tabs WHERE worktree_id=?", worktreeID).Scan(&draft); err != nil || draft != "unsaved work" {

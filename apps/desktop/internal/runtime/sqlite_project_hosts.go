@@ -96,7 +96,7 @@ func (s *SQLiteStorage) getWorktreeLocked(id string) (*c.Worktree, error) {
 	var project, path, availability string
 	var binding, branch, head, display, owner any
 	var main int
-	err := s.conn.QueryRowContext(context.Background(), `SELECT project_id,binding_id,path,branch,head,is_main_worktree,`+presentedAvailability+`,display_name,owner_worktree_id FROM worktrees WHERE id=?`, id).Scan(&project, &binding, &path, &branch, &head, &main, &availability, &display, &owner)
+	err := s.conn.QueryRowContext(context.Background(), `SELECT project_id,binding_id,path,branch,head,is_main_worktree,`+presentedAvailability+`,`+presentedName+`,owner_worktree_id FROM worktrees WHERE id=?`, id).Scan(&project, &binding, &path, &branch, &head, &main, &availability, &display, &owner)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -164,3 +164,8 @@ func (s *SQLiteStorage) UpdateWorktreeDisplayName(id, name string) (*c.Worktree,
 // A checkout the user hid from the Sidebar is detached only in storage, so
 // adding it again revives it; everywhere else it is removed.
 const presentedAvailability = `CASE availability WHEN 'detached' THEN 'removed' ELSE availability END`
+
+// presentedName reads a Worktree's own name. The main checkout is the Project's folder
+// itself, so it goes by its directory. Names that older versions or SSH hosts gave one
+// stay in storage and are not shown.
+const presentedName = `CASE WHEN is_main_worktree THEN NULL ELSE display_name END`
