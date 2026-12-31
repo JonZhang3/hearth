@@ -81,7 +81,9 @@ func (d *desktop) settingFontFamily(ctx *n.Context, code bool, label string) {
 	const controlWidth float32 = 320
 	root := n.Row(ctx).Width(controlWidth).MaxWidthPercent(100).MinWidth(0)
 	state := n.Local(root, "picker", func() fontPickerState { return fontPickerState{} })
-	t.SelectTrigger(ctx, root, u.SelectChoiceOptions{Label: label}, state.open)
+	// Only the buttons inside act on a click, so hover changes the edge alone:
+	// the hover fill would also hide the chips, whose fill is nearly the same.
+	t.SelectTrigger(ctx, root, u.SelectChoiceOptions{Label: label, HoverFill: t.Tokens.Color("raised")}, state.open)
 	root.Role(n.RoleGroup).Width(controlWidth).NaturalHeight().MinHeight(32).Padding(1, 6, 1, 10).Gap(4).AlignItems(n.Start)
 	if state.widths == nil {
 		state.widths = make(map[string]float32)
