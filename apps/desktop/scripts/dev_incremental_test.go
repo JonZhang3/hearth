@@ -74,7 +74,7 @@ func main() { print(reply) }
 	goBin := filepath.Join(root, "go-bin")
 	build := func() {
 		t.Helper()
-		if err := installDevelopmentGo(root, goBin, ""); err != nil {
+		if err := installDevelopmentGo(root, goBin, "", ""); err != nil {
 			t.Fatal(err)
 		}
 	}

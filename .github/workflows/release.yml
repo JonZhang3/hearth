@@ -12,6 +12,7 @@ on:
       - apps/desktop/native/**
       - apps/desktop/internal/browser/cef/**
       - go.mod
+      - .env.example
   workflow_dispatch:
 permissions:
   contents: read
@@ -20,6 +21,11 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 env:
   HEARTH_RELEASE_REPOSITORY: ${{ vars.HEARTH_RELEASE_REPOSITORY || github.repository }}
+  # Without a repository variable, the value in .env.example counts.
+  HEARTH_SITE_URL: ${{ vars.HEARTH_SITE_URL }}
+  HEARTH_API_URL: ${{ vars.HEARTH_API_URL }}
+  HEARTH_PLUGIN_KEY: ${{ vars.HEARTH_PLUGIN_KEY }}
+  HEARTH_APP_ID: ${{ vars.HEARTH_APP_ID }}
 jobs:
   prepare:
     runs-on: ubuntu-24.04
@@ -79,6 +85,8 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@v7
+      - name: Take the build's addresses from .env.example
+        run: cp .env.example .env
       - name: Check the signing configuration
         if: env.SIGNED == 'true'
         env:

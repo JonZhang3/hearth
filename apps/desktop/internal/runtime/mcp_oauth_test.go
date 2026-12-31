@@ -126,7 +126,7 @@ func newMcpOAuthFixture(t *testing.T, options mcpOAuthFixtureOptions) *mcpOAuthF
 			w.WriteHeader(http.StatusUnauthorized)
 			return
 		}
-		if options.documents && (r.FormValue("client_id") != hearthOAuthClient || r.FormValue("redirect_uri") != hearthOAuthCallback) {
+		if options.documents && (r.FormValue("client_id") != hearthOAuthClient() || r.FormValue("redirect_uri") != hearthOAuthCallback()) {
 			t.Errorf("signed in as %q for %q", r.FormValue("client_id"), r.FormValue("redirect_uri"))
 		}
 		fixture.tokenRequests.Add(1)
@@ -160,7 +160,7 @@ func (s *mcpOAuthFixture) openBrowser(authorization string) error {
 		return err
 	}
 	accepted := http.StatusOK
-	if callback.String() == hearthOAuthCallback {
+	if callback.String() == hearthOAuthCallback() {
 		port, _, _ := strings.Cut(target.Query().Get("state"), ".")
 		callback.Scheme, callback.Host = "http", net.JoinHostPort("127.0.0.1", port)
 		accepted = http.StatusFound

@@ -62,6 +62,9 @@ func run(args []string) error {
 		}
 		root = parent
 	}
+	if err := loadEnvironment(root); err != nil {
+		return err
+	}
 	switch args[0] {
 	case "dev":
 		return runDevelopment(root, args[1:])

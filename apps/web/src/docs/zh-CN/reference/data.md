@@ -28,7 +28,7 @@ description: 数据存在哪里，哪些内容会发出去。
 - **Hearth 自己**：联网检查更新、获取插件列表、查询账户额度、显示头像和链接预览。
 - **内置浏览器**：连接你打开的网站。在地址栏里搜索，内容会发给 Google。
 
-详见[隐私说明](https://ifhearth.dev/zh-CN/privacy)。
+详见[隐私说明](/zh-CN/privacy)。
 
 ## 密码和密钥 {#secrets}
 

@@ -5,7 +5,7 @@
   "scripts": {
     "check": "wrangler types && tsc",
     "dev": "wrangler dev",
-    "deploy": "wrangler deploy"
+    "deploy": "node deploy.mjs"
   },
   "devDependencies": {
     "typescript": "^7.1.2",

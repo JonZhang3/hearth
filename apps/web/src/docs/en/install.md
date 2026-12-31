@@ -4,7 +4,7 @@ description: Hearth runs on macOS, Windows and Linux, each on x64 and ARM64.
 ---
 ## macOS {#macos}
 
-You need macOS 13 or later. Download the DMG from the [home page](https://ifhearth.dev/en#download), open it and drag Hearth to the Applications folder. Choose the Apple version for Apple silicon and the Intel version for Intel chips.
+You need macOS 13 or later. Download the DMG from the [home page](/en#download), open it and drag Hearth to the Applications folder. Choose the Apple version for Apple silicon and the Intel version for Intel chips.
 
 You can also install it from a terminal. The command picks the right version:
 
@@ -14,7 +14,7 @@ curl -fsSL https://github.com/JonZhang3/hearth/releases/latest/download/install.
 
 ## Windows {#windows}
 
-Download the EXE installer from the [home page](https://ifhearth.dev/en#download) and run it, or use PowerShell:
+Download the EXE installer from the [home page](/en#download) and run it, or use PowerShell:
 
 ```powershell
 irm https://github.com/JonZhang3/hearth/releases/latest/download/install.ps1 | iex

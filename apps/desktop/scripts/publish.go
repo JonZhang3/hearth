@@ -27,11 +27,11 @@ func runPublish(root string, args []string) error {
 	if err != nil {
 		return err
 	}
-	repository := os.Getenv("HEARTH_RELEASE_REPOSITORY")
-	if repository == "" {
-		repository = "JonZhang3/hearth"
+	settings, err := readDeployment()
+	if err != nil {
+		return err
 	}
-	commit, err := publishableCommit(root, repository, "v"+version)
+	commit, err := publishableCommit(root, settings.repository, "v"+version)
 	if err != nil {
 		return err
 	}
@@ -70,18 +70,18 @@ func runPublish(root string, args []string) error {
 	if err := requireUnchanged(root, commit); err != nil {
 		return err
 	}
-	create := []string{"release", "create", "v" + version, "--repo", repository, "--draft", "--target", commit,
+	create := []string{"release", "create", "v" + version, "--repo", settings.repository, "--draft", "--target", commit,
 		"--title", "Hearth " + version, "--notes", "Source commit: " + commit}
 	if err := command(root, "gh", create...).Run(); err != nil {
 		return fmt.Errorf("create draft release: %w", err)
 	}
 	// Large parallel uploads time out, so send one file at a time.
 	for _, file := range files {
-		if err := uploadReleaseFile(root, repository, "v"+version, file); err != nil {
+		if err := uploadReleaseFile(root, settings.repository, "v"+version, file); err != nil {
 			return err
 		}
 	}
-	fmt.Printf("Draft ready. Add the release notes, then run:\n  gh release edit v%s --repo %s --draft=false --latest\n", version, repository)
+	fmt.Printf("Draft ready. Add the release notes, then run:\n  gh release edit v%s --repo %s --draft=false --latest\n", version, settings.repository)
 	return nil
 }
 

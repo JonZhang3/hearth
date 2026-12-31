@@ -79,8 +79,11 @@ You need the Go version declared in [go.mod](go.mod), CMake and the C++ toolchai
 ```sh
 git clone https://github.com/JonZhang3/hearth.git
 cd hearth
+cp .env.example .env
 go run ./apps/desktop/scripts dev
 ```
+
+`.env` holds the addresses, the plugin key and the app ID that a build uses. The values in [.env.example](.env.example) are those of the official release; change them in `.env` to run your own website and [server](apps/server/README.md).
 
 See the [development guide](apps/desktop/README.md) for tests, lint and platform setup, and the [release guide](docs/desktop-updates.md) for packaging and releases.
 

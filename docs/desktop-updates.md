@@ -56,6 +56,11 @@ with Ed25519.
 Without `WIN_CSC_LINK` the Windows installer is unsigned: it installs, but
 SmartScreen warns about it. The workflow run shows a warning.
 
+The addresses, the plugin key and the app ID come from
+[.env.example](../.env.example). A repository variable of the same name, such as
+`HEARTH_SITE_URL`, comes before the value there: set them to release a build of
+your own from a fork, together with a signing pair of your own.
+
 For a private source repository, set the repository variable
 `HEARTH_RELEASE_REPOSITORY` to the public distribution repository
 (`owner/name`), and the repository secret `HEARTH_RELEASE_TOKEN` to a token with
@@ -85,7 +90,8 @@ Linux release builds use `dpkg-deb` to add these Debian maintainer scripts.
 
 `go run ./apps/desktop/scripts release` builds for the current machine without
 uploading; on macOS, add `arm64` or `amd64` to choose the architecture. Outputs
-are under `.build/release`. Set the update signing pair in
+are under `.build/release`. It needs `.env`, a copy of [.env.example](../.env.example).
+Set the update signing pair in
 `HEARTH_UPDATE_PUBLIC_KEY` and `MYGO_UPDATER_PRIVATE_KEY`, plus
 `HEARTH_SIGN_IDENTITY` and `HEARTH_NOTARY_PROFILE` on macOS, or
 `HEARTH_WINDOWS_CERTIFICATE` (PFX path) and `MYGO_WINDOWS_CERTIFICATE_PASSWORD`

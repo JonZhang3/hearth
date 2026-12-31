@@ -9,10 +9,8 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"slices"
-	"strings"
 )
 
 // releaseBuild also builds both installations used by the loopback rehearsal.
@@ -69,21 +67,17 @@ func buildRelease(root string, r releaseBuild) error {
 	if err != nil {
 		return err
 	}
-	repository := os.Getenv("HEARTH_RELEASE_REPOSITORY")
-	if repository == "" {
-		repository = "JonZhang3/hearth"
+	target, err := readDeployment()
+	if err != nil {
+		return err
 	}
-	if !regexp.MustCompile(`^[A-Za-z0-9-]+/[A-Za-z0-9_.-]+$`).MatchString(repository) || strings.HasSuffix(repository, "/.") || strings.HasSuffix(repository, "/..") {
-		return errors.New("HEARTH_RELEASE_REPOSITORY must be a GitHub owner/repository")
-	}
-	updates := map[string]any{"github": repository, "tagPrefix": "v", "publicKey": r.publicKey}
-	identifier := "dev.ifhearth"
+	updates := map[string]any{"github": target.repository, "tagPrefix": "v", "publicKey": r.publicKey}
 	if r.localFeed != "" {
-		identifier += ".rehearsal"
+		target.appID += ".rehearsal"
 		updates = map[string]any{"url": r.localFeed, "publicKey": r.publicKey}
 	}
 	config := map[string]any{
-		"name": "Hearth", "slug": "hearth", "identifier": identifier, "version": r.version,
+		"name": "Hearth", "slug": "hearth", "identifier": target.appID, "version": r.version,
 		"license": "Apache-2.0", "main": "../../apps/desktop/cmd/workbench",
 		"out": r.out, "updates": updates,
 		"icon": filepath.Join(root, desktopDir, "internal/assets/app-icon/Hearth.png"),
@@ -134,7 +128,7 @@ func buildRelease(root string, r releaseBuild) error {
 		if err := os.MkdirAll(filepath.Join(contents, "Resources"), 0755); err != nil {
 			return err
 		}
-		if err := packageCEF(root, r.arch, contents, identity, identifier); err != nil {
+		if err := packageCEF(root, r.arch, contents, identity, target.appID); err != nil {
 			return err
 		}
 		dirs := map[string]string{"MacOS": bin}
@@ -161,7 +155,7 @@ func buildRelease(root string, r releaseBuild) error {
 	}
 	for _, name := range []string{"hearth-runtime", "hearth-ssh-askpass"} {
 		path := filepath.Join(bin, executable(name))
-		build := command(root, "go", "build", "-trimpath", "-ldflags=-s -w", "-o", path, desktopCommandPackage(name))
+		build := command(root, "go", "build", "-trimpath", "-ldflags=-s -w "+target.ldflags(), "-o", path, desktopCommandPackage(name))
 		build.Env = append(os.Environ(), "GOARCH="+r.arch)
 		if runtime.GOOS == "darwin" {
 			// Go turns cgo off when it builds for another architecture.
@@ -202,14 +196,14 @@ func buildRelease(root string, r releaseBuild) error {
 	}
 	args = append(args, project)
 	cmd := command(root, "go", args...)
-	cmd.Env = append(os.Environ(), "MYGO_LDFLAGS=-X github.com/JonZhang3/hearth/apps/desktop/internal/platform.releaseRepository="+repository)
+	cmd.Env = append(os.Environ(), "MYGO_LDFLAGS="+target.ldflags())
 	if runtime.GOOS == "darwin" {
 		// MyGo builds without cgo by default, which would swap the Simulator
 		// decoder, notifications, and the MCP keychain vault for stubs.
 		// Without a target version, the C linker marks the executable as made for
 		// the macOS that builds it.
-		target := "-g -O2 -mmacosx-version-min=" + macMinimumVersion
-		cmd.Env = append(cmd.Env, "CGO_ENABLED=1", "CGO_CFLAGS="+target, "CGO_LDFLAGS="+target)
+		flags := "-g -O2 -mmacosx-version-min=" + macMinimumVersion
+		cmd.Env = append(cmd.Env, "CGO_ENABLED=1", "CGO_CFLAGS="+flags, "CGO_LDFLAGS="+flags)
 	}
 	if r.localFeed != "" {
 		cmd.Env = append(cmd.Env, "GOFLAGS=-tags=hearth_update_rehearsal")

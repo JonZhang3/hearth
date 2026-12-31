@@ -8,23 +8,25 @@ import (
 	"time"
 
 	"github.com/JonZhang3/hearth/apps/desktop/internal/app"
+	"github.com/JonZhang3/hearth/apps/desktop/internal/deployment"
 	c "github.com/JonZhang3/hearth/internal/contracts"
 	"github.com/egoist/mygo"
 )
 
-// The packager sets this to the same repository as the MyGo update feed.
-var releaseRepository = "JonZhang3/hearth"
-
 // ApplicationReleaseURL uses the same version tags as the update feed.
 func ApplicationReleaseURL(version string) string {
-	return "https://github.com/" + releaseRepository + "/releases/tag/v" + url.PathEscape(version)
+	return "https://github.com/" + deployment.ReleaseRepository + "/releases/tag/v" + url.PathEscape(version)
 }
 
 // ApplicationReleasesURL lists every release with its notes.
-func ApplicationReleasesURL() string { return "https://github.com/" + releaseRepository + "/releases" }
+func ApplicationReleasesURL() string {
+	return "https://github.com/" + deployment.ReleaseRepository + "/releases"
+}
 
 // ApplicationIssuesURL is where users report problems.
-func ApplicationIssuesURL() string { return "https://github.com/" + releaseRepository + "/issues" }
+func ApplicationIssuesURL() string {
+	return "https://github.com/" + deployment.ReleaseRepository + "/issues"
+}
 
 // ApplicationUpdateClient retains the signed SDK release selected by Check.
 // It never constructs an install authority from a UI-provided version or URL.

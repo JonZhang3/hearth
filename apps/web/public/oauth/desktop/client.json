@@ -1,9 +1,0 @@
-{
-  "client_id": "https://ifhearth.dev/oauth/desktop/client.json",
-  "client_name": "Hearth",
-  "client_uri": "https://ifhearth.dev",
-  "redirect_uris": ["https://ifhearth.dev/oauth/desktop/callback"],
-  "grant_types": ["authorization_code", "refresh_token"],
-  "response_types": ["code"],
-  "token_endpoint_auth_method": "none"
-}

@@ -13,6 +13,7 @@ Hearth desktop coding workspace built with Go and MyGo.
 
 | Task                  | Command |
 | --------------------- | ------- |
+| Set up a checkout     | `cp .env.example .env` |
 | Develop               | `go run ./apps/desktop/scripts dev` |
 | Test while editing    | `go test ./<changed-package> -run <Test>` |
 | Test before pushing   | `go test -race ./...` |
@@ -37,6 +38,7 @@ Hearth desktop coding workspace built with Go and MyGo.
 
 - Let the Hearth desktop own window lifecycle, platform integration, and Runtime supervision. Keep Provider, Git, PTY, SQLite, and worktree operations in the supervised Go Runtime.
 - Serve Hearth's own tools to every agent, in a Chat or a Terminal, from the one port of `agentToolServer`: open a session per agent and close it when the agent ends. Never put a secret in a process's arguments, which other users can read. Pass it in a private file under `agent-launch` in the data directory, or in the environment.
+- Never write an address, key or ID of the official deployment into code. Add it to `.env.example`: the packaging scripts build it into the desktop, the website and the Cloudflare deployment read it when they build. Released apps keep the values they were built with, so the official ones must not change. [Desktop values](apps/desktop/internal/deployment/deployment.go)
 - Keep the server free of any hosting platform: it takes environment variables and PostgreSQL. Code for one platform, such as `apps/server/cloudflare`, only starts it and passes requests on.
 - Use typed, transport-neutral contracts across the process boundary. Keep the local Runtime and the SSH Relay entry points distinct.
 - Keep Desktop product UI and design tokens in `apps/desktop`. Move code into shared packages when it has a shared owner and real callers.

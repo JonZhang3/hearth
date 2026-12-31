@@ -16,7 +16,7 @@ go run ./apps/desktop/scripts dev --data-root /absolute/path/to/native-test-data
 
 On macOS the launcher builds `.build/desktop/Hearth Dev.app` and opens that
 bundle through Launch Services. Its stable location is required for consistent
-OS notification identity (`dev.ifhearth.dev` for Hearth Dev and `dev.ifhearth` for Hearth); a temporary-directory bundle was rejected by usernoted
+OS notification identity (`HEARTH_APP_ID` for Hearth, with `.dev` added for Hearth Dev); a temporary-directory bundle was rejected by usernoted
 in actual validation. The launcher uses the sole valid local Apple Development
 identity when available, or `HEARTH_SIGN_IDENTITY` when explicitly set.
 Without either it falls back to ad-hoc signing and reports that limitation in the
