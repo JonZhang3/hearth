@@ -560,7 +560,7 @@ func (d *desktop) chatMessagePart(ctx *n.Context, view *chatView, message c.Chat
 					if chatMessageInBubble(message) {
 						variant = u.BubbleUser
 					}
-					bubble := t.MessageBubbleContent(ctx, scope, u.MessageBubbleOptions{Variant: variant}, func() {
+					t.MessageBubbleContent(ctx, scope, u.MessageBubbleOptions{Variant: variant, Lit: view.messageLit(ctx, message.ID)}, func() {
 						body := func() { d.chatMarkdownPart(ctx, view, message, block) }
 						if message.Role == "user" && chatUserBubbleCollapses(message.Content) {
 							t.MessageBubbleCollapsible(ctx, view.bubbleState(message.ID), tr.ChatShowFullMessage(), tr.ChatShowLess(), view.holdChatBubble, body)
@@ -568,7 +568,6 @@ func (d *desktop) chatMessagePart(ctx *n.Context, view *chatView, message c.Chat
 							body()
 						}
 					})
-					d.lightMessage(ctx, view, message.ID, bubble)
 				})
 			}
 			if block == nil || block.last() {

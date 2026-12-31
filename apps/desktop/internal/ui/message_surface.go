@@ -25,6 +25,8 @@ type MessageBubbleOptions struct {
 	// Render preserves the caller's existing button/link input owner.
 	Render      func(*n.Context) n.Element
 	Interactive bool
+	// Lit deepens the color of a user bubble to point it out, from 0 to 1.
+	Lit float32
 }
 
 func (t *Theme) MessageBubble(ctx *n.Context, scope MessageContext, align MessageSide) n.Element {
@@ -75,7 +77,7 @@ func (t *Theme) MessageBubbleContent(ctx *n.Context, scope MessageContext, o Mes
 				fill = t.Tokens.Color("foreground")
 				root.TextColor(t.Tokens.Color("background"))
 			case BubbleUser:
-				fill = t.Tokens.Color("user-bubble")
+				fill = t.Tokens.Color("user-bubble").Mix(t.Tokens.Color("primary"), .17*o.Lit)
 				root.TextColor(t.Tokens.Color("user-bubble-foreground"))
 			case BubbleTint:
 				fill = t.Tokens.Color("primary").Alpha(.1)

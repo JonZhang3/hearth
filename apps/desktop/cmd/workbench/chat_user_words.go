@@ -120,40 +120,38 @@ func (d *desktop) takeForwarded(ctx *n.Context, view *chatView) {
 	}
 }
 
-// chatLitMessages are messages that a ring marks for a moment. The time runs from when
-// the first of them is on screen, as an earlier page may have to load.
+// chatLitMessages are messages whose bubbles deepen in color for a moment. The time runs
+// from when the first of them is on screen, as an earlier page may have to load.
 type chatLitMessages struct {
 	ids   []string
 	since time.Time
 }
 
 const (
-	chatLitHold = 1600 * time.Millisecond
-	chatLitFade = 400 * time.Millisecond
+	chatLitRise = 150 * time.Millisecond
+	chatLitFade = 600 * time.Millisecond
+	chatLitFor  = 2 * time.Second // In all, with the rise and the fade.
 )
 
-// lightMessage draws the ring around the bubble of a message that is lit.
-func (d *desktop) lightMessage(ctx *n.Context, view *chatView, id string, bubble n.Element) {
+// messageLit is how strongly a message is lit now, from 0 to 1.
+func (view *chatView) messageLit(ctx *n.Context, id string) float32 {
 	lit := &view.lit
 	if !slices.Contains(lit.ids, id) {
-		return
+		return 0
 	}
 	if lit.since.IsZero() {
 		lit.since = ctx.Now()
 	}
-	left := lit.since.Add(chatLitHold + chatLitFade).Sub(ctx.Now())
+	shown := ctx.Now().Sub(lit.since)
+	left := chatLitFor - shown
 	if left <= 0 {
 		*lit = chatLitMessages{}
-		return
+		return 0
 	}
-	if left > chatLitFade {
+	if shown >= chatLitRise && left > chatLitFade {
 		ctx.After(left - chatLitFade)
-	} else {
-		ctx.AnimationFrame()
+		return 1
 	}
-	color := d.theme.Tokens.Color("primary").Alpha(min(1, float32(left)/float32(chatLitFade)))
-	bubble.DrawOver(func(p *n.Painter, r n.Rect) {
-		const gap = 3
-		p.Stroke(n.Rect{X: r.X - gap, Y: r.Y - gap, W: r.W + 2*gap, H: r.H + 2*gap}, color, u.Radius2XL+gap, 1.5)
-	})
+	ctx.AnimationFrame()
+	return min(1, float32(shown)/float32(chatLitRise), float32(left)/float32(chatLitFade))
 }
