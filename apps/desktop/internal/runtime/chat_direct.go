@@ -17,6 +17,7 @@ var (
 	errChatDispatchYield       = errors.New("queued Chat dispatch yielded before submission")
 	errChatDirectIndependent   = errors.New("Provider command requires its own Chat turn")
 	errChatDirectUnconfirmed   = errors.New("The Provider did not confirm receipt of this message.")
+	errChatDirectStopped       = errors.New("The Chat stopped before this message was received.")
 	errChatDirectConfigChanged = errors.New("direct Chat dispatch requires the next turn's configuration")
 )
 
@@ -134,7 +135,7 @@ func (s *ChatService) settleDirectLocked(send chatDirectInput, turn string, fail
 	if len(items) == 0 || items[0].input.CommandID != input.CommandID {
 		return nil
 	}
-	worktree := ""
+	worktree, waiting := "", ""
 	err := s.storage.mutateChat(input.ThreadID, func(thread *c.ChatThread, write *chatWrite) error {
 		worktree = thread.WorktreeID
 		message, err := s.storage.chatMessageLocked(input.MessageID)
@@ -174,6 +175,17 @@ func (s *ChatService) settleDirectLocked(send chatDirectInput, turn string, fail
 			break
 		}
 		write.Messages = append(write.Messages, *message)
+		if failure != nil {
+			waiting, err = s.storage.refuseAgentTaskLocked(thread, input.CommandID, failure)
+			return err
+		}
+		if err := s.storage.startAgentTaskLocked(thread.ID, input.CommandID); err != nil {
+			return err
+		}
+		if latest := thread.LatestTurn; latest != nil && latest.TurnID == turn && latest.State != "running" {
+			// The Turn that took the message ended before the Provider confirmed it.
+			return s.storage.enqueueAgentResultLocked(thread)
+		}
 		return nil
 	})
 	if err != nil {
@@ -190,6 +202,9 @@ func (s *ChatService) settleDirectLocked(send chatDirectInput, turn string, fail
 		}
 	}
 	_, err = s.publish(input.ThreadID)
+	if waiting != "" {
+		s.continueAgentTurnLocked(waiting)
+	}
 	return err
 }
 
@@ -260,6 +275,9 @@ func (s *ChatService) startDirectLocked(id string) bool {
 				}
 			}
 			write.Messages = append(write.Messages, *message)
+			if err := s.storage.startAgentTaskLocked(id, send.input.CommandID); err != nil {
+				return err
+			}
 			thread.PendingPlanRequest = nil
 			beginDirectTurnConfiguration(thread, send.process != nil)
 			if send.process == nil {

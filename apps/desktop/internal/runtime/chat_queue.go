@@ -30,7 +30,7 @@ func (service *ChatService) releaseExecution(id string, execution *chatExecution
 	if service.closed || execution.abandonDirect || execution.stopped() {
 		for len(service.direct[id]) > 0 {
 			item := service.direct[id][0]
-			failure := errors.New("The Chat stopped before this message was received.")
+			failure := errChatDirectStopped
 			if item.process != nil {
 				item.process.close()
 				failure = errChatDirectUnconfirmed

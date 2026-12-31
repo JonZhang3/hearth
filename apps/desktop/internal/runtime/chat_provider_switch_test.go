@@ -62,7 +62,7 @@ def out(**event): print(json.dumps(event), flush=True)
 told = {} # The system instructions of each session.
 def take(session, text):
     with open(os.path.join(root, 'prompts'), 'a') as log: log.write(json.dumps({'session': session, 'text': text, 'system': told.get(session, '')}) + '\n')
-    return instance + ':' + text.split('\n\n<hearth_context>')[0].strip().split('\n')[-1]
+    return instance + ':' + text.split('\n\n<hearth_context>')[0].split('\n\n<user_messages>')[0].strip().split('\n')[-1]
 # begin gives the instructions that a session began with, which are those now if it is new.
 def begin(session, instructions):
     path = os.path.join(root, 'began-' + session)
@@ -450,6 +450,7 @@ func (s *switchServer) take(session, text string) (string, bool) {
 	}
 	defer func() { _ = file.Close() }()
 	_, _ = file.Write(append(raw, '\n'))
+	text, _, _ = strings.Cut(text, "\n\n<user_messages>")
 	text, _, _ = strings.Cut(text, "\n\n"+contextOpen)
 	lines := strings.Split(strings.TrimSpace(text), "\n")
 	return s.instance + ":" + lines[len(lines)-1], true
@@ -1454,8 +1455,12 @@ func TestAgentGivesWorkToAnotherAgent(t *testing.T) {
 		releaseChild()
 		waitUntil(t, to.name+" has both tasks", func() bool { return len(f.prompts(to)) == 2 })
 		for _, prompt := range f.prompts(to) {
-			if prompt.Text != "bravo" && prompt.Text != "charlie" {
-				t.Fatalf("the child received more than its task: %q", prompt.Text)
+			task, words, _ := strings.Cut(prompt.Text, "\n\n<user_messages>\n")
+			if task != "bravo" && task != "charlie" || !strings.Contains(words, "<message>\nalpha\n</message>") || strings.Contains(words, "delta") {
+				t.Fatalf("the child should have its task and what the user had written by then: %q", prompt.Text)
+			}
+			if !strings.Contains(prompt.System, `<main_chat threadId="chat">`) {
+				t.Fatalf("the child doesn't know who gave it the task: %q", prompt.System)
 			}
 		}
 		waitUntil(t, from.name+" has the results", func() bool {

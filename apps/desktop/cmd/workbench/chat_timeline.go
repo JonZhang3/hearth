@@ -570,6 +570,7 @@ func (d *desktop) chatMessagePart(ctx *n.Context, view *chatView, message c.Chat
 				})
 			}
 			if block == nil || block.last() {
+				d.chatUserWords(ctx, view, original)
 				changes()
 				if message.Role == "user" {
 					d.chatMessageFooter(ctx, view, root, original, message.CreatedAt)

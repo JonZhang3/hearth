@@ -176,9 +176,9 @@ func (s *ChatService) ownedAgents(id string) ([]string, error) {
 	return s.storage.ownedAgentsLocked(id, turn)
 }
 
-// enqueueAgentResultLocked settles the task a child's Turn carried out and,
-// when the parent's Turn that sent it is still open, stores the result for it
-// in the caller's transaction.
+// enqueueAgentResultLocked settles the tasks a child's Turn carried out, those it was
+// sent while at work included, and, when the parent's Turn that sent them is still open,
+// stores the result for it in the caller's transaction.
 func (s *SQLiteStorage) enqueueAgentResultLocked(child *c.ChatThread) error {
 	if child.CreatedBy != "agent" || child.ArchivedAt != nil || child.ParentThreadID == nil || *child.ParentThreadID == child.ID || child.LatestTurn == nil || s.resending[child.ID] != "" {
 		return nil
@@ -197,17 +197,8 @@ func (s *SQLiteStorage) enqueueAgentResultLocked(child *c.ChatThread) error {
 	default:
 		return nil
 	}
-	ctx := context.Background()
-	var command, parent, owner string
-	err := s.conn.QueryRowContext(ctx, `SELECT command_id,parent_thread_id,COALESCE(owner_turn_id,'') FROM chat_agent_commands
-		WHERE thread_id=? AND kind='task' AND status='running' ORDER BY updated_at,command_id LIMIT 1`, child.ID).Scan(&command, &parent, &owner)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	if _, err = s.conn.ExecContext(ctx, `UPDATE chat_agent_commands SET status=?,updated_at=? WHERE command_id=?`, status, chatNow(), command); err != nil {
+	tasks, err := s.agentTasksLocked(child.ID, "running", "")
+	if err != nil || len(tasks) == 0 {
 		return err
 	}
 	turn := child.LatestTurn.TurnID
@@ -216,25 +207,99 @@ func (s *SQLiteStorage) enqueueAgentResultLocked(child *c.ChatThread) error {
 		return err
 	}
 	child.AgentRun = run
-	if err = s.settleAgentRecordLocked(parent, command, child); err != nil {
-		return err
+	for _, task := range tasks {
+		if err := s.settleAgentTaskLocked(task.id, status); err != nil {
+			return err
+		}
+		if err := s.settleAgentRecordLocked(task.parent, task.id, child); err != nil {
+			return err
+		}
+		// The child's Turn names the notification, so it reaches the parent once.
+		if task.parent == *child.ParentThreadID {
+			if _, err := s.notifyAgentOwnerLocked(task, "child:"+child.ID+":"+turn, result); err != nil {
+				return err
+			}
+		}
 	}
-	if parent != *child.ParentThreadID || owner == "" {
-		return nil
+	return nil
+}
+
+// chatAgentTask is a task of a child with the Chat and the Turn that sent it.
+type chatAgentTask struct{ id, parent, owner string }
+
+// agentTasksLocked lists the tasks of a child in the given state, oldest first, or only
+// the one with an ID.
+func (s *SQLiteStorage) agentTasksLocked(child, status, id string) ([]chatAgentTask, error) {
+	rows, err := s.conn.QueryContext(context.Background(), `SELECT command_id,parent_thread_id,COALESCE(owner_turn_id,'') FROM chat_agent_commands
+		WHERE thread_id=?1 AND kind='task' AND status=?2 AND (?3='' OR command_id=?3) ORDER BY updated_at,command_id`, child, status, id)
+	if err != nil {
+		return nil, err
 	}
-	owning, err := s.chatThreadLocked(parent)
-	if err != nil || owning.ArchivedAt != nil || chatOwnerTurn(owning) != owner {
-		return err
+	defer func() { _ = rows.Close() }()
+	var tasks []chatAgentTask
+	for rows.Next() {
+		var task chatAgentTask
+		if err := rows.Scan(&task.id, &task.parent, &task.owner); err != nil {
+			return nil, err
+		}
+		tasks = append(tasks, task)
+	}
+	return tasks, rows.Err()
+}
+
+func (s *SQLiteStorage) settleAgentTaskLocked(id, status string) error {
+	_, err := s.conn.ExecContext(context.Background(), `UPDATE chat_agent_commands SET status=?,updated_at=? WHERE command_id=?`, status, chatNow(), id)
+	return err
+}
+
+// notifyAgentOwnerLocked stores a result for the Turn that sent a task, and reports
+// whether that is still open to read it. A result stored under the same ID stays.
+func (s *SQLiteStorage) notifyAgentOwnerLocked(task chatAgentTask, id string, result agentResult) (bool, error) {
+	if task.owner == "" {
+		return false, nil
+	}
+	owning, err := s.chatThreadLocked(task.parent)
+	if err != nil || owning.ArchivedAt != nil || chatOwnerTurn(owning) != task.owner {
+		return false, err
 	}
 	stamp := chatNow()
 	text, err := c.FormatChatSystemMessage(result)
 	if err != nil {
-		return err
+		return false, err
 	}
-	// The child's Turn names the notification, so it reaches the parent once.
-	_, err = s.conn.ExecContext(ctx, `INSERT OR IGNORE INTO chat_agent_commands(command_id,parent_thread_id,thread_id,prompt,status,created_at,updated_at,root_thread_id,root_turn_id,owner_turn_id,kind)
-		VALUES(?,?,?,?,'pending',?,?,?,?,?,'notification')`, "child:"+child.ID+":"+turn, parent, parent, text, stamp, stamp, parent, owner, owner)
-	return err
+	_, err = s.conn.ExecContext(context.Background(), `INSERT OR IGNORE INTO chat_agent_commands(command_id,parent_thread_id,thread_id,prompt,status,created_at,updated_at,root_thread_id,root_turn_id,owner_turn_id,kind)
+		VALUES(?,?,?,?,'pending',?,?,?,?,?,'notification')`, id, task.parent, task.parent, text, stamp, stamp, task.parent, task.owner, task.owner)
+	return err == nil, err
+}
+
+// refuseAgentTaskLocked settles a task that did not reach a child at work, which goes on
+// without it. It returns the parent if that is to hear of it: not when the child was
+// stopped, as the parent learns that anyway.
+func (s *SQLiteStorage) refuseAgentTaskLocked(child *c.ChatThread, command string, failure error) (string, error) {
+	tasks, err := s.agentTasksLocked(child.ID, "pending", command)
+	if err != nil || len(tasks) == 0 {
+		return "", err
+	}
+	task, status := tasks[0], "failed"
+	stopped := errors.Is(failure, errChatDirectStopped)
+	if stopped {
+		status = "canceled"
+	}
+	if err := s.settleAgentTaskLocked(task.id, status); err != nil {
+		return "", err
+	}
+	// The record tells of this task alone, not of the one the child is at.
+	refused := *child
+	refused.Status, refused.LatestTurn, refused.AgentRun = status, nil, nil
+	if err := s.settleAgentRecordLocked(task.parent, task.id, &refused); err != nil || stopped {
+		return "", err
+	}
+	told, err := s.notifyAgentOwnerLocked(task, "refused:"+task.id, agentResult{Kind: "agent-notification", AgentID: child.ID, Agent: child.Title,
+		Outcome: "may not have received your last instructions", Reason: failure.Error()})
+	if err != nil || !told {
+		return "", err
+	}
+	return task.parent, nil
 }
 
 // settleAgentRecordLocked keeps what a task came to in the parent's record of it,

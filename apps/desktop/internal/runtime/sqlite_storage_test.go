@@ -7915,7 +7915,8 @@ func TestChatDirectSubmissionOwnsDispatchBeforeQueueCommit(t *testing.T) {
 // Referencing a Chat in a message lets that Chat's agent read it, wherever it
 // belongs, for as long as the message exists. A Provider that takes over learns
 // which Chat was meant. Nobody but the user can grant this: not an agent's
-// notification, and neither a side Chat nor a child agent gains anything by it.
+// notification, and a side Chat gains nothing by it. A child reads it as well, for
+// as long as its parent may.
 func TestReferencedChatIsReadableOnlyWhileTheUserReferencesIt(t *testing.T) {
 	t.Parallel()
 	storage := sqliteWorktreeFixture(t, "here", "elsewhere")
@@ -7962,8 +7963,15 @@ func TestReferencedChatIsReadableOnlyWhileTheUserReferencesIt(t *testing.T) {
 	if err != nil || !strings.Contains(prompt, `"Login fix", threadId: "target"`) || !strings.Contains(prompt, "read_thread") {
 		t.Fatalf("the agent is not told how to read the referenced Chat: %q %v", prompt, err)
 	}
-	if reads("target", "asking") || reads("side", "target") || reads("child", "target") {
+	if reads("target", "asking") || reads("side", "target") {
 		t.Fatal("a reference opened a Chat to more than the one it was made in")
+	}
+	// A child works on the user's request, so it reads what that is about.
+	if !reads("child", "asking") || !reads("child", "target") {
+		t.Fatal("a child can't read the Chat that made it, or one that the user referenced there")
+	}
+	if seedSQLiteThread(t, storage, "here", "neighbor", nil); !reads("asking", "neighbor") || reads("child", "neighbor") || reads("child", "side") {
+		t.Fatal("a child reads Chats that are not part of its task")
 	}
 	handoff, err := storage.earlierConversation(t.Context(), "asking", "", 0, 10_000)
 	if err != nil || !slices.ContainsFunc(handoff, func(message codex.HistoryMessage) bool {
@@ -7973,7 +7981,7 @@ func TestReferencedChatIsReadableOnlyWhileTheUserReferencesIt(t *testing.T) {
 	}
 	// Rewinding or editing a message removes it.
 	sqliteExec(t, storage, `DELETE FROM chat_messages WHERE message_id='question'`)
-	if reads("asking", "target") {
+	if reads("asking", "target") || reads("child", "target") {
 		t.Fatal("the Chat stayed readable after its reference was taken back")
 	}
 }

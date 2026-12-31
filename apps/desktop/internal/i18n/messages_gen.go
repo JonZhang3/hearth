@@ -679,6 +679,9 @@ func (t Translator) ChatAgentsSubagents() string {
 func (t Translator) ChatAgentsSummaryOnly() string {
 	return catalog.Format(t.Locale, "chat.agents.summaryOnly", map[string]any{})
 }
+func (t Translator) ChatAgentsUserWords(count int) string {
+	return catalog.Format(t.Locale, "chat.agents.userWords", map[string]any{"count": count})
+}
 func (t Translator) ChatAttachmentsMoveBlocked() string {
 	return catalog.Format(t.Locale, "chat.attachmentsMoveBlocked", map[string]any{})
 }

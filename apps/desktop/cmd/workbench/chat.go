@@ -122,6 +122,7 @@ type chatView struct {
 	messageCopied                map[string]time.Time
 	bubbles                      map[string]*u.MessageBubbleState
 	sentTexts                    map[string]sentChatText
+	sentWords                    map[string][]c.AgentUserMessage // Of children, by message; see userWords.
 	markdown                     map[string]*chatMarkdownState
 	markdownInteraction          map[string]chatMarkdownInteraction
 	markdownMedia                *chatMarkdownMedia

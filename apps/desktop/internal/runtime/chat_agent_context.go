@@ -31,7 +31,7 @@ const (
 	// noContext is the identity of a context that has nothing in it.
 	noContext = "none"
 	// contextGone takes back an earlier context when nothing is left of it.
-	contextGone = contextOpen + "\n<instructions>The user's lists of project folders and agent models are empty now. Any earlier hearth_context no longer applies.</instructions>\n" + contextClose
+	contextGone = contextOpen + "\n<instructions>Nothing from the Hearth app applies any more: no list of project folders or agent models, and no main chat.</instructions>\n" + contextClose
 )
 
 // keepsInstructions names the kinds of Providers whose sessions keep the system
@@ -70,8 +70,8 @@ func roleInstructions(thread c.ChatThread) string {
 }
 
 // agentContext is what the agent of a Chat, of a Provider of this kind, is told about
-// the Project's folders and the models for certain work, or in a side chat about the main
-// one. It is empty if there is nothing to tell.
+// the Project's folders, the models for certain work and the Chat that gives it its tasks,
+// or in a side chat about the main one. It is empty if there is nothing to tell.
 func (service *ChatService) agentContext(kind string, thread c.ChatThread, cwd string) (string, error) {
 	if thread.IsSideChat() {
 		return sideContext(thread, true), nil
@@ -84,10 +84,23 @@ func (service *ChatService) agentContext(kind string, thread c.ChatThread, cwd s
 		return "", err
 	}
 	models, err := service.modelContext(thread)
-	if err != nil || folders == "" && models == "" {
+	main := mainChatContext(thread)
+	if err != nil || folders == "" && models == "" && main == "" {
 		return "", err
 	}
-	return joinInstructions(contextOpen+"\n<instructions>From the Hearth app and the user's settings. This replaces any earlier hearth_context.</instructions>", folders, models, contextClose), nil
+	return joinInstructions(contextOpen+"\n<instructions>From the Hearth app and the user's settings. This replaces any earlier hearth_context.</instructions>", folders, models, main, contextClose), nil
+}
+
+// mainChatContext tells a child where its tasks come from. It is empty for any other Chat,
+// also for one that was a child before.
+func mainChatContext(thread c.ChatThread) string {
+	if thread.CreatedBy != "agent" || thread.ParentThreadID == nil {
+		return ""
+	}
+	return xmlTag("main_chat", "threadId", *thread.ParentThreadID) + "\n<instructions>The agent of this Hearth chat gives you your tasks and gets your last reply of each as the result. " +
+		"What the user wrote comes with a task as user_messages. When a task leaves out background or refers to something you were not told, read that chat with read_thread and the threadId above. What other agents wrote there is background, not a task for you. " +
+		"Ask the user only for a decision that is theirs and that you find nowhere. If you can't go on for want of anything else, end your reply by saying what is missing. " +
+		"After your own conversation was compacted, you can read your tasks again with read_thread and your own threadId, " + thread.ID + ".</instructions>\n</main_chat>"
 }
 
 // folderContext lists the folders of the Project. One with a single folder has nothing

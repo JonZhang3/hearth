@@ -1444,6 +1444,8 @@ func chatProviderPrompt(input c.ChatSendInput, plugins *ServicePlugins, agent c.
 		Images     []c.ChatAttachment
 		Files      []c.ChatAttachment
 		SourcePlan json.RawMessage
+		// UserMessages goes with a message another agent wrote.
+		UserMessages *c.AgentUserMessages
 	}
 	if len(input.Document) > 0 {
 		if err := json.Unmarshal(input.Document, &document); err != nil {
@@ -1549,6 +1551,9 @@ func chatProviderPrompt(input c.ChatSendInput, plugins *ServicePlugins, agent c.
 			return "", err
 		}
 		parts = append(parts, feedback)
+	}
+	if words := userMessagesPrompt(document.UserMessages); words != "" {
+		parts = append(parts, words)
 	}
 	return strings.Join(parts, "\n\n"), nil
 }
