@@ -99,11 +99,7 @@ func (s *ScriptService) HandleHosted(ctx context.Context, request c.Request) (an
 		}
 		return s.directoriesAvailable(input.WorktreeID, input.Scripts)
 	case "worktree.webServers":
-		var input c.WorktreeWebServersRequest
-		if err := json.Unmarshal(request.Params, &input); err != nil {
-			return nil, err
-		}
-		return s.ports.Servers(ctx, input)
+		return handleInput(ctx, request, s.ports.Servers)
 	}
 	return s.Handle(ctx, request)
 }

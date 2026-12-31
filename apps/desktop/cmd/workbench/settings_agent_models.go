@@ -225,7 +225,7 @@ func (d *desktop) agentModelsSettingsPage(ctx *n.Context, width float32) {
 		s.agentModels.show(list, saving)
 	}
 	if row := s.agentModels.row(); row != nil {
-		d.agentModelPage(ctx.Key("role:"+row.key), row, width)
+		d.agentModelPage(ctx.Key("role:"+row.key), row)
 		return
 	}
 	d.agentModelList(ctx, width)
@@ -349,7 +349,7 @@ func (d *desktop) agentModelRow(ctx *n.Context, item c.AgentModel, entries []c.C
 }
 
 // agentModelPage edits one role. Each field is saved when it is left.
-func (d *desktop) agentModelPage(ctx *n.Context, row *agentModelSetting, width float32) {
+func (d *desktop) agentModelPage(ctx *n.Context, row *agentModelSetting) {
 	s, t, tr := &d.settings.providers.agentModels, d.theme, d.tr
 	entries := d.settingModelEntries()
 	kind, _, _ := d.agentModelLabels(entries, row.Model)

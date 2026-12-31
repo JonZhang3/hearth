@@ -313,7 +313,7 @@ func (service *ChatService) commitReplyFork(ctx context.Context, source c.ChatTh
 	cutoff := message.Ordinal + 1
 	child.NextOrdinal, child.MessageCount = cutoff, 0
 	child.Branch, child.Rewinds = nil, 0
-	child.Title = limitHistoryText(source.Title, 145) + " (fork)"
+	child.Title = limitText(source.Title, 145) + " (fork)"
 
 	if native != nil {
 		native.ThreadID, native.ResumeCursor.ThreadID, native.CreatedAt, native.UpdatedAt, native.Status = child.ID, forkID, now, now, "ready"

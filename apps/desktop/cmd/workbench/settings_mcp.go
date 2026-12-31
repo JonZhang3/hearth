@@ -206,7 +206,7 @@ func (d *desktop) settingsMcpPage(ctx *n.Context) {
 				if d.providerRefreshButton(ctx, tr.SettingsMcpRefresh(), "icon", s.loading, busy || len(s.providers) == 0) {
 					d.loadSettingsMcp(true)
 				}
-				t.SelectChoiceWithOptions(ctx, &s.filter, d.mcpProviderOptions(ctx, true), u.SelectChoiceOptions{
+				t.SelectChoiceWithOptions(ctx, &s.filter, d.mcpProviderOptions(true), u.SelectChoiceOptions{
 					Label: tr.SettingsMcpProvider(), Inline: true, AlignEnd: true, PanelWidth: 256,
 					RenderValue: func(ctx *n.Context, label string) {
 						for _, provider := range s.providers {
@@ -284,7 +284,7 @@ func (d *desktop) settingsMcpPage(ctx *n.Context) {
 	d.mcpOAuthDialog(ctx)
 }
 
-func (d *desktop) mcpProviderOptions(ctx *n.Context, all bool) []u.SelectOption {
+func (d *desktop) mcpProviderOptions(all bool) []u.SelectOption {
 	var options []u.SelectOption
 	option := func(id, name, kind string) u.SelectOption {
 		return u.SelectOption{Value: id, Label: name, Render: func(ctx *n.Context, _ n.Element) { d.mcpProviderLabel(ctx, name, kind) }}

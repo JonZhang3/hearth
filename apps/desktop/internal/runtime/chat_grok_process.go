@@ -405,7 +405,7 @@ func (p *grokProcess) nextPrompt(ctx context.Context) (int, error) {
 // load opens a session and returns the conversation in it. Grok lets only one
 // process have a session of the shared kind, so a copy is read of one in use.
 func (p *grokProcess) load(ctx context.Context, cwd, session string) ([]map[string]any, error) {
-	history, err := p.replay(ctx, cwd, session)
+	history, err := p.replay(ctx, session, p.sessionParams(cwd))
 	var refused *acpError
 	if !errors.As(err, &refused) || !refused.held() {
 		return history, err
@@ -417,31 +417,13 @@ func (p *grokProcess) load(ctx context.Context, cwd, session string) ([]map[stri
 	defer func() {
 		_ = p.call(context.WithoutCancel(ctx), "_x.ai/session/delete", map[string]string{"sessionId": copied, "cwd": cwd}, nil)
 	}()
-	return p.replay(ctx, cwd, copied)
+	return p.replay(ctx, copied, p.sessionParams(cwd))
 }
 
 // held tells whether another process has the session that was asked for.
 func (e *acpError) held() bool {
 	var cause struct{ Code string }
 	return json.Unmarshal(e.Data, &cause) == nil && cause.Code == "held_by_other_process"
-}
-
-func (p *grokProcess) replay(ctx context.Context, cwd, session string) ([]map[string]any, error) {
-	var history []map[string]any
-	p.updates = func(id string, update map[string]any) {
-		if id == session {
-			history = append(history, update)
-		}
-	}
-	defer func() { p.updates = nil }()
-	var opened struct {
-		ConfigOptions []acpOption `json:"configOptions"`
-	}
-	params := p.sessionParams(cwd)
-	params["sessionId"] = session
-	err := p.call(ctx, "session/load", params, &opened)
-	p.options = opened.ConfigOptions
-	return history, err
 }
 
 // fork copies a session as it was before the message with the number prompt, or all

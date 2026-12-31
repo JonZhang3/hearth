@@ -366,7 +366,7 @@ func (d *desktop) settingsPluginsPage(ctx *n.Context, width float32) {
 	defer d.pluginDialogs(ctx)
 	defer d.pluginSkillDialog(ctx)
 	if i := s.index(s.selected); i >= 0 {
-		d.pluginPage(ctx, s.entries[i], width)
+		d.pluginPage(ctx, s.entries[i])
 		return
 	}
 	if s.filter == "" {

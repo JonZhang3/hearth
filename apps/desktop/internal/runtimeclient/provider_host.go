@@ -10,15 +10,11 @@ import (
 // RequestHostProvider preserves Main's explicit host envelope and extended
 // host-operation timeout. The transport never retries against another host.
 func (client *Client) RequestHostProvider(ctx context.Context, host c.ExecutionHost, method string, params any) (json.RawMessage, error) {
+	host, err := checkInput(host, c.ParseExecutionHost)
+	if err != nil {
+		return nil, err
+	}
 	raw, err := json.Marshal(host)
-	if err != nil {
-		return nil, err
-	}
-	host, err = c.ParseExecutionHost(raw)
-	if err != nil {
-		return nil, err
-	}
-	raw, err = json.Marshal(host)
 	if err != nil {
 		return nil, err
 	}
@@ -51,11 +47,7 @@ func (client *Client) ListHostProviderAccounts(ctx context.Context, host c.Execu
 }
 
 func (client *Client) CancelHostProviderAccountLogin(ctx context.Context, host c.ExecutionHost, input c.ProviderAccountMutationInput) (*c.ProviderAccountCancelResult, error) {
-	raw, err := json.Marshal(input)
-	if err != nil {
-		return nil, err
-	}
-	checked, err := c.ParseProviderAccountMutationInput(raw)
+	checked, err := checkInput(input, c.ParseProviderAccountMutationInput)
 	if err != nil {
 		return nil, err
 	}
@@ -67,11 +59,7 @@ func (client *Client) CancelHostProviderAccountLogin(ctx context.Context, host c
 }
 
 func (client *Client) HostProviderAccountLoginProgress(ctx context.Context, host c.ExecutionHost, input c.ProviderAccountMutationInput) (*c.ProviderAccountLoginProgress, error) {
-	raw, err := json.Marshal(input)
-	if err != nil {
-		return nil, err
-	}
-	checked, err := c.ParseProviderAccountMutationInput(raw)
+	checked, err := checkInput(input, c.ParseProviderAccountMutationInput)
 	if err != nil {
 		return nil, err
 	}
@@ -83,11 +71,7 @@ func (client *Client) HostProviderAccountLoginProgress(ctx context.Context, host
 }
 
 func (client *Client) SendHostProviderAccountLoginInput(ctx context.Context, host c.ExecutionHost, input c.ProviderAccountLoginInput) error {
-	raw, err := json.Marshal(input)
-	if err != nil {
-		return err
-	}
-	checked, err := c.ParseProviderAccountLoginInput(raw)
+	checked, err := checkInput(input, c.ParseProviderAccountLoginInput)
 	if err != nil {
 		return err
 	}
@@ -101,11 +85,7 @@ func (client *Client) SendHostProviderAccountLoginInput(ctx context.Context, hos
 
 // RenameHostProviderAccount names an account on its explicit execution host.
 func (client *Client) RenameHostProviderAccount(ctx context.Context, host c.ExecutionHost, input c.ProviderAccountRenameInput) (*c.ProviderAccountState, error) {
-	raw, err := json.Marshal(input)
-	if err != nil {
-		return nil, err
-	}
-	checked, err := c.ParseProviderAccountRenameInput(raw)
+	checked, err := checkInput(input, c.ParseProviderAccountRenameInput)
 	if err != nil {
 		return nil, err
 	}
@@ -119,11 +99,7 @@ func (client *Client) RenameHostProviderAccount(ctx context.Context, host c.Exec
 // ArrangeHostProviderAccounts stores the order switching tries an instance's
 // accounts in, and which it skips, on its explicit execution host.
 func (client *Client) ArrangeHostProviderAccounts(ctx context.Context, host c.ExecutionHost, input c.ProviderAccountRotationInput) (*c.ProviderAccountState, error) {
-	raw, err := json.Marshal(input)
-	if err != nil {
-		return nil, err
-	}
-	checked, err := c.ParseProviderAccountRotationInput(raw)
+	checked, err := checkInput(input, c.ParseProviderAccountRotationInput)
 	if err != nil {
 		return nil, err
 	}

@@ -12,6 +12,7 @@ import (
 	"github.com/JonZhang3/hearth/apps/desktop/internal/i18n"
 	u "github.com/JonZhang3/hearth/apps/desktop/internal/ui"
 	c "github.com/JonZhang3/hearth/internal/contracts"
+	"github.com/JonZhang3/hearth/internal/core"
 	"github.com/egoist/mygo"
 	intl "github.com/egoist/mygo/i18n"
 	n "github.com/egoist/mygo/ui"
@@ -79,17 +80,10 @@ func providerUsageNextChange(values []c.ProviderAccountUsage, now time.Time, det
 	return max(next, time.Second) + 50*time.Millisecond
 }
 
-func sameProviderUsageAccount(a, b *string) bool {
-	if a == nil || b == nil {
-		return a == nil && b == nil
-	}
-	return *a == *b
-}
-
 func (d *desktop) applyProviderUsage(value c.ProviderAccountUsage) {
 	view := &d.providerUsage
 	index := slices.IndexFunc(view.values, func(other c.ProviderAccountUsage) bool {
-		return other.ProviderInstanceID == value.ProviderInstanceID && sameProviderUsageAccount(other.AccountID, value.AccountID)
+		return other.ProviderInstanceID == value.ProviderInstanceID && core.SameValue(other.AccountID, value.AccountID)
 	})
 	if index < 0 {
 		view.values = append(view.values, value)
@@ -102,7 +96,7 @@ func (d *desktop) applyProviderUsage(value c.ProviderAccountUsage) {
 // one frame agrees on which windows have reset.
 func (d *desktop) providerUsageFor(instance string, account *string, now time.Time) c.ProviderAccountUsage {
 	for _, value := range d.providerUsage.values {
-		if value.ProviderInstanceID == instance && sameProviderUsageAccount(value.AccountID, account) {
+		if value.ProviderInstanceID == instance && core.SameValue(value.AccountID, account) {
 			return providerUsageCurrent(value, now, d.providerUsageOnRequest())
 		}
 	}

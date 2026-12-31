@@ -74,14 +74,12 @@ func (d *desktop) readSSHDirectory(b *sshFolderBrowser, path string) {
 	}()
 }
 
-// sshDirectoryPicker browses the directories of the host. It reports whether its
-// path field has focus.
-func (d *desktop) sshDirectoryPicker(ctx *n.Context, b *sshFolderBrowser) (editing bool) {
+// sshDirectoryPicker browses the directories of the host.
+func (d *desktop) sshDirectoryPicker(ctx *n.Context, b *sshFolderBrowser) {
 	t, tr := d.theme, d.tr
 	var field n.Element
 	n.Row(ctx).FillWidth().Gap(8).Children(func() {
 		field = t.Input(ctx, &b.path, u.FieldOptions{Label: tr.ProjectAddRemotePath()}).AutoFocus().Grow(1).MinWidth(0)
-		editing = field.Focused()
 		if (t.Button(ctx, u.ButtonOptions{Label: tr.ProjectAddOpenDirectory(), Variant: u.ButtonOutline, Disabled: b.reading}).Clicked() || field.Submitted()) && !b.reading {
 			d.readSSHDirectory(b, b.path)
 		}
@@ -134,7 +132,6 @@ func (d *desktop) sshDirectoryPicker(ctx *n.Context, b *sshFolderBrowser) (editi
 			folder(row.Context, entry.Name, entry.Path, "Folder01Icon", color)
 		})
 	})
-	return editing
 }
 
 // hiddenDirectory is 1 for the name of a hidden folder and 0 for any other.

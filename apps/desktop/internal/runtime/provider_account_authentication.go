@@ -10,6 +10,7 @@ import (
 	"time"
 
 	c "github.com/JonZhang3/hearth/internal/contracts"
+	"github.com/JonZhang3/hearth/internal/core"
 	"github.com/google/uuid"
 )
 
@@ -104,22 +105,15 @@ func (a *accountAuthentication) assertNoDuplicate(config c.ProviderInstanceConfi
 		}
 		duplicate := false
 		if config.Kind == "codex" && identity.WorkspaceID != nil && *identity.WorkspaceID != "" {
-			duplicate = sameAccountString(account.Summary.WorkspaceID, identity.WorkspaceID)
+			duplicate = core.SameValue(account.Summary.WorkspaceID, identity.WorkspaceID)
 		} else {
-			duplicate = strings.ToLower(account.Summary.Email) == canonicalEmail && sameAccountString(account.Summary.OrganizationID, identity.OrganizationID)
+			duplicate = strings.ToLower(account.Summary.Email) == canonicalEmail && core.SameValue(account.Summary.OrganizationID, identity.OrganizationID)
 		}
 		if duplicate {
 			return errors.New("This Provider account is already added.")
 		}
 	}
 	return nil
-}
-
-func sameAccountString(a, b *string) bool {
-	if a == nil || b == nil {
-		return a == nil && b == nil
-	}
-	return *a == *b
 }
 
 func (a *accountAuthentication) reauthenticate(instance, id string) func() (*c.ProviderAccountState, error) {

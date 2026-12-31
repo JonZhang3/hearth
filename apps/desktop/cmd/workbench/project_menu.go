@@ -141,7 +141,7 @@ func (d *desktop) projectRow(ctx *n.Context, p c.ProjectWithWorktrees, region st
 	if d.data.Application.CurrentProjectID != nil && *d.data.Application.CurrentProjectID == p.Project.ID {
 		keep = true
 	}
-	d.sidebarBlock(ctx, outer, region+":project:"+p.Project.ID, 32, keep, func() {
+	d.sidebarBlock(outer, region+":project:"+p.Project.ID, 32, keep, func() {
 		restoringFocus := d.projectMenu.focusProject == p.Project.ID
 		row := n.Row(ctx).FillWidth().Height(32).Radius(u.RadiusLG).AlignItems(n.Center)
 		row.Children(func() {
@@ -169,7 +169,7 @@ func (d *desktop) projectRow(ctx *n.Context, p c.ProjectWithWorktrees, region st
 				nameButton.TextColor(t.Tokens.Color("foreground"))
 			}
 			if badge == "remote" {
-				nameButton.Description("SSH · " + d.worktreeSSHStatusLabel(status))
+				nameButton.Description("SSH · " + d.sshStatusLabel(status))
 			}
 			d.sidebarDragPreview(ctx, nameButton, row, p.Project.Name, icon)
 			d.sidebarDragScroll(ctx, nameButton)

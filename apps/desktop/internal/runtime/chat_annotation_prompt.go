@@ -108,7 +108,7 @@ func renderBrowserFeedbackLevel(refs []c.ChatFileContext, screenshot func(c.Chat
 		}
 		g := &groups[index]
 		if g.title == "" {
-			g.title = annotationPromptField(a.PageTitle, 512)
+			g.title = limitText(a.PageTitle, 512)
 		}
 		var out strings.Builder
 		fmt.Fprintf(&out, "### %d.\n", i+1)
@@ -154,11 +154,6 @@ func renderBrowserFeedbackLevel(refs []c.ChatFileContext, screenshot func(c.Chat
 	return out.String(), nil
 }
 
-func annotationPromptField(value string, limit int) string {
-	runes := []rune(strings.TrimSpace(value))
-	return string(runes[:min(len(runes), limit)])
-}
-
 func writeBrowserAnnotation(out *strings.Builder, a *c.ChatBrowserAnnotation, level annotationDetailLevel) error {
 	var targets []c.BrowserAnnotationTarget
 	if len(a.Selection) > 1<<20 || len(a.Selection) > 0 && json.Unmarshal(a.Selection, &targets) != nil || len(targets) > 12 {
@@ -169,7 +164,7 @@ func writeBrowserAnnotation(out *strings.Builder, a *c.ChatBrowserAnnotation, le
 		fmt.Fprintf(out, "\nViewport: %dx%d", a.Viewport.Width, a.Viewport.Height)
 	}
 	field := func(label, value string, limit int) {
-		if value = annotationPromptField(value, limit); value != "" {
+		if value = limitText(value, limit); value != "" {
 			fmt.Fprintf(out, " %s=%q", label, value)
 		}
 	}
@@ -202,7 +197,7 @@ func writeBrowserAnnotation(out *strings.Builder, a *c.ChatBrowserAnnotation, le
 			fmt.Fprintf(out, " [%d,%d %dx%d]", b.X, b.Y, b.Width, b.Height)
 		}
 		line := func(label, value string, limit int) {
-			if value = annotationPromptField(value, limit); value != "" {
+			if value = limitText(value, limit); value != "" {
 				fmt.Fprintf(out, "\n  %s: %q", label, value)
 			}
 		}
@@ -213,7 +208,7 @@ func writeBrowserAnnotation(out *strings.Builder, a *c.ChatBrowserAnnotation, le
 		if names := target.Components; len(names) > 0 {
 			tags := make([]string, 0, 6)
 			for _, name := range names[max(0, len(names)-6):] {
-				tags = append(tags, "<"+annotationPromptField(name, 80)+">")
+				tags = append(tags, "<"+limitText(name, 80)+">")
 			}
 			line("React", strings.Join(tags, " "), 512)
 		}
@@ -225,7 +220,7 @@ func writeBrowserAnnotation(out *strings.Builder, a *c.ChatBrowserAnnotation, le
 			if level < annotationWithoutStyles {
 				line("Computed styles", strings.Join(details.Styles, "; "), 2048)
 			}
-			if html := annotationPromptField(strings.Join(strings.Fields(details.HTML), " "), 2001); level < annotationWithoutHTML && html != "" {
+			if html := limitText(strings.Join(strings.Fields(details.HTML), " "), 2001); level < annotationWithoutHTML && html != "" {
 				// Quoting would escape every attribute; a backtick cannot close this span.
 				fmt.Fprintf(out, "\n  HTML: `%s`", strings.ReplaceAll(html, "`", "&#96;"))
 			}

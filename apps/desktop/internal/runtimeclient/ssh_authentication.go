@@ -13,18 +13,10 @@ import (
 func (client *Client) ListSSHPrompts(ctx context.Context) ([]c.SSHPrompt, error) {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	var raw json.RawMessage
-	if err := client.Request(ctx, "sshConnection.prompts", struct{}{}, &raw); err != nil {
-		return nil, err
-	}
-	return c.ParseSSHPrompts(raw)
+	return requestParsed(ctx, client, "sshConnection.prompts", struct{}{}, c.ParseSSHPrompts)
 }
 func (client *Client) AnswerSSHPrompt(ctx context.Context, input c.SSHPromptAnswer) error {
-	raw, err := json.Marshal(input)
-	if err != nil {
-		return err
-	}
-	input, err = c.ParseSSHPromptAnswer(raw)
+	input, err := checkInput(input, c.ParseSSHPromptAnswer)
 	if err != nil {
 		return err
 	}

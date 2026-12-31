@@ -393,7 +393,7 @@ func (s *ChatService) previewProviderHistory(ctx context.Context, input c.Provid
 		if m.Stream == "reasoning" {
 			continue
 		}
-		row := c.ProviderHistoryPreviewMessage{Role: m.Role, Content: limitHistoryText(m.Content, 2000), CreatedAt: m.CreatedAt}
+		row := c.ProviderHistoryPreviewMessage{Role: m.Role, Content: limitText(m.Content, 2000), CreatedAt: m.CreatedAt}
 		if m.Role == "user" && result.FirstPrompt == nil {
 			result.FirstPrompt = &row
 		}
@@ -405,7 +405,7 @@ func (s *ChatService) previewProviderHistory(ctx context.Context, input c.Provid
 	return result, nil
 }
 
-func limitHistoryText(value string, size int) string {
+func limitText(value string, size int) string {
 	runes := []rune(strings.TrimSpace(value))
 	return string(runes[:min(len(runes), size)])
 }

@@ -425,3 +425,32 @@ func (p *acpProcess) models(ctx context.Context, effort string) ([]c.ProviderMod
 	}
 	return models, nil
 }
+
+// replay opens a session with params and returns the conversation in it.
+func (p *acpProcess) replay(ctx context.Context, session string, params map[string]any) ([]map[string]any, error) {
+	var history []map[string]any
+	p.updates = func(id string, update map[string]any) {
+		if id == session {
+			history = append(history, update)
+		}
+	}
+	defer func() { p.updates = nil }()
+	var opened struct {
+		ConfigOptions []acpOption `json:"configOptions"`
+	}
+	params["sessionId"] = session
+	err := p.call(ctx, "session/load", params, &opened)
+	p.options = opened.ConfigOptions
+	return history, err
+}
+
+// acpDiffs are the changes of files that a tool call reports.
+func acpDiffs(call map[string]any) []map[string]any {
+	var diffs []map[string]any
+	for _, raw := range historyRows(call["content"]) {
+		if part := accountObject(raw); part["type"] == "diff" {
+			diffs = append(diffs, part)
+		}
+	}
+	return diffs
+}

@@ -19,6 +19,7 @@ import (
 	"time"
 
 	c "github.com/JonZhang3/hearth/internal/contracts"
+	"github.com/JonZhang3/hearth/internal/core"
 	"github.com/google/uuid"
 	"github.com/modelcontextprotocol/go-sdk/auth"
 	"github.com/modelcontextprotocol/go-sdk/oauthex"
@@ -165,7 +166,7 @@ func (s *McpSettings) runMcpAuthorization(ctx context.Context, record mcpManaged
 	}
 	if state == "authorized" || state == "configured" {
 		if credentials != nil {
-			if current.OAuth != nil && !mcpSameOAuth(current.OAuthClient, candidate.OAuthClient) {
+			if current.OAuth != nil && !core.SameValue(current.OAuthClient, candidate.OAuthClient) {
 				current.AuthGeneration = uuid.NewString()
 			}
 			current.OAuth = credentials

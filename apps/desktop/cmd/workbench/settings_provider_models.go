@@ -191,7 +191,7 @@ func providerModelProvider(model c.ProviderModel) string {
 	return ""
 }
 
-func (d *desktop) settingsProviderModels(ctx *n.Context, entry c.ProviderSettingsEntry, card *providerSettingsCard, width float32) {
+func (d *desktop) settingsProviderModels(ctx *n.Context, entry c.ProviderSettingsEntry, card *providerSettingsCard) {
 	instance, tr, t := entry.Config.InstanceID, d.tr, d.theme
 	preference := d.preferences.Current.ProviderModels[instance]
 	var catalog []c.ProviderModel

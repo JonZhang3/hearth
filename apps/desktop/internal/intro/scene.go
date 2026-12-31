@@ -129,7 +129,7 @@ func (s *Scene) Paint(p *ui.Painter, r ui.Rect, t float32) {
 		}
 	}
 	if t > pushAt {
-		s.paintOpening(p, r, ui.Point{X: x + pit.X*scale, Y: y + (pit.Y-30)*scale}, t)
+		s.paintOpening(p, ui.Point{X: x + pit.X*scale, Y: y + (pit.Y-30)*scale}, t)
 	}
 	if over && (s.Height > 0 || t < Swell) {
 		p.Transform(painting, 0, 0, func() { figure.Paint(p) })
@@ -292,7 +292,7 @@ func (s *Scene) throwSparks(t, fade float32) {
 }
 
 // paintOpening swells the firelight and opens the window's surface from it.
-func (s *Scene) paintOpening(p *ui.Painter, r ui.Rect, fire ui.Point, t float32) {
+func (s *Scene) paintOpening(p *ui.Painter, fire ui.Point, t float32) {
 	if swell := beat(t, pushAt, pushAt+.26, pushAt+.34, pushAt+.72); swell > 0 {
 		const reach = 620
 		p.FillRadialGradient(ui.Rect{X: fire.X - reach, Y: fire.Y - reach, W: 2 * reach, H: 2 * reach}, ui.RadialGradient{

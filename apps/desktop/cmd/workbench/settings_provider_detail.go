@@ -463,7 +463,7 @@ func (d *desktop) providerDetailPage(ctx *n.Context, entry c.ProviderSettingsEnt
 		tabs = append(tabs,
 			u.TabItem{Value: providerTabModels, Label: tr.SettingsProvidersModels(), Content: func(ctx *n.Context) {
 				n.Column(ctx).FillWidth().Gap(24).Children(func() {
-					d.settingsProviderModels(ctx, entry, card, width)
+					d.settingsProviderModels(ctx, entry, card)
 					// An instance attached to a server uses that server's files.
 					if entry.Config.Kind == "pi" || entry.Config.Kind == "opencode" && entry.Config.ServerURL == nil {
 						d.settingsCustomProviders(ctx.Key("custom-providers"), entry, card)

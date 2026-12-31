@@ -138,7 +138,7 @@ func (t *historyTranscript) decodeGrokHistory(updates []map[string]any) {
 		}
 		switch kind {
 		case "session_info_update":
-			if title := limitHistoryText(chatProviderString(update, "title"), 160); title != "" {
+			if title := limitText(chatProviderString(update, "title"), 160); title != "" {
 				t.session.Title = title
 			}
 		case "agent_thought_chunk", "agent_message_chunk":
@@ -184,7 +184,7 @@ func (t *historyTranscript) decodeGrokHistory(updates []map[string]any) {
 				t.message("assistant", "assistant", grokPlanText(plan), grokPlanItem(id), turn, stamp, true)
 				continue
 			case grokPlanFile(chatProviderString(args, "file_path")):
-				for _, diff := range grokDiffs(update) {
+				for _, diff := range acpDiffs(update) {
 					if old := chatProviderString(diff, "oldText"); old != "" {
 						plan = strings.Replace(plan, old, chatProviderString(diff, "newText"), 1)
 					} else {
