@@ -71,6 +71,9 @@ type servicePluginFixture struct {
 	secret string
 	// workspaces tells that a sign-in is for one of the workspaces of one person.
 	workspaces bool
+	// words tells that the account's data is only in the structured part of an answer,
+	// one level down.
+	words bool
 }
 
 const testPluginSkill = "---\nname: demo-skill\ndescription: how to use the demo\n---\n"
@@ -207,7 +210,11 @@ func (f *servicePluginFixture) server(readOnly bool) *mcp.Server {
 			if f.workspaces {
 				return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: fmt.Sprintf(`{"workspace":{"id":"workspace-%s","name":%q},"user":{"type":"person","id":"user","name":"Sam","email":"sam@example.com"}}`, account, account)}}}, nil
 			}
-			return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: fmt.Sprintf(`{"id":"user:%s","email":"%s@example.com"}`, account, account)}}}, nil
+			profile := fmt.Sprintf(`{"id":"user:%s","email":"%s@example.com","workspace":"Personal"}`, account, account)
+			if f.words {
+				return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: "Signed in as " + account}}, StructuredContent: json.RawMessage(`{"user":` + profile + `}`)}, nil
+			}
+			return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: profile}}}, nil
 		})
 	}
 	add("list", true, nil)
@@ -804,7 +811,17 @@ func TestServicePluginAsksForMissingPermission(t *testing.T) {
 // accounts apart, and signing out withdraws the sign-in there too.
 func TestServicePluginAccountFromToolAndRevocation(t *testing.T) {
 	t.Parallel()
+	for name, words := range map[string]bool{"text": false, "structured": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			testServicePluginAccountFromToolAndRevocation(t, words)
+		})
+	}
+}
+
+func testServicePluginAccountFromToolAndRevocation(t *testing.T, words bool) {
 	f := newServicePluginFixture(t)
+	f.words = words
 	f.secret = "fixture-secret"
 	service := &f.plugins.services[0]
 	service.AccountURL, service.AccountTool = "", "whoami"
@@ -1417,6 +1434,34 @@ func TestServicePluginAndTheUsersOwnServers(t *testing.T) {
 		t.Fatalf("a plugin kept an agent from starting: %q %v", launch.arguments, err)
 	}
 	launch.cleanup()
+}
+
+// An agent that also keeps its own way to Railway would work with two sign-ins,
+// and one whose other server is mistaken for Railway's would lose that server.
+func TestServicePluginKnowsACommandLineToolThatServesMCP(t *testing.T) {
+	t.Parallel()
+	all := plugins.Builtin("en")
+	railway := all[slices.IndexFunc(all, func(service plugins.Service) bool { return service.ID == "railway" })]
+	for _, test := range []struct {
+		entry  string
+		serves bool
+	}{
+		{`{"type":"http","url":"https://mcp.railway.com"}`, true},
+		{`{"command":"railway","args":["mcp"]}`, true},
+		{`{"command":["/opt/homebrew/bin/railway","mcp","local"]}`, true},
+		{`{"command":"C:\\Tools\\Railway.exe","args":["mcp"]}`, true},
+		{`{"command":"sh","args":["-c","railway mcp"]}`, true},
+		{`{"command":"npx","args":["-y","@railway/mcp-server"]}`, true},
+		{`{"command":"npx","args":["mcp-remote","https://mcp.railway.com"]}`, true},
+		{`{"command":"npx","args":["mcp-remote","https://mcp.railway.com.example.com/mcp"]}`, false},
+		{`{"command":"railway","args":["run","node","server.js"]}`, false},
+		{`{"command":"node","args":["/home/sam/railway/mcp/server.js"]}`, false},
+		{`{"type":"http","url":"https://my-server.up.railway.app/mcp"}`, false},
+	} {
+		if found := len(ownServiceServers(mcpEntries{"mine": json.RawMessage(test.entry)}, railway)) > 0; found != test.serves {
+			t.Errorf("%s reaches Railway: %t", test.entry, found)
+		}
+	}
 }
 
 // The first start of OpenCode may take too long to tell its settings. Its turns

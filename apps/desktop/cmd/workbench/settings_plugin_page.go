@@ -393,7 +393,7 @@ func (d *desktop) pluginAccount(ctx *n.Context, plugin c.ServicePlugin, i int) {
 				}
 				return
 			case c.ServicePluginConnected:
-				label, icon, action = tr.SettingsPluginsDisconnect(), "LinkOffIcon", "disconnect"
+				label = "" // Nothing is left to do, so the menu has the rest.
 			case c.ServicePluginLimited:
 				label = tr.SettingsPluginsGrant()
 			case c.ServicePluginNoRepositories:
@@ -408,15 +408,16 @@ func (d *desktop) pluginAccount(ctx *n.Context, plugin c.ServicePlugin, i int) {
 				}
 				change(action)
 			}
-			if d.pluginAccountButton(ctx, label, icon, busy) {
+			if label != "" && d.pluginAccountButton(ctx, label, icon, busy) {
 				run(action)
 			}
+			disconnect := u.ContextMenuAction{ID: "disconnect", Label: tr.SettingsPluginsDisconnect(), Icon: "LinkOffIcon"}
 			var actions []u.ContextMenuAction
 			switch account.State {
 			case c.ServicePluginConnected:
-				actions = append(actions, u.ContextMenuAction{ID: "connect", Label: tr.SettingsPluginsReconnect(), Icon: "RefreshIcon"})
+				actions = append(actions, u.ContextMenuAction{ID: "connect", Label: tr.SettingsPluginsReconnect(), Icon: "RefreshIcon"}, disconnect)
 			case c.ServicePluginLimited, c.ServicePluginNoRepositories:
-				actions = append(actions, u.ContextMenuAction{ID: "disconnect", Label: tr.SettingsPluginsDisconnect(), Icon: "LinkOffIcon"})
+				actions = append(actions, disconnect)
 			}
 			if len(plugin.Accounts) > 1 { // The last one goes with the plugin.
 				actions = append(actions, u.ContextMenuAction{ID: "removeAccount", Label: tr.SettingsPluginsAccountsRemove(), Icon: "Delete02Icon", Destructive: true})
