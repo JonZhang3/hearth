@@ -123,10 +123,13 @@ func emojiNextTo(rows []emojiRow, from emojiPlace, key n.Key) emojiPlace {
 	return from
 }
 
-// ProjectIconPickerState owns uncommitted picker state. The surrounding form
-// remains responsible for saving its preference; dismissing this popup never writes.
+// ProjectIconPickerState is the state of the popup. The surrounding form saves the
+// preference, which the picker changes with every choice.
 type ProjectIconPickerState struct {
-	Open              bool
+	Open bool
+	// Picture says that an automatic icon shows as the Project's own picture, which has
+	// no color to choose.
+	Picture           bool
 	popover           MorphPopoverState
 	tab, query, color string
 	list              n.ListState
@@ -146,8 +149,10 @@ func (t *Theme) ProjectIconPicker(ctx *n.Context, s *ProjectIconPickerState, val
 			s.color = "neutral"
 			if value.Kind == "icon" {
 				s.tab = "icons"
-				s.color = value.Color
 			}
+		}
+		if value.Kind == "icon" {
+			s.color = value.Color
 		}
 		s.Open = !s.Open
 	}
@@ -183,6 +188,13 @@ func (t *Theme) ProjectIconPicker(ctx *n.Context, s *ProjectIconPickerState, val
 						b.Children(func() { n.Box(ctx).Size(20, 20).Radius(20 / 2.0).Background(t.projectIconSwatch(color)) })
 						if b.Clicked() {
 							s.color = color
+							// The color applies to the icon that shows, which is the folder without a
+							// choice. An emoji or a picture stays until an icon is chosen.
+							if value.Kind == "icon" {
+								value.Color = color
+							} else if value.Kind == "automatic" && !s.Picture {
+								*value = c.ProjectIconPreference{Kind: "icon", Name: "folder", Color: color}
+							}
 						}
 					}
 				})
