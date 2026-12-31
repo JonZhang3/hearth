@@ -2,6 +2,7 @@ package plugins
 
 import (
 	"bytes"
+	"cmp"
 	_ "embed"
 	"maps"
 	"net/url"
@@ -53,7 +54,9 @@ func (s Service) Repository() string {
 }
 
 // ReadOnlyOption reports whether the service itself can refuse every change.
-func (s Service) ReadOnlyOption() bool { return len(s.ReadOnlyQuery) > 0 || len(s.ReadOnlyHeaders) > 0 }
+func (s Service) ReadOnlyOption() bool {
+	return len(s.ReadOnlyQuery) > 0 || len(s.ReadOnlyHeaders) > 0 || s.ReadOnlyEndpoint != ""
+}
 
 // Request returns the address and the headers of a request to the MCP server.
 func (s Service) Request(readOnly bool) (string, map[string]string) {
@@ -65,9 +68,10 @@ func (s Service) Request(readOnly bool) (string, map[string]string) {
 		headers = map[string]string{}
 	}
 	maps.Copy(headers, s.Headers)
-	address, err := url.Parse(s.Endpoint)
+	endpoint := cmp.Or(s.ReadOnlyEndpoint, s.Endpoint)
+	address, err := url.Parse(endpoint)
 	if err != nil || len(s.ReadOnlyQuery) == 0 {
-		return s.Endpoint, headers
+		return endpoint, headers
 	}
 	query := address.Query()
 	for name, value := range s.ReadOnlyQuery {
