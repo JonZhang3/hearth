@@ -272,15 +272,25 @@ func (d *desktop) agentReference(entry c.ChatConfigurationProvider, model *c.Pro
 	return c.NewAgentReference(uuid.NewString(), entry.InstanceID, id, effort, label)
 }
 
+// agentModelLabel names a model of an agent, with the Provider it comes from if the
+// agent has several, since they can offer models of the same name.
+func agentModelLabel(entry c.ChatConfigurationProvider, model *c.ProviderModel) string {
+	if source := providerModelSource(*model); source != "" && providerModelsMixed(entry.Snapshot.Models) {
+		return model.Name + " · " + source
+	}
+	return model.Name
+}
+
 // composerAgentAction is the row of an agent, or of a model found by its name.
 func (d *desktop) composerAgentAction(view *chatView, agent composerAgent) chatComposerAction {
 	entry, model := agent.entry, agent.model
 	if agent.named {
 		item := d.composerModelAction(view, agent, model)
+		item.label = agentModelLabel(entry, model)
 		item.id, item.group, item.detail, item.provider = "agent:"+entry.InstanceID+":"+model.ID, "agents", entry.DisplayName, entry.Kind
 		return item
 	}
-	item := chatComposerAction{id: "agent:" + entry.InstanceID, group: "agents", label: entry.DisplayName, detail: model.Name, provider: entry.Kind,
+	item := chatComposerAction{id: "agent:" + entry.InstanceID, group: "agents", label: entry.DisplayName, detail: agentModelLabel(entry, model), provider: entry.Kind,
 		selectItem: func() {
 			if !agent.recent {
 				d.pickComposerAgent(view, entry, nil, "")
@@ -368,7 +378,7 @@ func (d *desktop) composerStepHeader(ctx *n.Context, view *chatView, step compos
 		n.Text(ctx, step.agent.entry.DisplayName).SingleLine().Shrink(0).FontWeight(500)
 		model := ""
 		if step.model != nil {
-			model = step.model.Name
+			model = agentModelLabel(step.agent.entry, step.model)
 		}
 		n.Text(ctx, model).SingleLine().Grow(1).MinWidth(0).FontWeight(400).TextColor(t.Tokens.Color("muted-foreground"))
 	})

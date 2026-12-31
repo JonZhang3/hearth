@@ -207,14 +207,14 @@ func (d *desktop) planAgentChoices(view *chatView, request string) []planChoice 
 	ready := map[string]bool{}
 	for _, agent := range matchingAgents(entries, d.preferences.Current.AgentModels, c.ModelSelection{InstanceID: own.ProviderInstanceID, Model: own.ModelID, Options: own.ModelOptions}, preferred, "") {
 		ready[agent.entry.InstanceID] = true
-		choice := planChoice{id: "agent:" + agent.entry.InstanceID, group: "agents", label: agent.entry.DisplayName, detail: agent.model.Name, provider: agent.entry.Kind,
+		choice := planChoice{id: "agent:" + agent.entry.InstanceID, group: "agents", label: agent.entry.DisplayName, detail: agentModelLabel(agent.entry, agent.model), provider: agent.entry.Kind,
 			// The user saw the model, so the message names it.
 			run: func() { d.handOffPlanTo(view, request, agent, agent.model) }}
 		if len(agent.entry.Snapshot.Models) > 1 {
 			choice.open = func() {
 				state.agent = agent
 				cursor := 0
-				for i, model := range d.planModels(agent) {
+				for i, model := range flattenProviderModelGroups(d.planModelGroups(agent)) {
 					if model.ID == agent.model.ID {
 						cursor = i
 					}
@@ -232,21 +232,24 @@ func (d *desktop) planAgentChoices(view *chatView, request string) []planChoice 
 	return choices
 }
 
-// planModels are the models of an agent in the order of the model picker.
-func (d *desktop) planModels(agent composerAgent) []c.ProviderModel {
+// planModelGroups are the models of an agent by their Provider, in the order of the
+// model picker.
+func (d *desktop) planModelGroups(agent composerAgent) []providerModelGroup {
 	models := orderedProviderModels(agent.entry.Snapshot.Models, d.preferences.Current.ProviderModels[agent.entry.InstanceID], false)
-	return flattenProviderModelGroups(groupProviderModels(models))
+	return groupProviderModels(models)
 }
 
 func (d *desktop) planModelChoices(view *chatView, request string) []planChoice {
 	agent := view.planChoice.agent
 	var choices []planChoice
-	for _, model := range d.planModels(agent) {
-		choice := planChoice{id: "model:" + model.ID, label: model.Name, run: func() { d.handOffPlanTo(view, request, agent, &model) }}
-		if model.ID == agent.model.ID {
-			choice.detail = d.tr.ChatComposerDefaultVariant()
+	for _, group := range d.planModelGroups(agent) {
+		for _, model := range group.models {
+			choice := planChoice{id: "model:" + model.ID, group: group.name, label: model.Name, run: func() { d.handOffPlanTo(view, request, agent, &model) }}
+			if model.ID == agent.model.ID {
+				choice.detail = d.tr.ChatComposerDefaultVariant()
+			}
+			choices = append(choices, choice)
 		}
-		choices = append(choices, choice)
 	}
 	return choices
 }
@@ -291,7 +294,11 @@ func (d *desktop) planChoiceList(ctx *n.Context, view *chatView, choices []planC
 		for i, choice := range choices {
 			if choice.group != group {
 				group = choice.group
-				n.Text(ctx.Key("group:"+group), d.composerGroupTitle(group)).Role(n.RoleHeading).Padding(8, 10, 4).FontSize(t.CaptionFontSize()).FontWeight(500).TextColor(t.Tokens.Color("muted-foreground"))
+				title := group // The Provider of a model.
+				if state.page == planPageAgents {
+					title = d.composerGroupTitle(group)
+				}
+				n.Text(ctx.Key("group:"+group), title).Role(n.RoleHeading).Padding(8, 10, 4).FontSize(t.CaptionFontSize()).FontWeight(500).TextColor(t.Tokens.Color("muted-foreground"))
 			}
 			row := t.ButtonBase(ctx.Key(choice.id), busy || choice.disabled).KeepFocus().TabStop(false).Role(n.RoleOption).Label(strings.TrimSpace(choice.label+" "+choice.detail)).
 				Row().FillWidth().Height(36).Shrink(0).Radius(u.RadiusXL).Padding(0, 10).Gap(8).AlignItems(n.Center).FontSize(t.UIFontSize).FontWeight(400)
