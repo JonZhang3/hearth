@@ -1027,11 +1027,13 @@ func readServiceIdentity(raw []byte) (id, name string) {
 	// Only an object is the workspace of the sign-in. Railway answers with the user
 	// and gives a plain text under the same name.
 	var user, workspace identity
+	_ = json.Unmarshal(answer.User, &user)
 	if json.Unmarshal(answer.Workspace, &workspace) == nil && workspace.ID != "" {
-		_ = json.Unmarshal(answer.User, &user)
 		return workspace.ID + " " + user.ID, cmp.Or(workspace.Name, user.Email, user.Name)
 	}
-	user = answer.identity
+	if answer.ID != "" {
+		user = answer.identity
+	}
 	// People can have the same name, or several accounts under one.
 	return user.ID, mcpFirst(user.Email, user.Name)
 }

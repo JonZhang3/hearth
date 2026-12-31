@@ -71,7 +71,8 @@ type servicePluginFixture struct {
 	secret string
 	// workspaces tells that a sign-in is for one of the workspaces of one person.
 	workspaces bool
-	// words tells that the account's data is only in the structured part of an answer.
+	// words tells that the account's data is only in the structured part of an answer,
+	// one level down.
 	words bool
 }
 
@@ -211,7 +212,7 @@ func (f *servicePluginFixture) server(readOnly bool) *mcp.Server {
 			}
 			profile := fmt.Sprintf(`{"id":"user:%s","email":"%s@example.com","workspace":"Personal"}`, account, account)
 			if f.words {
-				return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: "Signed in as " + account}}, StructuredContent: json.RawMessage(profile)}, nil
+				return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: "Signed in as " + account}}, StructuredContent: json.RawMessage(`{"user":` + profile + `}`)}, nil
 			}
 			return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: profile}}}, nil
 		})
