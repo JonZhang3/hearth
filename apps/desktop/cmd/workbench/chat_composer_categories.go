@@ -82,7 +82,7 @@ func (s *chatComposerMenuState) switchCategory(step int) bool {
 
 // chooseCategory lists group alone, or all groups if it is empty, from the top.
 func (s *chatComposerMenuState) chooseCategory(group string) {
-	s.category, s.keptHeight = group, max(s.keptHeight, s.listHeight)
+	s.category = group
 	s.resetSelection()
 }
 

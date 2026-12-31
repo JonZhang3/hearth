@@ -64,7 +64,6 @@ type chatComposerMenuState struct {
 	allFiles                          bool                // "More files" was chosen for this query
 	groups                            []string            // The groups @ has anything for, whatever was typed.
 	category                          string              // The group chosen to be listed alone, or empty for all.
-	listHeight, keptHeight            float32             // The list's height now, and the least it keeps while groups are switched.
 	skills                            []c.ChatResource
 	resourceKey                       composerResourceKey
 	resourcesRequested                bool
@@ -244,8 +243,6 @@ func (d *desktop) loadComposerReferences(view *chatView) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	state.cancel, state.loading, state.showPathLoading, state.failed = cancel, true, false, false
-	// What was typed decides how high the list is from here on.
-	state.keptHeight = 0
 	thread, query, withChats := state.thread, state.query, d.canReferenceChats(view)
 	search := c.ChatReferenceSearchInput{ThreadID: thread, WorktreeID: state.worktree, Query: query}
 	usable := c.ChatPluginsRequest{ProviderInstanceID: view.composerResourceKey().provider}
@@ -808,19 +805,17 @@ func (d *desktop) chatComposerActionDrawer(ctx *n.Context, view *chatView, compo
 		ctx.After(keyboardScrollFor)
 	}
 	panel.Children(func() {
-		top, least := inset, float32(0)
+		top := inset
 		if len(categories) > 0 {
 			tabs := d.composerCategoryTabs(ctx, state, categories, open)
 			available -= tabs.LayoutBounds().H
-			// Switching groups leaves the tabs where they are.
-			top, least = 4, min(state.keptHeight, max(1, available))
+			top = 4
 		}
-		list := t.CommandList(ctx, tr.ChatComposerSuggestions(), least, max(1, available)).
+		list := t.CommandList(ctx, tr.ChatComposerSuggestions(), 0, max(1, available)).
 			Padding(top, inset, bottomInset, inset).TrackScroll(&state.scroll).Busy(open && loading).
 			KeepScrollbars(showScrollbar)
 		input.Controls(list)
 		height := list.LayoutBounds().H
-		state.listHeight = height
 		if height > overlap {
 			white := n.RGB(255, 255, 255)
 			top := float32(0)
