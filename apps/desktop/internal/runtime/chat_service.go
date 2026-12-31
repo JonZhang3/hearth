@@ -657,6 +657,12 @@ func (service *ChatService) Handle(ctx context.Context, request c.Request) (any,
 			return nil, err
 		}
 		return service.dismissChatPlan(identity.ThreadID, input.RequestID)
+	case c.ChatPlanHandOffMethod:
+		var input c.ChatPlanHandOffInput
+		if err := json.Unmarshal(request.Params, &input); err != nil {
+			return nil, err
+		}
+		return service.handOffPlan(ctx, input)
 	case "chat.turn.start":
 		var input c.ChatSendInput
 		if err := json.Unmarshal(request.Params, &input); err != nil {

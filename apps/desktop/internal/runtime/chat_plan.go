@@ -160,18 +160,15 @@ func withoutChatPlan(raw json.RawMessage) json.RawMessage {
 
 // reserveChatPlanLocked runs in the target's acceptance transaction.
 func (s *SQLiteStorage) reserveChatPlanLocked(target *c.ChatThread, source *chatPlanSource, messageID string) (string, error) {
-	unavailable := func() error {
-		return sshPromptError("CHAT_PLAN_UNAVAILABLE", "This plan is no longer available for execution.")
-	}
 	if source.RequestID == "" || source.ThreadID == "" || source.MessageID == "" {
-		return "", unavailable()
+		return "", planUnavailable()
 	}
 	owner := target
 	if source.ThreadID != target.ID {
 		var err error
 		owner, err = s.chatThreadLocked(source.ThreadID)
 		if err != nil {
-			return "", unavailable()
+			return "", planUnavailable()
 		}
 	}
 	var request c.ChatPlanRequest
@@ -179,7 +176,7 @@ func (s *SQLiteStorage) reserveChatPlanLocked(target *c.ChatThread, source *chat
 		owner.ProviderInstanceID == nil || target.ProviderInstanceID == nil || *owner.ProviderInstanceID != *target.ProviderInstanceID ||
 		!equalChatAccounts(owner.ProviderAccountID, target.ProviderAccountID) || len(owner.PlanExecution) != 0 || json.Unmarshal(owner.PendingPlanRequest, &request) != nil ||
 		request.ID != source.RequestID || request.MessageID != source.MessageID {
-		return "", unavailable()
+		return "", planUnavailable()
 	}
 	message, err := s.chatMessageLocked(source.MessageID)
 	if err != nil {
@@ -187,12 +184,12 @@ func (s *SQLiteStorage) reserveChatPlanLocked(target *c.ChatThread, source *chat
 	}
 	if message == nil || message.ThreadID != owner.ID || message.LogicalTurnID != request.TurnID ||
 		message.Role != "assistant" || message.Status != "done" || message.Interrupted || chatPlanMarkdown(*message) == "" {
-		return "", unavailable()
+		return "", planUnavailable()
 	}
 	content := "Proceed with the plan above."
 	if owner != target {
 		if target.MessageCount != 0 || target.InteractionMode != "default" {
-			return "", unavailable()
+			return "", planUnavailable()
 		}
 		content = "Implement the following plan:\n\n" + chatPlanMarkdown(*message)
 	}

@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -294,33 +295,64 @@ func (d *desktop) chatPlanExportActions(ctx *n.Context, copied *chatPlanCopyFeed
 	}
 }
 
+// chatPlanDecision asks what to do with a finished plan. The keys choose an option while
+// the text box, which has the focus, is empty.
 func (d *desktop) chatPlanDecision(ctx *n.Context, view *chatView, activity *c.ChatActivity, interactive, focus bool) {
 	t, tr := d.theme, d.tr
 	busy := !interactive || view.planBusy || view.sending
+	request, _ := activeChatPlan(view)
+	if request.ID != activity.RequestID {
+		// The card is on its way out.
+		request = c.ChatPlanRequest{ID: activity.RequestID}
+		if view.planChoice.request == activity.RequestID {
+			request.Unfinished = view.planChoice.unfinished
+		}
+	}
+	state := &view.planChoice
+	if state.request != request.ID {
+		*state = planChoiceState{request: request.ID, unfinished: request.Unfinished}
+	}
+	var choices []planChoice
+	switch state.page {
+	case planPageOptions:
+		choices = d.planOptions(view, request)
+	case planPageAgents:
+		choices = d.planAgentChoices(view, request.ID)
+	case planPageModels:
+		choices = d.planModelChoices(view, request.ID)
+	}
+	back := func() { d.showPlanPage(view, state.page-1, state.left[state.page-1]) }
 	root := n.Column(ctx).FillWidth().Radius(u.Radius2XL).Border(1, t.Tokens.Color("edge-strong")).Background(t.Tokens.Color("raised")).Padding(12).Gap(0)
 	root.Children(func() {
-		n.Row(ctx).FillWidth().Height(24).AlignItems(n.Center).Children(func() {
-			n.Text(ctx, tr.PlanUiImplementQuestion()).Grow(1).FontSize(t.UIFontSize).FontWeight(500).Role(n.RoleHeading).Level(3)
-			if t.Button(ctx, u.ButtonOptions{Label: tr.PlanUiSkip(), Size: "icon-sm", Variant: u.ButtonGhost, Disabled: busy, Children: func() { n.Icon(ctx, icons.Get("Cancel01Icon", false)).Size(16, 16) }}).Clicked() {
-				d.submitChatPlan(view, activity.RequestID, "dismiss")
-			}
-		})
+		d.planCardHeader(ctx, view, request, busy, back)
 		n.Box(ctx).Height(8)
-		for i, option := range []struct{ label, action string }{{tr.PlanUiImplementCurrent(), "current"}, {tr.PlanUiImplementNew(), "new"}} {
-			label := option.label
-			button := t.Button(ctx, u.ButtonOptions{Label: label, Variant: u.ButtonGhost, Disabled: busy, Children: func() {
-				n.Row(ctx).FillWidth().Gap(8).AlignItems(n.Center).Children(func() {
-					n.Row(ctx).Size(24, 24).Shrink(0).AlignItems(n.Center).Justify(n.Center).Radius(24/2.0).Border(1, t.Tokens.Color("edge")).Background(t.Tokens.Color("canvas")).Children(func() {
-						n.Text(ctx, []string{"1", "2"}[i]).FontSize(t.CaptionFontSize()).FontFeatures("tnum").TextColor(t.Tokens.Color("muted-foreground"))
-					})
-					n.Text(ctx, label).Grow(1).FontSize(t.UIFontSize)
-				})
-			}}).FillWidth().MinHeight(36).Padding(6, 10).Radius(u.RadiusXL).FontWeight(400)
-			if i == 0 {
+		if state.page != planPageOptions {
+			d.planChoiceList(ctx, view, choices, busy, focus, back)
+			return
+		}
+		if unfinished := request.Unfinished; unfinished != nil && !unfinished.Started {
+			n.Text(ctx, tr.PlanUiNotStarted(unfinished.Agent, unfinished.Reason)).FillWidth().Wrap().MaxLines(4).Margin(0, 0, 8, 0).FontSize(t.UIFontSize).TextColor(t.Tokens.Color("destructive")).Role(n.RoleStatus)
+		}
+		for i, choice := range choices {
+			if i > 0 {
 				n.Box(ctx).Height(4)
 			}
-			if button.Clicked() {
-				d.submitChatPlan(view, activity.RequestID, option.action)
+			row := t.Button(ctx.Key(choice.id), u.ButtonOptions{Label: choice.label, Variant: u.ButtonGhost, Disabled: busy, Children: func() {
+				n.Row(ctx).FillWidth().Gap(8).AlignItems(n.Center).Children(func() {
+					n.Row(ctx).Size(24, 24).Shrink(0).AlignItems(n.Center).Justify(n.Center).Radius(24/2.0).Border(1, t.Tokens.Color("edge")).Background(t.Tokens.Color("canvas")).Children(func() {
+						n.Text(ctx, strconv.Itoa(i+1)).FontSize(t.CaptionFontSize()).FontFeatures("tnum").TextColor(t.Tokens.Color("muted-foreground"))
+					})
+					n.Text(ctx, choice.label).Grow(1).MinWidth(0).SingleLine().FontSize(t.UIFontSize)
+					if choice.open != nil {
+						n.Icon(ctx, icons.Get("ArrowRight01Icon", false)).Size(14, 14).Shrink(0).AccessHidden(true).TextColor(t.Tokens.Color("icon"))
+					}
+				})
+			}}).FillWidth().MinHeight(36).Padding(6, 10).Radius(u.RadiusXL).FontWeight(400)
+			if !busy && view.input == "" {
+				d.planChoiceCursor(ctx, state, row, i, choice)
+			}
+			if row.Clicked() {
+				choice.take()
 			}
 		}
 		if interactive && !view.composing {
@@ -333,9 +365,14 @@ func (d *desktop) chatPlanDecision(ctx *n.Context, view *chatView, activity *c.C
 					n.Icon(ctx, icons.Get("Edit02Icon", false)).Size(14, 14).TextColor(t.Tokens.Color("icon"))
 				})
 			})
-			input := t.Textarea(ctx.Key("feedback"), &view.input, u.FieldOptions{Label: tr.PlanUiFeedbackPlaceholder(), Placeholder: tr.PlanUiFeedbackPlaceholder(), Bare: true, ReadOnly: busy}).Grow(1).MinWidth(0).MinHeight(32).Lines(1, 8).Padding(6, 4).FontSize(t.UIFontSize)
-			if focus && !busy {
+			placeholder := tr.PlanUiFeedbackPlaceholder()
+			if request.Unfinished != nil && request.Unfinished.Started {
+				placeholder = tr.PlanUiUnfinishedPlaceholder()
+			}
+			input := t.Textarea(ctx.Key("feedback"), &view.input, u.FieldOptions{Label: placeholder, Placeholder: placeholder, Bare: true, ReadOnly: busy}).Grow(1).MinWidth(0).MinHeight(32).Lines(1, 8).Padding(6, 4).FontSize(t.UIFontSize)
+			if (focus || state.focus) && !busy {
 				input.Focus()
+				state.focus = false
 			}
 			if interactive {
 				view.composing = input.Composing()
@@ -349,6 +386,10 @@ func (d *desktop) chatPlanDecision(ctx *n.Context, view *chatView, activity *c.C
 				}
 			}
 			input.OnTextKey(func(key n.TextKey) bool {
+				if key.Mods == 0 && !key.Composing() && !busy && key.Text() == "" && state.planKey(key.Key, choices, back) {
+					d.window.Invalidate()
+					return true
+				}
 				if key.Key != n.KeyEnter || key.Mods&n.Shift != 0 {
 					return false
 				}
@@ -361,7 +402,7 @@ func (d *desktop) chatPlanDecision(ctx *n.Context, view *chatView, activity *c.C
 			})
 			if strings.TrimSpace(view.input) == "" {
 				if t.Button(ctx, u.ButtonOptions{Label: tr.PlanUiSkip(), Size: "sm", Variant: u.ButtonGhost, Disabled: busy}).Shrink(0).FontWeight(400).Clicked() {
-					d.submitChatPlan(view, activity.RequestID, "dismiss")
+					d.submitChatPlan(view, activity.RequestID, "dismiss", nil)
 				}
 			} else if t.Button(ctx, u.ButtonOptions{Label: tr.ChatSend(), Size: "icon", Disabled: busy, Children: func() { n.Icon(ctx, chatSendGlyph).Size(16, 16) }}).Size(32, 32).Shrink(0).Clicked() {
 				send()
@@ -397,7 +438,10 @@ func (d *desktop) focusFailedPlanSource(source c.ChatThread, target string) {
 	}
 }
 
-func (d *desktop) submitChatPlan(view *chatView, requestID, action string) {
+// submitChatPlan carries out the user's decision about a plan: to implement it in this
+// Chat ("current") or a new one ("new"), to give it to an agent ("handOff", which needs
+// handOff), or to leave it ("dismiss").
+func (d *desktop) submitChatPlan(view *chatView, requestID, action string, handOff *c.ChatPlanHandOffInput) {
 	request, plan := activeChatPlan(view)
 	if plan == nil || request.ID != requestID || view.planBusy {
 		return
@@ -437,6 +481,8 @@ func (d *desktop) submitChatPlan(view *chatView, requestID, action string) {
 		}
 		if err == nil && action == "dismiss" {
 			err = d.client.Request(ctx, "chat.plan.dismiss", map[string]string{"threadId": thread.ID, "requestId": requestID}, nil)
+		} else if err == nil && handOff != nil {
+			err = d.client.Request(ctx, c.ChatPlanHandOffMethod, handOff, nil)
 		} else if err == nil {
 			document, _ := json.Marshal(map[string]any{"version": 1, "contexts": []any{}, "images": []any{}, "sourcePlan": map[string]string{"threadId": thread.ID, "messageId": plan.ID, "requestId": requestID}})
 			var result *c.ChatTurnStartResult

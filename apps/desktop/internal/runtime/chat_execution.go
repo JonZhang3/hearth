@@ -325,6 +325,11 @@ func (service *ChatService) startTurn(input c.ChatSendInput, browserRoute c.Brow
 		if queued && (input.Mode != c.ChatSendQueue || sourcePlan != nil) {
 			return sshPromptError("CHAT_TURN_RUNNING", "The Chat already has an active Turn.")
 		}
+		if resend == nil && !queued && !deferred {
+			if input.Document, err = withUnfinishedPlan(input.Document, thread.PendingPlanRequest); err != nil {
+				return err
+			}
+		}
 		if sourcePlan != nil && resend == nil {
 			if input.ComposerDraft != nil || input.ExpectedDraftRevision != nil {
 				return errors.New("Plan implementation cannot consume a Composer draft")
@@ -1445,7 +1450,8 @@ func chatProviderPrompt(input c.ChatSendInput, plugins *ServicePlugins, agent c.
 		Files      []c.ChatAttachment
 		SourcePlan json.RawMessage
 		// UserMessages goes with a message another agent wrote.
-		UserMessages *c.AgentUserMessages
+		UserMessages   *c.AgentUserMessages
+		UnfinishedPlan *c.ChatUnfinishedPlan
 	}
 	if len(input.Document) > 0 {
 		if err := json.Unmarshal(input.Document, &document); err != nil {
@@ -1551,6 +1557,9 @@ func chatProviderPrompt(input c.ChatSendInput, plugins *ServicePlugins, agent c.
 			return "", err
 		}
 		parts = append(parts, feedback)
+	}
+	if unfinished := unfinishedPlanPrompt(document.UnfinishedPlan); unfinished != "" {
+		parts = append(parts, unfinished)
 	}
 	if words := userMessagesPrompt(document.UserMessages); words != "" {
 		parts = append(parts, words)

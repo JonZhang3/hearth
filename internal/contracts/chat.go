@@ -76,6 +76,7 @@ type ChatThread struct {
 	BranchRequestKey         string                   `json:"branchRequestKey,omitempty"`
 	PendingPlanRequest       json.RawMessage          `json:"pendingPlanRequest,omitempty"`
 	PlanExecution            json.RawMessage          `json:"planExecution,omitempty"`
+	PlanHandOff              *ChatPlanHandOff         `json:"planHandOff,omitempty"`
 	ImplementedPlans         json.RawMessage          `json:"implementedPlans,omitempty"`
 	DismissedPlanMessageIDs  []string                 `json:"dismissedPlanMessageIds,omitempty"`
 	Usage                    json.RawMessage          `json:"usage,omitempty"`
@@ -940,6 +941,51 @@ type ChatPlanRequest struct {
 	ID        string `json:"id"`
 	MessageID string `json:"messageId"`
 	TurnID    string `json:"turnId"`
+	// Unfinished is there when the user gave the plan to an agent that did not
+	// complete it, so the decision is how to go on.
+	Unfinished *ChatUnfinishedPlan `json:"unfinished,omitempty"`
+}
+
+// ChatUnfinishedPlan tells who was to carry out a plan and how that ended.
+type ChatUnfinishedPlan struct {
+	AgentID string `json:"agentId"`
+	Agent   string `json:"agent"`
+	// Started is false for an agent that never got to work.
+	Started bool `json:"started"`
+	// Reason says why it failed, empty for one that was stopped.
+	Reason string `json:"reason,omitempty"`
+	// UsageLimit is set when the agent's quota is used up, so it can't go on now.
+	UsageLimit bool `json:"usageLimit,omitempty"`
+}
+
+// ChatPlanHandOff is a plan that an agent of the user's choice carries out in the Turn.
+type ChatPlanHandOff struct {
+	TurnID string `json:"turnId"`
+	// Request is the decision it came from, which comes back if the agent fails.
+	Request ChatPlanRequest `json:"request"`
+	AgentID string          `json:"agentId"`
+	Agent   string          `json:"agent"`
+	// Outcome is what the agent's last Turn came to: done, failed or canceled. It is
+	// empty while the agent has not reported.
+	Outcome    string `json:"outcome,omitempty"`
+	Started    bool   `json:"started,omitempty"`
+	Reason     string `json:"reason,omitempty"`
+	UsageLimit bool   `json:"usageLimit,omitempty"`
+}
+
+// ChatPlanHandOffMethod gives a plan that waits for the user's decision to an agent. It
+// is not routed to SSH hosts.
+const ChatPlanHandOffMethod = "chat.plan.handOff"
+
+// ChatPlanHandOffInput is the user's message that gives a plan to an agent. Its document
+// references that agent. Continue lets the one that did not finish go on instead.
+type ChatPlanHandOffInput struct {
+	ThreadID  string          `json:"threadId"`
+	RequestID string          `json:"requestId"`
+	MessageID string          `json:"messageId"`
+	Content   string          `json:"content"`
+	Document  json.RawMessage `json:"document,omitempty"`
+	Continue  bool            `json:"continue,omitempty"`
 }
 
 // ChatTaskStep is a Provider task snapshot item scoped to its logical turn.

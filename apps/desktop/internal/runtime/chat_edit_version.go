@@ -307,7 +307,7 @@ func (service *ChatService) commitReplyFork(ctx context.Context, source c.ChatTh
 	child.ComposerSubmissions, child.FailedComposerMessageIDs, child.MessageQueue = nil, nil, nil
 	child.ActiveTurnID, child.LatestTurn = nil, nil
 	child.TitleRead, child.TurnConfiguration, child.Usage = nil, nil, nil
-	child.PlanExecution, child.PendingPlanRequest = nil, nil
+	child.PlanExecution, child.PendingPlanRequest, child.PlanHandOff = nil, nil, nil
 	child.Status, child.Draft, child.DraftDocument, child.DraftRevision = "idle", "", nil, 0
 	// The fork keeps everything up to and including the reply.
 	cutoff := message.Ordinal + 1

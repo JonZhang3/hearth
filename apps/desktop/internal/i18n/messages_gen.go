@@ -3409,8 +3409,23 @@ func (t Translator) PanelFolderMissingDescription() string {
 func (t Translator) PanelFolderOriginal() string {
 	return catalog.Format(t.Locale, "panelFolder.original", map[string]any{})
 }
+func (t Translator) PlanUiContinueMessage(agent string) string {
+	return catalog.Format(t.Locale, "planUi.continueMessage", map[string]any{"agent": agent})
+}
 func (t Translator) PlanUiFeedbackPlaceholder() string {
 	return catalog.Format(t.Locale, "planUi.feedbackPlaceholder", map[string]any{})
+}
+func (t Translator) PlanUiHandOff() string {
+	return catalog.Format(t.Locale, "planUi.handOff", map[string]any{})
+}
+func (t Translator) PlanUiHandOffMessage(agent string) string {
+	return catalog.Format(t.Locale, "planUi.handOffMessage", map[string]any{"agent": agent})
+}
+func (t Translator) PlanUiHandOffOther() string {
+	return catalog.Format(t.Locale, "planUi.handOffOther", map[string]any{})
+}
+func (t Translator) PlanUiHandOffTo() string {
+	return catalog.Format(t.Locale, "planUi.handOffTo", map[string]any{})
 }
 func (t Translator) PlanUiImplementCurrent() string {
 	return catalog.Format(t.Locale, "planUi.implementCurrent", map[string]any{})
@@ -3427,8 +3442,23 @@ func (t Translator) PlanUiImplementationFailed() string {
 func (t Translator) PlanUiLabel() string {
 	return catalog.Format(t.Locale, "planUi.label", map[string]any{})
 }
+func (t Translator) PlanUiLetContinue(agent string) string {
+	return catalog.Format(t.Locale, "planUi.letContinue", map[string]any{"agent": agent})
+}
+func (t Translator) PlanUiNotStarted(agent string, reason string) string {
+	return catalog.Format(t.Locale, "planUi.notStarted", map[string]any{"agent": agent, "reason": reason})
+}
 func (t Translator) PlanUiSkip() string {
 	return catalog.Format(t.Locale, "planUi.skip", map[string]any{})
+}
+func (t Translator) PlanUiTakeOver(agent string) string {
+	return catalog.Format(t.Locale, "planUi.takeOver", map[string]any{"agent": agent})
+}
+func (t Translator) PlanUiUnfinishedPlaceholder() string {
+	return catalog.Format(t.Locale, "planUi.unfinishedPlaceholder", map[string]any{})
+}
+func (t Translator) PlanUiUnfinishedQuestion(agent string) string {
+	return catalog.Format(t.Locale, "planUi.unfinishedQuestion", map[string]any{"agent": agent})
 }
 func (t Translator) PluginApprovalTitle(agent string, plugin string) string {
 	return catalog.Format(t.Locale, "pluginApproval.title", map[string]any{"agent": agent, "plugin": plugin})

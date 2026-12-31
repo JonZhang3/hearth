@@ -657,7 +657,7 @@ func (s *SQLiteStorage) takeBackLocked(thread *c.ChatThread, write *chatWrite, r
 	thread.MessageCount = len(kept)
 	thread.Rewinds++
 	thread.Status, thread.ActiveTurnID, thread.LatestTurn = "idle", nil, nil
-	thread.TurnConfiguration, thread.Usage, thread.AgentTurn, thread.PendingPlanRequest = nil, nil, nil, nil
+	thread.TurnConfiguration, thread.Usage, thread.AgentTurn, thread.PendingPlanRequest, thread.PlanHandOff = nil, nil, nil, nil, nil
 	thread.EditDraft = nil
 	// A copy the Chat moves to replaces the session, as a new one does.
 	current, err := s.readChatNativeSessionLocked(id)

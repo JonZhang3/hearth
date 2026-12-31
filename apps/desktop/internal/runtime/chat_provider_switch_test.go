@@ -32,7 +32,7 @@ import (
 // does not know, and writes every message it takes to the file "prompts" of its
 // directory, as a switchPrompt per line, with the system instructions the session has then. It answers "<instance>:<last line of the
 // message>", passing over what Hearth added to it. While the file "refuse" exists it takes no message, and while
-// "hold" exists it does not finish an answer. What a Provider takes into its
+// "hold" exists it does not finish an answer. Codex ends it as interrupted once "stop" is there. What a Provider takes into its
 // history besides messages comes at the start of the next one it logs.
 type switchStandIn struct {
 	kind string
@@ -69,7 +69,7 @@ def begin(session, instructions):
     if not os.path.exists(path): open(path, 'w').write(instructions)
     return open(path).read()
 def hold():
-    while exists('hold'): time.sleep(.005)
+    while exists('hold') and not exists('stop'): time.sleep(.005)
 `
 
 // switchStandIns has a stand-in for each protocol Hearth speaks. A new Provider
@@ -121,7 +121,7 @@ for line in sys.stdin:
     reply = take(session, '\n\n'.join(texts + [part['text'] for part in params['input'] if part['type'] == 'text']))
     hold()
     out(method='item/completed', params={'threadId':session,'turnId':turn,'item':{'id':'reply-' + turn,'type':'agentMessage','text':reply}})
-    out(method='turn/completed', params={'threadId':session,'turn':{'id':turn,'status':'completed'}})
+    out(method='turn/completed', params={'threadId':session,'turn':{'id':turn,'status':'interrupted' if exists('stop') else 'completed'}})
 `},
 	{kind: "claude", name: "claude", model: "model", home: func(config *c.ProviderInstanceConfig, dir string) { config.HomePath = &dir }, script: `
 def argument(name): return sys.argv[sys.argv.index(name) + 1] if name in sys.argv else ''
