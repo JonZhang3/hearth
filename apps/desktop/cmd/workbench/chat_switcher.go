@@ -373,7 +373,7 @@ func (d *desktop) chatSwitcherRow(ctx *n.Context, index int, chat c.ChatSummary)
 		detail = d.projectName(*project)
 		for _, w := range project.Worktrees {
 			if w.ID == chat.WorktreeID && !project.Standalone() {
-				detail += " · " + worktreeName(w)
+				detail += " · " + projectWorktreeName(*project, w)
 			}
 		}
 	}

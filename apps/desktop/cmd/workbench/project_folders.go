@@ -104,6 +104,7 @@ func (d *desktop) changeFolder(folder c.ProjectHostBinding, remove bool) {
 func (d *desktop) projectSettingsFolders(ctx *n.Context, project c.ProjectWithWorktrees, width float32, busy bool) {
 	s, t, tr := &d.settings.projects, d.theme, d.tr
 	folders, padding := localFolders(project), settingRowPadding(width)
+	names := folderNames(folders)
 	add := func() {
 		menu := s.menu("add-folder")
 		trigger := d.settingButton(ctx, u.ButtonOptions{Label: tr.ProjectFoldersAdd(), Variant: u.ButtonGhost, Disabled: busy, Expanded: menu.Open, Popup: n.PopupMenu, Children: func() {
@@ -121,14 +122,9 @@ func (d *desktop) projectSettingsFolders(ctx *n.Context, project c.ProjectWithWo
 				t.Separator(ctx.Key("line:"+folder.ID), false, true)
 			}
 			source := &projectSource{kind: sourceLocal, path: folder.RootPath, vcs: folder.VCS}
-			name, missing := source.name(), d.folderMissing(project, folder)
+			name, missing := names[folder.ID], d.folderMissing(project, folder)
 			if missing {
 				source.failure.Text = tr.ProjectFoldersMissing(homeRelativePath(folder.RootPath))
-			}
-			if at >= 0 {
-				if own := project.Worktrees[at].DisplayName; own != nil && *own != nil && **own != "" {
-					name = **own
-				}
 			}
 			d.projectSourceRow(ctx.Key(folder.ID), source, name, padding, func() {
 				if missing && d.settingButton(ctx, u.ButtonOptions{Label: tr.ProjectFoldersChooseAgain(), Variant: u.ButtonOutline, Disabled: busy}).Clicked() {
@@ -222,17 +218,13 @@ func (d *desktop) projectSettingsFolderMenu(ctx *n.Context, project c.ProjectWit
 		actions = append(actions, u.ContextMenuAction{ID: "first", Label: tr.ProjectFoldersMakePrimary(), Icon: "StarIcon"})
 	}
 	available := worktree >= 0 && project.Worktrees[worktree].Availability == "available"
-	actions = append(actions,
-		u.ContextMenuAction{ID: "rename", Label: tr.NavigationRenameWorktree(), Icon: "PencilEdit01Icon", Disabled: worktree < 0 || d.worktreeBusy(project.Worktrees[max(worktree, 0)].ID)},
-		u.ContextMenuAction{ID: "reveal", Label: revealFileLabel(tr), Icon: "FolderViewIcon", Disabled: !available})
+	actions = append(actions, u.ContextMenuAction{ID: "reveal", Label: revealFileLabel(tr), Icon: "FolderViewIcon", Disabled: !available})
 	if len(folders) > 1 {
 		actions = append(actions, u.ContextMenuAction{}, u.ContextMenuAction{ID: "remove", Label: tr.ProjectFoldersRemove(), Icon: "FolderRemoveIcon", Destructive: true})
 	}
 	switch t.ContextMenu(ctx, menu, trigger, actions) {
 	case "first":
 		d.changeFolder(folder, false)
-	case "rename":
-		d.renameWorktree(project.Worktrees[worktree], name, "")
 	case "reveal":
 		mygo.Shell.ShowItemInFolder(folder.RootPath)
 	case "remove":

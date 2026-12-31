@@ -230,10 +230,10 @@ func worktreeSSHHost(project c.ProjectWithWorktrees, w c.Worktree) (id, label st
 }
 
 // renameWorktree opens the dialog that renames a Worktree, on the SSH host if it is on one.
-func (d *desktop) renameWorktree(w c.Worktree, name, host string) {
+func (d *desktop) renameWorktree(w c.Worktree, host string) {
 	r := &d.worktreeRename
 	r.worktree, r.open, r.err, r.remoteHost = w.ID, true, nil, host
-	r.name = name
+	r.name = worktreeName(w)
 }
 
 // settingTag marks a row of a list.
@@ -299,7 +299,7 @@ func (d *desktop) projectSettingsWorktreeMenu(ctx *n.Context, s *projectSettings
 	}
 	switch t.ContextMenu(ctx, menu, trigger, actions) {
 	case "rename":
-		d.renameWorktree(w, worktreeName(w), hostID)
+		d.renameWorktree(w, hostID)
 	case "reveal":
 		mygo.Shell.ShowItemInFolder(w.Path)
 	case "remove":
