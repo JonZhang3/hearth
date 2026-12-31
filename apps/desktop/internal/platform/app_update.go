@@ -8,8 +8,8 @@ import (
 	"time"
 
 	"github.com/JonZhang3/hearth/apps/desktop/internal/app"
-	"github.com/JonZhang3/hearth/apps/desktop/internal/deployment"
 	c "github.com/JonZhang3/hearth/internal/contracts"
+	"github.com/JonZhang3/hearth/internal/deployment"
 	"github.com/egoist/mygo"
 )
 

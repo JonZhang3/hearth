@@ -14,8 +14,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/JonZhang3/hearth/apps/desktop/internal/hearthconfig"
 	"github.com/JonZhang3/hearth/apps/desktop/internal/shortcuts"
+	"github.com/JonZhang3/hearth/internal/hearthconfig"
 )
 
 // preferenceWriteDelay holds writes while a control is still being adjusted,

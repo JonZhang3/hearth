@@ -3,7 +3,7 @@ import type { Plugin } from "vite";
 /** siteFiles writes the files that name the site's own address, next to those in public. */
 export function siteFiles(siteURL: string): Plugin {
   // Who the app is, for services that the user signs in to. Its address is built into
-  // the app and sign-ins belong to it: see mcp_oauth.go in apps/desktop/internal/runtime.
+  // the app and sign-ins belong to it: see mcp_oauth.go in apps/runtime/internal/runtime.
   const client = {
     client_id: `${siteURL}/oauth/desktop/client.json`,
     client_name: "Hearth",

@@ -11,7 +11,7 @@ import (
 	"syscall"
 	"unsafe"
 
-	"github.com/JonZhang3/hearth/apps/desktop/internal/deployment"
+	"github.com/JonZhang3/hearth/internal/deployment"
 	"golang.org/x/sys/windows/registry"
 )
 

@@ -87,7 +87,7 @@ func readDeployment(development bool) (deployment, error) {
 
 // ldflags returns the linker flags that build the values into a program.
 func (d deployment) ldflags() string {
-	const variable = "-X github.com/JonZhang3/hearth/apps/desktop/internal/deployment."
+	const variable = "-X github.com/JonZhang3/hearth/internal/deployment."
 	return strings.Join([]string{
 		variable + "SiteURL=" + d.siteURL,
 		variable + "APIURL=" + d.apiURL,

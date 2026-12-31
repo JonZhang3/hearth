@@ -10,8 +10,8 @@ import (
 	"slices"
 
 	"github.com/JonZhang3/hearth/apps/desktop/internal/design"
-	"github.com/JonZhang3/hearth/apps/desktop/internal/hearthconfig"
 	c "github.com/JonZhang3/hearth/internal/contracts"
+	"github.com/JonZhang3/hearth/internal/hearthconfig"
 )
 
 // readLegacyPreferences reads preferences.json and power-preferences.json,

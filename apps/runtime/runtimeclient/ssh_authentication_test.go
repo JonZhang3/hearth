@@ -1,0 +1,86 @@
+package runtimeclient
+
+import (
+	"context"
+	"errors"
+	hearthruntime "github.com/JonZhang3/hearth/apps/runtime/internal/runtime"
+	c "github.com/JonZhang3/hearth/internal/contracts"
+	"testing"
+	"time"
+)
+
+func sshAuthenticationRuntimeFixture([]string) int {
+	bus, _ := hearthruntime.NewRuntimeEventBus("ssh-child")
+	defer bus.Close()
+	manager := hearthruntime.NewSSHPromptManager(bus)
+	defer manager.Close()
+	scope, _ := manager.NewScope("host")
+	var answer <-chan hearthruntime.SSHAnswerResult
+	return serveRuntimeFixture(bus, func(_ context.Context, request c.Request) (any, error) {
+		switch request.Method {
+		case "fixture.ask":
+			var err error
+			answer, err = scope.Ask(hearthruntime.SSHQuestion{Kind: "password", Message: "Password"})
+			return nil, err
+		case "fixture.result":
+			result := <-answer
+			return result.Value, result.Err
+		default:
+			return manager.Handle(request)
+		}
+	})
+}
+
+// The native typed client must preserve generation rejection and closed-event
+// delivery across a real process boundary, without consuming the valid prompt.
+func TestSSHAuthenticationRPCPreservesPromptOwnership(t *testing.T) {
+	client := requireRuntimeFixture(t, "ssh-authentication")
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	events := make(chan c.SSHConnectionEvent, 4)
+	stop := client.OnSSHConnectionEvent(func(event c.SSHConnectionEvent) { events <- event })
+	defer stop()
+	var ignored any
+	if err := client.Request(ctx, "fixture.ask", struct{}{}, &ignored); err != nil {
+		t.Fatal(err)
+	}
+	var prompt *c.SSHPrompt
+	select {
+	case event := <-events:
+		prompt = event.Prompt
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	if prompt == nil {
+		t.Fatal("missing authentication prompt")
+	}
+	err := client.AnswerSSHPrompt(ctx, c.SSHPromptAnswer{ID: prompt.ID, Generation: "00000000-0000-0000-0000-000000000000", Accepted: true})
+	var runtimeError *c.RuntimeError
+	if !errors.As(err, &runtimeError) || runtimeError.Code != "SSH_PROMPT_EXPIRED" {
+		t.Fatalf("lost typed expiration: %v", err)
+	}
+	pending, err := client.ListSSHPrompts(ctx)
+	if err != nil || len(pending) != 1 || pending[0].ID != prompt.ID {
+		t.Fatal("invalid answer consumed the pending request")
+	}
+	secret := "isolated-test-secret"
+	if err = client.AnswerSSHPrompt(ctx, c.SSHPromptAnswer{ID: prompt.ID, Generation: prompt.Generation, Accepted: true, Value: &secret}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case event := <-events:
+		if event.Type != "ssh.prompt.closed" || event.ID != prompt.ID {
+			t.Fatal("closed wrong prompt")
+		}
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	var result string
+	if err = client.Request(ctx, "fixture.result", struct{}{}, &result); err != nil || result != secret {
+		t.Fatalf("authentication result failed: %v", err)
+	}
+	pending, err = client.ListSSHPrompts(ctx)
+	if err != nil || len(pending) != 0 {
+		t.Fatal("accepted prompt retained")
+	}
+}

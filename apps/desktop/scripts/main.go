@@ -21,6 +21,9 @@ import (
 
 const desktopDir = "apps/desktop"
 
+// runtimeDir holds the Runtime and the helper programs that ship with it.
+const runtimeDir = "apps/runtime"
+
 const (
 	bluetoothUsageDescriptionKey    = "NSBluetoothAlwaysUsageDescription"
 	bluetoothUsageDescription       = "Hearth’s built-in browser may use Bluetooth for website features such as signing in with a nearby device."
@@ -30,11 +33,10 @@ const (
 
 // desktopCommandPackage maps a packaged executable name to its Go command.
 func desktopCommandPackage(executableName string) string {
-	directory := strings.TrimPrefix(executableName, "hearth-")
 	if executableName == "hearth" {
-		directory = "workbench"
+		return "./" + desktopDir + "/cmd/workbench"
 	}
-	return "./" + desktopDir + "/cmd/" + directory
+	return "./" + runtimeDir + "/cmd/" + strings.TrimPrefix(executableName, "hearth-")
 }
 
 func main() {

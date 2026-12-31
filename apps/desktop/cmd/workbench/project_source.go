@@ -9,8 +9,8 @@ import (
 
 	"github.com/JonZhang3/hearth/apps/desktop/internal/app"
 	"github.com/JonZhang3/hearth/apps/desktop/internal/i18n"
-	"github.com/JonZhang3/hearth/apps/desktop/internal/runtimeclient"
 	u "github.com/JonZhang3/hearth/apps/desktop/internal/ui"
+	"github.com/JonZhang3/hearth/apps/runtime/runtimeclient"
 	c "github.com/JonZhang3/hearth/internal/contracts"
 	"github.com/egoist/mygo"
 	n "github.com/egoist/mygo/ui"

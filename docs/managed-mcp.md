@@ -48,7 +48,7 @@ Main owns `safeStorage` and browser opening through a Runtime-only bridge. SQLit
 ## Native verification
 
 ```sh
-go test -race ./internal/mcphost ./apps/desktop/internal/runtime -run MCP
+go test -race ./internal/mcphost ./apps/runtime/internal/runtime -run MCP
 ```
 
 ## Terminal Chat

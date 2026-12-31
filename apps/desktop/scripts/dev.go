@@ -13,7 +13,7 @@ import (
 	"runtime"
 	"strings"
 
-	"github.com/JonZhang3/hearth/apps/desktop/internal/runtime/ownership"
+	"github.com/JonZhang3/hearth/internal/ownership"
 )
 
 const appName = "Hearth Dev.app"

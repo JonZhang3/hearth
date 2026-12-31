@@ -528,7 +528,7 @@ Relay 在远程主机上运行同一套 Runtime 代码，数据库在 `~/.hearth
 | `project_activation.go`：`AfterWorktreeRemoval`、`RecoverMissingWorktree` | 名字保留，行为按 8.4 调整 |
 | `ssh_worktree_state.go` | 保留：它记录的是 worktree 所在主机的连接状态 |
 
-### 11.2 `apps/desktop/internal/runtimeclient`
+### 11.2 `apps/runtime/runtimeclient`
 
 | v1 | v2 |
 | --- | --- |
@@ -561,13 +561,13 @@ Relay 在远程主机上运行同一套 Runtime 代码，数据库在 `~/.hearth
 | `internal/core/worktree_layout.go` | `internal/core/chat_view_layout.go` | |
 | `internal/core/worktree_resources.go` | `internal/core/chat_view_normalize.go` | 里面只有 `NormalizeWorktreeSession` |
 | `internal/core/worktree_test.go` | `internal/core/chat_view_test.go` | |
-| `apps/desktop/internal/runtime/session_store.go` | `chat_view_store.go` | |
-| `apps/desktop/internal/runtime/session_service.go` | `chat_view_service.go` | |
-| `apps/desktop/internal/runtime/agent_navigation.go` | `chat_navigation.go` | |
-| `apps/desktop/internal/runtime/agent_history.go` | `chat_history.go` | |
-| `apps/desktop/internal/runtime/remote_agent_navigation.go` | `remote_chat_navigation.go` | |
-| `apps/desktop/internal/runtime/remote_worktree_sidebar.go` | `remote_worktree_relay.go` | 处理的是经过 Relay 的 worktree 新建和分离，与侧边栏无关 |
-| `apps/desktop/internal/runtimeclient/sessions.go` | `chat_views.go` | |
+| `apps/runtime/internal/runtime/session_store.go` | `chat_view_store.go` | |
+| `apps/runtime/internal/runtime/session_service.go` | `chat_view_service.go` | |
+| `apps/runtime/internal/runtime/agent_navigation.go` | `chat_navigation.go` | |
+| `apps/runtime/internal/runtime/agent_history.go` | `chat_history.go` | |
+| `apps/runtime/internal/runtime/remote_agent_navigation.go` | `remote_chat_navigation.go` | |
+| `apps/runtime/internal/runtime/remote_worktree_sidebar.go` | `remote_worktree_relay.go` | 处理的是经过 Relay 的 worktree 新建和分离，与侧边栏无关 |
+| `apps/runtime/runtimeclient/sessions.go` | `chat_views.go` | |
 | `apps/desktop/internal/app/worktree_restorer.go` | `chat_restorer.go` | |
 | `apps/desktop/internal/app/worktree_open.go` | `chat_view_open.go` | |
 | `apps/desktop/internal/app/worktree_provider_state.go` | `host_provider_state.go` | |
