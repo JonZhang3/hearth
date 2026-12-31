@@ -30,7 +30,7 @@ type composerAgent struct {
 	effort string // The effort last used with the model, if one was chosen.
 }
 
-// composerAgentStep is a list that the right arrow opened from an item of the @
+// composerAgentStep is a list that Tab opened from an item of the @
 // menu: the models of an agent or, with a model, the efforts of that model.
 type composerAgentStep struct {
 	agent composerAgent
@@ -348,20 +348,6 @@ func (d *desktop) composerStepActions(view *chatView) []chatComposerAction {
 	return items
 }
 
-// composerAgentKeys tells next to the heading of the agents what the keys do. It
-// takes no height, so that the heading keeps that of the others.
-func (d *desktop) composerAgentKeys(ctx *n.Context) {
-	const keyHeight = 20
-	n.Row(ctx).Height(0).Shrink(0).Gap(12).AlignItems(n.Center).Children(func() {
-		for _, hint := range [][2]string{{"↵", d.tr.ChatComposerUseAgent()}, {"→", d.tr.ChatComposerSelectModel()}} {
-			n.Row(ctx.Key(hint[0])).Height(keyHeight).Shrink(0).Gap(5).AlignItems(n.Center).Children(func() {
-				d.theme.Kbd(ctx, hint[0], false).AccessHidden(true)
-				n.Text(ctx, hint[1]).SingleLine()
-			})
-		}
-	})
-}
-
 // composerStepHeader names what the open step is about. Clicking it goes back.
 func (d *desktop) composerStepHeader(ctx *n.Context, view *chatView, step composerAgentStep, open bool) {
 	t := d.theme
@@ -389,9 +375,9 @@ func (d *desktop) composerStepHeader(ctx *n.Context, view *chatView, step compos
 // It reports a click.
 func (d *desktop) composerOpenButton(ctx *n.Context, item chatComposerAction) bool {
 	t := d.theme
-	label := d.tr.ChatComposerSelectModel()
+	label, hint := d.tr.ChatComposerSelectModel(), d.tr.ChatComposerSelectModel()
 	if item.openHint != "" {
-		label = d.tr.SettingsReasoningEffort()
+		label, hint = d.tr.SettingsReasoningEffort(), item.openHint
 	}
 	button := t.ButtonBase(ctx.Key("open"), false).KeepFocus().TabStop(false).Label(label).Row().Height(26).Shrink(0).Margin(0, -6, 0, 0).
 		Radius(u.RadiusMD).Padding(0, 3, 0, 6).Gap(6).AlignItems(n.Center).FontWeight(400).TextColor(t.Tokens.Color("muted-foreground"))
@@ -399,10 +385,8 @@ func (d *desktop) composerOpenButton(ctx *n.Context, item chatComposerAction) bo
 		button.Background(t.Tokens.Color("state-hover"))
 	}
 	button.Children(func() {
-		if item.openHint != "" {
-			n.Text(ctx, item.openHint).SingleLine().FontSize(t.CaptionFontSize())
-		}
-		t.Kbd(ctx, "→", false).AccessHidden(true)
+		n.Text(ctx, hint).SingleLine().FontSize(t.CaptionFontSize())
+		t.Kbd(ctx, "Tab", false).AccessHidden(true)
 	})
 	return button.Clicked()
 }

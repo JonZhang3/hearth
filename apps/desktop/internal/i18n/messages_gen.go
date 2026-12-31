@@ -586,8 +586,11 @@ func (t Translator) ChatAgentsArchiveTitle() string {
 func (t Translator) ChatAgentsArchiveWorktree() string {
 	return catalog.Format(t.Locale, "chat.agents.archiveWorktree", map[string]any{})
 }
-func (t Translator) ChatAgentsAttention(count int) string {
-	return catalog.Format(t.Locale, "chat.agents.attention", map[string]any{"count": count})
+func (t Translator) ChatAgentsAttentionCommand(command string) string {
+	return catalog.Format(t.Locale, "chat.agents.attentionCommand", map[string]any{"command": command})
+}
+func (t Translator) ChatAgentsAttentionMore(count int) string {
+	return catalog.Format(t.Locale, "chat.agents.attentionMore", map[string]any{"count": count})
 }
 func (t Translator) ChatAgentsBackToParent() string {
 	return catalog.Format(t.Locale, "chat.agents.backToParent", map[string]any{})
@@ -916,6 +919,9 @@ func (t Translator) ChatModel() string {
 }
 func (t Translator) ChatModelChanged(previous string, current string) string {
 	return catalog.Format(t.Locale, "chat.modelChanged", map[string]any{"previous": previous, "current": current})
+}
+func (t Translator) ChatNewMessages() string {
+	return catalog.Format(t.Locale, "chat.newMessages", map[string]any{})
 }
 func (t Translator) ChatNewWorktree() string {
 	return catalog.Format(t.Locale, "chat.newWorktree", map[string]any{})
@@ -1476,9 +1482,6 @@ func (t Translator) ChatComposerUploadAttachment() string {
 }
 func (t Translator) ChatComposerUploadAttachmentDescription() string {
 	return catalog.Format(t.Locale, "chatComposer.uploadAttachmentDescription", map[string]any{})
-}
-func (t Translator) ChatComposerUseAgent() string {
-	return catalog.Format(t.Locale, "chatComposer.useAgent", map[string]any{})
 }
 func (t Translator) ChatComposerWebAnnotations(count int) string {
 	return catalog.Format(t.Locale, "chatComposer.webAnnotations", map[string]any{"count": count})

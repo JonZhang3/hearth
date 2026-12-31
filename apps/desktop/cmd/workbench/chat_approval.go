@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/JonZhang3/hearth/apps/desktop/internal/i18n"
 	"github.com/JonZhang3/hearth/apps/desktop/internal/icons"
 	u "github.com/JonZhang3/hearth/apps/desktop/internal/ui"
 	c "github.com/JonZhang3/hearth/internal/contracts"
@@ -15,41 +16,15 @@ import (
 
 type chatApprovalOption struct{ ID, Label, Scope, Host string }
 
-// chatApprovalCard fills panel with a request for approval. inline is one of
-// several in the timeline, so no key answers it.
-func (d *desktop) chatApprovalCard(ctx *n.Context, panel n.Element, activity c.ChatActivity, count int, submitting, disabled, focus, inline bool, respond func(string)) {
-	t, tr := d.theme, d.tr
+// chatApprovalText is what an approval asks: the request in words, and the details
+// it is about, such as a command. Either can be empty.
+func chatApprovalText(tr i18n.Translator, activity c.ChatActivity) (request, details string) {
 	var approval struct {
-		Request, Details, Description, URL string
-		Options                            []chatApprovalOption
-		Permission                         *c.ChatPermissionRequest
+		Request, Details, Description string
+		Permission                    *c.ChatPermissionRequest
 	}
 	_ = json.Unmarshal(activity.Interaction, &approval)
-	menu := n.Local(panel, "decisions", func() u.ContextMenuState { return u.ContextMenuState{AlignEnd: true, FitContent: true} })
-	expanded := n.Local(panel, "details", func() bool { return false })
-	header, icon := tr.ChatResponseApproval(), "ShieldQuestionMarkIcon"
-	if activity.EventType == "item/commandExecution/requestApproval" {
-		header, icon = tr.TerminalName(), "ComputerTerminal01Icon"
-	}
-	// Under its row a child says itself what it wants.
-	if command, _ := activity.Payload["command"].(string); inline && (command != "" || activity.EventType == "item/commandExecution/requestApproval") {
-		header = tr.ChatResponseApprovalCommand()
-	}
-	n.Row(ctx).FillWidth().AlignItems(n.Center).Gap(6).TextColor(t.Tokens.Color("muted-foreground")).Children(func() {
-		if inline {
-			n.Text(ctx, header).FontSize(t.UIFontSize).FontWeight(500).TextColor(t.Tokens.Color("foreground")).Grow(1)
-		} else {
-			n.Icon(ctx, icons.Get(icon, false)).Size(16, 16).AccessHidden(true)
-			n.Text(ctx, header).FontSize(t.SmallFontSize()).Grow(1)
-		}
-		if submitting {
-			t.Spinner(ctx, tr.ChatResponseSubmitting())
-		}
-		if count > 1 {
-			n.Text(ctx, fmt.Sprintf("1 / %d", count)).FontSize(t.SmallFontSize()).FontFeatures("tnum")
-		}
-	})
-	request, details := approval.Request, approval.Details
+	request, details = approval.Request, approval.Details
 	if request == "" && details == "" {
 		details = approval.Description
 	}
@@ -76,6 +51,43 @@ func (d *desktop) chatApprovalCard(ctx *n.Context, panel n.Element, activity c.C
 			request = tr.ChatResponseAgentRequest(work.Name, work.Title, permission)
 		}
 	}
+	return request, details
+}
+
+// chatApprovalCard fills panel with a request for approval. inline is one of
+// several in the timeline, so no key answers it.
+func (d *desktop) chatApprovalCard(ctx *n.Context, panel n.Element, activity c.ChatActivity, count int, submitting, disabled, focus, inline bool, respond func(string)) {
+	t, tr := d.theme, d.tr
+	var approval struct {
+		URL     string
+		Options []chatApprovalOption
+	}
+	_ = json.Unmarshal(activity.Interaction, &approval)
+	menu := n.Local(panel, "decisions", func() u.ContextMenuState { return u.ContextMenuState{AlignEnd: true, FitContent: true} })
+	expanded := n.Local(panel, "details", func() bool { return false })
+	header, icon := tr.ChatResponseApproval(), "ShieldQuestionMarkIcon"
+	if activity.EventType == "item/commandExecution/requestApproval" {
+		header, icon = tr.TerminalName(), "ComputerTerminal01Icon"
+	}
+	// Under its row a child says itself what it wants.
+	if command, _ := activity.Payload["command"].(string); inline && (command != "" || activity.EventType == "item/commandExecution/requestApproval") {
+		header = tr.ChatResponseApprovalCommand()
+	}
+	n.Row(ctx).FillWidth().AlignItems(n.Center).Gap(6).TextColor(t.Tokens.Color("muted-foreground")).Children(func() {
+		if inline {
+			n.Text(ctx, header).FontSize(t.UIFontSize).FontWeight(500).TextColor(t.Tokens.Color("foreground")).Grow(1)
+		} else {
+			n.Icon(ctx, icons.Get(icon, false)).Size(16, 16).AccessHidden(true)
+			n.Text(ctx, header).FontSize(t.SmallFontSize()).Grow(1)
+		}
+		if submitting {
+			t.Spinner(ctx, tr.ChatResponseSubmitting())
+		}
+		if count > 1 {
+			n.Text(ctx, fmt.Sprintf("1 / %d", count)).FontSize(t.SmallFontSize()).FontFeatures("tnum")
+		}
+	})
+	request, details := chatApprovalText(tr, activity)
 	if request != "" {
 		n.Scroll(ctx).FillWidth().MaxHeight(96).Children(func() { n.Text(ctx, request).FillWidth().Wrap().Selectable().FontSize(t.UIFontSize) })
 	}
@@ -154,7 +166,7 @@ func (d *desktop) chatApprovalCard(ctx *n.Context, panel n.Element, activity c.C
 			label := d.chatApprovalLabel(choice.Label)
 			if choice.ID == "accept" && activity.Payload["provider"] == "opencode" {
 				label = tr.ChatPermissionOpenCodeOnce()
-			} else if choice.ID == "accept" && work.Name != "" {
+			} else if choice.ID == "accept" && activity.Payload["agentRequest"] != nil {
 				// Hearth asks once per Chat whether an agent may work for it.
 				label = tr.ChatResponseAcceptForSession()
 			}
