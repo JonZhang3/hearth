@@ -16,17 +16,25 @@ import (
 // the section ID is the Project ID.
 const projectSettingsSectionPrefix = "project:"
 
-// projectSettingsView is the state of the Project settings page. The name and
-// icon form is a draft of the Project's presentation until it is saved.
+// projectSettingsView is the state of the Project settings page. An icon is saved as
+// it is chosen, and the name once its field loses the focus or Enter is pressed.
 type projectSettingsView struct {
 	projectID  string
 	name       string
 	icon       c.ProjectIconPreference
 	iconPicker u.ProjectIconPickerState
-	busy       bool
 	failure    string
 
 	menus map[string]*u.ContextMenuState
+}
+
+// projectSave is a running save of a Project's name and icon.
+type projectSave struct {
+	// name and icon are the newest ones asked for.
+	name string
+	icon c.ProjectIconPreference
+	// again is set when they changed after the running request was sent.
+	again bool
 }
 
 // menu is the state of one of the page's menus.
@@ -71,9 +79,7 @@ func (d *desktop) enterProjectSettings(id string) {
 		return
 	}
 	*s = projectSettingsView{projectID: id, menus: s.menus}
-	if p := d.settingsProject(id); p != nil {
-		s.name, s.icon = p.Project.Name, p.Project.IconPreference
-	}
+	s.name, s.icon = d.projectPresentation(id)
 	d.reloadProjectScripts(id)
 }
 
@@ -150,23 +156,29 @@ func (d *desktop) projectSettingsPage(ctx *n.Context, id string, width float32) 
 
 	d.settingsGroupCard(ctx, tr.SettingsSectionsGeneral(), nil, func() {
 		d.settingRow(ctx, settingRow{id: "project-name", label: tr.NavigationProjectName(), stacked: width < 640, control: func(ctx *n.Context) {
-			n.Row(ctx).Gap(8).AlignItems(n.Center).MinWidth(0).Children(func() {
+			owner := n.Box(ctx).TabStop(false).Width(settingsControlWidth + 40).MaxWidthPercent(100)
+			owner.Children(func() {
 				var input n.Element
-				n.Box(ctx).Width(settingsControlWidth + 40).MaxWidthPercent(100).Children(func() {
-					t.InputGroup(ctx, u.InputGroupOptions{Label: tr.NavigationProjectName(), Disabled: busy}, func(group *u.InputGroupContent) {
-						group.Addon(u.InlineStart, func() {
-							t.ProjectIconPicker(ctx, &s.iconPicker, &s.icon, tr, busy, func() {
-								d.projectMark(ctx, id, s.icon, false)
-							})
-						}).PaddingEnd(0)
-						input = group.Input(&s.name, u.FieldOptions{Label: tr.NavigationProjectName()}).MaxLength(160)
-					})
+				t.InputGroup(ctx, u.InputGroupOptions{Label: tr.NavigationProjectName(), Disabled: busy}, func(group *u.InputGroupContent) {
+					group.Addon(u.InlineStart, func() {
+						mark := d.projectIcons[id]
+						s.iconPicker.Picture = mark != nil && mark.source != nil
+						t.ProjectIconPicker(ctx, &s.iconPicker, &s.icon, tr, busy, func() {
+							d.projectMark(ctx, id, s.icon, false)
+						})
+					}).PaddingEnd(0)
+					input = group.Input(&s.name, u.FieldOptions{Label: tr.NavigationProjectName()}).MaxLength(160)
 				})
-				name := strings.TrimSpace(s.name)
-				changed := name != project.Project.Name || s.icon != project.Project.IconPreference
-				save := d.settingButton(ctx, u.ButtonOptions{Label: tr.ViewSave(), Disabled: busy || !changed || name == ""}).Clicked()
-				if (save || input.Submitted()) && !busy && changed && name != "" {
-					d.saveProjectSettings(project.Project.ID)
+				name, icon := d.projectPresentation(id)
+				submitted := input.Submitted()
+				if input.Shortcut(0, n.KeyEscape) {
+					s.name = name
+					owner.Focus()
+				} else if submitted || input.FocusLeft() || s.icon != icon {
+					d.commitProjectSettings()
+				}
+				if submitted {
+					owner.Focus()
 				}
 			})
 		}, error: s.failure}, width)
@@ -186,26 +198,70 @@ func (d *desktop) projectSettingsPage(ctx *n.Context, id string, width float32) 
 	})
 }
 
-func (d *desktop) saveProjectSettings(id string) {
+// projectPresentation is the name and icon of a Project, or those being saved for it.
+func (d *desktop) projectPresentation(id string) (string, c.ProjectIconPreference) {
+	if save := d.settings.projectSaves[id]; save != nil {
+		return save.name, save.icon
+	}
+	if p := d.settingsProject(id); p != nil {
+		return p.Project.Name, p.Project.IconPreference
+	}
+	return "", c.ProjectIconPreference{}
+}
+
+// commitProjectSettings saves the name and icon of the page if they changed. A Project
+// needs a name, so an empty field returns to the last one.
+func (d *desktop) commitProjectSettings() {
 	s := &d.settings.projects
-	icon := s.icon
-	input := c.ProjectUpdateInput{ProjectID: id, Name: strings.TrimSpace(s.name), IconPreference: &icon}
-	s.busy, s.failure = true, ""
+	id := s.projectID
+	if d.settingsProject(id) == nil {
+		return
+	}
+	name, icon := d.projectPresentation(id)
+	if s.name = strings.TrimSpace(s.name); s.name == "" {
+		s.name = name
+	}
+	if s.name == name && s.icon == icon {
+		return
+	}
+	s.failure = ""
+	if save := d.settings.projectSaves[id]; save != nil {
+		save.name, save.icon, save.again = s.name, s.icon, true
+		return
+	}
+	if d.settings.projectSaves == nil {
+		d.settings.projectSaves = map[string]*projectSave{}
+	}
+	save := &projectSave{name: s.name, icon: s.icon}
+	d.settings.projectSaves[id] = save
+	d.sendProjectSave(id, save)
+}
+
+// sendProjectSave sends one request at a time for a Project, so that the newest name
+// and icon are the ones that stay.
+func (d *desktop) sendProjectSave(id string, save *projectSave) {
+	icon := save.icon
+	input := c.ProjectUpdateInput{ProjectID: id, Name: save.name, IconPreference: &icon}
 	d.runCloseWork(func() {
 		updated, err := d.client.UpdateProject(context.Background(), input)
 		mygo.RunOnMain(func() {
-			s.busy = false
-			if err != nil {
-				s.failure = d.tr.UserError(err, "userErrors.project")
-			} else {
-				for i := range d.data.Projects {
-					if d.data.Projects[i].Project.ID == updated.Project.ID {
-						d.data.Projects[i] = *updated
-					}
+			// Other work on the Project goes on meanwhile, so only what was saved is taken over.
+			if p := d.settingsProject(id); p != nil && err == nil {
+				if p.Project.IconPreference != updated.Project.IconPreference {
+					delete(d.projectIcons, id)
 				}
-				delete(d.projectIcons, updated.Project.ID)
-				if s.projectID == updated.Project.ID {
-					s.name, s.icon = updated.Project.Name, updated.Project.IconPreference
+				p.Project.Name, p.Project.IconPreference = updated.Project.Name, updated.Project.IconPreference
+				p.Project.UpdatedAt = updated.Project.UpdatedAt
+			}
+			if save.again {
+				save.again = false
+				d.sendProjectSave(id, save)
+			} else {
+				delete(d.settings.projectSaves, id)
+				if s := &d.settings.projects; err != nil && s.projectID == id {
+					// The name stays in its field to be corrected.
+					s.failure = d.tr.UserError(err, "userErrors.project")
+					_, s.icon = d.projectPresentation(id)
 				}
 			}
 			d.window.Invalidate()

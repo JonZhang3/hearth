@@ -485,6 +485,7 @@ func (d *desktop) beginQuit() {
 	if d.settings.open {
 		d.commitSourcePrompt()
 		d.commitAgentModels()
+		d.commitProjectSettings()
 	}
 	if d.quitRequest == nil {
 		d.quitRequest = &desktopQuitRequest{}
@@ -1400,7 +1401,7 @@ func (d *desktop) applicationWorkPending() bool {
 
 func (d *desktop) nonWorktreeWorkPending() bool {
 	return d.projectAdding || d.sidebarNavigating || d.runtimeRecovering || d.fileClose.pending ||
-		d.settings.projects.busy || d.projectMenu.ordering ||
+		len(d.settings.projectSaves) != 0 || d.projectMenu.ordering ||
 		d.worktreeRename.saving || d.terminalClose.inventoryBusy ||
 		d.worktreeCreate != nil && d.worktreeCreate.busy ||
 		d.worktreeRemoval != nil && d.worktreeRemoval.busy ||

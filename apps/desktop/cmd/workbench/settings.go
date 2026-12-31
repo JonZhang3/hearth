@@ -38,14 +38,16 @@ func (d *desktop) settingsProviderBadge(ctx *n.Context, kind, name, disabledDesc
 }
 
 type settingsView struct {
-	ssh                                sshSettingsView
-	skills                             skillSettingsView
-	mcp                                mcpSettingsView
-	plugins                            pluginSettingsView
-	shortcuts                          shortcutSettings
-	source                             sourceSettings
-	providers                          providerSettingsView
-	projects                           projectSettingsView
+	ssh       sshSettingsView
+	skills    skillSettingsView
+	mcp       mcpSettingsView
+	plugins   pluginSettingsView
+	shortcuts shortcutSettings
+	source    sourceSettings
+	providers providerSettingsView
+	projects  projectSettingsView
+	// projectSaves are the running saves of Project names and icons, by Project ID.
+	projectSaves                       map[string]*projectSave
 	layoutEvidencePath, layoutEvidence string
 	layoutEvidenceFrames               int
 	open, returnFocus                  bool
@@ -190,6 +192,9 @@ func (d *desktop) closeSettings(ctx *n.Context) {
 	}
 	if d.settings.section == "git" {
 		d.commitSourcePrompt()
+	}
+	if _, ok := settingsProjectID(d.settings.section); ok {
+		d.commitProjectSettings()
 	}
 	if d.settings.section == agentModelsPage {
 		d.closeAgentModel()
@@ -618,6 +623,9 @@ func (d *desktop) settingsSectionLabel(section string) string {
 
 func (d *desktop) selectSettingsSection(section, reveal string) {
 	state := &d.settings
+	if _, ok := settingsProjectID(state.section); ok {
+		d.commitProjectSettings()
+	}
 	if state.section == "archived-chats" && section != state.section {
 		d.leaveArchivedSettings()
 	}

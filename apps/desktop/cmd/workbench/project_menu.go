@@ -372,7 +372,6 @@ func (d *desktop) projectDialogs(ctx *n.Context) {
 
 func (d *desktop) projectMutationPending(id string) bool {
 	return d.runtimeRecovering || d.projectAdding ||
-		d.settings.projects.busy && d.settings.projects.projectID == id ||
 		d.projectRelink != nil && d.projectRelink.busy ||
 		d.removal != nil && d.removal.busy && d.removal.project.Project.ID == id
 }
