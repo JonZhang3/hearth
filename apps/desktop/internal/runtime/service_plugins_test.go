@@ -162,7 +162,9 @@ func newServicePluginFixture(t *testing.T) *servicePluginFixture {
 			r.Body = io.NopCloser(bytes.NewReader(body))
 		}
 		w.Header().Del("Content-Type")
-		mcp.NewStreamableHTTPHandler(func(r *http.Request) *mcp.Server { return f.server(r.URL.Query().Has("read_only")) },
+		mcp.NewStreamableHTTPHandler(func(r *http.Request) *mcp.Server {
+			return f.server(r.URL.Query().Has("read_only") || strings.HasSuffix(r.URL.Path, "/readonly"))
+		},
 			&mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: !events}).ServeHTTP(w, r)
 	})
 	f.origin = filepath.Join(f.home, "origin", "owner", "demo.git")
@@ -873,6 +875,39 @@ func TestServicePluginAccountIsAWorkspace(t *testing.T) {
 	}
 	if view := add("Zoo"); view.Failure != c.ServicePluginSameAccount || len(view.Accounts) != 2 {
 		t.Fatalf("the same workspace again: %+v", view)
+	}
+}
+
+// A service can have a second address that refuses changes, as Linear does. A new
+// account must only reach that one, also from an agent that is already running,
+// until the user allows changes.
+func TestServicePluginReadOnlyAddress(t *testing.T) {
+	t.Parallel()
+	f := newServicePluginFixture(t)
+	service := &f.plugins.services[0]
+	service.ReadOnlyQuery, service.ReadOnlyEndpoint = nil, service.Endpoint+"/readonly"
+	if view := f.connect(); view.Accounts[0].Access != c.ServiceAccessRead {
+		t.Fatalf("new connection: %+v", view.Accounts)
+	}
+	launch := f.launchClaude()
+	changes := func() bool {
+		t.Helper()
+		status, answer := f.post(launch, `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`)
+		if status != http.StatusOK {
+			t.Fatalf("the service answered %d %s", status, answer)
+		}
+		return strings.Contains(answer, `"change"`)
+	}
+	if changes() {
+		t.Fatal("a new connection could change the service")
+	}
+	f.call("setAccess", c.ServicePluginRequest{Access: c.ServiceAccessWrite})
+	if !changes() {
+		t.Fatal("the user's permission did not reach a running agent")
+	}
+	f.call("setAccess", c.ServicePluginRequest{Access: c.ServiceAccessRead})
+	if changes() {
+		t.Fatal("a running agent could still change the service")
 	}
 }
 

@@ -148,6 +148,73 @@
       }
     },
     {
+      "id": "linear",
+      "name": "Linear",
+      "category": "productivity",
+      "developer": "Linear",
+      "tagline": "Manage issues, projects, documents, and everything else across your Linear workspace.",
+      "icon": {
+        "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 150 150\" fill=\"currentColor\"><path d=\"M123.974 131.918C125.354 130.725 126.7 129.473 128.011 128.163C157.33 98.8438 157.33 51.3083 128.011 21.9893C98.6917 -7.32975 51.1562 -7.32975 21.8372 21.9893C20.5268 23.2997 19.275 24.6464 18.0817 26.0263L123.974 131.918Z\"/><path d=\"M115.031 138.561L11.4394 34.9691C9.36173 38.2511 7.56337 41.6591 6.04431 45.1591L104.841 143.956C108.341 142.437 111.749 140.638 115.031 138.561Z\"/><path d=\"M93.2043 147.904L2.09574 56.7957C0.986981 61.2308 0.2884 65.7473 0 70.2851L79.715 150C84.2527 149.712 88.7693 149.013 93.2043 147.904Z\"/><path d=\"M63.3969 149.267L0.732938 86.6031C3.08389 101.816 10.1186 116.444 21.8372 128.163C33.5557 139.881 48.1844 146.916 63.3969 149.267Z\"/></svg>",
+        "color": "#5e6ad2"
+      },
+      "minAppVersion": "0.12.1",
+      "about": "Find, create, and update Linear issues, plan projects and milestones, post status updates, and read or write Linear documents.",
+      "examples": [
+        "Show my assigned Linear issues, grouped by priority.",
+        "Summarize recent updates to my Linear projects.",
+        "Find Linear issues related to the code I am working on."
+      ],
+      "source": {
+        "repository": "https://github.com/linear/gemini-plugin",
+        "skills": "skills",
+        "manifest": ".gemini-plugin/plugin.json"
+      },
+      "endpoint": "https://mcp.linear.app/mcp",
+      "readOnlyEndpoint": "https://mcp.linear.app/mcp/readonly",
+      "accountTool": "whoami",
+      "codexApps": [
+        "asdk_app_69a089a326dc8191b32a3f2553f5be2c"
+      ],
+      "translations": {
+        "ja": {
+          "tagline": "Linear ワークスペース全体のイシュー、プロジェクト、ドキュメントなど、あらゆるものを管理します。",
+          "about": "Linear のイシューの検索・作成・更新、プロジェクトとマイルストーンの計画、進捗報告の投稿、Linear ドキュメントの読み書きを行えます。",
+          "examples": [
+            "自分に割り当てられた Linear のイシューを優先度別に表示して",
+            "自分の Linear プロジェクトの最近の更新を要約して",
+            "今作業しているコードに関連する Linear のイシューを探して"
+          ]
+        },
+        "zh-CN": {
+          "tagline": "管理 Linear 工作区中的事项、项目、文档等所有内容。",
+          "about": "查找、创建和更新 Linear 事项，规划项目和里程碑，发布进展更新，以及读写 Linear 文档。",
+          "examples": [
+            "按优先级分组显示分配给我的 Linear 事项",
+            "总结我的 Linear 项目的最近更新",
+            "查找与我正在编写的代码相关的 Linear 事项"
+          ]
+        },
+        "zh-HK": {
+          "tagline": "管理 Linear 工作區中的事項、專案、文件等所有內容。",
+          "about": "尋找、建立和更新 Linear 事項，規劃專案和里程碑，發佈進展更新，以及讀寫 Linear 文件。",
+          "examples": [
+            "按優先次序分組顯示分配給我的 Linear 事項",
+            "總結我的 Linear 專案的最近更新",
+            "尋找與我正在編寫的程式碼相關的 Linear 事項"
+          ]
+        },
+        "zh-TW": {
+          "tagline": "管理 Linear 工作區中的議題、專案、文件等所有內容。",
+          "about": "尋找、建立和更新 Linear 議題，規劃專案和里程碑，發布進度更新，以及讀寫 Linear 文件。",
+          "examples": [
+            "依優先順序分組顯示指派給我的 Linear 議題",
+            "總結我的 Linear 專案的近期更新",
+            "尋找與我正在撰寫的程式碼相關的 Linear 議題"
+          ]
+        }
+      }
+    },
+    {
       "id": "notion",
       "name": "Notion",
       "category": "productivity",

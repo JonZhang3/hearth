@@ -181,7 +181,7 @@ func TestPublishedPluginsReachTheApp(t *testing.T) {
 		t.Fatalf("served before it was published: %s", response.Status)
 	}
 	s.publish()
-	if ids, _, next := s.list(""); !slices.Equal(ids, []string{"github", "cloudflare", "railway", "supabase", "notion"}) || next != "" {
+	if ids, _, next := s.list(""); !slices.Equal(ids, []string{"github", "cloudflare", "railway", "supabase", "linear", "notion"}) || next != "" {
 		t.Fatalf("got %v, then %q", ids, next)
 	}
 	// What was imported comes out unchanged, addresses and limits included.
@@ -221,7 +221,7 @@ func TestPublishedPluginsReachTheApp(t *testing.T) {
 	if response, _ := s.get("/v1/plugins", tags["/v1/plugins"]); response.StatusCode != http.StatusOK {
 		t.Fatalf("the list changed, but the app got %s", response.Status)
 	}
-	if ids, _, _ := s.list(""); !slices.Equal(ids, []string{"cloudflare", "railway", "supabase", "notion"}) {
+	if ids, _, _ := s.list(""); !slices.Equal(ids, []string{"cloudflare", "railway", "supabase", "linear", "notion"}) {
 		t.Fatalf("got %v", ids)
 	}
 	// Those who added it still get its details.
@@ -355,6 +355,7 @@ func TestUnsafePluginsAreRefused(t *testing.T) {
 	s, file := newTestService(t), readTestCatalog(t)
 	for name, change := range map[string][2]string{
 		"an address without encryption":    {"https://mcp.supabase.com/mcp", "http://mcp.supabase.com/mcp"},
+		"read-only access elsewhere":       {"https://mcp.linear.app/mcp/readonly", "https://mcp.example.com/mcp/readonly"},
 		"a misspelled limit":               {"readOnlyHeaders", "readonlyHeader"},
 		"a category the app does not know": {`"category": "code"`, `"category": "other"`},
 		"a sign-in shared by all users":    {"X-MCP-Toolsets", "authorization"},

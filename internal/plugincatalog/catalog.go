@@ -117,9 +117,12 @@ type Plugin struct {
 	Endpoint string `json:"endpoint"`
 	// Headers are sent with every request.
 	Headers map[string]string `json:"headers,omitempty"`
-	// ReadOnlyQuery or ReadOnlyHeaders make the service refuse every change.
-	ReadOnlyQuery   map[string]string `json:"readOnlyQuery,omitempty"`
-	ReadOnlyHeaders map[string]string `json:"readOnlyHeaders,omitempty"`
+	// ReadOnlyQuery, ReadOnlyHeaders or ReadOnlyEndpoint make the service refuse
+	// every change. The last one is used in place of Endpoint, with the same
+	// sign-in, so it has to be on the same server.
+	ReadOnlyQuery    map[string]string `json:"readOnlyQuery,omitempty"`
+	ReadOnlyHeaders  map[string]string `json:"readOnlyHeaders,omitempty"`
+	ReadOnlyEndpoint string            `json:"readOnlyEndpoint,omitempty"`
 	// ReadOnlyTools only read, although the service does not say so.
 	ReadOnlyTools []string `json:"readOnlyTools,omitempty"`
 
@@ -254,6 +257,7 @@ func (p Plugin) validate() error {
 
 	// Tokens and codes go to these addresses.
 	check(isHTTPS(p.Endpoint), "endpoint is not an HTTPS address")
+	check(p.ReadOnlyEndpoint == "" || sameOrigin(p.ReadOnlyEndpoint, p.Endpoint), "readOnlyEndpoint is not on the server of endpoint")
 	check(p.AccountURL == "" || isHTTPS(p.AccountURL), "accountUrl is not an HTTPS address")
 	check(p.RevokeURL == "" || isHTTPS(p.RevokeURL), "revokeUrl is not an HTTPS address")
 	check(!p.RevokeList || p.RevokeURL != "", "revokeList needs revokeUrl")
@@ -279,6 +283,13 @@ func (p Plugin) validate() error {
 func isHTTPS(address string) bool {
 	parsed, err := url.Parse(address)
 	return err == nil && parsed.Scheme == "https" && parsed.Hostname() != "" && parsed.User == nil
+}
+
+// sameOrigin reports whether both addresses are on one server, reached by HTTPS.
+func sameOrigin(a, b string) bool {
+	first, errA := url.Parse(a)
+	second, errB := url.Parse(b)
+	return errA == nil && errB == nil && isHTTPS(a) && isHTTPS(b) && strings.EqualFold(first.Host, second.Host)
 }
 
 // isSVG reports whether text is one well-formed svg element.
