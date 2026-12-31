@@ -207,7 +207,7 @@ func (f *servicePluginFixture) server(readOnly bool) *mcp.Server {
 			if f.workspaces {
 				return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: fmt.Sprintf(`{"workspace":{"id":"workspace-%s","name":%q},"user":{"type":"person","id":"user","name":"Sam","email":"sam@example.com"}}`, account, account)}}}, nil
 			}
-			return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: fmt.Sprintf(`{"id":"user:%s","email":"%s@example.com"}`, account, account)}}}, nil
+			return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: fmt.Sprintf(`{"id":"user:%s","email":"%s@example.com","workspace":"Personal"}`, account, account)}}}, nil
 		})
 	}
 	add("list", true, nil)

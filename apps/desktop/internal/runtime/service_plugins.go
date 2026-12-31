@@ -1002,15 +1002,19 @@ func readServiceUser(ctx context.Context, service plugins.Service, token *oauth2
 	type identity struct{ ID, Email, Name string }
 	var answer struct {
 		identity
-		User, Workspace identity
+		User, Workspace json.RawMessage
 	}
 	if err := json.Unmarshal([]byte(text.Text), &answer); err != nil {
 		return "", "", err
 	}
-	if workspace := answer.Workspace; workspace.ID != "" {
-		return workspace.ID + " " + answer.User.ID, cmp.Or(workspace.Name, answer.User.Email, answer.User.Name), nil
+	// Only an object is the workspace of the sign-in. Railway answers with the user
+	// and gives a plain text under the same name.
+	var user, workspace identity
+	if json.Unmarshal(answer.Workspace, &workspace) == nil && workspace.ID != "" {
+		_ = json.Unmarshal(answer.User, &user)
+		return workspace.ID + " " + user.ID, cmp.Or(workspace.Name, user.Email, user.Name), nil
 	}
-	user := answer.identity
+	user = answer.identity
 	// People can have the same name, or several accounts under one.
 	return user.ID, mcpFirst(user.Email, user.Name), nil
 }
