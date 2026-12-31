@@ -150,6 +150,7 @@ type chatView struct {
 	timelineTop                  float32                   // the transcript list's top edge as last laid out
 	beforeSend                   *c.ChatThreadSnapshot
 	scroll                       chatTimelineScroll
+	newMessages                  chatNewMessages
 	history                      chatHistoryState
 	snapshot                     *c.ChatThreadSnapshot
 	presentation                 composerDraftPresentation

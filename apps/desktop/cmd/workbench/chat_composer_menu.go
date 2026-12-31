@@ -43,6 +43,7 @@ type chatComposerMenuState struct {
 
 	closingItems                      []chatComposerAction
 	closingSteps                      []composerAgentStep
+	closingCategories                 []composerCategory
 	resourcesLoading, resourcesFailed bool
 	pendingInit                       func()
 	caret, selectionEnd               int
@@ -57,10 +58,12 @@ type chatComposerMenuState struct {
 	chats                             []c.ChatReferenceMatch
 	plugins                           []c.ChatPlugin
 	agents                            []composerAgent
-	steps                             []composerAgentStep // What the right arrow opened, last first to close.
+	steps                             []composerAgentStep // The lists opened from an agent, last first to close.
 	profiles                          []c.AgentModel      // The user's roles that match the query.
 	agentSources                      []c.ModelSelection  // Where an agent's effort comes from, the first match first.
 	allFiles                          bool                // "More files" was chosen for this query
+	groups                            []string            // The groups @ has anything for, whatever was typed.
+	category                          string              // The group chosen to be listed alone, or empty for all.
 	skills                            []c.ChatResource
 	resourceKey                       composerResourceKey
 	resourcesRequested                bool
@@ -109,7 +112,7 @@ type chatComposerAction struct {
 	provider                    string // The kind of Provider whose mark is the icon.
 	portrait                    string // The picture of the role that is the icon, in place of the mark.
 	trailing                    bool   // detail sits at the row's end and the label takes the rest
-	open                        func() // Shows what else can be chosen for the item, on the right arrow.
+	open                        func() // Shows what else can be chosen for the item, on Tab.
 	openHint                    string // What applies without opening it.
 	searchRank                  int
 }
@@ -148,7 +151,8 @@ func (s *chatComposerMenuState) close() {
 	}
 	s.pendingInit = nil
 	s.opened, s.trigger = false, 0
-	s.files, s.chats, s.plugins, s.agents, s.steps, s.allFiles = nil, nil, nil, nil, nil, false
+	s.files, s.chats, s.plugins, s.agents, s.profiles, s.steps, s.allFiles = nil, nil, nil, nil, nil, nil, false
+	s.groups, s.category = nil, ""
 	s.query, s.worktree, s.thread = "", "", ""
 	s.pointerSeen, s.focusRetry = false, false
 	s.keyboardScrollUntil = time.Time{}
@@ -283,6 +287,10 @@ func (d *desktop) loadComposerReferences(view *chatView) {
 				return
 			}
 			state.cancel = nil
+			state.groups = nil
+			if withChats {
+				state.groups = composerReferenceGroups(settings, d.chatHostCatalog(view), plugins)
+			}
 			state.files, state.chats, state.plugins, state.allFiles = paths, chats, matchingPlugins(plugins, query), false
 			state.loading, state.showPathLoading, state.failed = false, false, err != nil || chatsErr != nil
 			state.agents, state.profiles = nil, nil
@@ -389,6 +397,13 @@ func (d *desktop) composerReferenceActions(view *chatView) []chatComposerAction 
 	if len(state.steps) > 0 {
 		return d.composerStepActions(view)
 	}
+	if group := state.shownCategory(); group != "" {
+		items := d.composerGroupActions(view, group)
+		for i := range items {
+			items[i].group = "" // The tab names it already.
+		}
+		return items
+	}
 	files, chats := state.files, state.chats
 	shown := composerFilesSearched
 	if state.query == "" {
@@ -402,35 +417,9 @@ func (d *desktop) composerReferenceActions(view *chatView) []chatComposerAction 
 			files = files[:shown]
 		}
 	}
-	items := make([]chatComposerAction, 0, len(state.profiles)+len(state.agents)+len(state.plugins)+len(files)+len(chats)+1)
-	for _, role := range state.profiles {
-		items = append(items, d.composerProfileAction(view, role))
-	}
-	for _, agent := range state.agents {
-		items = append(items, d.composerAgentAction(view, agent))
-	}
-	for _, plugin := range state.plugins {
-		// An account is a choice of its own only next to another one.
-		label, account := d.chatPluginLabel(plugin)
-		reference := c.NewPluginReference(uuid.NewString(), plugin.ID, plugin.Account.ID, label)
-		items = append(items, chatComposerAction{
-			id: "service:" + plugin.Account.ID, group: "plugins", label: plugin.Name, detail: account, trailing: true, plugin: plugin.ID,
-			selectItem: func() {
-				d.replaceComposerSuggestion(view, "@"+label+" ", &reference, "", "")
-			},
-		})
-	}
+	items := slices.Concat(d.composerGroupActions(view, "profiles"), d.composerGroupActions(view, "agents"), d.composerGroupActions(view, "plugins"))
 	for _, match := range files {
-		// With several folders, all paths start with the name of theirs.
-		full := path.Join(match.Folder, match.Path)
-		parent := strings.TrimSuffix(full, path.Base(full))
-		parent = strings.TrimSuffix(parent, "/")
-		items = append(items, chatComposerAction{
-			id: composerFileID(match), group: filesGroup, label: path.Base(full), detail: parent, reference: match,
-			selectItem: func() {
-				d.replaceComposerSuggestion(view, "@"+match.Name()+" ", composerFileReference(match), "", "")
-			},
-		})
+		items = append(items, d.composerFileAction(view, match, filesGroup))
 	}
 	if more {
 		next := state.files[shown]
@@ -443,24 +432,80 @@ func (d *desktop) composerReferenceActions(view *chatView) []chatComposerAction 
 			},
 		})
 	}
-	current := d.sidebarProjectID(state.worktree)
 	for _, match := range chats {
-		reference := composerChatReference(match)
-		detail := ""
-		if at, err := time.Parse(time.RFC3339Nano, match.SortAt); err == nil {
-			detail = d.chatReferenceAge(at, time.Now())
-		}
-		if project := d.projectForWorktree(match.WorktreeID); project != nil && !project.Standalone() && project.Project.ID != current {
-			detail = strings.TrimSuffix(project.Project.Name+" · "+detail, " · ")
-		}
-		items = append(items, chatComposerAction{
-			id: "chat:" + match.ThreadID, group: "chats", label: reference.Label, detail: detail, trailing: true, icon: chatReferenceIcon,
-			selectItem: func() {
-				d.replaceComposerSuggestion(view, "@"+reference.Label+" ", reference, "", "")
-			},
-		})
+		items = append(items, d.composerChatAction(view, match))
 	}
 	return items
+}
+
+// composerGroupActions lists everything in one group that matches what was typed.
+func (d *desktop) composerGroupActions(view *chatView, group string) []chatComposerAction {
+	state := &view.composerMenu
+	var items []chatComposerAction
+	switch group {
+	case "profiles":
+		for _, role := range state.profiles {
+			items = append(items, d.composerProfileAction(view, role))
+		}
+	case "agents":
+		for _, agent := range state.agents {
+			items = append(items, d.composerAgentAction(view, agent))
+		}
+	case "plugins":
+		for _, plugin := range state.plugins {
+			items = append(items, d.composerPluginAction(view, plugin))
+		}
+	case "files":
+		for _, match := range state.files {
+			items = append(items, d.composerFileAction(view, match, group))
+		}
+	case "chats":
+		for _, match := range state.chats {
+			items = append(items, d.composerChatAction(view, match))
+		}
+	}
+	return items
+}
+
+// composerPluginAction is the row of a plugin's account. The account is named only
+// next to another one.
+func (d *desktop) composerPluginAction(view *chatView, plugin c.ChatPlugin) chatComposerAction {
+	label, account := d.chatPluginLabel(plugin)
+	reference := c.NewPluginReference(uuid.NewString(), plugin.ID, plugin.Account.ID, label)
+	return chatComposerAction{
+		id: "service:" + plugin.Account.ID, group: "plugins", label: plugin.Name, detail: account, trailing: true, plugin: plugin.ID,
+		selectItem: func() { d.replaceComposerSuggestion(view, "@"+label+" ", &reference, "", "") },
+	}
+}
+
+// composerFileAction is the row of a file or folder, under the heading of group.
+func (d *desktop) composerFileAction(view *chatView, match c.ChatPathMatch, group string) chatComposerAction {
+	// With several folders, all paths start with the name of theirs.
+	full := path.Join(match.Folder, match.Path)
+	parent := strings.TrimSuffix(strings.TrimSuffix(full, path.Base(full)), "/")
+	return chatComposerAction{
+		id: composerFileID(match), group: group, label: path.Base(full), detail: parent, reference: match,
+		selectItem: func() {
+			d.replaceComposerSuggestion(view, "@"+match.Name()+" ", composerFileReference(match), "", "")
+		},
+	}
+}
+
+// composerChatAction is the row of another Chat, with its Project if that is not
+// the current one.
+func (d *desktop) composerChatAction(view *chatView, match c.ChatReferenceMatch) chatComposerAction {
+	reference := composerChatReference(match)
+	detail := ""
+	if at, err := time.Parse(time.RFC3339Nano, match.SortAt); err == nil {
+		detail = d.chatReferenceAge(at, time.Now())
+	}
+	if project := d.projectForWorktree(match.WorktreeID); project != nil && !project.Standalone() && project.Project.ID != d.sidebarProjectID(view.composerMenu.worktree) {
+		detail = strings.TrimSuffix(project.Project.Name+" · "+detail, " · ")
+	}
+	return chatComposerAction{
+		id: "chat:" + match.ThreadID, group: "chats", label: reference.Label, detail: detail, trailing: true, icon: chatReferenceIcon,
+		selectItem: func() { d.replaceComposerSuggestion(view, "@"+reference.Label+" ", reference, "", "") },
+	}
 }
 
 // chatReferenceAge tells when a Chat was last used: the time passed today, and
@@ -699,15 +744,15 @@ func (d *desktop) chatComposerActionDrawer(ctx *n.Context, view *chatView, compo
 	open := state.opened
 	pathPending := state.trigger == '@' && state.loading
 	showGroups := state.trigger != '/' || strings.TrimSpace(state.query) == ""
-	items, steps := state.closingItems, state.closingSteps
+	items, steps, categories := state.closingItems, state.closingSteps, state.closingCategories
 	if open {
 		items = d.composerActions(view)
 		if pathPending && len(items) == 0 && !state.showPathLoading {
 			return
 		}
 		state.syncSelection(items)
-		steps = state.steps
-		state.closingItems, state.closingSteps = items, steps
+		steps, categories = state.steps, d.composerCategories(state)
+		state.closingItems, state.closingSteps, state.closingCategories = items, steps, categories
 	}
 	target := float32(0)
 	if open {
@@ -722,7 +767,7 @@ func (d *desktop) chatComposerActionDrawer(ctx *n.Context, view *chatView, compo
 		pose = target
 	}
 	if !open && pose <= 0 {
-		state.closingItems, state.closingSteps = nil, nil
+		state.closingItems, state.closingSteps, state.closingCategories = nil, nil, nil
 		return
 	}
 	const overlap = float32(17)
@@ -760,8 +805,14 @@ func (d *desktop) chatComposerActionDrawer(ctx *n.Context, view *chatView, compo
 		ctx.After(keyboardScrollFor)
 	}
 	panel.Children(func() {
+		top := inset
+		if len(categories) > 0 {
+			tabs := d.composerCategoryTabs(ctx, state, categories, open)
+			available -= tabs.LayoutBounds().H
+			top = 4
+		}
 		list := t.CommandList(ctx, tr.ChatComposerSuggestions(), 0, max(1, available)).
-			Padding(inset, inset, bottomInset, inset).TrackScroll(&state.scroll).Busy(open && loading).
+			Padding(top, inset, bottomInset, inset).TrackScroll(&state.scroll).Busy(open && loading).
 			KeepScrollbars(showScrollbar)
 		input.Controls(list)
 		height := list.LayoutBounds().H
@@ -788,30 +839,12 @@ func (d *desktop) chatComposerActionDrawer(ctx *n.Context, view *chatView, compo
 			for i, item := range items {
 				if showGroups && item.group != group {
 					group = item.group
-					title := tr.ChatComposerGroupSkills()
-					switch group {
-					case "profiles":
-						title = tr.ChatComposerGroupProfiles()
-					case "agents":
-						title = tr.ChatComposerGroupAgents()
-					case "plugins":
-						title = tr.ChatComposerGroupPlugins()
-					case "commands":
-						title = tr.ChatComposerGroupCommands()
-					case "files":
-						title = tr.ChatComposerGroupFiles()
-					case "chats":
-						title = tr.ChatComposerGroupChats()
-					default:
-						if len(steps) > 0 {
-							title = item.group // The Provider of a model.
-						}
+					title := item.group // The Provider of a model.
+					if len(steps) == 0 {
+						title = d.composerGroupTitle(group)
 					}
 					n.Row(ctx.Key("group:"+group)).FillWidth().Padding(12, 8, 4, 8).AlignItems(n.Center).FontSize(t.CaptionFontSize()).TextColor(t.Tokens.Color("muted-foreground")).Children(func() {
 						n.Text(ctx, title).SingleLine().Grow(1).MinWidth(0).FontWeight(500)
-						if group == "agents" {
-							d.composerAgentKeys(ctx)
-						}
 					})
 				}
 				row := d.theme.ButtonBase(ctx.Key(item.id), false).KeepFocus().Role(n.RoleOption).

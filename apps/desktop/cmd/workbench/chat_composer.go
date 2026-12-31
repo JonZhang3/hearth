@@ -124,17 +124,25 @@ func (d *desktop) chatComposer(ctx *n.Context, view *chatView, interactive, focu
 						return true
 					}
 					if !readOnly && menu.cursor < len(items) && !pathPending {
-						items[menu.cursor].selectItem()
+						item := items[menu.cursor]
+						if key == n.KeyTab && item.open != nil {
+							item.open()
+						} else {
+							item.selectItem()
+						}
 						return true
 					}
 					if key == n.KeyTab || loading || failed {
 						return true
 					}
-				case mods == 0 && key == n.KeyRight && !readOnly && !pathPending && menu.cursor < len(items) && items[menu.cursor].open != nil:
+				case mods == 0 && key == n.KeyRight && !readOnly && len(menu.steps) > 0 && !pathPending && menu.cursor < len(items) && items[menu.cursor].open != nil:
 					items[menu.cursor].open()
 					return true
 				case mods == 0 && (key == n.KeyLeft || key == n.KeyBackspace) && !readOnly && len(menu.steps) > 0 && menu.query == "":
 					d.closeComposerStep(view)
+					return true
+				case mods == 0 && key == n.KeyLeft && menu.switchCategory(-1), mods == 0 && key == n.KeyRight && menu.switchCategory(1):
+					d.window.Invalidate()
 					return true
 				default:
 					if menu.trigger == 0 {

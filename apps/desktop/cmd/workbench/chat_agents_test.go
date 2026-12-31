@@ -71,10 +71,10 @@ func TestAgentRowKeepsCommandsOut(t *testing.T) {
 	}
 	unknown := map[string]any{"type": "unknown", "command": command}
 	read := map[string]any{"type": "read", "command": command, "name": "SKILL.md", "path": "/skills/imagegen/SKILL.md"}
-	if got := d.agentDoing(call(unknown)); got != d.tr.ToolRunningCommand() {
+	if got, _ := d.agentDoing(call(unknown)); got != d.tr.ToolRunningCommand() {
 		t.Errorf("command: %q", got)
 	}
-	if got := d.agentDoing(call(unknown, read)); !strings.HasSuffix(got, " SKILL.md") || strings.Contains(got, "zsh") {
+	if got, _ := d.agentDoing(call(unknown, read)); !strings.HasSuffix(got, " SKILL.md") || strings.Contains(got, "zsh") {
 		t.Errorf("reading command: %q", got)
 	}
 }

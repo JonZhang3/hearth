@@ -174,7 +174,7 @@ func (s *agentRingState) paint(painter *n.Painter, rect n.Rect, color n.Color, r
 		painter.StrokePath(&path, 1.5, color)
 	}
 	if moving {
-		painter.AnimationFrame()
+		painter.AnimationFrameRate(60)
 	}
 }
 

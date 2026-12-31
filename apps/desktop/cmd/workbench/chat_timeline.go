@@ -250,6 +250,7 @@ func (d *desktop) chatTimeline(ctx *n.Context, view *chatView, detailsWidth, com
 	viewport := n.Box(ctx).Key("timeline").Fill().MinHeight(0)
 	viewport.OnUnmount(func() {
 		if view.markdownFrame.Equal(frame) {
+			view.newMessages.left = true
 			view.clearChatMarkdown()
 			view.timeline.Key = nil // Release the row slice captured by ItemKey.
 			view.timeline.CopyText = nil
@@ -304,6 +305,7 @@ func (d *desktop) chatTimeline(ctx *n.Context, view *chatView, detailsWidth, com
 		if _, _, inside := list.PointerPosition(); !inside {
 			scroll.pointerDown = false
 		}
+		view.updateNewMessages(ctx, projection, geometry)
 		view.updateTimelineFollow(ctx, list, geometry, projection)
 		view.markdownWarmup.update(geometry, rows, historyRows, scroll.layoutWidth, d.theme.UIFontSize)
 		list.ObserveInput(func(event n.InputEvent) {
@@ -354,6 +356,9 @@ func (d *desktop) chatTimeline(ctx *n.Context, view *chatView, detailsWidth, com
 				view.reading.Mark(surface, true)
 			}
 			surface.Children(func() {
+				if window == nil && item.startsAt(view.newMessages.divider) {
+					d.chatNewDivider(ctx)
+				}
 				view.markdownRow = row.Index + 1
 				d.renderChatTurnRow(ctx, view, item, footers)
 				view.markdownRow = 0
@@ -396,8 +401,8 @@ func (d *desktop) chatTimeline(ctx *n.Context, view *chatView, detailsWidth, com
 		if !returnable && !attention.hidden {
 			return
 		}
-		n.Column(ctx.Key("timeline-actions")).Absolute().Bottom(composerHeight + 12).Left(0).Right(detailsWidth).AlignItems(n.Center).Gap(6).PassThrough().Children(func() {
-			if attention.hidden && d.chatAttentionButton(ctx.Key("agent-attention"), attention).Clicked() {
+		n.Column(ctx.Key("timeline-actions")).Absolute().Bottom(composerHeight + 12).Left(0).Right(detailsWidth).PaddingX(20).AlignItems(n.Center).Gap(6).PassThrough().Children(func() {
+			if attention.hidden && d.chatAttentionButton(ctx.Key("agent-attention"), view, attention).Clicked() {
 				d.showAgentRequest(ctx, view, attention)
 			}
 			if !returnable {
