@@ -71,13 +71,13 @@ type threadReadRequest struct {
 
 // What lets the main Chat c read the main Chat t. The user's own messages, in the Chat
 // they started, are the only record of a reference, so rewinding or editing one away
-// also ends the access it gave, for its children as well. Notifications are written by
-// agents and grant nothing.
+// also ends the access it gave, for its children as well. Notifications and tasks
+// (with userMessages) are written by agents and grant nothing.
 const (
 	sameWorktree     = `(SELECT worktree_id FROM chats WHERE id=t.chat_id)=(SELECT worktree_id FROM chats WHERE id=c.chat_id)`
 	referencedByUser = `EXISTS(SELECT 1 FROM chat_messages m, json_each(m.snapshot_json,'$.document.contexts') r
 	WHERE m.thread_id=? AND json_extract(m.snapshot_json,'$.role')='user' AND json_extract(m.snapshot_json,'$.source')='user'
-	AND json_extract(r.value,'$.kind')='` + c.ChatContextChat + `' AND json_extract(r.value,'$.threadId')=t.thread_id)`
+	AND json_type(m.snapshot_json,'$.document.userMessages') IS NULL AND json_extract(r.value,'$.kind')='` + c.ChatContextChat + `' AND json_extract(r.value,'$.threadId')=t.thread_id)`
 )
 
 func (s *ChatService) readThreadTool(ctx context.Context, caller string, raw json.RawMessage) (string, error) {

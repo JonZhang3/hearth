@@ -7984,6 +7984,17 @@ func TestReferencedChatIsReadableOnlyWhileTheUserReferencesIt(t *testing.T) {
 	if reads("asking", "target") || reads("child", "target") {
 		t.Fatal("the Chat stayed readable after its reference was taken back")
 	}
+	// A task carries the references of the user's request. They grant nothing by
+	// themselves, also when the child has become a Chat of its own.
+	seedSQLiteThread(t, storage, "here", "detached", nil)
+	reference("detached-task", "detached", "user", "target")
+	if !reads("detached", "target") {
+		t.Fatal("the user's own reference in a detached Chat should count")
+	}
+	sqliteExec(t, storage, `UPDATE chat_messages SET snapshot_json=json_set(snapshot_json,'$.document.userMessages',json('{"items":[]}')) WHERE message_id='detached-task'`)
+	if reads("detached", "target") {
+		t.Fatal("a task from another agent let a detached Chat read what the user no longer references")
+	}
 }
 
 // Reading a long Chat of another Project starts with an overview that says where
