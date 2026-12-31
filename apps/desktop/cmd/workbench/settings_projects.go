@@ -271,7 +271,7 @@ func (d *desktop) projectSettingsWorktrees(ctx *n.Context, project c.ProjectWith
 				description = hostLabel + " · " + description
 			}
 			d.settingRow(ctx, settingRow{id: "worktree:" + w.ID, label: worktreeName(w), description: description, control: func(ctx *n.Context) {
-				d.projectSettingsWorktreeMenu(ctx, s, project, w, hostID, busy)
+				d.projectSettingsWorktreeMenu(ctx, s, w, hostID, busy)
 			}}, width)
 		}
 		if first {
@@ -280,7 +280,7 @@ func (d *desktop) projectSettingsWorktrees(ctx *n.Context, project c.ProjectWith
 	})
 }
 
-func (d *desktop) projectSettingsWorktreeMenu(ctx *n.Context, s *projectSettingsView, project c.ProjectWithWorktrees, w c.Worktree, hostID string, busy bool) {
+func (d *desktop) projectSettingsWorktreeMenu(ctx *n.Context, s *projectSettingsView, w c.Worktree, hostID string, busy bool) {
 	t, tr := d.theme, d.tr
 	menu := s.menu(w.ID)
 	trigger := t.Button(ctx, u.ButtonOptions{Label: tr.ProjectSettingsWorktreeActions(), Variant: u.ButtonGhost, Size: "icon", Expanded: menu.Open, Popup: n.PopupMenu, Disabled: busy, Children: func() {

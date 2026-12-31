@@ -386,7 +386,7 @@ func (d *desktop) composerEditorOptions(state *composerEditor, label, placeholde
 				surface, foreground := t.Tokens.Color("raised").MixOklab(t.Tokens.Color("foreground"), .07), t.Tokens.Color("foreground")
 				icon, color := d.referenceMark(&ref.file, foreground)
 				name, detail := d.agentLabel(&ref.file)
-				shape := d.composerPill(name, detail, icon, surface, foreground, color, 300)
+				shape := d.composerPill(name, detail, icon, surface, foreground, color)
 				return shape.Width, shape.Height, shape.drawInEditor
 			}
 			label, icon, color, pill := ref.skill, composerSkillIcon(ref.skill), t.Tokens.Color("skill-foreground"), t.Tokens.Color("skill-surface")

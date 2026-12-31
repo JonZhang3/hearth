@@ -449,7 +449,7 @@ func (p *chatProviderTurn) runPi(parent context.Context) (result error) {
 						state = "failed"
 					}
 				}
-				err = p.emit("pi.nestedTool", map[string]any{"itemId": root, "item": map[string]any{"id": id, "parent": parent, "name": name, "status": state, "output": limitHistoryText(historyText(partial), 4096)}}, "")
+				err = p.emit("pi.nestedTool", map[string]any{"itemId": root, "item": map[string]any{"id": id, "parent": parent, "name": name, "status": state, "output": limitText(historyText(partial), 4096)}}, "")
 				break
 			}
 			if name == "Agent" || name == "subagent" || name == "bg_wait" || name == "get_subagent_result" {

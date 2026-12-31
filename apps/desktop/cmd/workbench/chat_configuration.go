@@ -1691,9 +1691,9 @@ func (d *desktop) detailsAccountChoice(ctx *n.Context, accounts c.ProviderAccoun
 	t, tr := d.theme, d.tr
 	project := d.accountProject(worktree)
 	projectAccount, projectSet := accounts.ProjectAccount(project)
-	isProjectDefault := projectSet && equalAccountID(projectAccount, current)
+	isProjectDefault := projectSet && core.SameValue(projectAccount, current)
 	options, names := d.providerAccountOptions(accounts, func(id *string) string {
-		if projectSet && equalAccountID(projectAccount, id) {
+		if projectSet && core.SameValue(projectAccount, id) {
 			return tr.SettingsProviderAccountsProjectDefault()
 		}
 		return ""

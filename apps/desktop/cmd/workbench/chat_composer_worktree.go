@@ -300,7 +300,7 @@ func (d *desktop) composerWorktreeMenu(ctx *n.Context, view *chatView, state *co
 		n.Column(ctx.Key("rows")).FillWidth().Padding(4).Children(func() {
 			note := ""
 			if !place.reachable() {
-				note = d.worktreeSSHStatusLabel(place.status)
+				note = d.sshStatusLabel(place.status)
 			}
 			opener(composerPlacePanel, func() { d.composerPlaceIcon(ctx, place) }, tr.WorktreeCreateRunOn(), place.label, note, nil)
 			if !p.git {
@@ -395,7 +395,7 @@ func (d *desktop) composerPlaceList(ctx *n.Context, view *chatView, state *compo
 			d.composerPlaceIcon(ctx, place)
 			n.Text(ctx, place.label).Grow(1).MinWidth(0).SingleLine()
 			if place.host != "" {
-				n.Text(ctx, d.worktreeSSHStatusLabel(place.status)).Shrink(0).SingleLine().TextColor(t.Tokens.Color("muted-foreground"))
+				n.Text(ctx, d.sshStatusLabel(place.status)).Shrink(0).SingleLine().TextColor(t.Tokens.Color("muted-foreground"))
 			}
 			if place.id == p.place {
 				n.Icon(ctx, icons.Get("Tick02Icon", false)).Size(16, 16).Shrink(0)
@@ -634,7 +634,7 @@ func (d *desktop) composerWorktreeWidth(ctx *n.Context, p *composerWorktreePicke
 	if place := p.shown(); place.host != "" {
 		row := rowInset + measure(d.tr.WorktreeCreateRunOn()) + valueInset + measure(place.label)
 		if !place.reachable() {
-			row += 6 + measure(d.worktreeSSHStatusLabel(place.status))
+			row += 6 + measure(d.sshStatusLabel(place.status))
 		}
 		width = max(width, row)
 	}
@@ -659,7 +659,7 @@ func (d *desktop) composerFlyoutWidth(ctx *n.Context, p *composerWorktreePicker,
 		for _, place := range p.places {
 			row := inset + icon + measure(place.label) + check
 			if place.host != "" {
-				row += 12 + measure(d.worktreeSSHStatusLabel(place.status))
+				row += 12 + measure(d.sshStatusLabel(place.status))
 			}
 			width = max(width, row)
 		}

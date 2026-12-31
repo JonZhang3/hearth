@@ -77,8 +77,7 @@ type SSHConnectionManager struct {
 	editing     map[string]bool
 	connections map[string]*sshManagedConnection
 	order       []string
-	effects     []func()
-	delivering  bool
+	effects     effectQueue
 	restored    func(string)
 	redials     []time.Duration
 	answers     time.Duration // How long Wake waits for a host to answer.
@@ -133,7 +132,7 @@ func copySSHState(state c.SSHConnectionState) c.SSHConnectionState {
 }
 func (m *SSHConnectionManager) publishLocked(conn *sshManagedConnection) {
 	state := copySSHState(conn.state)
-	m.effects = append(m.effects, func() {
+	m.effects.add(func() {
 		event := c.SSHConnectionEvent{Type: "ssh.connection", State: &state}
 		if _, err := m.events.Publish(c.RuntimeEvent{Type: event.Type, SSH: &event}); err != nil {
 			panic(err)
@@ -142,24 +141,7 @@ func (m *SSHConnectionManager) publishLocked(conn *sshManagedConnection) {
 }
 
 // Drain outside the lock so synchronous event listeners may disconnect safely.
-func (m *SSHConnectionManager) drain() {
-	m.mu.Lock()
-	if m.delivering {
-		m.mu.Unlock()
-		return
-	}
-	m.delivering = true
-	for len(m.effects) > 0 {
-		effect := m.effects[0]
-		m.effects[0] = nil
-		m.effects = m.effects[1:]
-		m.mu.Unlock()
-		effect()
-		m.mu.Lock()
-	}
-	m.delivering = false
-	m.mu.Unlock()
-}
+func (m *SSHConnectionManager) drain() { m.effects.deliver(&m.mu) }
 func (m *SSHConnectionManager) currentLocked(conn *sshManagedConnection) bool {
 	return !m.closed && m.connections[conn.state.ConnectionProfileID] == conn && conn.state.Status != "disconnected"
 }
@@ -393,12 +375,12 @@ func (m *SSHConnectionManager) connect(conn *sshManagedConnection) {
 		conn.recovering, conn.attempts = false, 0
 		if m.restored != nil {
 			id := conn.state.ConnectionProfileID
-			m.effects = append(m.effects, func() { m.restored(id) })
+			m.effects.add(func() { m.restored(id) })
 		}
 	}
 	// Publish the state before resolving shared callers, as the original Promise
 	// does. Queue settlement too when a reentrant event is already draining.
-	m.effects = append(m.effects, func() {
+	m.effects.add(func() {
 		m.mu.Lock()
 		conn.result = copySSHState(conn.state)
 		conn.err = err
@@ -525,7 +507,7 @@ func (m *SSHConnectionManager) establish(conn *sshManagedConnection) error {
 			conn.state.Transport = nil
 			m.redialLaterLocked(conn)
 			m.publishLocked(conn)
-			m.effects = append(m.effects, conn.scope.Close)
+			m.effects.add(conn.scope.Close)
 		}
 		m.mu.Unlock()
 		m.drain()
@@ -630,7 +612,7 @@ func (m *SSHConnectionManager) disconnectLocked(conn *sshManagedConnection) {
 	conn.stopRedialLocked()
 	m.publishLocked(conn)
 	transport := conn.transport
-	m.effects = append(m.effects, func() {
+	m.effects.add(func() {
 		conn.scope.Close()
 		if transport != nil {
 			transport.Close()
@@ -666,7 +648,7 @@ func (m *SSHConnectionManager) Close() {
 	for _, id := range m.order {
 		m.disconnectLocked(m.connections[id])
 	}
-	m.effects = append(m.effects, m.prompts.Close)
+	m.effects.add(m.prompts.Close)
 	m.mu.Unlock()
 	m.drain()
 }

@@ -830,17 +830,6 @@ func grokPlanFile(path string) bool {
 	return filepath.Base(path) == "plan.md" && uuid.Validate(filepath.Base(session)) == nil && filepath.Base(filepath.Dir(filepath.Dir(session))) == "sessions"
 }
 
-// grokDiffs are the changes a tool call made, each with the text it replaced.
-func grokDiffs(call map[string]any) []map[string]any {
-	var diffs []map[string]any
-	for _, raw := range historyRows(call["content"]) {
-		if part := accountObject(raw); part["type"] == "diff" {
-			diffs = append(diffs, part)
-		}
-	}
-	return diffs
-}
-
 // grokDiffPlaces are the places at which a change replaced a text. Without any, Grok
 // wrote the whole file.
 func grokDiffPlaces(diff map[string]any) []map[string]any {
@@ -857,7 +846,7 @@ func grokDiffPlaces(diff map[string]any) []map[string]any {
 // grokFileEdits are the files that a tool call changed. Grok tells the replaced texts.
 func grokFileEdits(call map[string]any) []fileEdit {
 	var edits []fileEdit
-	for _, diff := range grokDiffs(call) {
+	for _, diff := range acpDiffs(call) {
 		edit := fileEdit{Path: chatProviderString(diff, "path")}
 		for _, place := range grokDiffPlaces(diff) {
 			// The lines before tell whether the file still holds the change there. Those
@@ -939,7 +928,7 @@ func grokToolResult(call map[string]any) map[string]any {
 		text(strings.Join(lines, "\n"))
 	}
 	var patches []string
-	for _, diff := range grokDiffs(call) {
+	for _, diff := range acpDiffs(call) {
 		patches = append(patches, grokPatch(diff))
 	}
 	if len(patches) > 0 {

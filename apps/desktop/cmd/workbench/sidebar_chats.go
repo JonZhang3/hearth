@@ -92,7 +92,7 @@ func (s *sidebarChatState) restoreSidebarAnchor(ctx *n.Context) {
 
 // Keep the last measured subtree span in the outer scroll surface while its
 // rows are outside the overscan area. Focus and an open menu keep a block live.
-func (d *desktop) sidebarBlock(ctx *n.Context, element n.Element, key string, minimum float32, keep bool, render func()) {
+func (d *desktop) sidebarBlock(element n.Element, key string, minimum float32, keep bool, render func()) {
 	state := n.Local(element, "sidebar-block", func() sidebarBlockMeasurement { return sidebarBlockMeasurement{} })
 	bounds, viewport := element.Bounds(), d.sidebarChats.viewport
 	d.sidebarChats.captureSidebarAnchor(key, bounds)

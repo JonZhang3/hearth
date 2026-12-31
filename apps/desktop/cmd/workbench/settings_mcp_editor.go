@@ -234,7 +234,7 @@ func (d *desktop) mcpEditorDialog(ctx *n.Context) {
 					label = tr.SettingsMcpSaving()
 				}
 				if t.Button(ctx, u.ButtonOptions{Label: label, Disabled: e.saving || e.edit == nil && len(e.selected) == 0}).Clicked() {
-					d.submitMcpEditor(ctx, false)
+					d.submitMcpEditor(false)
 				}
 			})
 		})
@@ -260,7 +260,7 @@ func (d *desktop) mcpRemoveDialog(ctx *n.Context, e *mcpSettingsEditor) {
 			t.AlertDialogFooter(ctx, options).Children(func() {
 				t.AlertDialogCancel(ctx, &e.confirming, options, u.ButtonOptions{Label: tr.SettingsMcpCancel(), Disabled: e.saving})
 				if t.AlertDialogAction(ctx, &e.confirming, options, u.ButtonOptions{Label: tr.SettingsMcpRemove(), Variant: u.ButtonDestructive, Disabled: e.saving}, true).Clicked() {
-					d.submitMcpEditor(ctx, true)
+					d.submitMcpEditor(true)
 				}
 			})
 		})
@@ -285,7 +285,7 @@ func (d *desktop) mcpEditorProviders(ctx *n.Context, e *mcpSettingsEditor) {
 		}
 		return
 	}
-	options := d.mcpProviderOptions(ctx, false)
+	options := d.mcpProviderOptions(false)
 	const all = "__all__"
 	values := slices.Clone(e.selected)
 	selectedCount := len(values)
@@ -590,7 +590,7 @@ func (e *mcpSettingsEditor) formConfig() (c.McpConfig, bool) {
 	return config, ok && okEnv
 }
 
-func (d *desktop) submitMcpEditor(ctx *n.Context, remove bool) {
+func (d *desktop) submitMcpEditor(remove bool) {
 	e := &d.settings.mcp.editor
 	if e.saving {
 		return

@@ -77,7 +77,7 @@ func (t *Theme) advancePopupMotion(c *n.Context, s *popupMotion, open bool) {
 	c.AnimationFrame()
 }
 
-func (t *Theme) paintPopupMotion(c *n.Context, panel, shadow n.Element, s *popupMotion, radius float32, elevation string) {
+func (t *Theme) paintPopupMotion(c *n.Context, panel, shadow n.Element, s *popupMotion, radius float32) {
 	panel.Opacity(s.progress)
 	if !s.measured {
 		return
@@ -92,5 +92,5 @@ func (t *Theme) paintPopupMotion(c *n.Context, panel, shadow n.Element, s *popup
 	// The shadow follows the revealed outline without being clipped by it.
 	b := s.bounds
 	shadow.Left(b.X+left).Top(b.Y+top).Size(max(0, b.W-left-right), max(0, b.H-top-bottom)).Radius(radius).Opacity(s.progress)
-	t.Tokens.Elevate(shadow, elevation)
+	t.Tokens.Elevate(shadow, "floating")
 }

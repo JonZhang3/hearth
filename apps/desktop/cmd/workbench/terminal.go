@@ -235,7 +235,7 @@ func (s *terminalStream) Read(p []byte) (int, error) {
 			s.returnedToShell = frame.ReturnedToShell
 			s.onAgent(frame.AgentKind, frame.AgentActivity, frame.AgentTitle, frame.ReturnedToShell)
 		}
-		if s.agentInstance != frame.AgentInstance || !equalAccountID(s.agentAccount, frame.AgentAccount) {
+		if s.agentInstance != frame.AgentInstance || !core.SameValue(s.agentAccount, frame.AgentAccount) {
 			s.agentInstance, s.agentAccount = frame.AgentInstance, frame.AgentAccount
 			if s.onAccount != nil {
 				s.onAccount(frame.AgentInstance, frame.AgentAccount)
@@ -1109,13 +1109,6 @@ func viewRunsTerminalIn(view *c.ChatView, worktree string, ids []string) bool {
 	return false
 }
 
-func equalAccountID(a, b *string) bool {
-	if a == nil || b == nil {
-		return a == nil && b == nil
-	}
-	return *a == *b
-}
-
 // terminalAccountNotice tells that the agent in a Terminal runs on an account
 // other than the one new work here starts on, or on one that reached its limit,
 // and offers to continue its session on the account new work would use.
@@ -1133,7 +1126,7 @@ func (d *desktop) terminalAccountNotice(ctx *n.Context, view *desktopTerminal) {
 	// A Project keeps its account at its limit, so the notice does not send a
 	// session back to it until it works again.
 	waiting := projectSet && terminalAccountLimited(state, current, time.Now())
-	if !waiting && !equalAccountID(current, view.agentAccount) && (current != nil || !c.ProviderSharesLogin(state.Provider)) {
+	if !waiting && !core.SameValue(current, view.agentAccount) && (current != nil || !c.ProviderSharesLogin(state.Provider)) {
 		changed := d.tr.TerminalAccountChanged
 		if projectSet {
 			changed = d.tr.TerminalProjectAccountChanged
@@ -1261,7 +1254,7 @@ func terminalAccountLimited(state c.ProviderAccountState, account *string, now t
 // yet.
 func terminalAccountCooldown(state c.ProviderAccountState, account *string, now time.Time) (string, bool) {
 	for _, entry := range state.Rotation {
-		if equalAccountID(entry.AccountID, account) {
+		if core.SameValue(entry.AccountID, account) {
 			if entry.CooldownUntil == nil {
 				return "", false
 			}
@@ -1287,7 +1280,7 @@ func terminalNextAccount(state c.ProviderAccountState, account *string, now time
 		return nil, false
 	}
 	rotation := providerAccountRotation(state)
-	start := slices.IndexFunc(rotation, func(entry c.ProviderAccountRotationEntry) bool { return equalAccountID(entry.AccountID, account) })
+	start := slices.IndexFunc(rotation, func(entry c.ProviderAccountRotationEntry) bool { return core.SameValue(entry.AccountID, account) })
 	for step := 1; step < len(rotation); step++ {
 		entry := rotation[(start+step+len(rotation))%len(rotation)]
 		if entry.Paused || terminalAccountLimited(state, entry.AccountID, now) {

@@ -143,25 +143,6 @@ func (p *antigravityProcess) open(ctx context.Context, cwd, session string) erro
 	return nil
 }
 
-// load opens a session and returns the conversation in it.
-func (p *antigravityProcess) load(ctx context.Context, cwd, session string) ([]map[string]any, error) {
-	var history []map[string]any
-	p.updates = func(id string, update map[string]any) {
-		if id == session {
-			history = append(history, update)
-		}
-	}
-	defer func() { p.updates = nil }()
-	var opened struct {
-		ConfigOptions []acpOption `json:"configOptions"`
-	}
-	params := p.sessionParams(cwd)
-	params["sessionId"] = session
-	err := p.call(ctx, "session/load", params, &opened)
-	p.options = opened.ConfigOptions
-	return history, err
-}
-
 // fork copies a session up to the end of the message that a step answers, or all
 // of it without a step, and returns the ID of the copy. The steps keep their
 // numbers in it.

@@ -15,6 +15,7 @@ import (
 
 	"github.com/JonZhang3/hearth/apps/desktop/internal/runtime/providers"
 	c "github.com/JonZhang3/hearth/internal/contracts"
+	"github.com/JonZhang3/hearth/internal/core"
 )
 
 type accountCredentialObservation struct {
@@ -31,7 +32,7 @@ func readAccountCredentialFile(path string) accountCredentialObservation {
 	return accountCredentialObservation{known: true, value: &text}
 }
 func accountCredentialChanged(initial, current accountCredentialObservation) bool {
-	return initial.known && current.known && current.value != nil && !sameAccountString(initial.value, current.value)
+	return initial.known && current.known && current.value != nil && !core.SameValue(initial.value, current.value)
 }
 func readClaudeCredentialObservation(path string, keychain *ClaudeAccountKeychain) accountCredentialObservation {
 	file := readAccountCredentialFile(filepath.Join(path, ".credentials.json"))

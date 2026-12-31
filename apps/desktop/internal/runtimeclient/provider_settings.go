@@ -24,11 +24,7 @@ func (client *Client) providerApplicationSettingsRequest(ctx context.Context, me
 	}
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	var result json.RawMessage
-	if err = client.Request(ctx, method, normalized, &result); err != nil {
-		return nil, err
-	}
-	return c.ParseProviderApplicationSettings(result)
+	return requestParsed(ctx, client, method, normalized, c.ParseProviderApplicationSettings)
 }
 
 // ListProviders returns the complete validated settings list in Runtime order.
@@ -36,11 +32,7 @@ func (client *Client) providerApplicationSettingsRequest(ctx context.Context, me
 func (client *Client) ListProviders(ctx context.Context) ([]c.ProviderSettingsEntry, error) {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	var result json.RawMessage
-	if err := client.Request(ctx, "provider.list", struct{}{}, &result); err != nil {
-		return nil, err
-	}
-	return c.ParseProviderSettingsList(result)
+	return requestParsed(ctx, client, "provider.list", struct{}{}, c.ParseProviderSettingsList)
 }
 
 // RefreshProviders waits for Runtime readiness and release discovery, then
@@ -57,9 +49,5 @@ func (client *Client) RefreshProviders(ctx context.Context, instanceID *string) 
 	// Runtime checks the Agents in turn, and each may take 30 seconds.
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
-	var result json.RawMessage
-	if err = client.Request(ctx, "provider.refresh", input, &result); err != nil {
-		return nil, err
-	}
-	return c.ParseProviderSettingsList(result)
+	return requestParsed(ctx, client, "provider.refresh", input, c.ParseProviderSettingsList)
 }

@@ -205,21 +205,21 @@ func nativeMcpEntry(config c.McpConfig, kind string) map[string]any {
 	return entry
 }
 
-func mcpPortableEntry(raw json.RawMessage, kind string) (*c.McpConfig, string) {
+func mcpPortableEntry(raw json.RawMessage, kind string) *c.McpConfig {
 	var entry map[string]json.RawMessage
 	if json.Unmarshal(raw, &entry) != nil {
-		return nil, "unknown"
+		return nil
 	}
 	var typ string
 	_ = json.Unmarshal(entry["type"], &typ)
 	if typ == "sse" {
-		return nil, typ
+		return nil
 	}
 	fields := map[string]json.RawMessage{}
 	var headers map[string]string
 	if entry["url"] != nil {
 		if typ != "" && typ != "http" && typ != "remote" && typ != "streamable-http" {
-			return nil, "unknown"
+			return nil
 		}
 		typ = "http"
 		fields["url"] = entry["url"]
@@ -230,17 +230,17 @@ func mcpPortableEntry(raw json.RawMessage, kind string) (*c.McpConfig, string) {
 				}
 			}
 		} else if entry["headers"] != nil && json.Unmarshal(entry["headers"], &headers) != nil {
-			return nil, typ
+			return nil
 		}
 	} else if entry["command"] != nil {
 		if typ != "" && typ != "stdio" && typ != "local" {
-			return nil, "unknown"
+			return nil
 		}
 		typ = "stdio"
 		if kind == "opencode" {
 			var command []string
 			if json.Unmarshal(entry["command"], &command) != nil || len(command) == 0 {
-				return nil, typ
+				return nil
 			}
 			fields["command"], _ = json.Marshal(command[0])
 			fields["args"], _ = json.Marshal(command[1:])
@@ -261,13 +261,13 @@ func mcpPortableEntry(raw json.RawMessage, kind string) (*c.McpConfig, string) {
 			}
 		}
 	} else {
-		return nil, "unknown"
+		return nil
 	}
 	fields["type"], _ = json.Marshal(typ)
 	data, _ := json.Marshal(fields)
 	value, err := decodeMcpConfig(data, kind)
 	if err != nil {
-		return nil, typ
+		return nil
 	}
 	if typ == "stdio" && kind != "codex" {
 		c.PromoteMcpEnvVars(&value, kind)
@@ -279,10 +279,10 @@ func mcpPortableEntry(raw json.RawMessage, kind string) (*c.McpConfig, string) {
 	if len(headers) > 0 {
 		portable, _ := json.Marshal(value)
 		if value, err = decodeMcpConfig(portable, kind); err != nil {
-			return nil, typ
+			return nil
 		}
 	}
-	return &value, typ
+	return &value
 }
 
 func redactMcpURL(value string) string {

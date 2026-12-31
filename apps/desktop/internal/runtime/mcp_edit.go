@@ -119,7 +119,7 @@ func (s *McpSettings) editRead(ctx context.Context, in mcpSettingsInput) (c.McpE
 	}
 	snapshot = c.McpEditSnapshot{EditID: uuid.NewString(), Name: in.Name, GroupID: group,
 		Members: []c.McpEditMember{mcpEditMember(native, in.Name, raw)}}
-	snapshot.Config, _ = mcpPortableEntry(raw, native.config.Kind)
+	snapshot.Config = mcpPortableEntry(raw, native.config.Kind)
 	if native.config.Kind == "opencode" && native.config.ServerURL != nil {
 		snapshot.Config = nil
 	}
@@ -287,7 +287,7 @@ func (s *McpSettings) edit(ctx context.Context, method string, in mcpSettingsInp
 			if err != nil || mcpFingerprint(entries[member.Name]) != revision {
 				continue
 			}
-			recovered, _ := mcpPortableEntry(entries[member.Name], member.Kind)
+			recovered := mcpPortableEntry(entries[member.Name], member.Kind)
 			if recovered != nil {
 				config = *recovered
 				break
@@ -423,7 +423,7 @@ func (s *McpSettings) applyMcpEdit(ctx context.Context, operation mcpOperation, 
 		if existing == nil || operation.Remove {
 			return nil
 		}
-		portable, _ := mcpPortableEntry(entries[member.Name], member.Kind)
+		portable := mcpPortableEntry(entries[member.Name], member.Kind)
 		if portable == nil {
 			return existing
 		}

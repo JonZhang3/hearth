@@ -104,11 +104,7 @@ func nativeSSHGlobWalk(pattern string) ([]string, error) {
 			return nil
 		}
 		for _, entry := range entries {
-			matched, err := matchSSHGlobSegment(part, entry.Name())
-			if err != nil {
-				return err
-			}
-			if matched {
+			if matchSSHGlobGroups(part, entry.Name()) {
 				if index+1 < len(parts) && !entry.IsDir() {
 					continue
 				}
@@ -123,9 +119,6 @@ func nativeSSHGlobWalk(pattern string) ([]string, error) {
 		return nil, err
 	}
 	return result, nil
-}
-func matchSSHGlobSegment(pattern, name string) (bool, error) {
-	return matchSSHGlobGroups(pattern, name), nil
 }
 
 var sshBraceRange = regexp.MustCompile(`^(-?[0-9]+|[a-zA-Z])\.\.(-?[0-9]+|[a-zA-Z])(?:\.\.(-?[0-9]+))?$`)

@@ -1564,7 +1564,7 @@ func (d *desktop) openBrowserExternal(worktree, address string) {
 // needs. It returns no address for every other page.
 func (d *desktop) hostPageForward(worktree, address string) (c.SSHForwardInput, *url.URL) {
 	target, err := url.Parse(address)
-	profile := d.browserHost(worktree)
+	profile := d.worktreeSSHProfile(worktree)
 	if err != nil || profile == "" || !validBrowserURL(address) {
 		return c.SSHForwardInput{}, nil
 	}
