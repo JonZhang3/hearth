@@ -61,8 +61,13 @@ func (d *desktop) agentRingedAvatar(ctx *n.Context, face agentFace, status strin
 		ring.status = status
 	}
 	activity := agentRingActivity(status)
-	if activity == "done" && now.Sub(ring.finished) >= agentRingDoneHold+agentRingDoneFade {
-		activity = ""
+	if activity == "done" {
+		// Built again once it has faded, which removes the ring and ends its repaints.
+		if left := agentRingDoneHold + agentRingDoneFade - now.Sub(ring.finished); left > 0 {
+			ctx.After(left)
+		} else {
+			activity = ""
+		}
 	}
 	ring.motion.set(activity, now, reduced)
 	color := root.AnimateColor("color", d.agentActivityColor(activity), d.theme.Tokens.Animation("motion-emphasis", "easing-standard"))
