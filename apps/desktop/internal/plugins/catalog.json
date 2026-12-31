@@ -171,9 +171,6 @@
       },
       "endpoint": "https://mcp.linear.app/mcp",
       "readOnlyEndpoint": "https://mcp.linear.app/mcp/readonly",
-      "readOnlyTools": [
-        "whoami"
-      ],
       "accountTool": "whoami",
       "codexApps": [
         "asdk_app_69a089a326dc8191b32a3f2553f5be2c"
