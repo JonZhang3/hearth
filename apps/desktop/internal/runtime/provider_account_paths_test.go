@@ -269,7 +269,9 @@ func TestProviderAccountExecutionSelectionAndEnvironmentOwnership(t *testing.T) 
 	}
 
 	usage := make(chan *string, 4)
-	selector := NewProviderAccountSelection(owner, NewHostProviderAccountSnapshots(storage, owner), &KeyedOperationQueue{}, func(string) error { return errors.New("discovery failed") }, func(_ string, selected *string) error { usage <- selected; return errors.New("quota failed") })
+	selector := NewProviderAccountSelection(owner, NewProviderAccountSnapshots(storage, owner, NewClaudeAccountKeychain(), func(config c.ProviderInstanceConfig) (c.ProviderSystemAccountSummary, error) {
+		return owner.ReadSystemAccount(config, NewClaudeAccountKeychain())
+	}), &KeyedOperationQueue{}, func(string) error { return errors.New("discovery failed") }, func(_ string, selected *string) error { usage <- selected; return errors.New("quota failed") })
 	selectedState, err := selector.Select(c.ProviderAccountSelectionInput{ProviderInstanceID: config.InstanceID})
 	if err != nil || selectedState.ActiveAccountID != nil {
 		t.Fatal("system account switch failed on quiet refresh", err)
@@ -314,7 +316,9 @@ func TestProviderAccountExecutionSelectionAndEnvironmentOwnership(t *testing.T) 
 
 	stopFailure := true
 	teardownCalls := 0
-	removal := NewProviderAccountRemoval(storage, owner, NewHostProviderAccountSnapshots(storage, owner), &KeyedOperationQueue{}, &ClaudeAccountKeychain{platform: "linux"}, func(string, string) error {
+	removal := NewProviderAccountRemoval(storage, owner, NewProviderAccountSnapshots(storage, owner, NewClaudeAccountKeychain(), func(config c.ProviderInstanceConfig) (c.ProviderSystemAccountSummary, error) {
+		return owner.ReadSystemAccount(config, NewClaudeAccountKeychain())
+	}), &KeyedOperationQueue{}, &ClaudeAccountKeychain{platform: "linux"}, func(string, string) error {
 		teardownCalls++
 		if _, err := owner.Resolve(*config, &explicit); err == nil {
 			t.Error("new execution admitted during teardown")
@@ -1748,7 +1752,9 @@ func TestAccountRotationSkipsAccountsThatCannotWork(t *testing.T) {
 	}}); err != nil {
 		t.Fatal(err)
 	}
-	if err := (c.RuntimeEvent{Type: "provider.accounts.changed"}).Validate(); err != nil {
+	if raw, err := json.Marshal(c.RuntimeEvent{Type: "provider.accounts.changed"}); err != nil {
+		t.Fatal(err)
+	} else if _, err := c.ParseRuntimeEvent(raw); err != nil {
 		t.Fatal("the desktop cannot be told of a switch", err)
 	}
 	reset := time.Now().Add(2 * time.Hour).UTC().Format(time.RFC3339)

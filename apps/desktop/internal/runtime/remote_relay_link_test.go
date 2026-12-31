@@ -63,59 +63,6 @@ func relayTestWrite(t *testing.T, peer net.Conn, value any) {
 	}
 }
 
-// Health probes must match their own nonce; an unrelated pong cannot authorize
-// worktree restoration, and a timeout must preserve existing remote sessions.
-func TestRemoteRelayHealthOwnership(t *testing.T) {
-	t.Parallel()
-	local, peer := net.Pipe()
-	defer func() { _ = peer.Close() }()
-	closed := make(chan error, 1)
-	link := NewRemoteRelayLink(local, time.Second, func(json.RawMessage) error { return nil }, func(err error) { closed <- err })
-	defer link.Close()
-	hello := relayTestHello()
-	relayTestWrite(t, peer, hello)
-	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
-	defer cancel()
-	received, err := link.Ready(ctx)
-	if err != nil || received.Incarnation != hello.Incarnation {
-		t.Fatal(received, err)
-	}
-	done := make(chan error, 1)
-	go func() { done <- link.CheckHealth(ctx, time.Second) }()
-	ping, err := c.ParseRemoteRelayControl(relayTestRead(t, peer))
-	if err != nil || ping.Kind != "relay.ping" {
-		t.Fatal(ping, err)
-	}
-	relayTestWrite(t, peer, c.RemoteRelayControl{Kind: "relay.pong", ID: uuid.NewString()})
-	select {
-	case err := <-done:
-		t.Fatal("unrelated pong satisfied probe:", err)
-	default:
-	}
-	relayTestWrite(t, peer, c.RemoteRelayControl{Kind: "relay.pong", ID: ping.ID})
-	if err := <-done; err != nil {
-		t.Fatal(err)
-	}
-	go func() { done <- link.CheckHealth(ctx, 20*time.Millisecond) }()
-	relayTestRead(t, peer)
-	requireSSHCode(t, <-done, "REMOTE_SERVICE_UNRESPONSIVE")
-	if link.IsClosed() {
-		t.Fatal("health timeout destroyed existing sessions")
-	}
-	go func() { done <- link.CheckHealth(ctx, time.Second) }()
-	relayTestRead(t, peer)
-	link.Close()
-	requireSSHCode(t, <-done, "SSH_CONNECTION_LOST")
-	select {
-	case err := <-closed:
-		if err == nil {
-			t.Fatal("close callback did not report the lost connection")
-		}
-	case <-ctx.Done():
-		t.Fatal("close callback missing")
-	}
-}
-
 // An unauthenticated local process must not mutate host metadata; authenticated
 // SSH reconnects must replay accepted mutations without creating duplicate Projects.
 func TestRemoteServiceAuthenticationAndReplay(t *testing.T) {
@@ -499,7 +446,7 @@ func TestRemoteFileFlowsPreserveHostAndResourceOwnership(t *testing.T) {
 		t.Fatal("a different Worktree could read the attachment")
 	}
 	archiveOffline = true
-	created, err := desktopChats.CreateTab(c.ChatTabCreateInput{
+	created, err := desktopChats.createTab(context.Background(), c.ChatTabCreateInput{
 		WorktreeID: "worktree", TabID: "desktop-draft", TargetGroupID: chatSession.FocusedGroupID,
 	})
 	if err != nil {
@@ -632,11 +579,11 @@ func TestRemoteFileFlowsPreserveHostAndResourceOwnership(t *testing.T) {
 	if err != nil || string(value.([]byte)) != "host" {
 		t.Fatal("remote preview bytes lost ownership or encoding", value, err)
 	}
-	if _, err = call("close-owner", "files.preview.closeOwner", c.FileRequest{OwnerID: "window-a"}); err != nil {
+	if _, err = call("preview-close", "files.preview.close", c.FileRequest{ResourceID: resource.ResourceID, OwnerID: "window-a"}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err = hostFiles.ReadPreview(ctx, "window-a", resource.ResourceID, resource.Version, 0, 4); err == nil {
-		t.Fatal("owner close leaked an accepted host resource")
+		t.Fatal("closing the preview leaked an accepted host resource")
 	}
 	openCtx, cancelOpen := context.WithCancel(ctx)
 	defer cancelOpen()
@@ -959,7 +906,7 @@ done
 	if err := hostStore.UpsertProvider(config); err != nil {
 		t.Fatal(err)
 	}
-	registry, err := NewProviderRegistryState(hostStore, []c.ProviderInstanceConfig{config}, "en")
+	registry, err := newProviderRegistryState(hostStore, []c.ProviderInstanceConfig{config}, "en", nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1080,7 +1027,7 @@ func (f *sshChatFixture) handle(method string, params any) (any, error) {
 
 func (f *sshChatFixture) newChat(t *testing.T) string {
 	t.Helper()
-	created, err := f.desktopChats.CreateTab(c.ChatTabCreateInput{WorktreeID: "worktree", TabID: uuid.NewString(), TargetGroupID: f.session.FocusedGroupID})
+	created, err := f.desktopChats.createTab(context.Background(), c.ChatTabCreateInput{WorktreeID: "worktree", TabID: uuid.NewString(), TargetGroupID: f.session.FocusedGroupID})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1137,7 +1084,7 @@ func TestSSHChatKeepsTheTerminalsOfItsNewChatPage(t *testing.T) {
 	t.Parallel()
 	f := newSSHChatFixture(t)
 	sessions := f.desktopChats.sessions
-	created, err := f.desktopChats.CreateTab(c.ChatTabCreateInput{WorktreeID: "worktree", Landing: true})
+	created, err := f.desktopChats.createTab(context.Background(), c.ChatTabCreateInput{WorktreeID: "worktree", Landing: true})
 	if err != nil {
 		t.Fatal(err)
 	}

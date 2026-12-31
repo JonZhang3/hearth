@@ -123,14 +123,6 @@ func (c *Client) restartRuntime(ctx context.Context, beforeStop func() error) (R
 	})
 }
 
-// StartSupervisedWithMcpHost keeps the desktop transport and subscriptions
-// available across child exits. It never resends a request accepted by a child.
-func StartSupervisedWithMcpHost(executable string, host func(string, string) (string, error), args ...string) (*Client, error) {
-	return startSupervisedClient(func() (*Client, error) {
-		return StartWithMcpHost(executable, host, args...)
-	}, productionSupervisorTiming)
-}
-
 // StartSupervisedWithHosts gives the Runtime independent private host channels.
 func StartSupervisedWithHosts(executable string, vault func(string, string) (string, error), browser c.BrowserAgentHost, args ...string) (*Client, error) {
 	return startSupervisedClient(func() (*Client, error) {

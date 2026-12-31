@@ -153,20 +153,6 @@ func (d SSHConfigDiscovery) Discover(existing []c.SSHTarget) ([]c.SSHConfigHostS
 	}
 	return DiscoverSSHHostsInExpandedConfig(contents, home, sshDefaultUsername(), existing), nil
 }
-func (m *SSHTargetManager) ListConfigHosts(discovery SSHConfigDiscovery, query string) (*c.SSHConfigHostListResult, error) {
-	existing, err := m.List()
-	if err != nil {
-		return nil, err
-	}
-	hosts, err := discovery.Discover(existing)
-	if err != nil {
-		return nil, err
-	}
-	return FilterSSHConfigHosts(hosts, query)
-}
-func (m *SSHTargetManager) ImportConfig(discovery SSHConfigDiscovery, aliases []string) (*c.SSHTargetImportResult, error) {
-	return m.ImportConfigWithReservation(discovery, aliases, nil)
-}
 
 // ImportConfigWithReservation reserves only the existing profiles that would change, before the first write.
 // One that is in use keeps its settings and does not stop the other hosts.

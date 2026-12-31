@@ -8,8 +8,6 @@ type SidebarTarget struct {
 	ID   string `json:"id"`
 }
 
-func (t SidebarTarget) Key() string { return t.Kind + ":" + t.ID }
-
 type SidebarPin struct {
 	Target SidebarTarget `json:"target"`
 }

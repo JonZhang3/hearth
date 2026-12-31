@@ -245,24 +245,6 @@ func (s *SQLiteStorage) settleDetachedLocalWorktree(project, path, availability 
 	return err
 }
 
-// SyncLocalWorktrees records the Worktrees of a Project's first folder. It
-// retains missing rows and all existing display names/IDs.
-// A Git refresh must not delete recoverable sessions or rename a user's worktree.
-func (s *SQLiteStorage) SyncLocalWorktrees(project string, values []c.Worktree) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.transaction(func() error {
-		binding, err := s.getLocalProjectBindingLocked(project)
-		if err != nil {
-			return err
-		}
-		if binding == nil {
-			return sshPromptError("PROJECT_HOST_NOT_FOUND", "The Project host binding does not exist.")
-		}
-		return s.syncLocalWorktreesLocked(binding, values)
-	})
-}
-
 // syncLocalWorktreesLocked runs inside the caller's transaction.
 func (s *SQLiteStorage) syncLocalWorktreesLocked(binding *c.ProjectHostBinding, values []c.Worktree) error {
 	project := binding.ProjectID

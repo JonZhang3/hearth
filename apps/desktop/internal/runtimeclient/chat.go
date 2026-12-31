@@ -256,13 +256,6 @@ func (client *Client) CreateSideChat(ctx context.Context, input c.ChatSideCreate
 	return &result, err
 }
 
-// DetachSideChat turns a side chat into a top-level Chat.
-func (client *Client) DetachSideChat(ctx context.Context, id string) (*c.ChatThreadSnapshot, error) {
-	var result c.ChatThreadSnapshot
-	err := client.Request(ctx, c.ChatSideDetachMethod, map[string]string{"threadId": id}, &result)
-	return &result, err
-}
-
 func (client *Client) ManageChat(ctx context.Context, input c.ChatManageInput) (*c.ChatManageResult, error) {
 	var result c.ChatManageResult
 	err := client.Request(ctx, "chat.manage", input, &result)

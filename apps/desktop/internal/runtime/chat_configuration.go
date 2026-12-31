@@ -60,12 +60,6 @@ func hostOwnsChatAccount(accounts []c.ProviderAccountState, instance, id string)
 	return false
 }
 
-// UpdateConfiguration preserves the active Turn's immutable settings while
-// allowing the next Turn to use new model, effort and mode settings.
-func (service *ChatService) UpdateConfiguration(input c.ChatThreadConfigurationInput) (*c.ChatThreadSnapshot, error) {
-	return service.updateConfiguration(context.Background(), input)
-}
-
 func (service *ChatService) updateConfiguration(ctx context.Context, input c.ChatThreadConfigurationInput) (*c.ChatThreadSnapshot, error) {
 	if input.ThreadID == "" || input.ProviderInstanceID == "" || input.ModelID == "" || service.registry == nil {
 		return nil, errors.New("Provider, model and Thread are required")

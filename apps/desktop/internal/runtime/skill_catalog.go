@@ -404,12 +404,3 @@ func (s *SkillCatalog) setEnabled(ctx context.Context, ids []string, enabled *bo
 	inventory, _, err := s.assemble(ctx, found)
 	return inventory, err
 }
-
-// SaveDisabledPlugins updates only the plugin preference.
-func (s *SQLiteStorage) SaveDisabledPlugins(ids []string) error {
-	settings := s.providers.Settings()
-	saved := append([]string{}, ids...)
-	settings.DisabledPluginIDs = &saved
-	_, err := s.providers.SaveSettings(settings)
-	return err
-}

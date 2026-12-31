@@ -11,7 +11,6 @@ import (
 )
 
 const DefaultViewSidebarWidth = 320
-const MaxViewTabGroups = 4
 const MaxViewLayoutDepth = 2
 
 func stringRef(value string) *string { return &value }
@@ -100,15 +99,6 @@ func finishView(s *c.ChatView) (*c.ChatView, error) {
 	return c.ParseChatView(raw)
 }
 
-func CollectViewTabGroupIDs(node c.ViewTabGroupLayoutNode) []string {
-	if node.Kind == "leaf" {
-		return []string{node.GroupID}
-	}
-	if node.First == nil || node.Second == nil {
-		return nil
-	}
-	return append(CollectViewTabGroupIDs(*node.First), CollectViewTabGroupIDs(*node.Second)...)
-}
 func ViewLayoutDepth(node c.ViewTabGroupLayoutNode) int {
 	if node.Kind == "leaf" {
 		return 0
@@ -166,10 +156,6 @@ func activationHistory(group c.ViewTabGroup, ids []string, active *string) []str
 }
 func CanPlaceViewTabInSidebar(tab c.ViewTab) bool {
 	return c.SupportsViewSidebar(tab)
-}
-func CanPreviewViewTab(tab c.ViewTab) bool {
-	b := tab.TabIdentity()
-	return b.Status == "ready" && slices.Contains([]string{"file", "chat", "git-diff", "subagent"}, b.Kind)
 }
 
 // InsertViewTab is called after resource creation succeeds. Empty groupID
@@ -262,33 +248,6 @@ func InsertViewTabBeside(s *c.ChatView, tab c.ViewTab, openerID string, backgrou
 	return finishView(n)
 }
 
-// InsertViewPreviewTab replaces only the group's explicit preview. Dirty
-// draft protection/promotion remains in the caller before requesting replacement.
-func InsertViewPreviewTab(s *c.ChatView, tab c.ViewTab, groupID string) (*c.ChatView, error) {
-	if groupID == "" {
-		groupID = s.FocusedGroupID
-	}
-	i := groupIndex(s, groupID)
-	id := tab.TabIdentity().ID
-	if !CanPreviewViewTab(tab) || tabIndex(s, id) >= 0 || i < 0 {
-		return s, nil
-	}
-	n := cloneView(s)
-	g := &n.TabGroups[i]
-	replaced := stringValue(g.PreviewTabID)
-	index := slices.Index(g.TabIDs, replaced)
-	if index >= 0 {
-		g.TabIDs[index] = id
-	} else {
-		g.TabIDs = append(g.TabIDs, id)
-	}
-	n.Tabs = slices.DeleteFunc(n.Tabs, func(t c.ViewTab) bool { return t.TabIdentity().ID == replaced })
-	n.Tabs = append(n.Tabs, tab)
-	g.ActivationHistory = activationHistory(*g, g.TabIDs, stringRef(id))
-	g.ActiveTabID, g.PreviewTabID = stringRef(id), stringRef(id)
-	n.ActiveTabID, n.FocusedGroupID = stringRef(id), groupID
-	return finishView(n)
-}
 func PinViewTab(s *c.ChatView, id string) (*c.ChatView, error) {
 	if !slices.ContainsFunc(s.TabGroups, func(g c.ViewTabGroup) bool { return g.PreviewTabID != nil && *g.PreviewTabID == id }) {
 		return s, nil

@@ -10,7 +10,7 @@ import (
 	c "github.com/JonZhang3/hearth/internal/contracts"
 )
 
-// Connection owns the application-facing availability and subscription binding
+// Connection owns the application-facing availability and restart notification
 // across ready Runtime clients. The process supervisor must call Ready only after
 // the original readiness handshake. Launch, retry, flush and process termination
 // remain supervisor responsibilities; this owner never invents readiness.
@@ -22,10 +22,7 @@ type Connection struct {
 	startupError      error
 	changed           chan struct{}
 	done              chan struct{}
-	detach            func()
-	sidebar, restart  []*connectionListener
-	ssh               []*sshConnectionListener
-	providers         []*providerChangedListener
+	restart           []*connectionListener
 }
 type connectionListener struct {
 	active  bool
@@ -61,17 +58,10 @@ func (owner *Connection) Ready(client *Client) error {
 			return err
 		}
 	}
-	if owner.detach != nil {
-		owner.detach()
-	}
 	recovering := owner.everReady
 	owner.client = client
 	owner.startupError = nil
 	owner.everReady = true
-	detachSidebar := client.OnSidebarChanged(func() { owner.notify(false, client) })
-	detachSSH := client.OnSSHConnectionEvent(func(event c.SSHConnectionEvent) { owner.notifySSH(client, event) })
-	detachProviders := client.OnProviderChanged(func(event c.ProviderChangedEvent) { owner.notifyProviderChanged(client, event) })
-	owner.detach = func() { detachSidebar(); detachSSH(); detachProviders() }
 	close(owner.changed)
 	owner.changed = make(chan struct{})
 	owner.mu.Unlock()
@@ -83,7 +73,7 @@ func (owner *Connection) Ready(client *Client) error {
 		}
 	}()
 	if recovering {
-		owner.notify(true, client)
+		owner.notifyRestart(client)
 	}
 	return nil
 }
@@ -95,10 +85,6 @@ func (owner *Connection) Disconnect(expected *Client) {
 	defer owner.mu.Unlock()
 	if owner.client != expected || expected == nil {
 		return
-	}
-	if owner.detach != nil {
-		owner.detach()
-		owner.detach = nil
 	}
 	owner.client = nil
 }
@@ -149,38 +135,13 @@ func (owner *Connection) requireReplacement(ctx context.Context, previous *Clien
 	}
 }
 
-func (owner *Connection) subscribe(restart bool, receive func()) func() {
-	if receive == nil {
-		panic("Runtime lifecycle listener is required")
-	}
-	listener := &connectionListener{active: true, receive: receive}
-	owner.mu.Lock()
-	if !owner.closed {
-		if restart {
-			owner.restart = append(owner.restart, listener)
-		} else {
-			owner.sidebar = append(owner.sidebar, listener)
-		}
-	}
-	owner.mu.Unlock()
-	return func() {
-		owner.mu.Lock()
-		defer owner.mu.Unlock()
-		listener.active = false
-		owner.restart = slices.DeleteFunc(owner.restart, func(l *connectionListener) bool { return l == listener })
-		owner.sidebar = slices.DeleteFunc(owner.sidebar, func(l *connectionListener) bool { return l == listener })
-	}
-}
-func (owner *Connection) notify(restart bool, expected *Client) {
+func (owner *Connection) notifyRestart(expected *Client) {
 	owner.mu.Lock()
 	if owner.closed || owner.client != expected {
 		owner.mu.Unlock()
 		return
 	}
-	listeners := slices.Clone(owner.sidebar)
-	if restart {
-		listeners = slices.Clone(owner.restart)
-	}
+	listeners := slices.Clone(owner.restart)
 	owner.mu.Unlock()
 	for _, listener := range listeners {
 		owner.mu.Lock()
@@ -191,33 +152,22 @@ func (owner *Connection) notify(restart bool, expected *Client) {
 		}
 	}
 }
-func (owner *Connection) OnSidebarChanged(receive func()) func() {
-	return owner.subscribe(false, receive)
-}
 func (owner *Connection) OnRuntimeRestart(receive func()) func() {
-	return owner.subscribe(true, receive)
-}
-
-func (owner *Connection) GetSidebarState(ctx context.Context) (*c.SidebarState, error) {
-	client, err := owner.Require(ctx)
-	if err != nil {
-		return nil, err
+	if receive == nil {
+		panic("Runtime lifecycle listener is required")
 	}
-	return client.GetSidebarState(ctx)
-}
-func (owner *Connection) PinSidebarItem(ctx context.Context, input c.SidebarPinInput) (*c.SidebarState, error) {
-	client, err := owner.Require(ctx)
-	if err != nil {
-		return nil, err
+	listener := &connectionListener{active: true, receive: receive}
+	owner.mu.Lock()
+	if !owner.closed {
+		owner.restart = append(owner.restart, listener)
 	}
-	return client.PinSidebarItem(ctx, input)
-}
-func (owner *Connection) MoveSidebarItem(ctx context.Context, input c.SidebarMoveInput) (*c.SidebarState, error) {
-	client, err := owner.Require(ctx)
-	if err != nil {
-		return nil, err
+	owner.mu.Unlock()
+	return func() {
+		owner.mu.Lock()
+		defer owner.mu.Unlock()
+		listener.active = false
+		owner.restart = slices.DeleteFunc(owner.restart, func(l *connectionListener) bool { return l == listener })
 	}
-	return client.MoveSidebarItem(ctx, input)
 }
 
 // Close releases view subscriptions and pending availability waits. Main still
@@ -230,14 +180,7 @@ func (owner *Connection) Close() {
 	}
 	owner.closed = true
 	close(owner.done)
-	if owner.detach != nil {
-		owner.detach()
-		owner.detach = nil
-	}
 	owner.client = nil
-	owner.sidebar = nil
 	owner.restart = nil
-	owner.ssh = nil
-	owner.providers = nil
 	close(owner.changed)
 }

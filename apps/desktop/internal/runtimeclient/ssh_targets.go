@@ -50,13 +50,6 @@ func (client *Client) RemoveSSHTarget(ctx context.Context, id string) (bool, err
 	result, err := c.ParseSSHTargetRemoveResult(raw)
 	return result.Removed, err
 }
-func (client *Client) ListSSHConfigHosts(ctx context.Context, query string) (*c.SSHConfigHostListResult, error) {
-	raw, err := client.sshTargetRequest(ctx, "sshTarget.listConfigHosts", map[string]string{"query": query})
-	if err != nil {
-		return nil, err
-	}
-	return c.ParseSSHConfigHostListResult(raw)
-}
 func (client *Client) ImportSSHConfig(ctx context.Context, aliases []string) (c.SSHTargetImportResult, error) {
 	input := map[string]any{}
 	if aliases != nil {
@@ -67,61 +60,4 @@ func (client *Client) ImportSSHConfig(ctx context.Context, aliases []string) (c.
 		return c.SSHTargetImportResult{}, err
 	}
 	return c.ParseSSHTargetImportResult(raw)
-}
-func (client *Client) ResolveSSHTarget(ctx context.Context, id string) (*c.SSHResolvedConfig, error) {
-	raw, err := client.sshTargetRequest(ctx, "sshTarget.resolve", map[string]string{"id": id})
-	if err != nil {
-		return nil, err
-	}
-	return c.ParseSSHResolvedConfig(raw)
-}
-
-func (owner *Connection) ListSSHTargets(ctx context.Context) ([]c.SSHTarget, error) {
-	client, err := owner.Require(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return client.ListSSHTargets(ctx)
-}
-func (owner *Connection) AddSSHTarget(ctx context.Context, target c.SSHTargetFields) (*c.SSHTarget, error) {
-	client, err := owner.Require(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return client.AddSSHTarget(ctx, target)
-}
-func (owner *Connection) UpdateSSHTarget(ctx context.Context, id string, patch c.SSHTargetUpdate) (*c.SSHTarget, error) {
-	client, err := owner.Require(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return client.UpdateSSHTarget(ctx, id, patch)
-}
-func (owner *Connection) RemoveSSHTarget(ctx context.Context, id string) (bool, error) {
-	client, err := owner.Require(ctx)
-	if err != nil {
-		return false, err
-	}
-	return client.RemoveSSHTarget(ctx, id)
-}
-func (owner *Connection) ListSSHConfigHosts(ctx context.Context, query string) (*c.SSHConfigHostListResult, error) {
-	client, err := owner.Require(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return client.ListSSHConfigHosts(ctx, query)
-}
-func (owner *Connection) ImportSSHConfig(ctx context.Context, aliases []string) (c.SSHTargetImportResult, error) {
-	client, err := owner.Require(ctx)
-	if err != nil {
-		return c.SSHTargetImportResult{}, err
-	}
-	return client.ImportSSHConfig(ctx, aliases)
-}
-func (owner *Connection) ResolveSSHTarget(ctx context.Context, id string) (*c.SSHResolvedConfig, error) {
-	client, err := owner.Require(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return client.ResolveSSHTarget(ctx, id)
 }

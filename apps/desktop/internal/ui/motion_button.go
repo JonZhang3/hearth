@@ -122,9 +122,3 @@ func (t *Theme) MotionButton(ctx *n.Context, o MotionButtonOptions) n.Element {
 	})
 	return e
 }
-
-// MotionButtonLink leaves navigation with the caller and exposes link semantics.
-func (t *Theme) MotionButtonLink(ctx *n.Context, o MotionButtonOptions) n.Element {
-	o.Ripple = false
-	return t.MotionButton(ctx, o).Role(n.RoleLink)
-}

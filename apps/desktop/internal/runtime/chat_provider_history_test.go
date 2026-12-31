@@ -670,7 +670,7 @@ func fixtureChatService(t *testing.T, kind, session, script string) (*ChatServic
 	if err := storage.UpsertProvider(config); err != nil {
 		t.Fatal(err)
 	}
-	registry, err := NewProviderRegistryState(storage, []c.ProviderInstanceConfig{config}, "en")
+	registry, err := newProviderRegistryState(storage, []c.ProviderInstanceConfig{config}, "en", nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2751,7 +2751,7 @@ func TestClaudeReplyForkAcrossCompaction(t *testing.T) {
 	if err := db.UpsertProvider(cfg); err != nil {
 		t.Fatal(err)
 	}
-	registry, err := NewProviderRegistryState(db, []c.ProviderInstanceConfig{cfg}, "en")
+	registry, err := newProviderRegistryState(db, []c.ProviderInstanceConfig{cfg}, "en", nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

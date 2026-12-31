@@ -33,10 +33,3 @@ func (client *Client) MoveSidebarItem(ctx context.Context, input c.SidebarMoveIn
 	}
 	return &state, nil
 }
-func (client *Client) OnSidebarChanged(receive func()) func() {
-	return client.Subscribe(func(event c.RuntimeEventEnvelope) {
-		if event.Event.Type == "sidebar.changed" {
-			receive()
-		}
-	})
-}

@@ -191,12 +191,3 @@ func (s *ProviderAccountSnapshots) Handle(request c.Request) (any, error) {
 	}
 	return s.List()
 }
-
-// NewHostProviderAccountSnapshots binds file and OS Keychain discovery for the
-// production account list. It performs no credential lookup until a read occurs.
-func NewHostProviderAccountSnapshots(storage ProviderAccountSnapshotStorage, executions *ProviderAccountExecutions) *ProviderAccountSnapshots {
-	keychain := NewClaudeAccountKeychain()
-	return NewProviderAccountSnapshots(storage, executions, keychain, func(config c.ProviderInstanceConfig) (c.ProviderSystemAccountSummary, error) {
-		return executions.ReadSystemAccount(config, keychain)
-	})
-}

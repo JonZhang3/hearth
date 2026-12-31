@@ -50,20 +50,11 @@ func swapSpring() n.Animation {
 	return n.Animation{Spring: n.SpringOptions{Stiffness: 460, Damping: 30, Mass: .55}}
 }
 
-func (t *Theme) ActionSwapText(ctx *n.Context, value, text string, animation ActionSwapAnimation) n.Element {
-	return t.ActionSwapTextContent(ctx, ActionSwapOptions{Value: value, Content: SwapContent{Text: text}, Animation: animation})
-}
-func (t *Theme) ActionSwapRollText(ctx *n.Context, value, text string) n.Element {
-	return t.ActionSwapText(ctx, value, text, SwapRoll)
-}
 func (t *Theme) ActionSwapTextContent(ctx *n.Context, o ActionSwapOptions) n.Element {
 	return t.actionSwap(ctx, o, false)
 }
 func (t *Theme) ActionSwapIcon(ctx *n.Context, o ActionSwapOptions) n.Element {
 	return t.actionSwap(ctx, o, true)
-}
-func (t *Theme) ActionSwapRollIcon(ctx *n.Context, value string, content SwapContent) n.Element {
-	return t.ActionSwapIcon(ctx, ActionSwapOptions{Value: value, Content: content, Animation: SwapRoll})
 }
 
 func (t *Theme) actionSwap(ctx *n.Context, o ActionSwapOptions, icon bool) n.Element {
@@ -271,135 +262,4 @@ func (t *Theme) swapPose(ctx *n.Context, e n.Element, layer swapLayer, mode Acti
 	} else {
 		e.Translate(0, e.AnimateTo("y", y, anim))
 	}
-}
-
-type ActionSwapItem struct {
-	ID, Label, AriaLabel, Icon string
-	Content, IconContent       func(*n.Context)
-}
-type ActionSwapButtonState struct {
-	value       string
-	initialized bool
-}
-type ActionSwapButtonOptions struct {
-	Items                       []ActionSwapItem
-	Value                       *string
-	DefaultValue, Variant, Size string
-	Animation                   ActionSwapAnimation
-	IconOnly                    *bool
-	Disabled, NoCycle           bool
-	// Returning false corresponds to preventDefault and vetoes cycling.
-	OnClick       func() bool
-	OnValueChange func(string, ActionSwapItem)
-}
-
-// ActionSwapButton keeps controlled value ownership with its caller. Decorative
-// outgoing text/icons cannot retain action, focus or accessibility ownership.
-func (t *Theme) ActionSwapButton(ctx *n.Context, state *ActionSwapButtonState, o ActionSwapButtonOptions) n.Element {
-	if len(o.Items) == 0 {
-		return n.Element{}
-	}
-	if !state.initialized {
-		state.value = o.DefaultValue
-		if state.value == "" {
-			state.value = o.Items[0].ID
-		}
-		state.initialized = true
-	}
-	value := state.value
-	if o.Value != nil {
-		value = *o.Value
-	}
-	index := 0
-	hasIcon := false
-	for i, item := range o.Items {
-		if item.ID == value {
-			index = i
-		}
-		hasIcon = hasIcon || item.Icon != "" || item.IconContent != nil
-	}
-	item := o.Items[index]
-	iconOnly := o.Size == "icon"
-	if o.IconOnly != nil {
-		iconOnly = *o.IconOnly
-	}
-	label := item.AriaLabel
-	if label == "" {
-		label = item.Label
-	}
-	variant := o.Variant
-	if variant == "" {
-		variant = "secondary"
-	}
-	e := t.ButtonBase(ctx, o.Disabled).Label(label).DimDisabled(false).Radius(RadiusLG).FontWeight(500).Clip()
-	height, padding, gap, font := float32(40), float32(16), float32(8), t.UIFontSize
-	switch o.Size {
-	case "sm":
-		height, padding, gap, font = 32, 12, 6, t.UIFontSize-2
-	case "lg":
-		height, padding, gap, font = 48, 20, 10, t.UIFontSize+2
-	case "icon":
-		e.Width(40)
-		padding = 0
-	}
-	e.Height(height).PaddingX(padding).Gap(gap).FontSize(font)
-	fill, fg, edge := n.Transparent, t.Tokens.Color("foreground"), n.Transparent
-	switch variant {
-	case "primary":
-		fill, fg = t.Tokens.Color("primary"), t.Tokens.Color("primary-foreground")
-		if e.Hovered() {
-			fill = fill.Alpha(.9)
-		}
-	case "secondary":
-		fill, edge = t.Tokens.Color("card"), t.Tokens.Color("border")
-	case "outline":
-		edge = t.Tokens.Color("border")
-		if e.Hovered() {
-			fill = t.Tokens.Color("primary").Alpha(.05)
-		}
-	case "ghost":
-		fg = t.Tokens.Color("muted-foreground")
-		if e.Hovered() {
-			fill, fg = t.Tokens.Color("primary").Alpha(.05), t.Tokens.Color("foreground")
-		}
-	}
-	e.Background(t.color(e, "fill", fill, false)).TextColor(t.color(e, "text", fg, false)).Border(1, edge)
-	if o.Disabled {
-		e.Opacity(.5)
-	}
-	scale := float32(1)
-	if e.Pressed() && !o.Disabled && !ctx.Preferences().ReduceMotion {
-		scale = .97
-	}
-	scale = e.AnimateTo("press", scale, n.Animation{Spring: n.SpringOptions{Stiffness: 500, Damping: 30, Mass: .6}})
-	e.Scale(scale, scale)
-	t.focus(e, false)
-	e.Children(func() {
-		if hasIcon {
-			t.ActionSwapIcon(ctx.Key("icon"), ActionSwapOptions{Value: item.ID, Content: SwapContent{Icon: item.Icon, Render: item.IconContent}, Animation: o.Animation})
-		}
-		if !iconOnly {
-			t.ActionSwapTextContent(ctx.Key("text"), ActionSwapOptions{Value: item.ID, Content: SwapContent{Text: item.Label, Render: item.Content}, Animation: o.Animation, FontSize: font})
-		}
-	})
-	if e.Clicked() {
-		allow := true
-		if o.OnClick != nil {
-			allow = o.OnClick()
-		}
-		if allow && !o.Disabled && !o.NoCycle {
-			next := o.Items[(index+1)%len(o.Items)]
-			if o.Value == nil {
-				state.value = next.ID
-			}
-			if o.OnValueChange != nil {
-				o.OnValueChange(next.ID, next)
-			}
-		}
-	}
-	return e
-}
-func (t *Theme) ActionSwapRollButton(ctx *n.Context, state *ActionSwapButtonState, o ActionSwapButtonOptions) n.Element {
-	o.Animation = SwapRoll
-	return t.ActionSwapButton(ctx, state, o)
 }

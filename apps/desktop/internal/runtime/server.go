@@ -11,29 +11,15 @@ import (
 	"sync"
 )
 
-// ServeContext provides framing and request ownership only. Product handlers must
-// be supplied by the application after their original behavior has been ported.
-func ServeContext(ctx context.Context, input io.Reader, output io.Writer, handler func(context.Context, contracts.Request) (any, error)) error {
-	if handler == nil {
-		return errors.New("runtime request handler is required")
-	}
-	return serveRequests(ctx, input, output, handler)
-}
-
-// serveRequests bounds concurrent work and serializes only frame writes. A slow
-// Git or Provider request must not prevent another Chat from saving its draft.
-// ServeContextWithEvents multiplexes the original event envelopes and responses
-// on one serialized stream. EOF drains accepted work and its queued events;
+// ServeContextWithEvents bounds concurrent work and serializes only frame writes:
+// a slow Git or Provider request must not prevent another Chat from saving its
+// draft. Events and responses share one serialized stream. EOF drains accepted work and its queued events;
 // cancellation interrupts both without taking ownership of the shared event bus.
 func ServeContextWithEvents(ctx context.Context, input io.Reader, output io.Writer, bus *RuntimeEventBus, handler func(context.Context, contracts.Request) (any, error)) error {
 	if handler == nil || bus == nil {
 		return errors.New("runtime handler and event bus are required")
 	}
 	return serveRequestsWithEvents(ctx, input, output, handler, bus)
-}
-
-func serveRequests(parent context.Context, input io.Reader, output io.Writer, handler func(context.Context, contracts.Request) (any, error)) error {
-	return serveRequestsWithEvents(parent, input, output, handler, nil)
 }
 
 func serveRequestsWithEvents(parent context.Context, input io.Reader, output io.Writer, handler func(context.Context, contracts.Request) (any, error), bus *RuntimeEventBus) error {

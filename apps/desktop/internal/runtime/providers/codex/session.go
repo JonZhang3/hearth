@@ -54,10 +54,6 @@ type submission struct {
 	stop           *stopOperation
 }
 
-func newSession(client sessionTransport, threadID string) *Session {
-	return startSession(client, threadID, false)
-}
-
 func startSession(client sessionTransport, threadID string, subAgents bool) *Session {
 	s := &Session{client: client, threadID: threadID, subAgents: subAgents, events: newEventQueue(), done: make(chan struct{})}
 	go s.pump()
@@ -68,7 +64,6 @@ func startSession(client sessionTransport, threadID string, subAgents bool) *Ses
 func (s *Session) ThreadID() string { return s.threadID }
 
 func (s *Session) Events() <-chan Message { return s.events.events }
-func (s *Session) Done() <-chan struct{}  { return s.done }
 func (s *Session) Err() error             { s.mu.Lock(); defer s.mu.Unlock(); return s.failure }
 
 func terminalStatus(status string) bool {

@@ -1,8 +1,6 @@
 package ui
 
 import (
-	"time"
-
 	n "github.com/egoist/mygo/ui"
 )
 
@@ -61,24 +59,10 @@ func (t *Theme) Message(ctx *n.Context, o MessageOptions, content func(n.Element
 	return root
 }
 
-func (t *Theme) MessageGroup(ctx *n.Context, compact bool) n.Element {
-	gap := float32(16)
-	if compact {
-		gap = 6
-	}
-	return n.Column(ctx).FillWidth().Gap(gap)
-}
 func (t *Theme) MessageContent(ctx *n.Context, scope MessageContext) n.Element {
 	e := n.Column(ctx).Grow(1).MinWidth(0).Gap(6).AlignItems(n.Start)
 	if scope.From == MessageUser {
 		e.AlignItems(n.End)
-	}
-	return e
-}
-func (t *Theme) MessageAvatar(ctx *n.Context, placeholder bool) n.Element {
-	e := n.Box(ctx).Size(28, 28).Shrink(0).Center().Clip().Radius(28 / 2.0).Background(t.Tokens.Color("muted")).TextColor(t.Tokens.Color("muted-foreground")).FontSize((t.UIFontSize - 2)).FontWeight(500)
-	if placeholder {
-		e.Opacity(0).IgnoreInput(true).AccessHidden(true)
 	}
 	return e
 }
@@ -91,35 +75,4 @@ func (t *Theme) MessageHeader(ctx *n.Context, scope MessageContext) n.Element {
 }
 func (t *Theme) MessageFooter(ctx *n.Context, scope MessageContext) n.Element {
 	return t.MessageHeader(ctx, scope).MinHeight(20).Gap(4).LineHeight(1.5)
-}
-func (t *Theme) MessageMarker(ctx *n.Context) n.Element {
-	return n.Row(ctx).AlignSelf(n.Center).MaxWidthPercent(88).AlignItems(n.Center).Gap(6).Radius(RadiusSM).Padding(4, 10).TextAlign(n.Center).FontSize((t.UIFontSize - 2)).TextColor(t.Tokens.Color("muted-foreground")).Background(t.Tokens.Color("sunken"))
-}
-func (t *Theme) MessageTyping(ctx *n.Context, label string) n.Element {
-	root := n.Row(ctx).Height(20).AlignItems(n.Center).Gap(4).Role(n.RoleStatus).Label(label)
-	born := n.Local(root, "typing-clock", func() time.Time { return ctx.Now() })
-	root.Children(func() {
-		for index := range 3 {
-			e := n.Box(ctx).Size(4, 4).Radius(4 / 2.0).Background(t.Tokens.Color("foreground")).AccessHidden(true)
-			if ctx.Preferences().ReduceMotion {
-				e.Opacity(.45)
-				continue
-			}
-			elapsed := ctx.Now().Sub(*born) - time.Duration(index)*140*time.Millisecond
-			if elapsed < 0 {
-				e.Opacity(.28)
-				continue
-			}
-			phase := float32(elapsed%(1050*time.Millisecond)) / float32(1050*time.Millisecond)
-			if phase > .5 {
-				phase = 1 - phase
-			}
-			amount := n.CubicBezier(.16, 1, .3, 1)(phase * 2)
-			e.Opacity(.28+.57*amount).Translate(0, -2*amount)
-		}
-	})
-	if !ctx.Preferences().ReduceMotion {
-		ctx.AnimationFrame()
-	}
-	return root
 }

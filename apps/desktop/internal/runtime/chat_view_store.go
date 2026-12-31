@@ -878,25 +878,6 @@ func (s *ChatViewStore) ListWorktrees() ([]*c.ChatView, error) {
 	return s.listLocked()
 }
 
-// ListOpenChatThreadIDs lists the Threads some view presents.
-func (s *ChatViewStore) ListOpenChatThreadIDs() ([]string, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	values, err := s.listLocked()
-	if err != nil {
-		return nil, err
-	}
-	ids := []string{}
-	for _, value := range values {
-		for _, tab := range value.Tabs {
-			if chat, ok := tab.(*c.ChatTab); ok && chat.Status == "ready" && !slices.Contains(ids, chat.ThreadID) {
-				ids = append(ids, chat.ThreadID)
-			}
-		}
-	}
-	return ids, nil
-}
-
 // updateLocked accepts a view the desktop or a Runtime writer changed. A
 // view deleted with its Chat cannot be recreated by a late write.
 func (s *ChatViewStore) updateLocked(session *c.ChatView) (*c.ChatView, error) {
@@ -1115,25 +1096,6 @@ func (s *ChatViewStore) UpdateEachView(worktree string, change func(*c.ChatView)
 	return err
 }
 
-// AdoptPersistedWorktree accepts an already-committed Runtime transaction and
-// removes any older queued write for that view.
-func (s *ChatViewStore) AdoptPersistedWorktree(input *c.ChatView) (*c.ChatView, error) {
-	session, err := normalizeSession(input)
-	if err != nil {
-		return nil, err
-	}
-	s.mu.Lock()
-	s.acceptFilesLocked(session)
-	s.cacheLocked(session)
-	s.pruneFilesLocked(session.WorktreeID)
-	s.clearDirtyLocked(session.ViewID)
-	s.notifyLocked(session.WorktreeID)
-	result, err := s.hydrateLocked(session)
-	s.mu.Unlock()
-	s.drainNotifications()
-	return result, err
-}
-
 // OnWorktreeChanged names each Worktree whose accepted state or committed
 // archive transaction changed; listeners read what they need. Listener
 // reentry is supported and notifications remain ordered.
@@ -1303,29 +1265,6 @@ func (s *ChatViewStore) ListDirtyDrafts() ([]c.FileDraftRef, error) {
 	return result, nil
 }
 
-// RemapGitRemote follows renamed remote refs in every view's Source Control
-// preferences, preserving unrelated snapshot state.
-func (s *ChatViewStore) RemapGitRemote(ids []string, changes []c.GitRefChange) error {
-	for _, id := range ids {
-		err := s.UpdateEachView(id, func(session *c.ChatView) (*c.ChatView, error) {
-			preferences := core.RemapGitRemotePreferences(session.Sidebar.SourceControl, changes)
-			if sameSessionJSON(preferences, session.Sidebar.SourceControl) {
-				return session, nil
-			}
-			next, err := cloneSession(session)
-			if err != nil {
-				return nil, err
-			}
-			next.Sidebar.SourceControl = preferences
-			next.UpdatedAt = s.timestamp()
-			return next, nil
-		})
-		if err != nil {
-			return err
-		}
-	}
-	return nil
-}
 func (s *ChatViewStore) scheduleLocked() {
 	if s.trailing != nil {
 		s.trailing.Stop()

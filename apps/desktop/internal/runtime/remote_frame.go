@@ -24,24 +24,6 @@ func (value RemoteBytes) MarshalJSON() ([]byte, error) {
 		Base64 string `json:"base64"`
 	}{"relay.bytes", base64.StdEncoding.EncodeToString(value)})
 }
-func DecodeRemoteBytes(raw []byte) ([]byte, error) {
-	var object map[string]json.RawMessage
-	invalid := errors.New("Invalid remote binary result.")
-	if err := json.Unmarshal(raw, &object); err != nil || len(object) != 2 {
-		return nil, invalid
-	}
-	var kind, encoded string
-	if json.Unmarshal(object["kind"], &kind) != nil || kind != "relay.bytes" || json.Unmarshal(object["base64"], &encoded) != nil || len(encoded) > MaxRemoteFrameBytes {
-		return nil, invalid
-	}
-	// Strict disallows non-zero padding bits. Re-encoding also rejects whitespace
-	// that Go's decoder accepts but the original wire contract explicitly forbids.
-	result, err := base64.StdEncoding.Strict().DecodeString(encoded)
-	if err != nil || base64.StdEncoding.EncodeToString(result) != encoded {
-		return nil, errors.New("Invalid remote binary encoding.")
-	}
-	return result, nil
-}
 func EncodeRemoteFrame(value any) ([]byte, error) {
 	var buffer bytes.Buffer
 	encoder := json.NewEncoder(&buffer)

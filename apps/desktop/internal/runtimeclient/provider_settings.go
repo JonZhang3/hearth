@@ -30,20 +30,6 @@ func (client *Client) providerApplicationSettingsRequest(ctx context.Context, me
 	}
 	return c.ParseProviderApplicationSettings(result)
 }
-func (owner *Connection) GetProviderApplicationSettings(ctx context.Context) (*c.ProviderApplicationSettings, error) {
-	client, err := owner.Require(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return client.GetProviderApplicationSettings(ctx)
-}
-func (owner *Connection) UpdateProviderApplicationSettings(ctx context.Context, patch c.ProviderApplicationSettingsPatch) (*c.ProviderApplicationSettings, error) {
-	client, err := owner.Require(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return client.UpdateProviderApplicationSettings(ctx, patch)
-}
 
 // ListProviders returns the complete validated settings list in Runtime order.
 // Malformed entries fail the whole read instead of silently hiding an account.
@@ -55,13 +41,6 @@ func (client *Client) ListProviders(ctx context.Context) ([]c.ProviderSettingsEn
 		return nil, err
 	}
 	return c.ParseProviderSettingsList(result)
-}
-func (owner *Connection) ListProviders(ctx context.Context) ([]c.ProviderSettingsEntry, error) {
-	client, err := owner.Require(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return client.ListProviders(ctx)
 }
 
 // RefreshProviders waits for Runtime readiness and release discovery, then
@@ -83,11 +62,4 @@ func (client *Client) RefreshProviders(ctx context.Context, instanceID *string) 
 		return nil, err
 	}
 	return c.ParseProviderSettingsList(result)
-}
-func (owner *Connection) RefreshProviders(ctx context.Context, instanceID *string) ([]c.ProviderSettingsEntry, error) {
-	client, err := owner.Require(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return client.RefreshProviders(ctx, instanceID)
 }

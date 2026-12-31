@@ -207,14 +207,6 @@ func ParseRuntimeEvent(data []byte) (RuntimeEvent, error) {
 	}
 	return event, o.err
 }
-func (e RuntimeEvent) Validate() error {
-	raw, err := json.Marshal(e)
-	if err != nil {
-		return err
-	}
-	_, err = ParseRuntimeEvent(raw)
-	return err
-}
 
 type RuntimeEventEnvelope struct {
 	Kind              string       `json:"kind"`

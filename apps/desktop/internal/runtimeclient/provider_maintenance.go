@@ -45,20 +45,6 @@ func (client *Client) providerMaintenanceRequest(ctx context.Context, method str
 	err = client.Request(ctx, method, value, &result)
 	return result, err
 }
-func (owner *Connection) PrepareProviderMaintenance(ctx context.Context, input c.ProviderMaintenancePrepareInput) (*c.ProviderMaintenancePreview, error) {
-	client, err := owner.Require(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return client.PrepareProviderMaintenance(ctx, input)
-}
-func (owner *Connection) ExecuteProviderMaintenance(ctx context.Context, resolutionID string) (*c.ProviderMaintenanceResult, error) {
-	client, err := owner.Require(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return client.ExecuteProviderMaintenance(ctx, resolutionID)
-}
 
 // ExecuteProviderMaintenanceBatch submits the approved commands together so
 // Runtime can accept their confirmations before running them in order.

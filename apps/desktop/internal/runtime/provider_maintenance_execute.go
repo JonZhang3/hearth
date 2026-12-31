@@ -86,17 +86,6 @@ func maintenanceOutputLimit(value string) string {
 	return string(utf16.Decode(units))
 }
 
-// Execute consumes the confirmation before any asynchronous work. Failures,
-// including stale ownership, cannot replay it. onStart precedes update-source
-// revalidation just as in the original ProviderRegistry maintenance lifecycle.
-func (owner *ProviderMaintenanceOperations) Execute(resolutionID string, effects ProviderMaintenanceExecutionEffects, onStart func(string) error) (*c.ProviderMaintenanceResult, error) {
-	resolutions, err := owner.consumeConfirmations([]string{resolutionID})
-	if err != nil {
-		return nil, err
-	}
-	return owner.executeConfirmed(resolutions[0], effects, onStart)
-}
-
 // Consume the entire approval before starting any command. Once accepted,
 // later commands can wait for earlier ones without their confirmations expiring.
 func (owner *ProviderMaintenanceOperations) consumeConfirmations(ids []string) ([]providerMaintenanceResolution, error) {

@@ -50,30 +50,6 @@ func (client *Client) piModelsRequest(ctx context.Context, method string, input 
 	return &document, nil
 }
 
-func (owner *Connection) GetPiModels(ctx context.Context, instanceID string) (*c.PiModelsDocument, error) {
-	client, err := owner.Require(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return client.GetPiModels(ctx, instanceID)
-}
-
-func (owner *Connection) SavePiModels(ctx context.Context, instanceID, revision string, providers []c.CustomProvider) (*c.PiModelsDocument, error) {
-	client, err := owner.Require(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return client.SavePiModels(ctx, instanceID, revision, providers)
-}
-
-func (owner *Connection) TestPiModels(ctx context.Context, instanceID string, provider c.CustomProvider) (*c.ProviderConnectionTestResult, error) {
-	client, err := owner.Require(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return client.TestPiModels(ctx, instanceID, provider)
-}
-
 // PiModelsCatalog lists the Providers the instance's Pi includes, by name.
 func (client *Client) PiModelsCatalog(ctx context.Context, instanceID string) (*c.PiModelsCatalog, error) {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
@@ -83,12 +59,4 @@ func (client *Client) PiModelsCatalog(ctx context.Context, instanceID string) (*
 		return nil, err
 	}
 	return &result, nil
-}
-
-func (owner *Connection) PiModelsCatalog(ctx context.Context, instanceID string) (*c.PiModelsCatalog, error) {
-	client, err := owner.Require(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return client.PiModelsCatalog(ctx, instanceID)
 }

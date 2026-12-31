@@ -495,9 +495,6 @@ func (t *Theme) CommandOption(ctx *n.Context, item CommandItem, disabled bool) n
 	})
 	return e
 }
-func (t *Theme) CommandSeparator(ctx *n.Context) n.Element {
-	return t.Separator(ctx, false, true).MarginX(-4)
-}
 func (t *Theme) CommandShortcut(ctx *n.Context, text string) n.Element {
 	return n.Text(ctx, text).FontSize((t.UIFontSize - 2)).LetterSpacing((t.UIFontSize - 2) * .1).TextColor(t.Tokens.Color("muted-foreground"))
 }

@@ -115,16 +115,6 @@ func providerCommandExtension(command string) string {
 	return name[index:]
 }
 
-func environment(env []string, key string) string {
-	for i := len(env) - 1; i >= 0; i-- {
-		name, value, ok := strings.Cut(env[i], "=")
-		if ok && (name == key || runtime.GOOS == "windows" && strings.EqualFold(name, key)) {
-			return value
-		}
-	}
-	return ""
-}
-
 var versionPattern = regexp.MustCompile(`\b\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?`)
 
 var versionLine = regexp.MustCompile(`(?m)^\s*(v?\d+\.\d+\.\d+\S*)\s*$`)

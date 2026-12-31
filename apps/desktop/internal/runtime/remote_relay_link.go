@@ -24,7 +24,6 @@ type RemoteRelayLink struct {
 	failure           error
 	closed            bool
 	handshake         *time.Timer
-	health            map[string]chan error
 	heartbeat         string
 	heartbeatDeadline time.Time
 	writes            [][]byte
@@ -42,7 +41,7 @@ func NewRemoteRelayLink(channel io.ReadWriteCloser, handshakeTimeout time.Durati
 	if handshakeTimeout <= 0 {
 		handshakeTimeout = 10 * time.Second
 	}
-	link := &RemoteRelayLink{channel: channel, receive: receive, onClose: onClose, ready: make(chan struct{}), done: make(chan struct{}), health: map[string]chan error{}, wake: make(chan struct{}, 1)}
+	link := &RemoteRelayLink{channel: channel, receive: receive, onClose: onClose, ready: make(chan struct{}), done: make(chan struct{}), wake: make(chan struct{}, 1)}
 	link.mu.Lock()
 	link.handshake = time.AfterFunc(handshakeTimeout, func() {
 		link.fail(relayLinkError("REMOTE_HANDSHAKE_TIMEOUT", "The SSH relay did not answer its handshake."))
@@ -92,37 +91,6 @@ func (l *RemoteRelayLink) Send(value any) error {
 	}
 	return nil
 }
-func (l *RemoteRelayLink) CheckHealth(ctx context.Context, timeout time.Duration) error {
-	if _, err := l.Ready(ctx); err != nil {
-		return err
-	}
-	if timeout <= 0 {
-		timeout = 5 * time.Second
-	}
-	id := uuid.NewString()
-	result := make(chan error, 1)
-	l.mu.Lock()
-	if l.closed {
-		l.mu.Unlock()
-		return relayLinkError("SSH_CONNECTION_LOST", "The SSH relay is disconnected.")
-	}
-	l.health[id] = result
-	l.mu.Unlock()
-	defer func() { l.mu.Lock(); delete(l.health, id); l.mu.Unlock() }()
-	if err := l.Send(c.RemoteRelayControl{Kind: "relay.ping", ID: id}); err != nil {
-		return err
-	}
-	timer := time.NewTimer(timeout)
-	defer timer.Stop()
-	select {
-	case err := <-result:
-		return err
-	case <-ctx.Done():
-		return ctx.Err()
-	case <-timer.C:
-		return relayLinkError("REMOTE_SERVICE_UNRESPONSIVE", "The remote service is not responding. Existing sessions have been preserved.")
-	}
-}
 func (l *RemoteRelayLink) fail(err error) {
 	l.mu.Lock()
 	if l.closed {
@@ -136,10 +104,6 @@ func (l *RemoteRelayLink) fail(err error) {
 		close(l.ready)
 	}
 	close(l.done)
-	for _, result := range l.health {
-		result <- err
-	}
-	clear(l.health)
 	l.writes = nil
 	l.queuedBytes = 0
 	l.mu.Unlock()
@@ -208,10 +172,6 @@ func (l *RemoteRelayLink) accept(raw json.RawMessage) error {
 		l.mu.Lock()
 		if l.heartbeat == control.ID {
 			l.heartbeat = ""
-		}
-		if result := l.health[control.ID]; result != nil {
-			delete(l.health, control.ID)
-			result <- nil
 		}
 		l.mu.Unlock()
 		return nil

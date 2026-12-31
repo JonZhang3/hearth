@@ -372,7 +372,7 @@ func TestRemoteProjectAddRetainsIdentityAndScansOnOwningHost(t *testing.T) {
 	git("-C", repo, "add", ".")
 	git("-C", repo, "-c", "user.name=Test", "-c", "user.email=test@example.test", "commit", "-m", "files")
 	chats := sqliteChatService(t, desktop, snapshots)
-	landing, err := chats.CreateTab(c.ChatTabCreateInput{WorktreeID: *registered.WorktreeID, Landing: true})
+	landing, err := chats.createTab(context.Background(), c.ChatTabCreateInput{WorktreeID: *registered.WorktreeID, Landing: true})
 	if err != nil {
 		t.Fatal(err)
 	}

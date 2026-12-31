@@ -614,11 +614,6 @@ func (m *SSHConnectionManager) ReserveProfileEdit(id string) (func(), error) {
 	m.editing[id] = true
 	return func() { m.mu.Lock(); delete(m.editing, id); m.mu.Unlock() }, nil
 }
-func (m *SSHConnectionManager) AssertRemovable(id string) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	return m.assertRemovableLocked(id)
-}
 func (m *SSHConnectionManager) assertRemovableLocked(id string) error {
 	if m.editing[id] {
 		return sshPromptError("SSH_TARGET_REMOVE_BLOCKED", "The SSH target is being updated.")

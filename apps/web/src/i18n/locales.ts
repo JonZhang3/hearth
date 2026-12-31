@@ -17,7 +17,7 @@ export function isLocale(value: string | undefined): value is Locale {
  * preferredLocale picks the language for a visitor from the Accept-Language header.
  * It follows the same rules as ResolveLanguage in apps/desktop/internal/app/language.go.
  */
-export function preferredLocale(header: string): Locale {
+function preferredLocale(header: string): Locale {
   const tags = header
     .split(",")
     .map((entry) => {

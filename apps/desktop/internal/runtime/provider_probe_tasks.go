@@ -47,16 +47,6 @@ type ProviderProbeTasks struct {
 	commit   func(*ProviderProbeAdapter, uint64, c.ProviderSnapshot) (c.ProviderSnapshot, func(), error)
 }
 
-func NewProviderProbeTasks(timeout time.Duration, previous func(string) *c.ProviderSnapshot, commit func(*ProviderProbeAdapter, uint64, c.ProviderSnapshot) (c.ProviderSnapshot, error)) *ProviderProbeTasks {
-	if commit == nil {
-		panic("probe tasks require commit owner")
-	}
-	return newProviderProbeTasks(timeout, previous, func(adapter *ProviderProbeAdapter, generation uint64, snapshot c.ProviderSnapshot) (c.ProviderSnapshot, func(), error) {
-		value, err := commit(adapter, generation, snapshot)
-		return value, nil, err
-	})
-}
-
 func newProviderProbeTasks(timeout time.Duration, previous func(string) *c.ProviderSnapshot, commit func(*ProviderProbeAdapter, uint64, c.ProviderSnapshot) (c.ProviderSnapshot, func(), error)) *ProviderProbeTasks {
 	if previous == nil || commit == nil {
 		panic("probe tasks require snapshot and commit owners")
@@ -75,20 +65,6 @@ func (p *ProviderProbeTasks) slot(id string) *providerProbeSlot {
 	return slot
 }
 
-// ReplaceAuthority revokes the previous adapter/account's commit authority and
-// advances its generation. The registry must select the actual active account.
-func (p *ProviderProbeTasks) ReplaceAuthority(id string, adapter *ProviderProbeAdapter) uint64 {
-	if adapter != nil && (adapter.InstanceID != id || adapter.Probe == nil || adapter.Checking == nil) {
-		panic("invalid probe adapter identity")
-	}
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	slot := p.slot(id)
-	p.invalidate(slot)
-	slot.authority = adapter
-	slot.adapterGeneration++
-	return slot.adapterGeneration
-}
 func (p *ProviderProbeTasks) invalidate(slot *providerProbeSlot) {
 	if slot.task != nil {
 		slot.task.cancel(errors.New("Provider configuration changed."))

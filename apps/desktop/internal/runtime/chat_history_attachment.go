@@ -152,11 +152,11 @@ func historyEnvelopePath(prompt string, in c.HistoryFileRequest) string {
 	return ""
 }
 
-func (s *ChatService) historyFiles(ctx context.Context, in c.HistoryFileRequest, list bool) (any, error) {
-	if !list && in.ActivityID != "" {
+func (s *ChatService) historyFile(ctx context.Context, in c.HistoryFileRequest) (any, error) {
+	if in.ActivityID != "" {
 		return s.storedToolFile(ctx, in)
 	}
-	if !list && in.MessageID != "" {
+	if in.MessageID != "" {
 		// Use only inline bytes here. Local path references go through the desktop's
 		// normal Worktree or external-file permission flow after an explicit action.
 		var selectedErr error
@@ -236,15 +236,12 @@ func (s *ChatService) historyFiles(ctx context.Context, in c.HistoryFileRequest,
 		if e != nil {
 			return nil, e
 		}
-		var refs []c.HistoryFileRef
 		var candidate historyFile
 		matches := 0
 		best := 0
 		_, e = visitCodexRollout(ctx, codexHome(env, home), binding.id, func(r io.Reader) ([]byte, error) {
 			return scanCodexFiles(ctx, r, binding.id, func(f historyFile) error {
-				if list {
-					refs = append(refs, f.ref)
-				} else if rank := f.codexMatch(in); rank > 0 && rank >= best {
+				if rank := f.codexMatch(in); rank > 0 && rank >= best {
 					if rank > best {
 						matches = 0
 						best = rank
@@ -258,26 +255,18 @@ func (s *ChatService) historyFiles(ctx context.Context, in c.HistoryFileRequest,
 		if e != nil && !errors.Is(e, errCodexImageMissing) {
 			return nil, e
 		}
-		if !list && matches == 1 {
+		if matches == 1 {
 			return candidate.content()
 		}
-		if !list && (in.Rollout || matches > 1) {
+		if in.Rollout || matches > 1 {
 			return nil, errHistoryFileMissing
-		}
-		if list && e == nil {
-			return refs, nil
 		}
 	}
 	h, _, _, err := s.readProviderHistorySelection(ctx, c.ProviderHistoryRequest{WorktreeID: in.WorktreeID, ProviderInstanceID: binding.instance, SessionKey: historyKey{binding.id, account}.encode()}, native)
 	if err != nil {
 		return nil, err
 	}
-	var refs []c.HistoryFileRef
 	for _, f := range h.files {
-		if list {
-			refs = append(refs, f.ref)
-			continue
-		}
 		if f.ref.Turn == in.Turn && f.ref.Item == in.Item && f.ref.Name == in.Name {
 			content, err := f.content()
 			if native.Provider == "codex" && content.Path != "" {
@@ -286,9 +275,6 @@ func (s *ChatService) historyFiles(ctx context.Context, in c.HistoryFileRequest,
 			}
 			return content, err
 		}
-	}
-	if list {
-		return refs, nil
 	}
 	return nil, errHistoryFileMissing
 }

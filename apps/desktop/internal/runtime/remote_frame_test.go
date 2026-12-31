@@ -34,8 +34,11 @@ func TestRemoteFramesPreserveMessagesAndBinaryResults(t *testing.T) {
 		if len(frames) != 2 {
 			t.Fatal("lost message boundary")
 		}
-		decoded, err := DecodeRemoteBytes(frames[0])
-		if err != nil || !bytes.Equal(decoded, data) {
+		var decoded struct {
+			Kind   string
+			Base64 []byte
+		}
+		if err := json.Unmarshal(frames[0], &decoded); err != nil || decoded.Kind != "relay.bytes" || !bytes.Equal(decoded.Base64, data) {
 			t.Fatal("binary result corrupted", err)
 		}
 		var value map[string]any

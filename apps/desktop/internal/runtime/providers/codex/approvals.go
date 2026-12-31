@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
-	"sort"
 	"strconv"
 	"strings"
 )
@@ -100,26 +99,6 @@ func (s *Session) observeApproval(message Message) error {
 	}
 	s.approvals[request.ID] = &pendingApproval{request: request, message: message}
 	return nil
-}
-
-// PendingApprovals exposes only the active, acknowledged root turn and its
-// sub-agents. Requests can arrive before turn/start replies, but cannot be
-// authorized before correlation.
-func (s *Session) PendingApprovals() []Approval {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	result := []Approval{}
-	for _, pending := range s.approvals {
-		if pending.resolved || pending.response != nil || !s.actionableLocked(pending.request.ThreadID, pending.request.TurnID) {
-			continue
-		}
-		request := pending.request
-		request.Choices = slices.Clone(request.Choices)
-		request.Details = slices.Clone(request.Details)
-		result = append(result, request)
-	}
-	sort.Slice(result, func(i, j int) bool { return result[i].ID < result[j].ID })
-	return result
 }
 
 // DecideApproval sends at most one decision for this process-owned request.

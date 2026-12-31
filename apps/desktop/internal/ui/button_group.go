@@ -84,28 +84,12 @@ func (g *ButtonGroupContent) Button(o ButtonOptions) n.Element {
 	o.Grouped = true
 	return g.Item(g.theme.Button(g.ctx, o), o.Expanded, RadiusLG)
 }
-func (t *Theme) ButtonGroupText(ctx *n.Context, text string) n.Element {
-	return n.Row(ctx).Gap(8).PaddingX(10).Radius(RadiusLG).Border(1, t.Tokens.Color("edge")).Background(t.Tokens.Color("muted")).FontSize(t.UIFontSize).FontWeight(500).AlignItems(n.Center).Children(func() { n.Text(ctx, text) })
-}
 func (t *Theme) ButtonGroupSeparator(ctx *n.Context, vertical bool) n.Element {
 	e := t.Separator(ctx, vertical, true).Background(t.Tokens.Color("input"))
 	if vertical {
 		e.Margin(1, 0)
 	} else {
 		e.Margin(0, 1)
-	}
-	return e
-}
-
-// SplitButtonGroup paints a shared quiet state layer behind inactive neighbors.
-func (t *Theme) SplitButtonGroup(ctx *n.Context, label string, content func(*ButtonGroupContent)) n.Element {
-	return t.buttonGroup(ctx, label, false, true, content)
-}
-func (t *Theme) SplitButton(ctx *n.Context, o ButtonOptions) n.Element {
-	o.Variant = ButtonGhost
-	e := t.Button(ctx, o).Radius(RadiusLG).FocusRingOffset(-2)
-	if e.FocusVisible() || o.Expanded {
-		e.Background(t.Tokens.Color("state-hover"))
 	}
 	return e
 }

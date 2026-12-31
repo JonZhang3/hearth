@@ -7,7 +7,6 @@ import (
 	"github.com/JonZhang3/hearth/internal/contracts"
 	"reflect"
 	"slices"
-	"sort"
 )
 
 // UserInputRequest preserves the Provider's question order and rendering hints.
@@ -22,7 +21,6 @@ type UserInputRequest struct {
 	Details    json.RawMessage     `json:"details"`
 }
 type UserInputQuestion = contracts.UserInputQuestion
-type UserInputOption = contracts.UserInputOption
 type UserInputAnswer = contracts.UserInputAnswer
 type UserInputResponse = contracts.UserInputResponse
 type UserInputReceipt struct {
@@ -90,28 +88,6 @@ func (s *Session) observeUserInput(message Message) error {
 	}
 	s.userInputs[request.ID] = &pendingUserInput{request: request, message: message}
 	return nil
-}
-
-// PendingUserInputs exposes questions only after their root turn is acknowledged.
-// Nonblocking requests are retired by the Provider's resolved notification too.
-func (s *Session) PendingUserInputs() []UserInputRequest {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	result := []UserInputRequest{}
-	for _, pending := range s.userInputs {
-		if pending.resolved || pending.response != nil || !s.actionableLocked(pending.request.ThreadID, pending.request.TurnID) {
-			continue
-		}
-		request := pending.request
-		request.Questions = slices.Clone(request.Questions)
-		for i := range request.Questions {
-			request.Questions[i].Options = slices.Clone(request.Questions[i].Options)
-		}
-		request.Details = slices.Clone(request.Details)
-		result = append(result, request)
-	}
-	sort.Slice(result, func(i, j int) bool { return result[i].ID < result[j].ID })
-	return result
 }
 
 // AnswerUserInput delivers one immutable response to the original request. Empty

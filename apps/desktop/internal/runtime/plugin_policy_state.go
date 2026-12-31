@@ -13,13 +13,12 @@ type pluginPolicyOwner struct {
 	owner string
 }
 
-// PluginPolicyState ports the per-desktop policy and invocation ownership of
+// PluginPolicyState ports the per-desktop policy of
 // PluginRegistry. It never persists received policies as shared preferences.
 // Provider/queue code must propagate the returned context, including goroutines.
 type PluginPolicyState struct {
 	mu             sync.Mutex
 	policies       map[string]c.PluginPolicy
-	invocations    map[string]string
 	allIDs         []string
 	localDisabled  func() []string
 	requiresPolicy bool
@@ -29,7 +28,7 @@ func NewPluginPolicyState(ids []string, localDisabled func() []string, requiresP
 	if localDisabled == nil {
 		panic("plugin policy requires a local preference reader")
 	}
-	return &PluginPolicyState{policies: map[string]c.PluginPolicy{}, invocations: map[string]string{}, allIDs: append([]string{}, ids...), localDisabled: localDisabled, requiresPolicy: requiresPolicy}
+	return &PluginPolicyState{policies: map[string]c.PluginPolicy{}, allIDs: append([]string{}, ids...), localDisabled: localDisabled, requiresPolicy: requiresPolicy}
 }
 
 // Sync accepts only newer revisions for a given desktop; equal or older policy
@@ -64,29 +63,7 @@ func (s *PluginPolicyState) owner(ctx context.Context) string {
 	}
 	return value.owner
 }
-func (s *PluginPolicyState) BindInvocation(ctx context.Context, id string) {
-	owner := s.owner(ctx)
-	if owner == "" {
-		return
-	}
-	s.mu.Lock()
-	s.invocations[id] = owner
-	s.mu.Unlock()
-}
 
-// ForInvocation deliberately shadows any draining caller's policy when the
-// invocation is unknown/restored. Remote work must not inherit another desktop.
-func (s *PluginPolicyState) ForInvocation(ctx context.Context, id string) context.Context {
-	s.mu.Lock()
-	owner := s.invocations[id]
-	s.mu.Unlock()
-	return context.WithValue(ctx, pluginPolicyContextKey{state: s}, pluginPolicyOwner{state: s, owner: owner})
-}
-func (s *PluginPolicyState) ReleaseInvocation(id string) {
-	s.mu.Lock()
-	delete(s.invocations, id)
-	s.mu.Unlock()
-}
 func (s *PluginPolicyState) DisabledIDs(ctx context.Context) []string {
 	owner := s.owner(ctx)
 	s.mu.Lock()

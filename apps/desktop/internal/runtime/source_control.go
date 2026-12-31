@@ -78,12 +78,10 @@ func (s *SourceControlService) Handle(ctx context.Context, req c.Request) (any, 
 		return readSourceDiff(ctx, root, in.Source)
 	case "git.exportPatch":
 		return exportSourcePatch(ctx, root, in)
-	case "git.history", "git.historyCount", "git.historyAuthors":
+	case "git.history":
 		return sourceHistory(ctx, dir, in)
 	case "git.historyContext":
 		return sourceHistoryContext(ctx, dir, in)
-	case "git.branchDivergence":
-		return sourceBranchDivergence(ctx, dir, in.Refs)
 	case "git.commitFiles":
 		return sourceCommitChanges(ctx, dir, in.Commit)
 	case "git.branches":
