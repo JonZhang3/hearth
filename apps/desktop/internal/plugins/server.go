@@ -6,14 +6,13 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/JonZhang3/hearth/apps/desktop/internal/deployment"
 )
 
 const (
-	releaseServer = "https://api.ifhearth.dev"
 	// developmentServer is the one that apps/server starts on this machine.
 	developmentServer = "http://127.0.0.1:7480"
-	// releaseKey is the public half of the key that signs published plugins.
-	releaseKey = "pE8XtPfMKaEOt3N3UWLmQxGlEdiFhJ09IWgQA4AzC9A="
 	// developmentKey is the public key of a developer, below the home directory.
 	developmentKey = ".hearth-server-dev-key/plugin-catalog.pub"
 )
@@ -30,10 +29,11 @@ type Server struct {
 	AppVersion string
 }
 
-// NewServer returns Hearth's own server, or that of this machine for a
+// NewServer returns the server that the app was built for, or that of this machine for a
 // development build, so that nobody else sees a plugin before it is published.
 func NewServer(development bool, appVersion, home string) *Server {
-	server := &Server{Address: releaseServer, Keys: []ed25519.PublicKey{mustKey(releaseKey)}, AppVersion: appVersion}
+	server := &Server{Address: deployment.APIURL, AppVersion: appVersion}
+	server.accept(deployment.PluginKey)
 	if !development {
 		return server
 	}
@@ -41,17 +41,14 @@ func NewServer(development bool, appVersion, home string) *Server {
 	// too new for.
 	server.Address, server.Development, server.AppVersion = developmentServer, true, ""
 	if text, err := os.ReadFile(filepath.Join(home, filepath.FromSlash(developmentKey))); err == nil {
-		if key, err := base64.StdEncoding.DecodeString(strings.TrimSpace(string(text))); err == nil && len(key) == ed25519.PublicKeySize {
-			server.Keys = append(server.Keys, key)
-		}
+		server.accept(strings.TrimSpace(string(text)))
 	}
 	return server
 }
 
-func mustKey(text string) ed25519.PublicKey {
-	key, err := base64.StdEncoding.DecodeString(text)
-	if err != nil {
-		panic(err)
+// accept adds a public key, unless the text is none.
+func (s *Server) accept(text string) {
+	if key, err := base64.StdEncoding.DecodeString(text); err == nil && len(key) == ed25519.PublicKeySize {
+		s.Keys = append(s.Keys, key)
 	}
-	return key
 }

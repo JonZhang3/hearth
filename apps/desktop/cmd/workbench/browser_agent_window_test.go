@@ -106,7 +106,7 @@ func verifyBrowserAgentWindow() error {
 	if runtime.GOOS == "windows" {
 		runtimeBinary += ".exe"
 	}
-	client, err := runtimeclient.Start(filepath.Join(filepath.Dir(executable), runtimeBinary),
+	client, err := runtimeclient.StartSupervisedWithHosts(filepath.Join(filepath.Dir(executable), runtimeBinary), nil, nil,
 		"--data-root", filepath.Join(root, "data"), "--work-root", filepath.Join(root, "work"))
 	if err != nil {
 		return err

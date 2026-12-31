@@ -11,6 +11,7 @@ import (
 	"syscall"
 	"unsafe"
 
+	"github.com/JonZhang3/hearth/apps/desktop/internal/deployment"
 	"golang.org/x/sys/windows/registry"
 )
 
@@ -19,9 +20,6 @@ var windowsPermissionRead struct {
 	running bool
 	waiting []func(NotificationPermission)
 }
-
-// Set by the desktop packaging command for development builds.
-var notificationAppID = "dev.ifhearth"
 
 var notificationIdentity struct {
 	once sync.Once
@@ -34,7 +32,7 @@ var notificationIdentity struct {
 func PrepareNotificationIdentity(name string) error {
 	notificationIdentity.once.Do(func() {
 		notificationIdentity.err = registerNotificationIdentity(name)
-		identifier, _ := syscall.UTF16PtrFromString(notificationAppID)
+		identifier, _ := syscall.UTF16PtrFromString(deployment.AppID)
 		result, _, _ := syscall.NewLazyDLL("shell32.dll").NewProc("SetCurrentProcessExplicitAppUserModelID").Call(uintptr(unsafe.Pointer(identifier)))
 		if int32(uint32(result)) < 0 {
 			notificationIdentity.err = errors.Join(notificationIdentity.err, errors.New("cannot configure Windows notification identity"))
@@ -51,7 +49,7 @@ func registerNotificationIdentity(name string) error {
 	if err != nil {
 		return err
 	}
-	key, _, err := registry.CreateKey(registry.CURRENT_USER, `Software\Classes\AppUserModelId\`+notificationAppID, registry.SET_VALUE)
+	key, _, err := registry.CreateKey(registry.CURRENT_USER, `Software\Classes\AppUserModelId\`+deployment.AppID, registry.SET_VALUE)
 	if err != nil {
 		return fmt.Errorf("register the Windows notification identity: %w", err)
 	}
@@ -76,7 +74,7 @@ func ReadNotificationPermission(request bool, done func(NotificationPermission))
 	windowsPermissionRead.Unlock()
 	go func() {
 		status := NotificationPermission{Authorization: "unknown", Alert: "unknown", Sound: "unknown"}
-		if enabled, err := notificationsEnabled(notificationAppID); err == nil && enabled {
+		if enabled, err := notificationsEnabled(deployment.AppID); err == nil && enabled {
 			status.Authorization, status.Alert, status.Authoritative = "authorized", "enabled", true
 		} else if err == nil {
 			status.Authorization, status.Alert, status.Authoritative = "denied", "disabled", true

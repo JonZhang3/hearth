@@ -1,4 +1,5 @@
 import { defineConfig } from "cf/config";
+import { siteURL } from "./env.ts";
 
 export default defineConfig({
   worker: {
@@ -7,7 +8,7 @@ export default defineConfig({
     compatibilityDate: "2026-12-27",
     compatibilityFlags: ["nodejs_compat"],
     // The only public address. Another one would show search engines the site twice.
-    domains: ["ifhearth.dev"],
+    domains: [new URL(siteURL).hostname],
     workersDev: false,
     previewUrls: false,
     // Errors are logged, but not each request: the privacy page says that there is

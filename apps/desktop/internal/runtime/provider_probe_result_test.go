@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/JonZhang3/hearth/apps/desktop/internal/deployment"
 	"github.com/JonZhang3/hearth/apps/desktop/internal/runtime/providers"
 	c "github.com/JonZhang3/hearth/internal/contracts"
 )
@@ -731,6 +732,7 @@ func runFakeCLI(behavior string, args []string) int {
 }
 
 func TestMain(m *testing.M) {
+	deployment.SiteURL = "https://hearth.test" // Packaging sets it in a real build.
 	if len(os.Args) > 2 && os.Args[1] == "fake-cli" {
 		os.Exit(runFakeCLI(os.Args[2], os.Args[3:]))
 	}

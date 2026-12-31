@@ -118,7 +118,7 @@ check();
 
 func seedBrowserSession(t *testing.T, dir string, args []string, url string) {
 	t.Helper()
-	rt, err := runtimeclient.Start(filepath.Join(dir, packagedExecutable("hearth-runtime")), args...)
+	rt, err := runtimeclient.StartSupervisedWithHosts(filepath.Join(dir, packagedExecutable("hearth-runtime")), nil, nil, args...)
 	if err != nil {
 		t.Fatal(err)
 	}

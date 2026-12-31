@@ -12,6 +12,7 @@ on:
       - apps/desktop/native/**
       - apps/desktop/internal/browser/cef/**
       - go.mod
+      - .env.example
   workflow_dispatch:
 permissions:
   contents: read
@@ -74,11 +75,26 @@ jobs:
     env:
       SIGNED: ${{ github.event_name != 'pull_request' }}
       HEARTH_UPDATE_PUBLIC_KEY: ${{ needs.prepare.outputs.public-key || vars.HEARTH_UPDATE_PUBLIC_KEY }}
+      HEARTH_SITE_URL: ${{ vars.HEARTH_SITE_URL }}
+      HEARTH_API_URL: ${{ vars.HEARTH_API_URL }}
+      HEARTH_PLUGIN_KEY: ${{ vars.HEARTH_PLUGIN_KEY }}
+      HEARTH_APP_ID: ${{ vars.HEARTH_APP_ID }}
     defaults:
       run:
         shell: bash
     steps:
       - uses: actions/checkout@v7
+      # Nobody uses this build, so its addresses need not exist. A value that the
+      # repository provides comes before the one in .env.
+      - name: Make up the addresses of a pull request build
+        if: env.SIGNED != 'true'
+        run: |
+          cp .env.example .env
+          {
+            echo HEARTH_SITE_URL=https://hearth.example.com
+            echo HEARTH_API_URL=https://api.hearth.example.com
+            echo "HEARTH_PLUGIN_KEY=$(openssl rand -base64 32)"
+          } >>.env
       - name: Check the signing configuration
         if: env.SIGNED == 'true'
         env:
@@ -91,7 +107,7 @@ jobs:
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
         run: |
-          required=(HEARTH_UPDATE_PUBLIC_KEY MYGO_UPDATER_PRIVATE_KEY)
+          required=(HEARTH_UPDATE_PUBLIC_KEY MYGO_UPDATER_PRIVATE_KEY HEARTH_SITE_URL HEARTH_API_URL HEARTH_PLUGIN_KEY HEARTH_APP_ID)
           if [[ "$RUNNER_OS" == macOS ]]; then
             required+=(MAC_CERTIFICATE_BASE64 MAC_CERTIFICATE_PASSWORD MAC_SIGN_IDENTITY APPLE_ID APPLE_APP_PASSWORD APPLE_TEAM_ID)
           fi

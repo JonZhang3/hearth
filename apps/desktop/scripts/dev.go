@@ -16,7 +16,6 @@ import (
 	"github.com/JonZhang3/hearth/apps/desktop/internal/runtime/ownership"
 )
 
-const developmentID = "dev.ifhearth.dev"
 const appName = "Hearth Dev.app"
 
 const appIconDir = desktopDir + "/assets"
@@ -100,7 +99,13 @@ func executable(name string) string {
 }
 
 func buildDevelopment(root, dataRoot string, update *updateBuild) (string, error) {
-	identifier, slot := developmentID, "desktop"
+	target, err := readDeployment(true)
+	if err != nil {
+		return "", err
+	}
+	// Apart from a release, so that both can be installed.
+	target.appID += ".dev"
+	slot := "desktop"
 	version, err := desktopVersion(root)
 	if err != nil {
 		return "", err
@@ -119,7 +124,7 @@ func buildDevelopment(root, dataRoot string, update *updateBuild) (string, error
 		if !stableVersion.MatchString(update.version) || (update.slot != "next" && update.slot != "current") {
 			return "", errors.New("invalid update validation version or slot")
 		}
-		identifier += ".update-validation"
+		target.appID += ".update-validation"
 		slot, version = "update-validation-"+update.slot, update.version
 		environment = "<key>LSEnvironment</key><dict><key>HEARTH_RUN_WINDOW_TESTS</key><string>1</string><key>HEARTH_VALIDATE_APP_UPDATES</key><string>1</string></dict>"
 		updateFlags = []string{"-X github.com/egoist/mygo.production=1", "-X github.com/egoist/mygo.packageUpdateFeed=" + update.feed, "-X github.com/egoist/mygo.packageUpdateKey=" + update.key}
@@ -169,7 +174,7 @@ func buildDevelopment(root, dataRoot string, update *updateBuild) (string, error
 		if err := copyFile(filepath.Join(root, appIconDir, "Hearth.icns"), filepath.Join(resources, "Hearth.icns")); err != nil {
 			return "", err
 		}
-		body := plistStrings("CFBundleExecutable", "hearth", "CFBundleIdentifier", identifier, "CFBundleName", "Hearth Dev", "CFBundleDisplayName", "Hearth Dev", "CFBundlePackageType", "APPL", "CFBundleShortVersionString", version, "CFBundleVersion", version, "CFBundleDevelopmentRegion", "en", "CFBundleIconFile", "Hearth")
+		body := plistStrings("CFBundleExecutable", "hearth", "CFBundleIdentifier", target.appID, "CFBundleName", "Hearth Dev", "CFBundleDisplayName", "Hearth Dev", "CFBundlePackageType", "APPL", "CFBundleShortVersionString", version, "CFBundleVersion", version, "CFBundleDevelopmentRegion", "en", "CFBundleIconFile", "Hearth")
 		body += plistStrings(
 			bluetoothUsageDescriptionKey, bluetoothUsageDescription,
 			localNetworkUsageDescriptionKey, localNetworkUsageDescription,
@@ -188,14 +193,14 @@ func buildDevelopment(root, dataRoot string, update *updateBuild) (string, error
 		}
 		defer func() { _ = os.Remove(syso) }()
 	}
-	ldflags := append([]string{"-X main.developmentBuild=1", "-X github.com/JonZhang3/hearth/apps/desktop/internal/platform.notificationAppID=" + identifier, "-X github.com/egoist/mygo.packageVersion=" + version, "-X github.com/egoist/mygo.packageIdentifier=" + identifier}, updateFlags...)
+	ldflags := append([]string{"-X main.developmentBuild=1", target.ldflags(), "-X github.com/egoist/mygo.packageVersion=" + version, "-X github.com/egoist/mygo.packageIdentifier=" + target.appID}, updateFlags...)
 	if runtime.GOOS == "windows" {
 		// As in a release: a console program opens a console window, and closing
 		// that window ends Hearth.
 		ldflags = append(ldflags, "-H=windowsgui")
 	}
 	goBin := filepath.Join(directory, "go-bin")
-	if err := installDevelopmentGo(root, goBin, strings.Join(ldflags, " ")); err != nil {
+	if err := installDevelopmentGo(root, goBin, strings.Join(ldflags, " "), target.ldflags()); err != nil {
 		return "", err
 	}
 	statePath := filepath.Join(directory, "build-state.json")
@@ -227,12 +232,12 @@ func buildDevelopment(root, dataRoot string, update *updateBuild) (string, error
 		return "", err
 	}
 	if contents != "" {
-		bundleVerified, err := stageDevelopmentCEF(root, bundle, identity, identifier, filepath.Join(directory, "cef-state"), changed)
+		bundleVerified, err := stageDevelopmentCEF(root, bundle, identity, target.appID, filepath.Join(directory, "cef-state"), changed)
 		if err != nil {
 			return "", err
 		}
 		if !bundleVerified {
-			if err := sealDevelopmentBundle(root, bundle, identity, identifier); err != nil {
+			if err := sealDevelopmentBundle(root, bundle, identity, target.appID); err != nil {
 				return "", err
 			}
 		}

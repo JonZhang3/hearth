@@ -4,7 +4,7 @@ description: Hearth 支持 macOS、Windows 和 Linux，均有 x64 和 ARM64 版�
 ---
 ## macOS {#macos}
 
-需要 macOS 13 或更高版本。在[首页](https://ifhearth.dev/zh-CN#download)下载 DMG，打开后把 Hearth 拖到“应用程序”文件夹。Apple 芯片选择 Apple 版本，Intel 芯片选择 Intel 版本。
+需要 macOS 13 或更高版本。在[首页](/zh-CN#download)下载 DMG，打开后把 Hearth 拖到“应用程序”文件夹。Apple 芯片选择 Apple 版本，Intel 芯片选择 Intel 版本。
 
 也可以在终端中安装，命令会自动选择合适的版本：
 
@@ -14,7 +14,7 @@ curl -fsSL https://github.com/JonZhang3/hearth/releases/latest/download/install.
 
 ## Windows {#windows}
 
-在[首页](https://ifhearth.dev/zh-CN#download)下载 EXE 安装程序并运行，或者在 PowerShell 中执行：
+在[首页](/zh-CN#download)下载 EXE 安装程序并运行，或者在 PowerShell 中执行：
 
 ```powershell
 irm https://github.com/JonZhang3/hearth/releases/latest/download/install.ps1 | iex

@@ -25,7 +25,7 @@ type developmentFile struct {
 	sign                bool
 }
 
-func installDevelopmentGo(root, goBin, ldflags string) error {
+func installDevelopmentGo(root, goBin, ldflags, runtimeFlags string) error {
 	cmd := command(root, "go", "env", "-json", "GOHOSTOS", "GOHOSTARCH", "GOOS", "GOARCH")
 	cmd.Stdout = nil
 	data, err := cmd.Output()
@@ -47,10 +47,11 @@ func installDevelopmentGo(root, goBin, ldflags string) error {
 			if target.GOOS == "windows" {
 				output += ".exe"
 			}
-			args := []string{"build", "-buildvcs=false", "-o", filepath.Join(goBin, output)}
+			flags := runtimeFlags
 			if name == "hearth" {
-				args = append(args, "-ldflags", ldflags)
+				flags = ldflags
 			}
+			args := []string{"build", "-buildvcs=false", "-ldflags", flags, "-o", filepath.Join(goBin, output)}
 			if err := command(root, "go", append(args, pkg)...).Run(); err != nil {
 				return fmt.Errorf("cross-build %s: %w", name, err)
 			}
@@ -65,7 +66,7 @@ func installDevelopmentGo(root, goBin, ldflags string) error {
 		cmd.Env = append(os.Environ(), "GOBIN="+goBin)
 		return cmd.Run()
 	}
-	if err := install(desktopCommandPackage("hearth-ssh-askpass"), desktopCommandPackage("hearth-runtime")); err != nil {
+	if err := install("-ldflags", runtimeFlags, desktopCommandPackage("hearth-ssh-askpass"), desktopCommandPackage("hearth-runtime")); err != nil {
 		return fmt.Errorf("build Runtime and SSH askpass: %w", err)
 	}
 	if err := install("-ldflags", ldflags, desktopCommandPackage("hearth")); err != nil {

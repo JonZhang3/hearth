@@ -1,6 +1,6 @@
 # Hearth server
 
-Hearth's backend service. It hands out the list and the details of the plugins that the desktop offers, and is where team collaboration will keep its shared data. Released versions of the desktop read https://api.ifhearth.dev, development builds the server on the same computer ([plugins.md](../../docs/plugins.md)).
+Hearth's backend service. It hands out the list and the details of the plugins that the desktop offers, and is where team collaboration will keep its shared data. Released versions of the desktop read `HEARTH_API_URL` of the build, https://api.ifhearth.dev for the official one, development builds the server on the same computer ([plugins.md](../../docs/plugins.md)).
 
 It is one Go program with a PostgreSQL database. It keeps nothing on disk or in memory between requests, so it can be restarted, replaced or run several times over one database.
 
@@ -68,7 +68,7 @@ The details of a plugin decide where a user's sign-ins go. They are therefore si
 go run ./apps/server catalog keygen -o <folder outside the repository>
 ```
 
-`plugin-catalog.key` never belongs on the server, in the repository or in CI. Keep a backup: without it nothing can be published until a new version of the desktop brings another public key. `plugin-catalog.pub` is built into the desktop, in [server.go](../desktop/internal/plugins/server.go).
+`plugin-catalog.key` never belongs on the server, in the repository or in CI. Keep a backup: without it nothing can be published until a new version of the desktop brings another public key. `plugin-catalog.pub` is built into the desktop, as `HEARTH_PLUGIN_KEY` in `.env` ([.env.example](../../.env.example)).
 
 For the server on your computer, create another key with `-o ~/.hearth-server-dev-key`. Development builds accept what it signed, and nobody else's app does.
 
@@ -87,7 +87,7 @@ npm run deploy   # Needs Docker and a Workers Paid plan.
 To try it locally, write `HEARTH_DATABASE_URL=…` to `.dev.vars`, with an address that a container can reach, and run `npm run dev`. The cache only works once deployed.
 
 - Cloudflare does not add containers under load by itself. `INSTANCES` and `SIZE` in [index.ts](cloudflare/src/index.ts) set how many share the requests and how large they are. Each opens up to four connections to the database, or as many as `pool_max_conns` in its address says.
-- The address in `routes` of [wrangler.jsonc](cloudflare/wrangler.jsonc) is Hearth's own. Its domain has to be in the Cloudflare account that you deploy to, and Cloudflare then sets up DNS and the certificate.
+- `npm run deploy` takes the address from `HEARTH_API_URL` in `.env` at the root of the repository, a copy of [.env.example](../../.env.example), or from the environment. Its domain has to be in the Cloudflare account that you deploy to, and Cloudflare then sets up DNS and the certificate.
 - Hearth's database is at Supabase, in Tokyo. `LOCATION` in index.ts asks for containers close to it: change it together with the region of the database. The address is that of the transaction pooler, on port 6543, so the server uses no prepared statements. Nothing else may rely on a connection staying the same between transactions either.
 
 ## Tests

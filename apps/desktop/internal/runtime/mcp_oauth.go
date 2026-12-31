@@ -18,6 +18,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/JonZhang3/hearth/apps/desktop/internal/deployment"
 	c "github.com/JonZhang3/hearth/internal/contracts"
 	"github.com/JonZhang3/hearth/internal/core"
 	"github.com/google/uuid"
@@ -26,19 +27,18 @@ import (
 	"golang.org/x/oauth2"
 )
 
-const (
-	// hearthOAuthClient is what Hearth is called at a service that reads who a
-	// client is from the client's own site: the address of a file of apps/web. The
-	// sign-ins belong to this address, so a change ends them. Only the desktop uses
-	// it: another part of Hearth that keeps sign-ins itself needs one of its own.
-	hearthOAuthClient = "https://ifhearth.dev/oauth/desktop/client.json"
-	// hearthOAuthCallback is where a service sends the browser after a sign-in to a
-	// plugin, so that its consent page shows Hearth's domain. The site sends the
-	// browser on to the port of this computer that the state begins with, see
-	// apps/web/src/routes/oauth.desktop.callback.ts. Without such a state it shows a
-	// page that leads back to the app.
-	hearthOAuthCallback = "https://ifhearth.dev/oauth/desktop/callback"
-)
+// hearthOAuthClient is what Hearth is called at a service that reads who a
+// client is from the client's own site: the address of a file of apps/web. The
+// sign-ins belong to this address, so a change ends them. Only the desktop uses
+// it: another part of Hearth that keeps sign-ins itself needs one of its own.
+func hearthOAuthClient() string { return deployment.SiteURL + "/oauth/desktop/client.json" }
+
+// hearthOAuthCallback is where a service sends the browser after a sign-in to a
+// plugin, so that its consent page shows Hearth's domain. The site sends the
+// browser on to the port of this computer that the state begins with, see
+// apps/web/src/routes/oauth.desktop.callback.ts. Without such a state it shows a
+// page that leads back to the app.
+func hearthOAuthCallback() string { return deployment.SiteURL + "/oauth/desktop/callback" }
 
 type mcpOAuthSession struct {
 	Client oauth2.Config `json:"client"`
@@ -231,7 +231,8 @@ func (s *McpSettings) fetchMcpAuthorization(ctx context.Context, record mcpManag
 	path := "/oauth/" + rand.Text()
 	// Only the services of plugins are known to accept a callback on a domain. The
 	// administrator of another service may have to allow each domain first.
-	relayed := record.Plugin != "" && record.OAuthClient == nil
+	// A Runtime that was not built by the packaging scripts has no site.
+	relayed := deployment.SiteURL != "" && record.Plugin != "" && record.OAuthClient == nil
 	if relayed {
 		path = "/oauth/desktop/callback"
 	} else if record.OAuthClient != nil {
@@ -253,7 +254,7 @@ func (s *McpSettings) fetchMcpAuthorization(ctx context.Context, record mcpManag
 	local := "http://" + net.JoinHostPort(host, strconv.Itoa(listener.Addr().(*net.TCPAddr).Port)) + path
 	redirect := local
 	if relayed {
-		redirect = hearthOAuthCallback
+		redirect = hearthOAuthCallback()
 	}
 	var credentials *mcpOAuthSession
 	options := &auth.AuthorizationCodeHandlerConfig{
@@ -266,7 +267,7 @@ func (s *McpSettings) fetchMcpAuthorization(ctx context.Context, record mcpManag
 			if token.AccessToken == "" || !strings.EqualFold(token.Type(), "Bearer") {
 				return nil, errors.New("OAuth token is unsupported")
 			}
-			if config.ClientID == hearthOAuthClient {
+			if config.ClientID == hearthOAuthClient() {
 				// It has no secret, so its name goes into the request itself. The SDK
 				// leaves that open, and each renewal would try the wrong way first.
 				config.Endpoint.AuthStyle = oauth2.AuthStyleInParams
@@ -290,7 +291,7 @@ func (s *McpSettings) fetchMcpAuthorization(ctx context.Context, record mcpManag
 		}}
 		if relayed {
 			// Preferred over a registration where the service supports it.
-			options.ClientIDMetadataDocumentConfig = &auth.ClientIDMetadataDocumentConfig{URL: hearthOAuthClient}
+			options.ClientIDMetadataDocumentConfig = &auth.ClientIDMetadataDocumentConfig{URL: hearthOAuthClient()}
 		}
 	}
 	handler, err := auth.NewAuthorizationCodeHandler(options)
@@ -390,7 +391,7 @@ func (s *McpSettings) mcpAuthorizationCallback(ctx context.Context, listener net
 			return
 		}
 		if relayed {
-			http.Redirect(w, r, hearthOAuthCallback, http.StatusFound)
+			http.Redirect(w, r, hearthOAuthCallback(), http.StatusFound)
 		} else if code == "" {
 			http.Error(w, "Authorization canceled", http.StatusBadRequest)
 		} else {

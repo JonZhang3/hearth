@@ -28,7 +28,7 @@ You don't need an account to use Hearth, and your chats and files aren't sent to
 - **Hearth itself** goes online to check for updates, get the list of plugins, look up account usage, and show avatars and link previews.
 - **The built-in browser** connects to the sites you open. If you search in its address bar, the text goes to Google.
 
-See the [privacy notice](https://ifhearth.dev/en/privacy) for details.
+See the [privacy notice](/en/privacy) for details.
 
 ## Passwords and keys {#secrets}
 
