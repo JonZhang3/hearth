@@ -72,7 +72,7 @@ func (d *desktop) simulatorContent(ctx *n.Context, tab *c.SimulatorTab) {
 			if state.bitmap == nil {
 				d.simulatorEmpty(ctx, state)
 			} else {
-				d.simulatorScreen(ctx, state.recordingOwner, state)
+				d.simulatorScreen(ctx, state)
 				screenBuilt = true
 			}
 			if state.isBooted(state.selected) {
@@ -641,7 +641,7 @@ type simulatorZoomView struct {
 	centerX, centerY float32
 }
 
-func (d *desktop) simulatorScreen(ctx *n.Context, owner string, state *simulatorTabView) {
+func (d *desktop) simulatorScreen(ctx *n.Context, state *simulatorTabView) {
 	zoom := state.zoom[state.selected]
 	toolbarInset := state.simulatorToolbarInset()
 	viewport := n.Box(ctx).Fill().Grow(1).MinHeight(0).MinWidth(0).Clip()
@@ -672,7 +672,7 @@ func (d *desktop) simulatorScreen(ctx *n.Context, owner string, state *simulator
 						return false
 					}
 				}
-				return d.simulatorScreenInput(state, owner, event, bounds.W, bounds.H)
+				return d.simulatorScreenInput(state, event, bounds.W, bounds.H)
 			})
 			element.Draw(func(p *n.Painter, rect n.Rect) {
 				if state.bitmap != nil {
@@ -934,7 +934,7 @@ func (d *desktop) simulatorSideButtons(ctx *n.Context, state *simulatorTabView) 
 	return pressed
 }
 
-func (d *desktop) simulatorScreenInput(state *simulatorTabView, owner string, event n.InputEvent, width, height float32) bool {
+func (d *desktop) simulatorScreenInput(state *simulatorTabView, event n.InputEvent, width, height float32) bool {
 	switch event.Kind {
 	case n.InputKeyDown:
 		// The panel's shortcuts take the menu keys (simulatorShortcuts).
@@ -1315,7 +1315,7 @@ func (d *desktop) startSimulatorRecording(owner string, state *simulatorTabView,
 			input.Value = device.Name
 		}
 	}
-	d.simulatorMedia(state, "simulator.record", input, func(_ c.SimulatorResult, err error) {
+	d.simulatorMedia("simulator.record", input, func(_ c.SimulatorResult, err error) {
 		delete(state.recordingStart, id)
 		if err != nil {
 			delete(state.recording, id)
@@ -1349,7 +1349,7 @@ func (d *desktop) followSimulatorRecordingDisplay(owner string, state *simulator
 	}
 	previous := state.recordingDisplay[id]
 	state.recordingDisplay[id] = display
-	d.simulatorMedia(state, "simulator.record", c.SimulatorInput{Device: id, Owner: owner, Action: "display", Display: display}, func(_ c.SimulatorResult, err error) {
+	d.simulatorMedia("simulator.record", c.SimulatorInput{Device: id, Owner: owner, Action: "display", Display: display}, func(_ c.SimulatorResult, err error) {
 		// A turn that did not reach the Runtime is asked again.
 		if err != nil && state.recordingDisplay[id] == display {
 			state.recordingDisplay[id] = previous
@@ -1393,7 +1393,7 @@ func (d *desktop) importSimulatorFiles(id string, paths []string) {
 	})
 }
 
-func (d *desktop) simulatorMedia(state *simulatorTabView, method string, input c.SimulatorInput, complete func(c.SimulatorResult, error)) {
+func (d *desktop) simulatorMedia(method string, input c.SimulatorInput, complete func(c.SimulatorResult, error)) {
 	client := d.client
 	if method == "simulator.record" && input.Action == "stop" {
 		// A stop returns as the video is saved: converting or joining it
@@ -1483,7 +1483,7 @@ func (d *desktop) finishSimulatorRecording(owner string, state *simulatorTabView
 			mygo.RunOnMain(func() { show(bitmap) })
 		})
 	}
-	d.simulatorMedia(state, "simulator.record", c.SimulatorInput{Device: id, Owner: owner, Action: "stop"}, func(result c.SimulatorResult, err error) {
+	d.simulatorMedia("simulator.record", c.SimulatorInput{Device: id, Owner: owner, Action: "stop"}, func(result c.SimulatorResult, err error) {
 		stopped = true
 		if err == nil {
 			saved = result.Value

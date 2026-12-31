@@ -242,7 +242,7 @@ func (s *SkillCatalog) finishRemoval(ctx context.Context, paths []string) (any, 
 	if err := errors.Join(failures...); err != nil {
 		return nil, err
 	}
-	inventory, _, err := s.collect(ctx, true)
+	inventory, err := s.collect(ctx, true)
 	return inventory, err
 }
 

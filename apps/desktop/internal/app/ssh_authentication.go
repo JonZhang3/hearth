@@ -233,35 +233,3 @@ func (s *SSHAuthenticationController) Answer(accepted bool) {
 		})
 	}()
 }
-
-// SSHAuthenticationHost resolves the requesting window before pending selection
-// and the main worktree. Detached-window identity is supplied by the window owner.
-func SSHAuthenticationHost(projects []c.ProjectWithWorktrees, navigation ProjectNavigationState, presentedWorktreeID *string) string {
-	worktreeID := presentedWorktreeID
-	if worktreeID == nil {
-		worktreeID = navigation.SelectingWorktreeID
-	}
-	if worktreeID == nil && navigation.Application != nil && navigation.Application.CurrentView == "worktree" {
-		worktreeID = navigation.Application.CurrentWorktreeID
-	}
-	if worktreeID == nil {
-		return ""
-	}
-	for _, project := range projects {
-		for _, worktree := range project.Worktrees {
-			if worktree.ID != *worktreeID {
-				continue
-			}
-			if worktree.BindingID == nil || project.HostBindings == nil {
-				return ""
-			}
-			for _, binding := range *project.HostBindings {
-				if binding.ID == *worktree.BindingID && binding.Host.Kind == "ssh" && binding.Host.ConnectionProfileID != nil {
-					return *binding.Host.ConnectionProfileID
-				}
-			}
-			return ""
-		}
-	}
-	return ""
-}

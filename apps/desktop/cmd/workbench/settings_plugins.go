@@ -366,7 +366,7 @@ func (d *desktop) settingsPluginsPage(ctx *n.Context, width float32) {
 	defer d.pluginDialogs(ctx)
 	defer d.pluginSkillDialog(ctx)
 	if i := s.index(s.selected); i >= 0 {
-		d.pluginPage(ctx, s.entries[i], width)
+		d.pluginPage(ctx, s.entries[i])
 		return
 	}
 	if s.filter == "" {
@@ -383,18 +383,10 @@ func (d *desktop) settingsPluginsPage(ctx *n.Context, width float32) {
 				g.Input(&s.query, u.FieldOptions{Label: label, Placeholder: label})
 			}).Width(256).MaxWidthPercent(100)
 		})
-		filterItem := func(value, label string) u.ToggleGroupItem {
-			return u.ToggleGroupItem{Value: value, Label: label, Render: func(c *n.Context) { n.Text(c, label).FontWeight(400).SingleLine() }}
-		}
-		spacing, segmented := float32(8), false
-		t.ToggleGroupSingle(ctx, &s.filter, []u.ToggleGroupItem{filterItem("all", tr.SettingsPluginsAll()), filterItem("added", tr.SettingsPluginsAdded())}, u.ToggleGroupOptions{
-			Label: tr.SettingsPluginsFilter(), Controlled: true, Spacing: &spacing, Segmented: &segmented,
-			OnValueChange: func(next []string) {
-				if len(next) > 0 {
-					s.filter = next[0]
-				}
-			},
-		})
+		t.Tabs(ctx.Key("filter"), &s.filter, []u.TabItem{
+			{Value: "all", Label: tr.SettingsPluginsAll()},
+			{Value: "added", Label: tr.SettingsPluginsAdded()},
+		}, u.TabsOptions{Label: tr.SettingsPluginsFilter()})
 		switch {
 		case s.entries == nil && s.err != nil:
 			d.errorNotice(ctx, s.err, "userErrors.settings")

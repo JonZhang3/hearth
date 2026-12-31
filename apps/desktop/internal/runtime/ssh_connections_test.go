@@ -681,7 +681,7 @@ func TestRuntimeExitsWhenItsDesktopEndsDuringAnSSHQuestion(t *testing.T) {
 	asked := make(chan struct{})
 	done := make(chan error, 1)
 	go func() {
-		done <- ServeContext(t.Context(), manager.AskWhile(input), io.Discard, func(context.Context, c.Request) (any, error) {
+		done <- serveRequestsWithEvents(t.Context(), manager.AskWhile(input), io.Discard, func(context.Context, c.Request) (any, error) {
 			scope, err := manager.AuthenticationScope(uuid.NewString())
 			if err != nil {
 				return nil, err
@@ -692,7 +692,7 @@ func TestRuntimeExitsWhenItsDesktopEndsDuringAnSSHQuestion(t *testing.T) {
 				return nil, err
 			}
 			return nil, (<-answer).Err
-		})
+		}, nil)
 	}()
 	if _, err := io.WriteString(desktop, `{"kind":"request","id":"connect","method":"sshConnection.connect"}`+"\n"); err != nil {
 		t.Fatal(err)

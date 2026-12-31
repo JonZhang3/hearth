@@ -577,7 +577,7 @@ func antigravityPlan(directory, path string, args map[string]any) bool {
 // antigravityPlanText is the plan that a completed tool call wrote.
 func antigravityPlanText(call map[string]any) string {
 	text := chatProviderString(chatProviderObject(call, "args"), "Content")
-	for _, diff := range antigravityDiffs(call) {
+	for _, diff := range acpDiffs(call) {
 		text = chatProviderString(diff, "newText")
 	}
 	return text
@@ -593,24 +593,12 @@ func antigravityToolPath(call map[string]any) string {
 	return chatProviderString(chatProviderObject(call, "args"), "Path")
 }
 
-// antigravityDiffs are the files a tool call changed, each with its whole text
-// before and after.
-func antigravityDiffs(call map[string]any) []map[string]any {
-	var diffs []map[string]any
-	for _, raw := range historyRows(call["content"]) {
-		if part := accountObject(raw); part["type"] == "diff" {
-			diffs = append(diffs, part)
-		}
-	}
-	return diffs
-}
-
 // antigravityFileEdits are the files that a tool call changed. Antigravity tells the whole
 // file, without an old text for one that it created.
 func antigravityFileEdits(call map[string]any) []fileEdit {
 	var edits []fileEdit
 	args := chatProviderObject(call, "rawInput")
-	for _, diff := range antigravityDiffs(call) {
+	for _, diff := range acpDiffs(call) {
 		edit := fileEdit{Path: chatProviderString(diff, "path"), Before: new(chatProviderString(diff, "oldText"))}
 		if text, ok := diff["newText"].(string); ok {
 			edit.After = &text

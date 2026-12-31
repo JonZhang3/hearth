@@ -53,7 +53,7 @@ func (d *desktop) browserProfileBase(key browserKey, page *browserPage) string {
 	switch d.browserCookiePolicy() {
 	case app.BrowserCookiesShared:
 		// Every host answers to localhost, so their cookies stay apart.
-		if host := d.browserHost(key.worktree); host != "" {
+		if host := d.worktreeSSHProfile(key.worktree); host != "" {
 			return fmt.Sprintf("%s%x", hostBrowserProfile, sha256.Sum256([]byte(host)))
 		}
 		return sharedBrowserProfile
@@ -91,19 +91,11 @@ func (d *desktop) browserStorageProfile(key browserKey, page *browserPage) strin
 	return browserProfileName(base, b.ProfileVersion(d.browser.profileVersions, base))
 }
 
-// browserHost names the SSH host a Worktree's pages browse from, or is empty.
-func (d *desktop) browserHost(worktree string) string {
-	if host, ok := d.chatWorktreeHost(worktree); ok && host.Kind == "ssh" && host.ConnectionProfileID != nil {
-		return *host.ConnectionProfileID
-	}
-	return ""
-}
-
 // browserGuestProfile is the profile a guest opens with: its storage, and for a
 // page in an SSH host's Worktree the network where localhost is that host.
 func (d *desktop) browserGuestProfile(key browserKey, page *browserPage) (string, error) {
 	storage := d.browserStorageProfile(key, page)
-	host := d.browserHost(key.worktree)
+	host := d.worktreeSSHProfile(key.worktree)
 	if host == "" {
 		_, worktree := d.worktreeByID(key.worktree)
 		known, ok := d.chatWorktreeHost(key.worktree)

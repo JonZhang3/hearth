@@ -208,10 +208,6 @@ func (service *ChatService) ReadChatSnapshotEvent(id string) (c.RuntimeEvent, er
 	return chatSnapshotEvent(snapshot), nil
 }
 
-func (service *ChatService) CreateTab(input c.ChatTabCreateInput) (*c.ChatTabCreateResult, error) {
-	return service.createTab(context.Background(), input)
-}
-
 func (service *ChatService) createTab(ctx context.Context, input c.ChatTabCreateInput) (*c.ChatTabCreateResult, error) {
 	if input.WorktreeID == "" || !input.Landing && (input.TabID == "" || input.TargetGroupID == "") {
 		return nil, errors.New("Chat requires Worktree, Tab and group identities")
@@ -470,6 +466,15 @@ func (service *ChatService) reusableDraft() (*c.ChatTabCreateResult, error) {
 	return &c.ChatTabCreateResult{ChatView: session, Snapshot: snapshot}, nil
 }
 
+// handleInput decodes a request's input and runs the operation it asks for.
+func handleInput[In, Out any](ctx context.Context, request c.Request, run func(context.Context, In) (Out, error)) (any, error) {
+	var input In
+	if err := json.Unmarshal(request.Params, &input); err != nil {
+		return nil, err
+	}
+	return run(ctx, input)
+}
+
 // Handle exposes migrated Chat RPC methods and the native Composer catalog
 // projection. Unsupported operations fail rather than reporting placeholder success.
 func (service *ChatService) Handle(ctx context.Context, request c.Request) (any, error) {
@@ -514,24 +519,12 @@ func (service *ChatService) Handle(ctx context.Context, request c.Request) (any,
 		return service.suggestMessage(ctx, input)
 	case "chat.thread.compact":
 		return service.startComposerCompaction(identity.ThreadID)
-	case "chat.history.readFile", "chat.history.listFiles":
-		var input c.HistoryFileRequest
-		if err := json.Unmarshal(request.Params, &input); err != nil {
-			return nil, err
-		}
-		return service.historyFiles(ctx, input, request.Method == "chat.history.listFiles")
+	case "chat.history.readFile":
+		return handleInput(ctx, request, service.historyFile)
 	case "chat.history.readToolImage":
-		var input c.ChatToolImageRead
-		if err := json.Unmarshal(request.Params, &input); err != nil {
-			return nil, err
-		}
-		return service.readCodexToolImage(ctx, input)
+		return handleInput(ctx, request, service.readCodexToolImage)
 	case "chat.history.readCodexImage":
-		var input c.CodexHistoryImageRead
-		if err := json.Unmarshal(request.Params, &input); err != nil {
-			return nil, err
-		}
-		return service.readCodexHistoryImage(ctx, input)
+		return handleInput(ctx, request, service.readCodexHistoryImage)
 	case "chat.attachments.readImage":
 		var input c.ChatImageReadInput
 		if err := json.Unmarshal(request.Params, &input); err != nil {
@@ -545,11 +538,7 @@ func (service *ChatService) Handle(ctx context.Context, request c.Request) (any,
 		}
 		return service.chatAttachmentState(input.ThreadID, input.Image), nil
 	case "chat.attachments.readImageChunk":
-		var input c.ChatImageChunkInput
-		if err := json.Unmarshal(request.Params, &input); err != nil {
-			return nil, err
-		}
-		return service.readChatImageChunk(ctx, input)
+		return handleInput(ctx, request, service.readChatImageChunk)
 	case c.ChatAttachmentUploadChunkMethod:
 		var input c.ChatAttachmentUploadChunk
 		if err := json.Unmarshal(request.Params, &input); err != nil {
@@ -557,11 +546,7 @@ func (service *ChatService) Handle(ctx context.Context, request c.Request) (any,
 		}
 		return nil, service.uploadAttachmentChunk(input)
 	case c.ChatAttachmentUploadBeginMethod:
-		var input c.ChatAttachmentUploadBegin
-		if err := json.Unmarshal(request.Params, &input); err != nil {
-			return nil, err
-		}
-		return service.beginAttachmentUpload(ctx, input)
+		return handleInput(ctx, request, service.beginAttachmentUpload)
 	case c.ChatAttachmentUploadCancelMethod:
 		var input c.ChatAttachmentUploadBegin
 		if err := json.Unmarshal(request.Params, &input); err != nil {
@@ -581,11 +566,7 @@ func (service *ChatService) Handle(ctx context.Context, request c.Request) (any,
 		}
 		return nil, service.finishAttachmentBatch(input)
 	case "chat.attachments.importLocal":
-		var input c.ChatLocalAttachmentImport
-		if err := json.Unmarshal(request.Params, &input); err != nil {
-			return nil, err
-		}
-		return service.importLocalAttachment(ctx, input)
+		return handleInput(ctx, request, service.importLocalAttachment)
 	case c.ChatAttachmentProgressMethod:
 		var input c.ChatAttachmentProgressInput
 		if err := json.Unmarshal(request.Params, &input); err != nil {
@@ -711,11 +692,7 @@ func (service *ChatService) Handle(ctx context.Context, request c.Request) (any,
 		}
 		return service.DeleteArchived(ctx, input), nil
 	case "chat.manage":
-		var input c.ChatManageInput
-		if err := json.Unmarshal(request.Params, &input); err != nil {
-			return nil, err
-		}
-		return service.Manage(ctx, input)
+		return handleInput(ctx, request, service.Manage)
 	case "chat.tab.open":
 		var input c.ChatTabOpenInput
 		if err := json.Unmarshal(request.Params, &input); err != nil {
@@ -723,11 +700,7 @@ func (service *ChatService) Handle(ctx context.Context, request c.Request) (any,
 		}
 		return service.OpenTab(input)
 	case "chat.tab.create":
-		var input c.ChatTabCreateInput
-		if err := json.Unmarshal(request.Params, &input); err != nil {
-			return nil, err
-		}
-		return service.createTab(ctx, input)
+		return handleInput(ctx, request, service.createTab)
 	case "chat.thread.get":
 		if identity.ThreadID == "" {
 			return nil, errors.New("Thread identity required")
@@ -803,48 +776,12 @@ func (service *ChatService) Handle(ctx context.Context, request c.Request) (any,
 			return nil, err
 		}
 		return service.publish(thread.ID)
-	case "chat.thread.states":
-		var input struct {
-			ThreadIDs []string `json:"threadIds"`
-		}
-		if err := json.Unmarshal(request.Params, &input); err != nil {
-			return nil, err
-		}
-		if len(input.ThreadIDs) > 200 {
-			return nil, errors.New("too many Threads")
-		}
-		values := []c.ChatThread{}
-		for _, id := range input.ThreadIDs {
-			snapshot, err := service.storage.ReadChatSnapshot(id, 1, nil)
-			if err != nil {
-				return nil, err
-			}
-			values = append(values, snapshot.Thread)
-		}
-		return values, nil
 	case "chat.branch.create":
-		var input chatForkInput
-		if err := json.Unmarshal(request.Params, &input); err != nil {
-			return nil, err
-		}
-		return service.forkReply(ctx, input)
+		return handleInput(ctx, request, service.forkReply)
 	case c.ChatSideCreateMethod:
-		var input c.ChatSideCreateInput
-		if err := json.Unmarshal(request.Params, &input); err != nil {
-			return nil, err
-		}
-		return service.CreateSideChat(ctx, input)
-	case c.ChatSideDetachMethod:
-		if identity.ThreadID == "" {
-			return nil, errors.New("side chat identity required")
-		}
-		return service.DetachSideChat(identity.ThreadID)
+		return handleInput(ctx, request, service.CreateSideChat)
 	case c.ChatRewindMethod:
-		var input c.ChatRewindInput
-		if err := json.Unmarshal(request.Params, &input); err != nil {
-			return nil, err
-		}
-		return service.RewindChat(ctx, input)
+		return handleInput(ctx, request, service.RewindChat)
 	case "chat.editDraft.update":
 		var input c.ChatEditDraftUpdateInput
 		if err := json.Unmarshal(request.Params, &input); err != nil {

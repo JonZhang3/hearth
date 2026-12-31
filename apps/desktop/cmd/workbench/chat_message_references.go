@@ -256,7 +256,7 @@ func (d *desktop) chatInlineChat(ctx *n.Context, state *chatMarkdownState, refer
 		}
 		t.Tooltip(ctx, link, reference.Label)
 	}
-	d.chatInlinePill(ctx, link, d.composerPill(reference.Label, "", icons.Get(chatReferenceIcon, false), surface, foreground, icon, 300))
+	d.chatInlinePill(ctx, link, d.composerPill(reference.Label, "", icons.Get(chatReferenceIcon, false), surface, foreground, icon))
 	if link.Clicked() && source.chat != nil {
 		d.openSidebarChat(c.ChatSummary{Kind: "chat", ThreadID: source.chat.ThreadID, WorktreeID: source.chat.WorktreeID})
 	}
@@ -276,7 +276,7 @@ func (d *desktop) chatInlinePlugin(ctx *n.Context, state *chatMarkdownState, ref
 		surface = surface.MixOklab(foreground, .06)
 	}
 	mark, brand := d.pluginGlyph(reference.PluginID, foreground)
-	d.chatInlinePill(ctx, link, d.composerPill(reference.Label, "", mark, surface, foreground, brand, 300))
+	d.chatInlinePill(ctx, link, d.composerPill(reference.Label, "", mark, surface, foreground, brand))
 	if link.Clicked() {
 		d.showPlugin(ctx, reference.PluginID)
 	}
@@ -291,7 +291,7 @@ func (d *desktop) chatInlineAgent(ctx *n.Context, state *chatMarkdownState, refe
 	}
 	mark, color := d.referenceMark(reference, foreground)
 	name, detail := d.agentLabel(reference)
-	d.chatInlinePill(ctx, n.Text(ctx, "").Label(reference.Label), d.composerPill(name, detail, mark, surface, foreground, color, 300))
+	d.chatInlinePill(ctx, n.Text(ctx, "").Label(reference.Label), d.composerPill(name, detail, mark, surface, foreground, color))
 }
 
 // chatInlinePill puts a pill into the line of text that link is part of. The box

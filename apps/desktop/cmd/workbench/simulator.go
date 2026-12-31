@@ -609,7 +609,7 @@ func (d *desktop) shutdownSelectedSimulator(state *simulatorTabView) {
 	for _, view := range d.simulators {
 		d.finishSimulatorRecording(view.recordingOwner, view, id)
 	}
-	d.simulatorMedia(state, "simulator.shutdownDevice", c.SimulatorInput{Device: id}, func(_ c.SimulatorResult, err error) {
+	d.simulatorMedia("simulator.shutdownDevice", c.SimulatorInput{Device: id}, func(_ c.SimulatorResult, err error) {
 		state.shuttingDown = false
 		if err == nil {
 			for _, view := range d.simulators {

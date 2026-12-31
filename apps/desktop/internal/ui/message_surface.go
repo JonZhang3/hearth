@@ -128,11 +128,3 @@ func (t *Theme) MessageBubbleContent(ctx *n.Context, scope MessageContext, o Mes
 	}
 	return root
 }
-
-func (t *Theme) MessageBubbleGroup(ctx *n.Context, compact bool) n.Element {
-	gap := float32(12)
-	if compact {
-		gap = 6
-	}
-	return n.Column(ctx).FillWidth().Gap(gap)
-}

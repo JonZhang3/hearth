@@ -176,7 +176,7 @@ func (d *desktop) sourceChatDetails(ctx *n.Context, worktree string, p chatDetai
 			if connection.Status == "error" {
 				color = t.Tokens.Color("destructive")
 			}
-			n.Text(ctx, d.worktreeSSHStatusLabel(connection.Status)).Shrink(0).Role(n.RoleStatus).TextColor(color)
+			n.Text(ctx, d.sshStatusLabel(connection.Status)).Shrink(0).Role(n.RoleStatus).TextColor(color)
 		}
 	})
 	var note i18n.UserMessage

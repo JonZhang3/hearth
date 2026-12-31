@@ -12,7 +12,6 @@ const SourceControlRemoteTimeout = 120 * time.Second
 type SourceControlRequest struct {
 	Selection         *SourceControlHistorySelection `json:"selection,omitempty"`
 	Scope             *SourceControlHistoryScope     `json:"scope,omitempty"`
-	Refs              []string                       `json:"refs,omitempty"`
 	ThreadID          string                         `json:"threadId,omitempty"`
 	TurnIDs           []string                       `json:"turnIds,omitempty"`
 	IncludeDivergence *bool                          `json:"includeDivergence,omitempty"`
@@ -218,7 +217,7 @@ type SourceControlRemoteResult struct {
 
 func IsSourceControlMethod(method string) bool {
 	switch method {
-	case "git.status", "git.diff", "git.turnDiffFiles", "git.exportPatch", "git.change", "git.commit", "git.branch", "git.createTag", "git.recover", "git.history", "git.historyContext", "git.historyAuthors", "git.historyCount", "git.commitFiles", "git.branches", "git.branchDivergence", "git.turnChanges", "git.compare", "git.remotes", "git.remote":
+	case "git.status", "git.diff", "git.turnDiffFiles", "git.exportPatch", "git.change", "git.commit", "git.branch", "git.createTag", "git.recover", "git.history", "git.historyContext", "git.commitFiles", "git.branches", "git.turnChanges", "git.compare", "git.remotes", "git.remote":
 		return true
 	}
 	return false
@@ -318,12 +317,10 @@ func parseSourceControlResult(method string, raw json.RawMessage) (any, error) {
 		result = new(SourceControlDiff)
 	case "git.exportPatch":
 		result = new(SourceControlPatch)
-	case "git.history", "git.historyAuthors", "git.historyCount":
+	case "git.history":
 		result = new(SourceControlHistory)
 	case "git.historyContext":
 		result = new(SourceControlHistoryContext)
-	case "git.branchDivergence":
-		result = new([]SourceControlBranchDivergence)
 	case "git.turnChanges":
 		result = new([]SourceControlTurnSummary)
 	case "git.commitFiles":
@@ -374,14 +371,6 @@ type SourceControlHistoryDivergence struct {
 	MergeBase *string                       `json:"mergeBase"`
 	Ahead     int                           `json:"ahead"`
 	Behind    int                           `json:"behind"`
-}
-type SourceControlBranchDivergence struct {
-	FullName       string  `json:"fullName"`
-	Target         *string `json:"target"`
-	UpstreamTarget *string `json:"upstreamTarget"`
-	Ahead          *int    `json:"ahead"`
-	Behind         *int    `json:"behind"`
-	Unavailable    bool    `json:"unavailable"`
 }
 type SourceControlTurnSummary struct {
 	TurnID string              `json:"turnId"`

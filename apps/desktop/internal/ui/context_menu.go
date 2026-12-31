@@ -575,7 +575,7 @@ func (t *Theme) contextMenu(c *n.Context, s *ContextMenuState, trigger n.Element
 	}
 	t.advancePopupMotion(c, &s.popupMotion, s.Open)
 	if popup.Valid() {
-		t.paintPopupMotion(c, popup, shadow, &s.popupMotion, RadiusXL, "floating")
+		t.paintPopupMotion(c, popup, shadow, &s.popupMotion, RadiusXL)
 	} else {
 		s.exitBuilt = t.contextMenuExit(c, s)
 	}
@@ -649,7 +649,7 @@ func (t *Theme) contextMenuExit(c *n.Context, s *ContextMenuState) bool {
 		panel := n.Column(c).Key(s).Absolute().Left(s.bounds.X).Top(s.bounds.Y).IgnoreInput(true).AccessHidden(true)
 		t.contextSurface(c, panel, s)
 		panel.Size(s.bounds.W, s.bounds.H)
-		t.paintPopupMotion(c, panel, shadow, &s.popupMotion, RadiusXL, "floating")
+		t.paintPopupMotion(c, panel, shadow, &s.popupMotion, RadiusXL)
 		panel.Children(func() {
 			t.contextMenuSections(c, s, s.actions, s.footer, func(actions []ContextMenuAction) {
 				for _, action := range actions {

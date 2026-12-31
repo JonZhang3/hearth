@@ -195,11 +195,6 @@ func PrepareDataRoot(root string) (string, error) {
 	return filepath.EvalSymlinks(root)
 }
 
-// Start starts the packaged browser on the UI thread using a prepared cache directory.
-func Start(preparedRoot string) (Engine, error) {
-	return StartWithLanguage(preparedRoot, LanguageFor("en"))
-}
-
 // StartWithLanguage sets the engine locale and browser language before creating tabs.
 func StartWithLanguage(preparedRoot string, language Language) (Engine, error) {
 	return start(preparedRoot, language)

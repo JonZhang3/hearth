@@ -15,11 +15,7 @@ const SSHInteractiveTimeout = 15 * time.Minute
 func (client *Client) ListSSHConnections(ctx context.Context) ([]c.SSHConnectionState, error) {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	var raw json.RawMessage
-	if err := client.Request(ctx, "sshConnection.list", struct{}{}, &raw); err != nil {
-		return nil, err
-	}
-	return c.ParseSSHConnectionStates(raw)
+	return requestParsed(ctx, client, "sshConnection.list", struct{}{}, c.ParseSSHConnectionStates)
 }
 func (client *Client) ConnectSSH(ctx context.Context, id string) (*c.SSHConnectionState, error) {
 	return client.connectSSH(ctx, "sshConnection.connect", id)
@@ -40,11 +36,7 @@ func (client *Client) connectSSH(ctx context.Context, method, id string) (*c.SSH
 	}
 	ctx, cancel := context.WithTimeout(ctx, SSHInteractiveTimeout)
 	defer cancel()
-	var raw json.RawMessage
-	if err := client.Request(ctx, method, input, &raw); err != nil {
-		return nil, err
-	}
-	return c.ParseSSHConnectionState(raw)
+	return requestParsed(ctx, client, method, input, c.ParseSSHConnectionState)
 }
 func (client *Client) DisconnectSSH(ctx context.Context, id string) error {
 	input := struct {
@@ -64,32 +56,4 @@ func (client *Client) DisconnectSSH(ctx context.Context, id string) error {
 		return errors.New("invalid SSH disconnect result")
 	}
 	return nil
-}
-func (owner *Connection) ListSSHConnections(ctx context.Context) ([]c.SSHConnectionState, error) {
-	client, err := owner.Require(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return client.ListSSHConnections(ctx)
-}
-func (owner *Connection) ConnectSSH(ctx context.Context, id string) (*c.SSHConnectionState, error) {
-	client, err := owner.Require(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return client.ConnectSSH(ctx, id)
-}
-func (owner *Connection) TrustSSHHostKey(ctx context.Context, id string) (*c.SSHConnectionState, error) {
-	client, err := owner.Require(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return client.TrustSSHHostKey(ctx, id)
-}
-func (owner *Connection) DisconnectSSH(ctx context.Context, id string) error {
-	client, err := owner.Require(ctx)
-	if err != nil {
-		return err
-	}
-	return client.DisconnectSSH(ctx, id)
 }

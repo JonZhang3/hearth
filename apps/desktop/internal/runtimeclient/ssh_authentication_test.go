@@ -9,24 +9,6 @@ import (
 	"time"
 )
 
-// Replaced Runtime events must not close or replace authentication owned by the
-// new Runtime, even when an old event callback was already queued.
-func TestSSHConnectionRejectsReplacedRuntimeEvents(t *testing.T) {
-	owner := NewConnection()
-	defer owner.Close()
-	old, current := &Client{}, &Client{}
-	owner.client = current
-	var received []string
-	stop := owner.OnSSHConnectionEvent(func(event c.SSHConnectionEvent) { received = append(received, event.ID) })
-	owner.notifySSH(old, c.SSHConnectionEvent{Type: "ssh.prompt.closed", ID: "old"})
-	owner.notifySSH(current, c.SSHConnectionEvent{Type: "ssh.prompt.closed", ID: "current"})
-	stop()
-	owner.notifySSH(current, c.SSHConnectionEvent{Type: "ssh.prompt.closed", ID: "unmounted"})
-	if len(received) != 1 || received[0] != "current" {
-		t.Fatalf("authentication event ownership lost: %v", received)
-	}
-}
-
 func sshAuthenticationRuntimeFixture([]string) int {
 	bus, _ := hearthruntime.NewRuntimeEventBus("ssh-child")
 	defer bus.Close()

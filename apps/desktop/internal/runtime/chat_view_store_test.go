@@ -243,17 +243,13 @@ func savedDraft(t *testing.T, storage *memorySessionStorage, id string) string {
 }
 
 // A Chat view's durable binding cannot be changed by a delayed or stale update;
-// failed requests must leave the session-cleanup index and durable owner intact.
+// failed requests must leave the durable owner intact.
 func TestSessionStoreRejectsChatRebinding(t *testing.T) {
 	t.Parallel()
 	store, storage, _ := newSessionFixture(t)
 	initial := sessionChat(t, "worktree", "original")
 	if err := storage.SaveChatViewSnapshots([]*c.ChatView{initial}); err != nil {
 		t.Fatal(err)
-	}
-	ids, err := store.ListOpenChatThreadIDs()
-	if err != nil || !slices.Equal(ids, []string{"original"}) {
-		t.Fatalf("missing original owner: %v %v", ids, err)
 	}
 	for _, mutate := range []func(*c.ChatTab){func(tab *c.ChatTab) { tab.ThreadID = "other" }, func(tab *c.ChatTab) { tab.WorktreeID = "other" }} {
 		next, err := store.GetWorktree("worktree")
@@ -270,9 +266,8 @@ func TestSessionStoreRejectsChatRebinding(t *testing.T) {
 	if err := store.Flush(); err != nil {
 		t.Fatal(err)
 	}
-	ids, err = store.ListOpenChatThreadIDs()
-	if err != nil || !slices.Equal(ids, []string{"original"}) || storage.worktrees["worktree"].Tabs[0].(*c.ChatTab).ThreadID != "original" {
-		t.Fatal("failed update changed cleanup or persistence ownership")
+	if storage.worktrees["worktree"].Tabs[0].(*c.ChatTab).ThreadID != "original" {
+		t.Fatal("failed update changed persistence ownership")
 	}
 }
 
@@ -301,25 +296,10 @@ func TestSessionStoreBoundsDraftDurabilityAndSnapshotOwnership(t *testing.T) {
 	}
 }
 
-// A committed archive/adoption supersedes queued state. Removing a worktree
-// clears pending writes without recreating deleted data.
-func TestSessionStoreAdoptionAndRemovalCannotResurrectState(t *testing.T) {
+// Removing a worktree clears pending writes without recreating deleted data.
+func TestSessionStoreRemovalCannotResurrectState(t *testing.T) {
 	t.Parallel()
 	store, storage, clock := newSessionFixture(t)
-	if _, err := store.UpdateWorktree(sessionDraft(t, "worktree", "old pending")); err != nil {
-		t.Fatal(err)
-	}
-	adopted := sessionDraft(t, "worktree", "committed transaction")
-	if err := storage.SaveChatViewSnapshots([]*c.ChatView{adopted}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := store.AdoptPersistedWorktree(adopted); err != nil {
-		t.Fatal(err)
-	}
-	clock.advance(6 * time.Second)
-	if savedDraft(t, storage, "worktree") != "committed transaction" {
-		t.Fatal("old queued state overwrote committed transaction")
-	}
 	if _, err := store.UpdateWorktree(sessionDraft(t, "worktree", "removed pending")); err != nil {
 		t.Fatal(err)
 	}

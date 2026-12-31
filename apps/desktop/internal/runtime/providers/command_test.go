@@ -112,7 +112,7 @@ func TestProviderCommandPreservesLaunchOwnership(t *testing.T) {
 	t.Setenv("AMBIENT_PROVIDER_SECRET", "private-other-account")
 	literal := `$(touch unwanted); "quoted" & value`
 	args := []string{"-test.run=^TestProviderCommandChild$", "--", "provider-command-child", "arguments", literal}
-	output, err := RunSelectedCommand(Executable{Path: binary}, args, CommandOptions{Cwd: root, Env: []string{"SELECTED=owned"}, Timeout: 5 * time.Second, MaxBuffer: 4096})
+	output, err := RunCommand(binary, args, CommandOptions{Cwd: root, Env: []string{"SELECTED=owned"}, Timeout: 5 * time.Second, MaxBuffer: 4096})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -129,7 +129,7 @@ func TestProviderCommandPreservesLaunchOwnership(t *testing.T) {
 	if reply.Selected != "owned" || reply.Ambient != "" || len(reply.Args) != 1 || reply.Args[0] != literal || actualRoot == nil || childRoot == nil || !os.SameFile(actualRoot, childRoot) {
 		t.Fatal("launch ownership changed", reply)
 	}
-	output, err = RunSelectedCommand(Executable{Path: binary}, []string{"-test.run=^TestProviderCommandChild$", "--", "provider-command-child", "failure"}, CommandOptions{Cwd: root, Timeout: 5 * time.Second, MaxBuffer: 1024})
+	output, err = RunCommand(binary, []string{"-test.run=^TestProviderCommandChild$", "--", "provider-command-child", "failure"}, CommandOptions{Cwd: root, Timeout: 5 * time.Second, MaxBuffer: 1024})
 	if err == nil || output.Stdout != "partial progress" || output.Stderr != "recoverable diagnostic" {
 		t.Fatal("failed process lost diagnostics", output, err)
 	}

@@ -63,7 +63,7 @@ func openAntigravityHistory(config c.ProviderInstanceConfig, env map[string]stri
 			if err := start(ctx); err != nil {
 				return result, err
 			}
-			updates, err := process.load(ctx, cwd, session.id)
+			updates, err := process.replay(ctx, session.id, process.sessionParams(cwd))
 			if err != nil {
 				return result, err
 			}
@@ -110,7 +110,7 @@ func (t *historyTranscript) decodeAntigravityHistory(updates []map[string]any, d
 		}
 		switch kind {
 		case "session_info_update":
-			if title := limitHistoryText(chatProviderString(update, "title"), 160); title != "" {
+			if title := limitText(chatProviderString(update, "title"), 160); title != "" {
 				t.session.Title = title
 			}
 		case "agent_thought_chunk", "agent_message_chunk":

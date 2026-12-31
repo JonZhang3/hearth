@@ -29,9 +29,3 @@ type FileDraftRef struct {
 	RelativePath string            `json:"relativePath"`
 	DiskBaseline *FileDiskBaseline `json:"diskBaseline,omitempty"`
 }
-
-// GitRefChange carries a remote ref rename, or removal when To is nil.
-type GitRefChange struct {
-	From string  `json:"from"`
-	To   *string `json:"to"`
-}

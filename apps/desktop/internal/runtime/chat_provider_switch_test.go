@@ -686,7 +686,7 @@ func newSwitchFixture(t *testing.T, standIns ...switchStandIn) *switchFixture {
 		}
 		configs = append(configs, config)
 	}
-	registry, err := NewProviderRegistryState(f.storage, configs, "en")
+	registry, err := newProviderRegistryState(f.storage, configs, "en", nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -719,7 +719,7 @@ func newSwitchFixture(t *testing.T, standIns ...switchStandIn) *switchFixture {
 }
 
 func (f *switchFixture) configure(to switchStandIn) error {
-	_, err := f.service.UpdateConfiguration(c.ChatThreadConfigurationInput{ThreadID: "chat", ProviderInstanceID: to.id(), ModelID: to.model})
+	_, err := f.service.updateConfiguration(context.Background(), c.ChatThreadConfigurationInput{ThreadID: "chat", ProviderInstanceID: to.id(), ModelID: to.model})
 	return err
 }
 

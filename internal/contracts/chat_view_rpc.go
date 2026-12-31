@@ -1,8 +1,9 @@
 package contracts
 
-import "fmt"
-
-import "encoding/json"
+import (
+	"encoding/json"
+	"fmt"
+)
 
 func ParseChatViewGetInput(data []byte) (string, error) {
 	id, _, err := ParseChatViewGetAllInput(data)

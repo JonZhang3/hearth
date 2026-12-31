@@ -16,10 +16,6 @@ const (
 // ChatSideCreateMethod forks a side chat from a parent Chat.
 const ChatSideCreateMethod = "chat.side.create"
 
-// ChatSideDetachMethod turns a side chat into a top-level Chat of its own.
-// Its input is the side chat's {"threadId"}.
-const ChatSideDetachMethod = "chat.side.detach"
-
 // ChatSideCreateInput identifies the parent Chat. OperationID becomes the side
 // chat's Thread ID, so a retried request resolves to the same side chat.
 type ChatSideCreateInput struct {

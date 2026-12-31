@@ -55,26 +55,3 @@ func OrderedProviderConfigs(configs []c.ProviderInstanceConfig, locale string) (
 	})
 	return ordered, nil
 }
-
-// ProviderSettingsList projects one consistently captured registry state. The
-// caller owns config loading and snapshot capture; callbacks retain adapter and
-// maintenance ownership and must not replace absent state with invented data.
-func ProviderSettingsList(configs []c.ProviderInstanceConfig, state ProviderSelectionView, locale string, checking func(c.ProviderInstanceConfig) (*c.ProviderSnapshot, error), maintenance func(c.ProviderInstanceConfig, *string) (c.ProviderMaintenanceInfo, error)) ([]c.ProviderSettingsEntry, error) {
-	entries := make([]c.ProviderSettingsEntry, 0, len(configs))
-	ordered, err := OrderedProviderConfigs(configs, locale)
-	if err != nil {
-		return nil, err
-	}
-	for _, config := range ordered {
-		current := ProviderSelectionEntry{InstanceID: config.InstanceID, Enabled: config.Enabled}
-		if captured := state.find(config.InstanceID); captured != nil {
-			current = *captured
-		}
-		entry, err := ProviderSettingsEntryProjection(config, current, checking, maintenance)
-		if err != nil {
-			return nil, err
-		}
-		entries = append(entries, *entry)
-	}
-	return entries, nil
-}

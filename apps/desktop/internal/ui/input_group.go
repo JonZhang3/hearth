@@ -113,18 +113,6 @@ func (g *InputGroupContent) Input(value *string, o FieldOptions) n.Element {
 	}
 	return g.control
 }
-func (g *InputGroupContent) Textarea(value *string, o FieldOptions) n.Element {
-	o.Bare = true
-	o.Disabled = o.Disabled || g.options.Disabled
-	o.Invalid = o.Invalid || g.options.Invalid
-	g.control = g.theme.Textarea(g.ctx, value, o).Grow(1).MinWidth(0).NoShadow().Radius(0)
-	if g.options.Block {
-		g.control.Grow(0)
-	} else {
-		g.control.Width(0)
-	}
-	return g.control
-}
 func (g *InputGroupContent) Addon(align InputGroupAlign, content func()) n.Element {
 	e := n.Row(g.ctx).Shrink(0).AlignItems(n.Center).Justify(n.Center).Gap(8).PaddingY(6).FontSize(g.theme.UIFontSize).FontWeight(500).TextColor(g.theme.Tokens.Color("muted-foreground")).Role(n.RoleGroup)
 	switch align {
@@ -143,9 +131,6 @@ func (g *InputGroupContent) Addon(align InputGroupAlign, content func()) n.Eleme
 	return e
 }
 
-func (t *Theme) InputGroupText(ctx *n.Context, text string) n.Element {
-	return n.Row(ctx).Gap(8).FontSize(t.UIFontSize).TextColor(t.Tokens.Color("muted-foreground")).Children(func() { n.Text(ctx, text) })
-}
 func (t *Theme) InputGroupButton(ctx *n.Context, o ButtonOptions) n.Element {
 	if o.Variant == "" {
 		o.Variant = ButtonGhost

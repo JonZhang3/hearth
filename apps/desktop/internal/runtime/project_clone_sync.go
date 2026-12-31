@@ -180,22 +180,6 @@ func gitClone(ctx context.Context, remote, destination string, progress func(str
 	return nil
 }
 
-// Sync reads the folders of a Project again. It preserves the Project's identity
-// even when Git reports a different canonical main-worktree path, and can't
-// replace a remote binding with local discovery.
-func (p *ProjectAdder) Sync(ctx context.Context, id string) (*c.ProjectWithWorktrees, error) {
-	project, folders, err := p.localFolders(id)
-	if err != nil {
-		return nil, err
-	}
-	for i := range folders {
-		if err := p.syncFolder(ctx, *project, &folders[i]); err != nil {
-			return nil, err
-		}
-	}
-	return p.projectWithWorktrees(id)
-}
-
 // localFolders reads a stored Project with its folders on this computer, of
 // which there is at least one.
 func (p *ProjectAdder) localFolders(id string) (*c.Project, []c.ProjectHostBinding, error) {

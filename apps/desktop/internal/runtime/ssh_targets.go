@@ -118,11 +118,3 @@ func (m *SSHTargetManager) ResolveExecutionTarget(ctx context.Context, id string
 	}
 	return execution, config, nil
 }
-func (m *SSHTargetManager) Resolve(ctx context.Context, id string) (*c.SSHResolvedConfig, error) {
-	_, config, err := m.ResolveExecutionTarget(ctx, id)
-	return config, err
-}
-func (m *SSHTargetManager) ExecutionTarget(ctx context.Context, id string) (SSHExecutionTarget, error) {
-	target, _, err := m.ResolveExecutionTarget(ctx, id)
-	return target, err
-}

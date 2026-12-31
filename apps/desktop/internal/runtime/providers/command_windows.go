@@ -15,15 +15,6 @@ import (
 	"github.com/JonZhang3/hearth/apps/desktop/internal/runtime/processes"
 )
 
-// RunSelectedCommand launches an already resolved executable without a shell.
-// Too much output or the timeout ends it with everything it started.
-func RunSelectedCommand(selected Executable, args []string, options CommandOptions) (CommandOutput, error) {
-	if !filepath.IsAbs(selected.Path) {
-		return CommandOutput{}, errors.New("absolute selected executable and working directory required")
-	}
-	return RunCommand(selected.Path, args, options)
-}
-
 // RunCommand finds name in the owned environment and runs it.
 func RunCommand(name string, args []string, options CommandOptions) (CommandOutput, error) {
 	if name == "" || !filepath.IsAbs(options.Cwd) {

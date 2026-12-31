@@ -56,7 +56,7 @@ func (d *desktop) pluginBlock(ctx *n.Context, key, title string, content func())
 }
 
 // pluginPage shows one plugin and everything the user can do with it.
-func (d *desktop) pluginPage(ctx *n.Context, plugin c.ServicePlugin, width float32) {
+func (d *desktop) pluginPage(ctx *n.Context, plugin c.ServicePlugin) {
 	s, t, tr := &d.settings.plugins, d.theme, d.tr
 	n.Column(ctx.Key("plugin-" + plugin.ID)).FillWidth().Gap(28).Children(func() {
 		n.Column(ctx).FillWidth().Gap(20).Children(func() {

@@ -31,13 +31,12 @@ type pendingSSHQuestion struct {
 // and explicit operation scopes. The SSH connection manager must close a scope
 // when its connection is replaced or detached; scopes never transfer ownership.
 type SSHPromptManager struct {
-	mu         sync.Mutex
-	events     *RuntimeEventBus
-	closed     bool
-	scopes     map[*SSHAuthenticationScope]bool
-	pending    []*pendingSSHQuestion
-	effects    []func()
-	delivering bool
+	mu      sync.Mutex
+	events  *RuntimeEventBus
+	closed  bool
+	scopes  map[*SSHAuthenticationScope]bool
+	pending []*pendingSSHQuestion
+	effects effectQueue
 }
 type SSHAuthenticationScope struct {
 	manager          *SSHPromptManager
@@ -93,7 +92,7 @@ func (s *SSHAuthenticationScope) Ask(question SSHQuestion) (<-chan SSHAnswerResu
 	pending := &pendingSSHQuestion{prompt: *event.Prompt, result: make(chan SSHAnswerResult, 1)}
 	m.pending = append(m.pending, pending)
 	pending.timer = time.AfterFunc(180*time.Second, func() { m.expire(pending) })
-	m.effects = append(m.effects, func() { m.publish(event) })
+	m.effects.add(func() { m.publish(event) })
 	m.mu.Unlock()
 	m.drain()
 	return pending.result, nil
@@ -108,24 +107,7 @@ func (m *SSHPromptManager) publish(event c.SSHConnectionEvent) {
 
 // drain preserves mutation/event order while allowing listeners to answer or
 // inspect pending prompts synchronously without holding the manager lock.
-func (m *SSHPromptManager) drain() {
-	m.mu.Lock()
-	if m.delivering {
-		m.mu.Unlock()
-		return
-	}
-	m.delivering = true
-	for len(m.effects) > 0 {
-		effect := m.effects[0]
-		m.effects[0] = nil
-		m.effects = m.effects[1:]
-		m.mu.Unlock()
-		effect()
-		m.mu.Lock()
-	}
-	m.delivering = false
-	m.mu.Unlock()
-}
+func (m *SSHPromptManager) drain() { m.effects.deliver(&m.mu) }
 func (m *SSHPromptManager) finishLocked(pending *pendingSSHQuestion, result SSHAnswerResult) {
 	for i, entry := range m.pending {
 		if entry == pending {
@@ -134,7 +116,7 @@ func (m *SSHPromptManager) finishLocked(pending *pendingSSHQuestion, result SSHA
 		}
 	}
 	pending.timer.Stop()
-	m.effects = append(m.effects, func() {
+	m.effects.add(func() {
 		m.publish(c.SSHConnectionEvent{Type: "ssh.prompt.closed", ID: pending.prompt.ID})
 		pending.result <- result
 		close(pending.result)

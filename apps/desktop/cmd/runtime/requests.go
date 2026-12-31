@@ -337,19 +337,13 @@ func (rpc *runtimeRequests) handle(ctx context.Context, request c.Request) (any,
 		}
 		return rpc.bindings.UnbindProject(ctx, id)
 
-	case "sshTarget.listConfigHosts", "sshTarget.importConfig", "sshTarget.resolve", "sshTarget.update", "sshTarget.remove":
+	case "sshTarget.importConfig", "sshTarget.update", "sshTarget.remove":
 		input, err := c.ParseSSHTargetParams(request.Method, request.Params)
 		if err != nil {
 			return nil, err
 		}
-		discovery := r.NewSSHConfigDiscovery("")
-		switch request.Method {
-		case "sshTarget.listConfigHosts":
-			return rpc.targets.ListConfigHosts(discovery, input.Query)
-		case "sshTarget.resolve":
-			return rpc.targets.Resolve(ctx, input.ID)
-		case "sshTarget.importConfig":
-			return rpc.targets.ImportConfigWithReservation(discovery, input.Aliases, rpc.reserveSSHProfileEdit)
+		if request.Method == "sshTarget.importConfig" {
+			return rpc.targets.ImportConfigWithReservation(r.NewSSHConfigDiscovery(""), input.Aliases, rpc.reserveSSHProfileEdit)
 		}
 		release, err := rpc.reserveSSHProfileEdit(input.ID)
 		if err != nil {

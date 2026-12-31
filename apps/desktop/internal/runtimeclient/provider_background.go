@@ -42,22 +42,11 @@ func (client *Client) providerBackgroundRequest(ctx context.Context, method stri
 	}
 	return nil
 }
-func (owner *Connection) ReportProviderBackgroundActivity(ctx context.Context, activity c.ProviderBackgroundActivity) error {
-	client, err := owner.Require(ctx)
-	if err != nil {
-		return err
-	}
-	return client.ReportProviderBackgroundActivity(ctx, activity)
-}
 
 // UpdateProviderHostPower stores the host's current state and sends only to the
 // currently bound client. Ready replays the latest value, never queued reports.
 func (owner *Connection) UpdateProviderHostPower(ctx context.Context, host c.ProviderHostPowerState) error {
-	raw, err := json.Marshal(host)
-	if err != nil {
-		return err
-	}
-	validated, err := c.ParseProviderHostPowerState(raw)
+	validated, err := checkInput(host, c.ParseProviderHostPowerState)
 	if err != nil {
 		return err
 	}

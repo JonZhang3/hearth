@@ -239,12 +239,15 @@ func (d *desktop) agentLabel(reference *c.ChatFileContext) (name, detail string)
 	return reference.Label, ""
 }
 
+// composerPillWidth is the width a pill takes at most; longer names are cut.
+const composerPillWidth = 300
+
 // composerPill draws a reference to another Chat, a plugin or an agent: a pill of
 // the given surface with its mark, colored as referenceMark says, and the title in
 // the text's own font and baseline. detail follows the title in a quieter color.
 // The pill is taller than the text it takes up, so a line with one keeps its
 // height.
-func (d *desktop) composerPill(title, detail string, mark n.ImageSource, surface, foreground, icon n.Color, maxWidth float32) composerObjectArt {
+func (d *desktop) composerPill(title, detail string, mark n.ImageSource, surface, foreground, icon n.Color) composerObjectArt {
 	const (
 		padX    = 8 // between the pill's edge and its content
 		iconGap = 5
@@ -255,7 +258,7 @@ func (d *desktop) composerPill(title, detail string, mark n.ImageSource, surface
 	height := size + 6
 	font := n.Font{Family: d.theme.UIFont, Size: size}
 	centerAboveBaseline := textCenter(font)
-	layout, width := inlineLabel(title, font, maxWidth-2*padX-size-iconGap)
+	layout, width := inlineLabel(title, font, composerPillWidth-2*padX-size-iconGap)
 	labelBaseline := float32(0)
 	if lines := layout.Lines(); len(lines) != 0 {
 		labelBaseline = lines[0].Baseline
@@ -263,7 +266,7 @@ func (d *desktop) composerPill(title, detail string, mark n.ImageSource, surface
 	quiet, gap, titleWidth := layout, float32(5), width
 	if detail != "" {
 		var detailWidth float32
-		quiet, detailWidth = inlineLabel(detail, font, maxWidth-2*padX-size-iconGap-width-gap)
+		quiet, detailWidth = inlineLabel(detail, font, composerPillWidth-2*padX-size-iconGap-width-gap)
 		width += gap + detailWidth
 	}
 	return composerObjectArt{Width: width + size + iconGap + 2*(padX+margin), Height: size, Draw: func(p *n.Painter, r n.Rect, baseline float32) {

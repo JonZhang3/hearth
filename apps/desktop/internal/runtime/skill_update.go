@@ -217,7 +217,7 @@ func (s *SkillCatalog) checkUpdates(ctx context.Context, force bool) (any, error
 		return nil, err
 	}
 	// Skills can come and go while the repositories are read.
-	inventory, _, err := s.collect(ctx, false)
+	inventory, err := s.collect(ctx, false)
 	return inventory, err
 }
 
@@ -496,7 +496,7 @@ func (s *SkillCatalog) updateSkill(ctx context.Context, id string, confirmed c.S
 	}
 	s.updates.save(item.key, readSkillSources(s.home, found.env)[item.key], c.SkillUpdate{Status: "current"})
 	s.changed()
-	inventory, _, err := s.collect(ctx, true)
+	inventory, err := s.collect(ctx, true)
 	return inventory, err
 }
 

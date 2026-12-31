@@ -126,7 +126,7 @@ func (t *Theme) MorphPopover(c *native.Context, s *MorphPopoverState, anchor nat
 		}
 		body.Children(content)
 	})
-	t.paintPopupMotion(c, panel, shadow, &s.popupMotion, option.Radius, "floating")
+	t.paintPopupMotion(c, panel, shadow, &s.popupMotion, option.Radius)
 	if *open != s.target {
 		c.AnimationFrame()
 	}

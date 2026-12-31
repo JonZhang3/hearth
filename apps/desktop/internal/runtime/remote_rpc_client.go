@@ -85,9 +85,6 @@ func (client *RemoteRPCClient) SetBuildCompatible(value bool) {
 	client.buildCompatible = value
 	client.mu.Unlock()
 }
-func (client *RemoteRPCClient) CheckHealth(ctx context.Context, timeout time.Duration) error {
-	return client.link.CheckHealth(ctx, timeout)
-}
 func (client *RemoteRPCClient) Request(ctx context.Context, method string, params json.RawMessage, options RemoteRPCOptions) (any, error) {
 	if client.policy != nil {
 		hello, err := client.Ready(ctx)
@@ -195,12 +192,6 @@ func (RelayRPCCodec) checkRelayMethod(method string, params json.RawMessage, com
 	return nil
 }
 func (client *RemoteRPCClient) Close() { client.link.Close() }
-func (client *RemoteRPCClient) OnEvent(receive func(c.RuntimeEventEnvelope)) func() {
-	if receive == nil {
-		panic("relay event listener is required")
-	}
-	return client.OnEventChecked(func(event c.RuntimeEventEnvelope) error { receive(event); return nil })
-}
 
 // OnEventChecked lets durable observers reject an event before its ACK. The
 // original callback throws on storage failure; Go propagates that error to the

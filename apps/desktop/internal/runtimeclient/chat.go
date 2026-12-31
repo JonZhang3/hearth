@@ -2,7 +2,6 @@ package runtimeclient
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	c "github.com/JonZhang3/hearth/internal/contracts"
 	"github.com/JonZhang3/hearth/internal/core"
@@ -209,11 +208,7 @@ func (client *Client) RespondChatQuestions(ctx context.Context, id, request stri
 
 // ChatConfigurationCatalog reads the Runtime's admitted selection view.
 func (client *Client) ChatConfigurationCatalog(ctx context.Context) ([]c.ChatConfigurationProvider, error) {
-	var raw json.RawMessage
-	if err := client.Request(ctx, "chat.configuration.catalog", struct{}{}, &raw); err != nil {
-		return nil, err
-	}
-	return c.ParseChatConfigurationCatalog(raw)
+	return requestParsed(ctx, client, "chat.configuration.catalog", struct{}{}, c.ParseChatConfigurationCatalog)
 }
 
 func (client *Client) ConfigureChat(ctx context.Context, input c.ChatThreadConfigurationInput) (*c.ChatThreadSnapshot, error) {
@@ -253,13 +248,6 @@ func (client *Client) ChatNavigationSnapshot(ctx context.Context) (c.ChatNavigat
 func (client *Client) CreateSideChat(ctx context.Context, input c.ChatSideCreateInput) (*c.ChatThreadSnapshot, error) {
 	var result c.ChatThreadSnapshot
 	err := client.Request(ctx, c.ChatSideCreateMethod, input, &result)
-	return &result, err
-}
-
-// DetachSideChat turns a side chat into a top-level Chat.
-func (client *Client) DetachSideChat(ctx context.Context, id string) (*c.ChatThreadSnapshot, error) {
-	var result c.ChatThreadSnapshot
-	err := client.Request(ctx, c.ChatSideDetachMethod, map[string]string{"threadId": id}, &result)
 	return &result, err
 }
 

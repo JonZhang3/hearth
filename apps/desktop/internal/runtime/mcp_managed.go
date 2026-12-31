@@ -17,6 +17,7 @@ import (
 	"github.com/JonZhang3/hearth/apps/desktop/internal/hearthconfig"
 	"github.com/JonZhang3/hearth/apps/desktop/internal/plugins"
 	c "github.com/JonZhang3/hearth/internal/contracts"
+	"github.com/JonZhang3/hearth/internal/core"
 	"github.com/google/uuid"
 )
 
@@ -289,7 +290,7 @@ func (s *McpSettings) loadManagedAuth(ctx context.Context, record *mcpManagedRec
 			if state.OAuth != nil {
 				state.OAuth.Client.ClientSecret = record.OAuthClient.ClientSecret
 			}
-		} else if state.Identity != mcpAuthIdentity(*record) || !mcpSameOAuth(state.Client, record.OAuthClient) {
+		} else if state.Identity != mcpAuthIdentity(*record) || !core.SameValue(state.Client, record.OAuthClient) {
 			return nil
 		}
 	} else if state.Identity != mcpAuthIdentity(*record) {
@@ -496,13 +497,6 @@ func (s *McpSettings) newManagedMcpID(name string) string {
 		id = name[:min(len(name), maxIDLength-len(suffix))] + suffix
 	}
 	return id
-}
-
-func mcpSameOAuth(a, b *c.McpOAuthClient) bool {
-	if a == nil || b == nil {
-		return a == nil && b == nil
-	}
-	return *a == *b
 }
 
 func (s *McpSettings) checkMcpAlias(provider, name, id string) error {

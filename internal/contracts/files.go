@@ -120,7 +120,7 @@ var repositoryObject = regexp.MustCompile(`^(?:[0-9a-f]{40}|[0-9a-f]{64}|lfs:[0-
 func ParseFileRequest(method string, raw []byte) (*FileRequest, error) {
 	o := readSchemaObject(raw)
 	p := &FileRequest{}
-	if method != "files.preview.read" && method != "files.preview.close" && method != "files.preview.closeOwner" {
+	if method != "files.preview.read" && method != "files.preview.close" {
 		p.WorktreeID = o.text("worktreeId", 1, -1)
 	}
 	if strings.HasPrefix(method, "files.preview.") {
@@ -162,7 +162,6 @@ func ParseFileRequest(method string, raw []byte) (*FileRequest, error) {
 		p.Length = int(o.number("length", 1, 1024*1024, true))
 	case "files.preview.close":
 		p.ResourceID = o.uuid("resourceId")
-	case "files.preview.closeOwner":
 	case "files.searchChatPaths":
 		p.Query = o.text("query", 0, 512)
 	case "files.search":

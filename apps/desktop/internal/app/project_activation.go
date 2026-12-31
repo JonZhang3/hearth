@@ -271,12 +271,6 @@ func (a *ProjectActivation) selectRemovalFallback(ctx context.Context, preferred
 	return &ActivatedProjects{Projects: projects, Application: persisted}, nil
 }
 
-// ActivateProject selects the persisted main Worktree after clone or creation.
-// Reading the authoritative list keeps registration and navigation ownership separate.
-func (a *ProjectActivation) ActivateProject(ctx context.Context, id string) (*ActivatedProjects, error) {
-	return a.ActivateProjectWhileCurrent(ctx, id, func() bool { return true })
-}
-
 // ActivateProjectWhileCurrent applies the same selection guard as Worktree navigation.
 func (a *ProjectActivation) ActivateProjectWhileCurrent(ctx context.Context, id string, current func() bool) (*ActivatedProjects, error) {
 	a.mu.Lock()

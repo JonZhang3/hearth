@@ -13,7 +13,7 @@ import (
 func sessionFixture(t *testing.T, thread string) (*Client, *Session) {
 	t.Helper()
 	client := fixture(t)
-	session := newSession(client, thread)
+	session := startSession(client, thread, false)
 	t.Cleanup(session.Close)
 	return client, session
 }
@@ -257,7 +257,7 @@ func (c *acknowledgedTransport) StartTurn(ctx context.Context, options TurnOptio
 func acknowledgedSession(t *testing.T) (*Client, *acknowledgedTransport, *Session) {
 	client := fixture(t)
 	transport := &acknowledgedTransport{Client: client, acknowledged: make(chan struct{})}
-	session := newSession(transport, "root")
+	session := startSession(transport, "root", false)
 	t.Cleanup(session.Close)
 	return client, transport, session
 }

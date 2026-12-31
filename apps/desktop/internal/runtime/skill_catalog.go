@@ -81,12 +81,13 @@ type providerSkills struct {
 	err    error
 }
 
-func (s *SkillCatalog) collect(ctx context.Context, force bool) (c.SkillInventory, map[string]skillRecord, error) {
+func (s *SkillCatalog) collect(ctx context.Context, force bool) (c.SkillInventory, error) {
 	found, err := s.discover(ctx, force)
 	if err != nil {
-		return c.SkillInventory{}, nil, err
+		return c.SkillInventory{}, err
 	}
-	return s.assemble(ctx, found)
+	inventory, _, err := s.assemble(ctx, found)
+	return inventory, err
 }
 
 // discover asks every enabled Provider for its Skills, which can start a
@@ -300,7 +301,7 @@ func (s *SkillCatalog) Handle(ctx context.Context, req c.Request) (any, error) {
 	switch req.Method {
 	case "provider.skills.list":
 		s.refreshUsage()
-		inventory, _, err := s.collect(ctx, input.ForceReload)
+		inventory, err := s.collect(ctx, input.ForceReload)
 		return inventory, err
 	case "provider.skills.setEnabled":
 		if input.SkillID != "" {
@@ -403,13 +404,4 @@ func (s *SkillCatalog) setEnabled(ctx context.Context, ids []string, enabled *bo
 	s.changed()
 	inventory, _, err := s.assemble(ctx, found)
 	return inventory, err
-}
-
-// SaveDisabledPlugins updates only the plugin preference.
-func (s *SQLiteStorage) SaveDisabledPlugins(ids []string) error {
-	settings := s.providers.Settings()
-	saved := append([]string{}, ids...)
-	settings.DisabledPluginIDs = &saved
-	_, err := s.providers.SaveSettings(settings)
-	return err
 }

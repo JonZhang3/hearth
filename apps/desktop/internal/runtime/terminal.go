@@ -18,6 +18,7 @@ import (
 	"github.com/JonZhang3/hearth/apps/desktop/internal/runtime/providers"
 	"github.com/JonZhang3/hearth/apps/desktop/internal/runtime/providers/codex"
 	c "github.com/JonZhang3/hearth/internal/contracts"
+	"github.com/JonZhang3/hearth/internal/core"
 	"github.com/egoist/mygo/plugins/terminal"
 	"github.com/egoist/mygo/ui"
 	"github.com/google/uuid"
@@ -665,7 +666,7 @@ func (s *TerminalService) launchProviderTerminal(ctx context.Context, key termin
 		if saved != nil {
 			pane.settleToken = pane.hookToken
 		}
-		if saved != nil && (!sameAccountString(saved.metadata.ProviderAccountID, pane.account) || !maps.Equal(saved.config, scope)) {
+		if saved != nil && (!core.SameValue(saved.metadata.ProviderAccountID, pane.account) || !maps.Equal(saved.config, scope)) {
 			// The session goes on under this account, also after a restart.
 			saved.metadata.ProviderAccountID, saved.config = pane.account, scope
 			if err := s.storage.saveTerminalRecovery(key, *saved); err != nil {
@@ -1176,7 +1177,7 @@ func (s *TerminalService) continueAgentOnAccount(ctx context.Context, key termin
 			return sshPromptError("TERMINAL_AGENT_BUSY", "The agent is working.")
 		}
 	}
-	if sameAccountString(pane.account, in.ProviderAccountID) {
+	if core.SameValue(pane.account, in.ProviderAccountID) {
 		return nil
 	}
 	account, previous := in.ProviderAccountID, pane.account

@@ -668,11 +668,6 @@ func (service *ChatService) validateChatAttachments(input c.ChatSendInput) error
 	return nil
 }
 
-// Attachment metadata is resolved against the owning thread before exposing copies to a Provider.
-func (service *ChatService) resolveChatAttachments(input c.ChatSendInput, prompt string) ([]codex.TurnInput, error) {
-	return service.resolveChatMedia(input, prompt, nil)
-}
-
 func (service *ChatService) resolveChatMedia(input c.ChatSendInput, prompt string, overrides map[string]codex.TurnInput) ([]codex.TurnInput, error) {
 	var doc chatAttachments
 	if len(input.Document) > 0 {

@@ -867,11 +867,11 @@ func TestChatCreationAndDraftOwnershipSurviveRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	input := c.ChatTabCreateInput{WorktreeID: worktree.WorktreeID, TabID: "chat-tab", TargetGroupID: worktree.FocusedGroupID}
-	created, err := service.CreateTab(input)
+	created, err := service.createTab(context.Background(), input)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = service.CreateTab(input); err == nil {
+	if _, err = service.createTab(context.Background(), input); err == nil {
 		t.Fatal("duplicate Tab created another Thread")
 	}
 	document := json.RawMessage(`{"version":1,"contexts":[],"images":[],"interactions":{"request":{"answers":{"question":{"selected":["option"],"custom":"retained"}},"step":0}}}`)
@@ -913,11 +913,11 @@ func TestChatAttachmentRemainsOwnedByImportingThread(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	input, err := service.resolveChatAttachments(c.ChatSendInput{ThreadID: owner, Document: doc}, "")
+	input, err := service.resolveChatMedia(c.ChatSendInput{ThreadID: owner, Document: doc}, "", nil)
 	if err != nil || len(input) != 1 {
 		t.Fatalf("owned copy was not resolved: %v, %v", input, err)
 	}
-	if _, err := service.resolveChatAttachments(c.ChatSendInput{ThreadID: other, Document: doc}, ""); err == nil {
+	if _, err := service.resolveChatMedia(c.ChatSendInput{ThreadID: other, Document: doc}, "", nil); err == nil {
 		t.Fatal("forwarded an attachment from a different Chat")
 	}
 	var picture bytes.Buffer
@@ -953,7 +953,7 @@ func TestChatAttachmentRemainsOwnedByImportingThread(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, owner := range []string{thread, version} {
-			input, err := service.resolveChatAttachments(c.ChatSendInput{ThreadID: owner, Document: doc}, "")
+			input, err := service.resolveChatMedia(c.ChatSendInput{ThreadID: owner, Document: doc}, "", nil)
 			if err != nil || len(input) != 1 || !strings.Contains(input[0].Text, "Path: "+source+"\n") || !strings.Contains(input[0].Text, "Size: 12 bytes") {
 				t.Fatalf("the Provider was not pointed at the attached file: %v, %v", input, err)
 			}
@@ -1570,7 +1570,7 @@ func TestChatStorageFullLeavesPreviousDraftAndDiffIntact(t *testing.T) {
 		t.Helper()
 		var output bytes.Buffer
 		request := strings.NewReader(`{"kind":"request","id":"save","method":"chat.draft.update"}` + "\n")
-		err := ServeContext(t.Context(), request, &output, func(context.Context, c.Request) (any, error) { return nil, writeErr })
+		err := serveRequestsWithEvents(t.Context(), request, &output, func(context.Context, c.Request) (any, error) { return nil, writeErr }, nil)
 		var response c.Response
 		if err != nil || json.Unmarshal(output.Bytes(), &response) != nil || response.OK || response.Error == nil || response.Error.Code != code {
 			t.Fatalf("expected %s response, got %s (%v)", code, output.String(), err)
@@ -2661,7 +2661,7 @@ func sqliteCreateChat(t *testing.T, service *ChatService, views *ChatViewStore, 
 	if err != nil {
 		t.Fatal(err)
 	}
-	created, err := service.CreateTab(c.ChatTabCreateInput{WorktreeID: worktree, TabID: tab, TargetGroupID: view.FocusedGroupID})
+	created, err := service.createTab(context.Background(), c.ChatTabCreateInput{WorktreeID: worktree, TabID: tab, TargetGroupID: view.FocusedGroupID})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2767,7 +2767,7 @@ func TestSQLiteSessionBatchAndPruningAreAtomic(t *testing.T) {
 func TestDraftLeavesItsChangedFilesWhenAnotherPageOpens(t *testing.T) {
 	t.Parallel()
 	storage, sessions, service := sqliteChatFixture(t, "worktree", "other")
-	first, err := service.CreateTab(c.ChatTabCreateInput{WorktreeID: "worktree", Landing: true})
+	first, err := service.createTab(context.Background(), c.ChatTabCreateInput{WorktreeID: "worktree", Landing: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2784,7 +2784,7 @@ func TestDraftLeavesItsChangedFilesWhenAnotherPageOpens(t *testing.T) {
 		t.Fatal(err)
 	}
 	sqliteExec(t, storage, `UPDATE chat_threads SET snapshot_json=json_set(snapshot_json,'$.draft','keep me') WHERE thread_id=?`, first.Snapshot.Thread.ID)
-	opened, err := service.CreateTab(c.ChatTabCreateInput{WorktreeID: "other", Landing: true})
+	opened, err := service.createTab(context.Background(), c.ChatTabCreateInput{WorktreeID: "other", Landing: true})
 	if err != nil {
 		t.Fatal("another Worktree's new-chat page failed to open:", err)
 	}
@@ -2814,7 +2814,7 @@ func TestDraftChatIsReusedUntilItsFirstMessage(t *testing.T) {
 	storage, sessions, service := sqliteChatFixture(t, "worktree", "other")
 	landing := func(worktree string) (string, error) {
 		t.Helper()
-		result, err := service.CreateTab(c.ChatTabCreateInput{WorktreeID: worktree, Landing: true})
+		result, err := service.createTab(context.Background(), c.ChatTabCreateInput{WorktreeID: worktree, Landing: true})
 		if err != nil {
 			return "", err
 		}
@@ -2916,7 +2916,7 @@ func TestDraftKeepsItsTextAcrossHosts(t *testing.T) {
 	service := sqliteChatService(t, storage, sessions)
 	landing := func(worktree string) *c.ChatThread {
 		t.Helper()
-		result, err := service.CreateTab(c.ChatTabCreateInput{WorktreeID: worktree, Landing: true})
+		result, err := service.createTab(context.Background(), c.ChatTabCreateInput{WorktreeID: worktree, Landing: true})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -2969,7 +2969,7 @@ func TestChatStartsOnlyInTheWorktreeItAskedFor(t *testing.T) {
 	mustProjectGit(t, "-C", root, "add", ".")
 	mustProjectGit(t, "-C", root, "-c", "user.name=Test", "-c", "user.email=test@example.test", "commit", "-m", "docs")
 	main := added.Project.Worktrees[0].ID
-	landing, err := service.CreateTab(c.ChatTabCreateInput{WorktreeID: main, Landing: true})
+	landing, err := service.createTab(context.Background(), c.ChatTabCreateInput{WorktreeID: main, Landing: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -3093,7 +3093,7 @@ func TestChatSwitchesItsWorktreeOnlyWhenNothingIsLost(t *testing.T) {
 	git("branch", "--set-upstream-to=origin/behind", "behind")
 
 	main := added.Project.Worktrees[0].ID
-	landing, err := service.CreateTab(c.ChatTabCreateInput{WorktreeID: main, Landing: true})
+	landing, err := service.createTab(context.Background(), c.ChatTabCreateInput{WorktreeID: main, Landing: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -3125,7 +3125,7 @@ func TestChatSwitchesItsWorktreeOnlyWhenNothingIsLost(t *testing.T) {
 		}
 	}
 
-	other, err := service.CreateTab(c.ChatTabCreateInput{WorktreeID: main, TabID: uuid.NewString(), TargetGroupID: landing.ChatView.FocusedGroupID})
+	other, err := service.createTab(context.Background(), c.ChatTabCreateInput{WorktreeID: main, TabID: uuid.NewString(), TargetGroupID: landing.ChatView.FocusedGroupID})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -3208,7 +3208,7 @@ func TestLandingBrowserProfileFollowsTheChat(t *testing.T) {
 	t.Parallel()
 	const worktree = "worktree"
 	storage, sessions, service := sqliteChatFixture(t, worktree)
-	landing, err := service.CreateTab(c.ChatTabCreateInput{WorktreeID: worktree, Landing: true})
+	landing, err := service.createTab(context.Background(), c.ChatTabCreateInput{WorktreeID: worktree, Landing: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -3549,21 +3549,18 @@ func TestSQLiteWorktreeExecutionOwnership(t *testing.T) {
 	}
 	// Reachability does not grant the desktop's Provider registry ownership.
 	sqliteExec(t, storage, `UPDATE worktrees SET availability='available' WHERE id='remote-worktree'`)
-	registry, err := NewProviderRegistryState(storage, nil, "en")
+	registry, err := newProviderRegistryState(storage, nil, "en", nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	chat := &ChatService{storage: storage, registry: registry}
 	instance, model := "codex", "local-model"
-	_, err = chat.CreateTab(c.ChatTabCreateInput{WorktreeID: "remote-worktree", TabID: "tab", TargetGroupID: "group", ProviderInstanceID: &instance, ModelID: &model})
+	_, err = chat.createTab(context.Background(), c.ChatTabCreateInput{WorktreeID: "remote-worktree", TabID: "tab", TargetGroupID: "group", ProviderInstanceID: &instance, ModelID: &model})
 	requireSSHCode(t, err, "REMOTE_EXECUTION_REQUIRED")
-	_, err = chat.UpdateConfiguration(c.ChatThreadConfigurationInput{ThreadID: "remote-chat", ProviderInstanceID: "codex", ModelID: "local-model"})
+	_, err = chat.updateConfiguration(context.Background(), c.ChatThreadConfigurationInput{ThreadID: "remote-chat", ProviderInstanceID: "codex", ModelID: "local-model"})
 	requireSSHCode(t, err, "REMOTE_EXECUTION_REQUIRED")
 	if err := AssertLocalWorktree(storage, "local-worktree"); err != nil {
 		t.Fatal(err)
-	}
-	if _, err := storage.DeleteProjectHostBinding(remote.ID); err == nil {
-		t.Fatal("bound worktree lost its owner")
 	}
 	changed := remote
 	changed.Host = local.Host
@@ -3590,13 +3587,6 @@ func TestSQLiteWorktreeExecutionOwnership(t *testing.T) {
 	_, err = storage.ResolveWorktreeBinding("remote-worktree")
 	requireSSHCode(t, err, "WORKTREE_HOST_UNRESOLVED")
 	requireSSHCode(t, AssertLocalWorktree(storage, "missing-worktree"), "WORKTREE_NOT_FOUND")
-	if deleted, err := storage.DeleteProjectHostBinding(remote.ID); err != nil || !deleted {
-		t.Fatal("unowned binding could not be removed", err)
-	}
-	if deleted, err := storage.DeleteProjectHostBinding(remote.ID); err != nil || deleted {
-		t.Fatal("missing binding reported deleted", err)
-	}
-
 }
 
 // Discovery may return a new ID for an existing checkout. Its durable identity,
@@ -3636,14 +3626,6 @@ func TestSQLiteWorktreeSyncPreservesOwnersAndDrafts(t *testing.T) {
 	other, _ := storage.GetWorktree("remote-checkout")
 	if missing.Availability != "unavailable" || other.Availability != "available" {
 		t.Fatal("sync affected wrong binding")
-	}
-	found, err := storage.FindWorktreeByPath(input.Path, nil)
-	if err != nil || found == nil || found.ID != "original" {
-		t.Fatal(found, err)
-	}
-	found, err = storage.FindWorktreeByPath(input.Path, &remote.Host)
-	if err != nil || found == nil || found.ID != "remote-checkout" {
-		t.Fatal("same remote path selected local owner", found, err)
 	}
 	// A later primary-key collision must undo the earlier insert and the blanket
 	// unavailable update, rather than leave a partially applied discovery result.
@@ -5802,7 +5784,7 @@ func TestChatConfigurationPreservesTurnAndDraftOwnership(t *testing.T) {
 	if err := storage.UpsertProvider(config); err != nil {
 		t.Fatal(err)
 	}
-	registry, err := NewProviderRegistryState(storage, []c.ProviderInstanceConfig{config}, "en")
+	registry, err := newProviderRegistryState(storage, []c.ProviderInstanceConfig{config}, "en", nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -5842,7 +5824,7 @@ func TestChatConfigurationPreservesTurnAndDraftOwnership(t *testing.T) {
 		t.Fatal(err)
 	}
 	mode, interaction := "codex-default", "plan"
-	snapshot, err := service.UpdateConfiguration(c.ChatThreadConfigurationInput{ThreadID: id, ProviderInstanceID: "codex", ModelID: "next", ModelOptions: map[string]any{"reasoningEffort": "high"}, RuntimeMode: &mode, InteractionMode: &interaction})
+	snapshot, err := service.updateConfiguration(context.Background(), c.ChatThreadConfigurationInput{ThreadID: id, ProviderInstanceID: "codex", ModelID: "next", ModelOptions: map[string]any{"reasoningEffort": "high"}, RuntimeMode: &mode, InteractionMode: &interaction})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -5857,14 +5839,14 @@ func TestChatConfigurationPreservesTurnAndDraftOwnership(t *testing.T) {
 		t.Fatal("next-Turn choice changed active execution or draft ownership", snapshot.Thread, frozen)
 	}
 	// Saving effort alone or rejecting a configuration must not claim a model switch.
-	if _, err = service.UpdateConfiguration(c.ChatThreadConfigurationInput{ThreadID: id, ProviderInstanceID: "codex", ModelID: "next", ModelOptions: map[string]any{"reasoningEffort": "low"}}); err != nil {
+	if _, err = service.updateConfiguration(context.Background(), c.ChatThreadConfigurationInput{ThreadID: id, ProviderInstanceID: "codex", ModelID: "next", ModelOptions: map[string]any{"reasoningEffort": "low"}}); err != nil {
 		t.Fatal(err)
 	}
 	denied := c.ChatThreadConfigurationInput{ThreadID: id, ProviderInstanceID: "codex", ModelID: "plain", ProviderAccountID: json.RawMessage(`"different-account"`)}
-	if _, err = service.UpdateConfiguration(denied); err == nil {
+	if _, err = service.updateConfiguration(context.Background(), denied); err == nil {
 		t.Fatal("a Chat switched accounts while its Turn ran")
 	}
-	snapshot, err = service.UpdateConfiguration(c.ChatThreadConfigurationInput{ThreadID: id, ProviderInstanceID: "codex", ModelID: "plain", ModelOptions: map[string]any{}})
+	snapshot, err = service.updateConfiguration(context.Background(), c.ChatThreadConfigurationInput{ThreadID: id, ProviderInstanceID: "codex", ModelID: "plain", ModelOptions: map[string]any{}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -5947,7 +5929,7 @@ func TestChatConfigurationPreservesTurnAndDraftOwnership(t *testing.T) {
 	if err := storage.writeChatNativeSession(&chatNativeSession{ThreadID: id, NativeSessionID: "native", ProviderInstanceID: "codex", Provider: "codex", Status: "ready", UpdatedAt: at}); err != nil {
 		t.Fatal(err)
 	}
-	snapshot, err = service.UpdateConfiguration(c.ChatThreadConfigurationInput{ThreadID: id, ProviderInstanceID: "codex", ModelID: "plain", ProviderAccountID: json.RawMessage(`"` + switchTo + `"`)})
+	snapshot, err = service.updateConfiguration(context.Background(), c.ChatThreadConfigurationInput{ThreadID: id, ProviderInstanceID: "codex", ModelID: "plain", ProviderAccountID: json.RawMessage(`"` + switchTo + `"`)})
 	if err != nil {
 		t.Fatal("an idle started Chat could not switch accounts", err)
 	}
@@ -5961,7 +5943,7 @@ func TestChatConfigurationPreservesTurnAndDraftOwnership(t *testing.T) {
 	service.mu.Lock()
 	service.live[id] = compaction
 	service.mu.Unlock()
-	snapshot, err = service.UpdateConfiguration(c.ChatThreadConfigurationInput{ThreadID: id, ProviderInstanceID: "codex", ModelID: "plain", ProviderAccountID: json.RawMessage("null")})
+	snapshot, err = service.updateConfiguration(context.Background(), c.ChatThreadConfigurationInput{ThreadID: id, ProviderInstanceID: "codex", ModelID: "plain", ProviderAccountID: json.RawMessage("null")})
 	if err != nil || string(snapshot.Thread.ProviderAccountID) != "null" {
 		t.Fatal("an account could not be chosen during compaction", err)
 	}
@@ -6045,7 +6027,7 @@ func TestEmptyChatMoveKeepsItsViewAndThreadOwner(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		result, err := chats.CreateTab(c.ChatTabCreateInput{WorktreeID: worktree, TabID: tab, TargetGroupID: current.FocusedGroupID, OpenMode: "preview"})
+		result, err := chats.createTab(context.Background(), c.ChatTabCreateInput{WorktreeID: worktree, TabID: tab, TargetGroupID: current.FocusedGroupID, OpenMode: "preview"})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -6837,29 +6819,6 @@ func TestClaudeSideChatNeverResumesItsParentSession(t *testing.T) {
 	side, err := storage.readChatNativeSession("side")
 	if err != nil || side != nil {
 		t.Fatalf("unopened side chat acquired a provider session: %v %v", side, err)
-	}
-}
-
-// A detached side chat is a Chat of its own and outlives the parent. A
-// read-only side chat stays attached to its reference.
-func TestDetachedSideChatOutlivesItsParent(t *testing.T) {
-	t.Parallel()
-	storage, _, service := sqliteChatFixture(t, "owner")
-	seedSQLiteThread(t, storage, "owner", "parent", map[string]any{"messageCount": 2, "createdBy": "user"})
-	seedSQLiteThread(t, storage, "owner", "full", map[string]any{"messageCount": 2, "createdBy": c.ChatCreatedBySide, "parentThreadId": "parent", "sideMode": c.ChatSideModeFull, "sideIndex": 1})
-	seedSQLiteThread(t, storage, "owner", "question", map[string]any{"messageCount": 2, "createdBy": c.ChatCreatedBySide, "parentThreadId": "parent", "sideMode": c.ChatSideModeReadOnly, "sideIndex": 2})
-	if _, err := service.DetachSideChat("question"); err == nil {
-		t.Fatal("a read-only side chat detached")
-	}
-	detached, err := service.DetachSideChat("full")
-	if err != nil || detached.Thread.IsSideChat() || detached.Thread.ParentThreadID != nil {
-		t.Fatalf("the side chat did not become a top-level Chat: %+v, %v", detached, err)
-	}
-	if _, err := service.Manage(context.Background(), c.ChatManageInput{ThreadID: "parent", Action: "remove"}); err != nil {
-		t.Fatal(err)
-	}
-	if sqliteCount(t, storage, `SELECT COUNT(*) FROM chat_threads WHERE thread_id='full'`) != 1 || sqliteCount(t, storage, `SELECT COUNT(*) FROM chat_threads WHERE thread_id='question'`) != 0 {
-		t.Fatal("removing the former parent took the detached Chat or kept its side chat")
 	}
 }
 

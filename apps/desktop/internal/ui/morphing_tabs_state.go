@@ -113,9 +113,6 @@ func (s *MorphingTabsState) currentValue() string {
 	return s.value
 }
 
-// Order returns a copy so callbacks cannot corrupt the active drag snapshot.
-func (s *MorphingTabsState) Order() []string { return slices.Clone(s.order) }
-
 // ActiveID resolves the active tab for controlled and uncontrolled state.
 // An explicitly selected disabled item stays selected; it is not activatable.
 func (s *MorphingTabsState) ActiveID() string {

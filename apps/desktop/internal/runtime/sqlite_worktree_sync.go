@@ -2,34 +2,9 @@ package runtime
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
-	"errors"
 	c "github.com/JonZhang3/hearth/internal/contracts"
 )
-
-// FindWorktreeByPath scopes identical paths by execution host. Nil means local,
-// never whichever remote host happens to have a matching path.
-func (s *SQLiteStorage) FindWorktreeByPath(path string, host *c.ExecutionHost) (*c.Worktree, error) {
-	owner := c.ExecutionHost{Kind: "local"}
-	if host != nil {
-		owner = *host
-	}
-	if owner.Kind != "local" && (owner.Kind != "ssh" || owner.ConnectionProfileID == nil || *owner.ConnectionProfileID == "") {
-		return nil, errors.New("invalid Worktree execution host")
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	var id string
-	err := s.conn.QueryRowContext(context.Background(), `SELECT w.id FROM worktrees w JOIN project_host_bindings b ON b.id=w.binding_id WHERE w.path=? AND b.host_key=?`, path, executionHostKey(owner)).Scan(&id)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	return s.getWorktreeLocked(id)
-}
 
 // SyncWorktrees reconciles exactly one binding in a transaction. Existing
 // path identity and display names survive discovery; absent entries remain as

@@ -88,7 +88,7 @@ func runtimeFixtureCommand(mode string, args ...string) *exec.Cmd {
 }
 
 func startRuntimeFixture(mode string, args ...string) (*Client, error) {
-	return Start(os.Args[0], append([]string{runtimeFixtureArg, mode}, args...)...)
+	return start(os.Args[0], nil, nil, append([]string{runtimeFixtureArg, mode}, args...)...)
 }
 
 func requireRuntimeFixture(t *testing.T, mode string, args ...string) *Client {
@@ -101,15 +101,14 @@ func requireRuntimeFixture(t *testing.T, mode string, args ...string) *Client {
 	return client
 }
 
-// serveRuntimeFixture serves handler over stdio, publishing bus events when given.
+// serveRuntimeFixture serves handler over stdio, publishing the events of bus when
+// the fixture has some.
 func serveRuntimeFixture(bus *hearthruntime.RuntimeEventBus, handler func(context.Context, contracts.Request) (any, error)) int {
-	var err error
 	if bus == nil {
-		err = hearthruntime.ServeContext(context.Background(), os.Stdin, os.Stdout, handler)
-	} else {
-		err = hearthruntime.ServeContextWithEvents(context.Background(), os.Stdin, os.Stdout, bus, handler)
+		bus, _ = hearthruntime.NewRuntimeEventBus("fixture")
+		defer bus.Close()
 	}
-	if err != nil {
+	if err := hearthruntime.ServeContextWithEvents(context.Background(), os.Stdin, os.Stdout, bus, handler); err != nil {
 		return 2
 	}
 	return 0
@@ -146,7 +145,7 @@ func directoryRuntimeFixture([]string) int {
 		if err := json.Unmarshal(request.Params, &input); err != nil {
 			return nil, err
 		}
-		path, err := hearthruntime.ResolveDirectory(input.Path)
+		path, err := filepath.EvalSymlinks(input.Path)
 		return struct {
 			Path string `json:"path"`
 		}{path}, err
@@ -252,10 +251,10 @@ func sidebarEventRuntimeFixture([]string) int {
 	})
 }
 
-// UI subscriptions belong to the application, not a disposable child. Recovery
+// Restart notices belong to the application, not a disposable child. Recovery
 // must route waiting reads and restart refresh to the new ready child, while late
-// exits and invalidations from the old child cannot replace that ownership.
-func TestRuntimeConnectionRebindsSidebarWithoutReplayingRequests(t *testing.T) {
+// exits from the old child cannot replace that ownership.
+func TestRuntimeConnectionMovesToReplacementWithoutReplayingRequests(t *testing.T) {
 	first, second := requireRuntimeFixture(t, "sidebar-events"), requireRuntimeFixture(t, "sidebar-events")
 	owner := NewConnection()
 	defer owner.Close()
@@ -279,8 +278,6 @@ func TestRuntimeConnectionRebindsSidebarWithoutReplayingRequests(t *testing.T) {
 		restarts <- client
 	})
 	defer disposeRestart()
-	changes := make(chan struct{}, 8)
-	disposeSidebar := owner.OnSidebarChanged(func() { changes <- struct{}{} })
 	if err := owner.Ready(first); err != nil {
 		t.Fatal(err)
 	}
@@ -326,43 +323,22 @@ func TestRuntimeConnectionRebindsSidebarWithoutReplayingRequests(t *testing.T) {
 	if client, err := owner.Require(ctx); err != nil || client != second {
 		t.Fatal("old exit cleared replacement", err)
 	}
-	firstDrained, secondDrained := make(chan struct{}, 1), make(chan struct{}, 1)
-	first.Subscribe(func(e contracts.RuntimeEventEnvelope) {
-		if e.Sequence == 2 {
-			firstDrained <- struct{}{}
-		}
-	})
-	second.Subscribe(func(e contracts.RuntimeEventEnvelope) {
-		if e.Sequence == 2 {
-			secondDrained <- struct{}{}
-		}
-	})
-	if err := first.Request(ctx, "fixture.emit", struct{}{}, nil); err != nil {
-		t.Fatal(err)
-	}
+	// Repeated, older and malformed event frames must not reach subscribers.
+	delivered := make(chan uint64, 8)
+	second.Subscribe(func(e contracts.RuntimeEventEnvelope) { delivered <- e.Sequence })
 	if err := second.Request(ctx, "fixture.emit", struct{}{}, nil); err != nil {
 		t.Fatal(err)
 	}
-	for range 3 {
+	for want := range uint64(3) {
 		select {
-		case <-changes:
-		case <-ctx.Done():
-			t.Fatal("replacement subscription not rebound")
-		}
-	}
-	for _, drained := range []chan struct{}{firstDrained, secondDrained} {
-		select {
-		case <-drained:
+		case got := <-delivered:
+			if got != want {
+				t.Fatalf("event %d delivered in place of %d", got, want)
+			}
 		case <-ctx.Done():
 			t.Fatal("event dispatcher did not drain")
 		}
 	}
-	select {
-	case <-changes:
-		t.Fatal("old child forwarded a stale invalidation")
-	default:
-	}
-	disposeSidebar()
 	first.Close()
 	if client, err := owner.Require(ctx); err != nil || client != second {
 		t.Fatal("late child shutdown invalidated replacement", err)
@@ -483,10 +459,15 @@ func TestNotebookRPCAbandonsQueuedExecution(t *testing.T) {
 		go func() { _ = client.read(output) }()
 		release := make(chan struct{})
 		started := make(chan struct{}, 32)
+		bus, err := hearthruntime.NewRuntimeEventBus("fixture")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer bus.Close()
 		ran := make(chan struct{}, 1)
 		done := make(chan error, 1)
 		go func() {
-			done <- hearthruntime.ServeContext(t.Context(), requests, responses, func(ctx context.Context, r contracts.Request) (any, error) {
+			done <- hearthruntime.ServeContextWithEvents(t.Context(), requests, responses, bus, func(ctx context.Context, r contracts.Request) (any, error) {
 				if r.Method == contracts.FileRunNotebookCell {
 					ran <- struct{}{}
 					return nil, nil
@@ -536,9 +517,14 @@ func TestCanceledFileTransferEnds(t *testing.T) {
 			client.writeGate <- struct{}{}
 			defer client.fail(io.EOF)
 			go func() { _ = client.read(output) }()
+			bus, err := hearthruntime.NewRuntimeEventBus("fixture")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer bus.Close()
 			started, ended, done := make(chan struct{}), make(chan struct{}), make(chan error, 1)
 			go func() {
-				done <- hearthruntime.ServeContext(t.Context(), requests, responses, func(ctx context.Context, _ contracts.Request) (any, error) {
+				done <- hearthruntime.ServeContextWithEvents(t.Context(), requests, responses, bus, func(ctx context.Context, _ contracts.Request) (any, error) {
 					close(started)
 					<-ctx.Done()
 					close(ended)

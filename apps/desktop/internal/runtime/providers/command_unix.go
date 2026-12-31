@@ -16,20 +16,6 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// RunSelectedCommand launches an already resolved executable without a shell.
-// Like execProviderCommand, overflow discards the offending stream chunk and
-// sends SIGTERM; timeout also sends SIGTERM, without inventing forced-kill policy.
-// Spawn/PATH/shim resolution remains the caller's separate responsibility.
-func RunSelectedCommand(selected Executable, args []string, options CommandOptions) (CommandOutput, error) {
-	if !filepath.IsAbs(selected.Path) || !filepath.IsAbs(options.Cwd) {
-		return CommandOutput{}, errors.New("absolute selected executable and working directory required")
-	}
-	if options.MaxBuffer < 0 || options.Timeout < 0 {
-		return CommandOutput{}, errors.New("invalid Provider command limits")
-	}
-	return runProviderProcess(selected.Path, selected.Path, args, options)
-}
-
 func runProviderProcess(name, path string, args []string, options CommandOptions) (CommandOutput, error) {
 	command := &exec.Cmd{Path: path, Args: append([]string{name}, args...)}
 	command.Dir = options.Cwd

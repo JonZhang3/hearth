@@ -44,7 +44,7 @@ func mcpFixture(t *testing.T, home string, definitions ...c.ProviderInstanceConf
 			t.Fatal(err)
 		}
 	}
-	registry, err := NewProviderRegistryState(storage, definitions, "en")
+	registry, err := newProviderRegistryState(storage, definitions, "en", nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -662,7 +662,7 @@ func TestMcpGroupedEditPreservesWorkingDirectories(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		config, _ := mcpPortableEntry(entries["grouped"], id)
+		config := mcpPortableEntry(entries["grouped"], id)
 		if config == nil {
 			t.Fatalf("missing portable configuration for %s", id)
 		}
@@ -774,7 +774,7 @@ func TestMcpPartialEditRetriesOnlyOutstandingProvidersAfterRestart(t *testing.T)
 		t.Fatalf("retry rewrote a saved provider or did not complete: %#v", retried.Members)
 	}
 	doc, err := readMcpDocument(other, "mcpServers", false)
-	config, _ := mcpPortableEntry(doc.entries["grouped"], "pi")
+	config := mcpPortableEntry(doc.entries["grouped"], "pi")
 	if err != nil || config == nil || config.Command != "new" || config.Cwd != newCwd {
 		t.Fatal("outstanding provider did not receive the command and directory", err)
 	}

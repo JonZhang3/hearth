@@ -10,6 +10,7 @@ import (
 	"time"
 
 	c "github.com/JonZhang3/hearth/internal/contracts"
+	"github.com/JonZhang3/hearth/internal/core"
 	"github.com/google/uuid"
 )
 
@@ -49,7 +50,7 @@ func (s *ProviderUsage) consumeOwned(input c.CodexResetCreditInput) (*c.CodexRes
 	if err != nil {
 		return nil, err
 	}
-	if !sameAccountString(active, target.account) {
+	if !core.SameValue(active, target.account) {
 		return reject("accountChanged", nil)
 	}
 	env, err := s.executionEnvironment(execution)

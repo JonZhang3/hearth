@@ -92,23 +92,6 @@ func (t *Theme) SheetContent(ctx *n.Context, state *DialogState, open *bool, o S
 		})
 	})
 }
-func (t *Theme) SheetTrigger(ctx *n.Context, open *bool, o ButtonOptions) n.Element {
-	return t.DialogTrigger(ctx, open, o)
-}
-func (t *Theme) SheetClose(ctx *n.Context, open *bool, o SheetOptions, button ButtonOptions) n.Element {
-	return t.DialogClose(ctx, open, o.DialogOptions, button)
-}
-func (t *Theme) SheetPortal(ctx *n.Context, content func()) { t.DialogPortal(ctx, content) }
 func (t *Theme) SheetOverlay(ctx *n.Context, opacity float32) n.Element {
 	return t.DialogOverlay(ctx, opacity)
-}
-func (t *Theme) SheetHeader(ctx *n.Context) n.Element { return n.Column(ctx).Padding(16).Gap(2) }
-func (t *Theme) SheetFooter(ctx *n.Context) n.Element {
-	return n.Column(ctx).Padding(16).Gap(8).Grow(1).Justify(n.End)
-}
-func (t *Theme) SheetTitle(ctx *n.Context, text string) n.Element {
-	return n.Text(ctx, text).FontSize(t.TitleFontSize()).FixedLineHeight(t.UIFontSize + 10).FontWeight(500).TextColor(t.Tokens.Color("foreground")).Role(n.RoleHeading).Level(2)
-}
-func (t *Theme) SheetDescription(ctx *n.Context, text string) n.Element {
-	return n.Text(ctx, text).FontSize(t.UIFontSize).TextColor(t.Tokens.Color("muted-foreground"))
 }

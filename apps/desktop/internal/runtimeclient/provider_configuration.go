@@ -40,17 +40,3 @@ func (client *Client) providerConfigurationRequest(ctx context.Context, method s
 	}
 	return result, nil
 }
-func (owner *Connection) UpdateProviderSettings(ctx context.Context, patch c.ProviderSettingsPatch) (*c.ProviderSettingsEntry, error) {
-	client, err := owner.Require(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return client.UpdateProviderSettings(ctx, patch)
-}
-func (owner *Connection) DeleteProviderSettings(ctx context.Context, instanceID string) (*c.ProviderConfigurationDeleteResult, error) {
-	client, err := owner.Require(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return client.DeleteProviderSettings(ctx, instanceID)
-}

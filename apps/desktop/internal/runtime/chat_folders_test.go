@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"os"
@@ -30,7 +31,7 @@ func standaloneChatFixture(t *testing.T) (storage *SQLiteStorage, sessions *Chat
 
 func standaloneDraft(t *testing.T, storage *SQLiteStorage, service *ChatService, text string) c.ChatSendInput {
 	t.Helper()
-	landing, err := service.CreateTab(c.ChatTabCreateInput{WorktreeID: c.HomeWorktreeID, Landing: true})
+	landing, err := service.createTab(context.Background(), c.ChatTabCreateInput{WorktreeID: c.HomeWorktreeID, Landing: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -226,7 +227,7 @@ func TestStandaloneDraftSurvivesARefusedFirstMessage(t *testing.T) {
 			if _, err := service.StartTurn(input); !errors.As(err, &failure) || failure.Code != code {
 				t.Fatalf("unexpected result: %v", err)
 			}
-			kept, err := service.CreateTab(c.ChatTabCreateInput{WorktreeID: c.HomeWorktreeID, Landing: true})
+			kept, err := service.createTab(context.Background(), c.ChatTabCreateInput{WorktreeID: c.HomeWorktreeID, Landing: true})
 			if err != nil || kept.Snapshot.Thread.ID != input.ThreadID || kept.Snapshot.Thread.Draft != "keep me" {
 				t.Fatalf("the draft was lost: %v", err)
 			}

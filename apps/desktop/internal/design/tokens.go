@@ -189,6 +189,22 @@ func (t *Tokens) Elevate(e ui.Element, name string) {
 	}
 }
 
+// PaintElevation is Elevate for a surface drawn with a Painter, which has no
+// inset shadows: it takes only elevations made of outer layers.
+func (t *Tokens) PaintElevation(p *ui.Painter, r ui.Rect, radius float32, name string) {
+	layers, ok := t.shadows[name]
+	if !ok {
+		panic("unknown Hearth elevation: " + name)
+	}
+	for i := len(layers) - 1; i >= 0; i-- {
+		s := layers[i]
+		if s.Inset {
+			panic("inset Hearth elevation cannot be painted: " + name)
+		}
+		p.Shadow(r, radius, s.X, s.Y, s.Blur, s.Spread, s.Color)
+	}
+}
+
 func parseShadows(value string) []Shadow {
 	var result []Shadow
 	for _, layer := range split(value, ',') {

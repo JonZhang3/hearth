@@ -1,12 +1,5 @@
 package contracts
 
-type ProviderModelCatalog struct {
-	InstanceID        string          `json:"instanceId"`
-	Kind              string          `json:"kind"`
-	ConfigFingerprint string          `json:"configFingerprint"`
-	Models            []ProviderModel `json:"models"`
-	DiscoveredAt      string          `json:"discoveredAt"`
-}
 type ProviderSnapshotCache struct {
 	InstanceID        string           `json:"instanceId"`
 	Kind              string           `json:"kind"`
@@ -15,16 +8,6 @@ type ProviderSnapshotCache struct {
 	CheckedAt         string           `json:"checkedAt"`
 }
 
-func ParseProviderModelCatalog(data []byte) (*ProviderModelCatalog, error) {
-	o := readSchemaObject(data)
-	value := &ProviderModelCatalog{InstanceID: o.text("instanceId", 1, -1), Kind: o.oneOf("kind", ProviderKinds...), ConfigFingerprint: o.text("configFingerprint", 1, -1), Models: []ProviderModel{}, DiscoveredAt: o.dateTime("discoveredAt")}
-	for index, raw := range o.array("models", 1, -1) {
-		model, err := ParseProviderModel(raw)
-		o.acceptIndex("models", index, err)
-		value.Models = append(value.Models, *model)
-	}
-	return value, o.err
-}
 func ParseProviderSnapshotCache(data []byte) (*ProviderSnapshotCache, error) {
 	o := readSchemaObject(data)
 	value := &ProviderSnapshotCache{InstanceID: o.text("instanceId", 1, -1), Kind: o.oneOf("kind", ProviderKinds...), ConfigFingerprint: o.text("configFingerprint", 1, -1), CheckedAt: o.dateTime("checkedAt")}

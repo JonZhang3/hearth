@@ -12,6 +12,7 @@ import (
 	"time"
 
 	c "github.com/JonZhang3/hearth/internal/contracts"
+	"github.com/JonZhang3/hearth/internal/core"
 	"github.com/google/uuid"
 )
 
@@ -78,9 +79,9 @@ func (r *ProviderAccountRuntime) importLegacyShadowHome(instance, shadow string)
 				return err == nil && bytes.Equal(own, credential)
 			}
 			if identity.WorkspaceID != nil && *identity.WorkspaceID != "" {
-				return sameAccountString(summary.WorkspaceID, identity.WorkspaceID)
+				return core.SameValue(summary.WorkspaceID, identity.WorkspaceID)
 			}
-			return strings.EqualFold(summary.Email, *identity.Email) && sameAccountString(summary.OrganizationID, identity.OrganizationID)
+			return strings.EqualFold(summary.Email, *identity.Email) && core.SameValue(summary.OrganizationID, identity.OrganizationID)
 		}); index >= 0 {
 			existing := accounts[index].Summary.AccountID
 			return nil, r.storage.adoptSystemSignIn(instance, existing)

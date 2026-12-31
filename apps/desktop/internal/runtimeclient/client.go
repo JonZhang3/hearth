@@ -42,15 +42,6 @@ type Client struct {
 	delivering   bool
 }
 
-func Start(executable string, args ...string) (*Client, error) {
-	return start(executable, nil, nil, args...)
-}
-
-// StartWithMcpHost keeps storage and browser operations on a separate inherited pipe.
-func StartWithMcpHost(executable string, host func(string, string) (string, error), args ...string) (*Client, error) {
-	return start(executable, host, nil, args...)
-}
-
 func start(executable string, host func(string, string) (string, error), browser contracts.BrowserAgentHost, args ...string) (*Client, error) {
 	cmd := exec.Command(executable, args...)
 	leaveTerminal(cmd)

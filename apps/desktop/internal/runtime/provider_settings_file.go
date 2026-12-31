@@ -421,7 +421,7 @@ func providerInstanceFromFile(id string, file providerFileInstance) (c.ProviderI
 
 // providerInstanceToFile writes what differs from the instance's defaults; a
 // default instance with nothing changed has no table.
-func providerInstanceToFile(config c.ProviderInstanceConfig) (providerFileInstance, error) {
+func providerInstanceToFile(config c.ProviderInstanceConfig) providerFileInstance {
 	base, isDefault := defaultProviderInstance(config.InstanceID)
 	if !isDefault {
 		base = c.ProviderInstanceConfig{Kind: config.Kind, Enabled: true}
@@ -470,7 +470,7 @@ func providerInstanceToFile(config c.ProviderInstanceConfig) (providerFileInstan
 			file.Environment[variable.Name] = variable.Value
 		}
 	}
-	return file, nil
+	return file
 }
 
 // providerHomeDir is the home directory an instance reads its settings and
@@ -642,10 +642,7 @@ func editProviderInstance(raw []byte, config *c.ProviderInstanceConfig, id strin
 	if config == nil {
 		return hearthconfig.EditTable(raw, prefix, nil)
 	}
-	file, err := providerInstanceToFile(*config)
-	if err != nil {
-		return nil, err
-	}
+	file := providerInstanceToFile(*config)
 	var current providerFileDocument
 	if err := toml.Unmarshal(raw, &current); err == nil && current.Providers != nil {
 		file.ShadowHome = current.Providers.Instances[id].ShadowHome

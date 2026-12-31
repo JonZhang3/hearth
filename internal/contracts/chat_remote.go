@@ -101,7 +101,7 @@ func IsRemoteChatExecutionMethod(method string) bool {
 	case ChatRemoteAdoptMethod, "chat.turn.start", "chat.turn.interrupt", "chat.queue.action",
 		"chat.approval.respond", "chat.userInput.respond", "chat.draft.update",
 		"chat.thread.updateConfiguration", "chat.submission.restore", "chat.plan.dismiss",
-		"chat.sessionAccess.inspect", ChatProviderSessionUnarchiveMethod, "chat.session.retry", "chat.thread.states",
+		"chat.sessionAccess.inspect", ChatProviderSessionUnarchiveMethod, "chat.session.retry",
 		ChatAttachmentUploadChunkMethod, ChatAttachmentUploadCommitMethod,
 		ChatAttachmentUploadBeginMethod, ChatAttachmentUploadCancelMethod, "chat.attachments.finishBatch",
 		"chat.branch.create", ChatRewindMethod, "chat.editDraft.update",
@@ -115,7 +115,7 @@ func IsRemoteChatExecutionMethod(method string) bool {
 // beyond sending: its Skills, side chats, compaction and MCP status.
 func IsRemoteChatComposerMethod(method string) bool {
 	switch method {
-	case ChatSkillsListMethod, ChatSideCreateMethod, ChatSideDetachMethod, "chat.thread.compact", "chat.mcp.status":
+	case ChatSkillsListMethod, ChatSideCreateMethod, "chat.thread.compact", "chat.mcp.status":
 		return true
 	}
 	return false
@@ -176,22 +176,6 @@ func parseRemoteChatExecutionRequest(method string, raw json.RawMessage) (json.R
 		}
 		if !input.Valid() {
 			return nil, errors.New("invalid Chat suggestion request")
-		}
-		return json.Marshal(input)
-	case "chat.thread.states":
-		var input struct {
-			ThreadIDs []string `json:"threadIds"`
-		}
-		if err := json.Unmarshal(raw, &input); err != nil {
-			return nil, err
-		}
-		if len(input.ThreadIDs) == 0 || len(input.ThreadIDs) > 200 {
-			return nil, errors.New("invalid Chat state request")
-		}
-		for _, id := range input.ThreadIDs {
-			if id == "" {
-				return nil, errors.New("invalid Chat state request")
-			}
 		}
 		return json.Marshal(input)
 	}
@@ -275,10 +259,6 @@ func parseRemoteChatExecutionResult(method string, data []byte) (any, error) {
 		return result, err
 	case "chat.mcp.status":
 		var result []ChatComposerMCPServer
-		err := json.Unmarshal(data, &result)
-		return result, err
-	case "chat.thread.states":
-		var result []ChatThread
 		err := json.Unmarshal(data, &result)
 		return result, err
 	}

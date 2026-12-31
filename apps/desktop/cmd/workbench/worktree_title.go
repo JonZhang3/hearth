@@ -66,12 +66,12 @@ func (d *desktop) worktreeTitlePicker(ctx *n.Context, s *worktreeTitleState, onS
 			}
 			if onSelect == nil {
 				nameText := n.Text(ctx, name).Key(part).MaxWidth(288).SingleLine().FontSize(d.theme.UIFontSize * 30 / 14).FontWeight(400)
-				d.themeTitleUnderline(ctx, nameText)
+				d.themeTitleUnderline(nameText)
 				offset = match[1]
 				continue
 			}
 			button := d.theme.ButtonBase(ctx, disabled).Key(part).Label(label).HasPopup(n.PopupDialog).Expanded(open).DimDisabled(false).MinWidth(0).MaxWidth(288).Padding(0).FontWeight(400).FontSize(d.theme.UIFontSize * 30 / 14).Background(n.Transparent)
-			d.themeTitleUnderline(ctx, button)
+			d.themeTitleUnderline(button)
 			button.Children(func() { n.Text(ctx, name).SingleLine() })
 			d.theme.Tooltip(ctx, button, disabledReason)
 			if strings.Contains(part, "project") {
@@ -153,7 +153,7 @@ func (d *desktop) worktreeTitlePicker(ctx *n.Context, s *worktreeTitleState, onS
 			if binding != nil && binding.Host.ConnectionProfileID != nil {
 				badge = "remote"
 				status = d.sshAuth.connections[*binding.Host.ConnectionProfileID].Status
-				description = "SSH · " + d.worktreeSSHStatusLabel(status)
+				description = "SSH · " + d.sshStatusLabel(status)
 			}
 			options = append(options, u.PopoverListOption{ID: w.ID, Label: projectWorktreeName(*pending, w), Description: description, Icon: func() {
 				d.sidebarBadgedIcon(ctx, func() n.Element { return drawWorktreeIcon(ctx, worktreeInGit(*pending, w)).Size(16, 16) }, badge, status)
@@ -168,19 +168,6 @@ func (d *desktop) worktreeTitlePicker(ctx *n.Context, s *worktreeTitleState, onS
 	})
 	if !s.projectOpen && !s.worktreeOpen && s.openFrames == 0 {
 		s.pendingProject = ""
-	}
-}
-
-func (d *desktop) worktreeSSHStatusLabel(status string) string {
-	switch status {
-	case "connected":
-		return d.tr.SshStatusConnected()
-	case "connecting":
-		return d.tr.SshStatusConnecting()
-	case "error":
-		return d.tr.SshStatusError()
-	default:
-		return d.tr.SshStatusDisconnected()
 	}
 }
 
@@ -235,7 +222,7 @@ func worktreeBinding(project c.ProjectWithWorktrees, w c.Worktree) *c.ProjectHos
 	}
 	return nil
 }
-func (d *desktop) themeTitleUnderline(ctx *n.Context, e n.Element) {
+func (d *desktop) themeTitleUnderline(e n.Element) {
 	color := d.theme.Tokens.Color("muted-foreground")
 	if e.Hovered() || e.Focused() {
 		color = d.theme.Tokens.Color("foreground")

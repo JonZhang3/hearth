@@ -203,24 +203,11 @@ func (d *desktop) settingsSkillsPage(ctx *n.Context, width float32) {
 			filters.Column().AlignItems(n.Start)
 		}
 		filters.Children(func() {
-			filterItem := func(value, label string) u.ToggleGroupItem {
-				return u.ToggleGroupItem{Value: value, Label: label, Render: func(c *n.Context) {
-					n.Text(c, label).FontWeight(400).SingleLine()
-				}}
-			}
-			items := []u.ToggleGroupItem{filterItem("all", tr.SettingsSkillsFiltersAll())}
+			items := []u.TabItem{{Value: "all", Label: tr.SettingsSkillsFiltersAll()}}
 			for i, scope := range scopes {
-				items = append(items, filterItem(scope, labels[i]))
+				items = append(items, u.TabItem{Value: scope, Label: labels[i]})
 			}
-			spacing, segmented := float32(1), false
-			t.ToggleGroupSingle(ctx, &s.scope, items, u.ToggleGroupOptions{
-				Label: tr.SettingsSkillsFiltersGroup(), Controlled: true, Wrap: true, Spacing: &spacing, Segmented: &segmented,
-				OnValueChange: func(next []string) {
-					if len(next) > 0 {
-						s.scope = next[0]
-					}
-				},
-			}).MaxWidth(width)
+			t.Tabs(ctx.Key("scope"), &s.scope, items, u.TabsOptions{Label: tr.SettingsSkillsFiltersGroup()})
 			providerIcon := func(c *n.Context, kind string) {
 				if kind == "" {
 					n.Icon(c, icons.Get("BotIcon", false)).Size(14, 14).Shrink(0).AccessHidden(true)
