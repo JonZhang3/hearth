@@ -1054,7 +1054,7 @@
   "planUi.letContinue": "让 {agent} 继续",
   "planUi.notStarted": "{agent} 没能启动：{reason}",
   "planUi.skip": "跳过",
-  "planUi.takeOver": "由 {agent} 接着做",
+  "planUi.takeOver": "由当前聊天的 {agent} 接着做",
   "planUi.unfinishedPlaceholder": "或者说明接下来怎么做",
   "planUi.unfinishedQuestion": "{agent} 没有做完，怎么继续？",
   "pluginApproval.title": "允许 {agent} 使用 {plugin}？",

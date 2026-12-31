@@ -169,6 +169,11 @@ func openPlanTurn(thread *c.ChatThread, write *chatWrite, input c.ChatPlanHandOf
 		json.Unmarshal(thread.PendingPlanRequest, &request) != nil || request.ID != input.RequestID {
 		return planUnavailable()
 	}
+	// The user only pressed a button: the mark keeps the text from counting as their words.
+	document, err := withDocumentField(input.Document, "planHandOff", true)
+	if err != nil {
+		return err
+	}
 	now, turn := chatNow(), uuid.NewString()
 	thread.PendingPlanRequest, thread.InteractionMode = nil, "default"
 	beginChatTurnConfiguration(thread)
@@ -178,7 +183,7 @@ func openPlanTurn(thread *c.ChatThread, write *chatWrite, input c.ChatPlanHandOf
 	held.TurnID = turn
 	thread.PlanHandOff = &held
 	write.Messages = append(write.Messages, c.ChatMessage{ID: input.MessageID, ThreadID: thread.ID, Ordinal: thread.NextOrdinal, LogicalTurnID: turn, Role: "user", Source: "user", Stream: "assistant",
-		Content: input.Content, Document: input.Document, InteractionMode: thread.InteractionMode, Status: "done", CreatedAt: now, UpdatedAt: now})
+		Content: input.Content, Document: document, InteractionMode: thread.InteractionMode, Status: "done", CreatedAt: now, UpdatedAt: now})
 	thread.NextOrdinal++
 	thread.MessageCount++
 	return nil
@@ -238,13 +243,22 @@ func withUnfinishedPlan(document json.RawMessage, thread *c.ChatThread) (json.Ra
 	if unfinished == nil {
 		return document, nil
 	}
+	return withDocumentField(document, "unfinishedPlan", unfinished)
+}
+
+// withDocumentField adds a field to a message's document, which may be empty.
+func withDocumentField(document json.RawMessage, name string, value any) (json.RawMessage, error) {
 	fields := map[string]json.RawMessage{}
 	if len(document) > 0 {
 		if err := json.Unmarshal(document, &fields); err != nil {
 			return nil, err
 		}
 	}
-	fields["unfinishedPlan"], _ = json.Marshal(unfinished)
+	raw, err := json.Marshal(value)
+	if err != nil {
+		return nil, err
+	}
+	fields[name] = raw
 	return json.Marshal(fields)
 }
 

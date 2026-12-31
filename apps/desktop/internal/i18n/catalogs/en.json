@@ -1054,7 +1054,7 @@
   "planUi.letContinue": "Let {agent} continue",
   "planUi.notStarted": "{agent} could not start: {reason}",
   "planUi.skip": "Skip",
-  "planUi.takeOver": "Let {agent} take over",
+  "planUi.takeOver": "Let this chat's {agent} take over",
   "planUi.unfinishedPlaceholder": "Or say what to do next",
   "planUi.unfinishedQuestion": "{agent} did not finish. How to go on?",
   "pluginApproval.title": "Allow {agent} to use {plugin}?",

@@ -986,8 +986,11 @@ func (service *ChatService) finishExecution(execution *chatExecution, id string,
 		<-stopDone
 		stopped = execution.stopFailure() == nil
 	}
+	service.mu.Lock()
+	closing := service.closed && !stopped && !errors.Is(failure, errChatTurnComplete)
+	service.mu.Unlock()
 	var limited *chatAccountSwitch
-	if !stopped {
+	if !stopped && !closing {
 		limited = service.accountLimitReached(execution, failure)
 	}
 	resend, unsent := false, false
@@ -1000,6 +1003,21 @@ func (service *ChatService) finishExecution(execution *chatExecution, id string,
 			return nil
 		}
 		thread.AgentRun = cmp.Or(left, thread.AgentRun)
+		if closing {
+			// Hearth ended this Turn by closing, which is no failure of the agent. The
+			// next start marks it as interrupted. Keep what has arrived until now.
+			for _, message := range execution.messages {
+				if message.Status == "streaming" {
+					write.Messages = append(write.Messages, *message)
+				}
+			}
+			for _, activity := range execution.activities {
+				if activity.Status == "pending" || activity.Status == "running" {
+					write.Activities = append(write.Activities, *activity)
+				}
+			}
+			return nil
+		}
 		if agent, ok := thread.AgentTurnState(); ok && agent.Phase == c.ChatAgentTurnWaiting && errors.Is(failure, errChatTurnComplete) {
 			// The Provider Turn completed; the logical Turn waits for its Agents.
 			return nil

@@ -102,6 +102,9 @@ func TestPlanGoesToAnotherAgent(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitUntil(t, "the child goes on", func() bool { return len(f.prompts(to)) == 2 })
+	if text := f.prompts(to)[1].Text; strings.Contains(text, "Implement this plan") {
+		t.Fatalf("a message that Hearth wrote counts as the user's words:\n%s", text)
+	}
 	release()
 	done := awaitChat(t, f.storage, "the check of the work", func(s *c.ChatThreadSnapshot) bool { return s.Thread.Status != "running" && !f.service.working("chat") })
 	if prompts := f.prompts(from); len(prompts) != seen+1 || !strings.Contains(prompts[seen].Text, agentPlanNote) || len(done.Thread.PendingPlanRequest) != 0 || done.Thread.PlanHandOff != nil {
@@ -226,5 +229,41 @@ func TestPlanDecisionSurvivesARestart(t *testing.T) {
 		if err != nil || json.Unmarshal(main.Thread.PendingPlanRequest, &request) != nil || request.MessageID != "plan" || request.ID == "used" || request.Unfinished == nil || !request.Unfinished.Started {
 			t.Fatalf("the decision is lost: %+v %v", request, err)
 		}
+	}
+}
+
+// Closing Hearth is no failure of an agent at work: the next start finds its Turn
+// interrupted, without an error of ours.
+func TestClosingInterruptsATurn(t *testing.T) {
+	t.Parallel()
+	for _, standIn := range switchStandIns {
+		if standIn.kind != "codex" && standIn.kind != "claude" && standIn.kind != "pi" {
+			continue
+		}
+		t.Run(standIn.name, func(t *testing.T) {
+			t.Parallel()
+			f := newSwitchFixture(t, standIn)
+			defer f.mark(standIn, "hold")()
+			if _, err := f.service.StartTurn(c.ChatSendInput{ThreadID: "chat", CommandID: uuid.NewString(), MessageID: "sent", Content: "alpha", CreatedAt: chatNow()}); err != nil {
+				t.Fatal(err)
+			}
+			waitUntil(t, "the agent is at work", func() bool { return len(f.prompts(standIn)) == 1 })
+			f.service.Close()
+			if err := f.service.RecoverStartup(); err != nil {
+				t.Fatal(err)
+			}
+			snapshot, err := f.storage.ReadChatSnapshot("chat", 100, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if turn := snapshot.Thread.LatestTurn; snapshot.Thread.Status != "interrupted" || turn == nil || turn.State != "interrupted" {
+				t.Fatalf("the Turn should be interrupted: %+v", snapshot.Thread)
+			}
+			for _, activity := range snapshot.Activities {
+				if activity.Kind == "error" {
+					t.Fatalf("closing shows as an error: %q", activity.Title)
+				}
+			}
+		})
 	}
 }

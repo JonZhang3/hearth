@@ -1054,7 +1054,7 @@
   "planUi.letContinue": "{agent} に続けさせる",
   "planUi.notStarted": "{agent} を開始できませんでした：{reason}",
   "planUi.skip": "スキップ",
-  "planUi.takeOver": "{agent} が引き継ぐ",
+  "planUi.takeOver": "このチャットの {agent} が引き継ぐ",
   "planUi.unfinishedPlaceholder": "または次にすることを入力",
   "planUi.unfinishedQuestion": "{agent} は完了していません。どう続けますか？",
   "pluginApproval.title": "{agent} に {plugin} の使用を許可しますか？",

@@ -156,10 +156,11 @@ func (s *SQLiteStorage) agentBriefLocked(parent, child string) (string, agentBri
 	if err != nil {
 		return "", brief, err
 	}
-	// What another agent wrote, in a Chat that was once its child, is not the user's.
+	// What another agent wrote, in a Chat that was once its child, is not the user's, nor
+	// is the message that Hearth writes when the user hands a plan over.
 	rows, err := s.conn.QueryContext(context.Background(), `SELECT kind,id,snapshot_json FROM (
 		SELECT 'message' AS kind,message_id AS id,snapshot_json FROM chat_messages WHERE thread_id=?1 AND json_extract(snapshot_json,'$.role')='user' AND json_extract(snapshot_json,'$.source')='user'
-			AND json_extract(snapshot_json,'$.status')<>'failed' AND json_type(snapshot_json,'$.document.userMessages') IS NULL
+			AND json_extract(snapshot_json,'$.status')<>'failed' AND json_type(snapshot_json,'$.document.userMessages') IS NULL AND json_type(snapshot_json,'$.document.planHandOff') IS NULL
 		UNION ALL SELECT 'answer',activity_id,snapshot_json FROM chat_activities WHERE thread_id=?1 AND json_extract(snapshot_json,'$.kind')='user-input' AND json_extract(snapshot_json,'$.status')='resolved')
 		ORDER BY CAST(json_extract(snapshot_json,'$.ordinal') AS INTEGER) DESC`, started.ID)
 	if err != nil {
