@@ -141,6 +141,8 @@ type Plugin struct {
 
 	// Programs are the names of the service's local MCP servers, and CodexApps
 	// the IDs of its apps in ChatGPT. Both find a connection the user already has.
+	// A program that is an MCP server only with certain arguments is named with
+	// them, such as "railway mcp".
 	Programs  []string `json:"programs,omitempty"`
 	CodexApps []string `json:"codexApps,omitempty"`
 }

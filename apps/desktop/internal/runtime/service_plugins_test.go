@@ -1419,6 +1419,34 @@ func TestServicePluginAndTheUsersOwnServers(t *testing.T) {
 	launch.cleanup()
 }
 
+// An agent that also keeps its own way to Railway would work with two sign-ins,
+// and one whose other server is mistaken for Railway's would lose that server.
+func TestServicePluginKnowsACommandLineToolThatServesMCP(t *testing.T) {
+	t.Parallel()
+	all := plugins.Builtin("en")
+	railway := all[slices.IndexFunc(all, func(service plugins.Service) bool { return service.ID == "railway" })]
+	for _, test := range []struct {
+		entry  string
+		serves bool
+	}{
+		{`{"type":"http","url":"https://mcp.railway.com"}`, true},
+		{`{"command":"railway","args":["mcp"]}`, true},
+		{`{"command":["/opt/homebrew/bin/railway","mcp","local"]}`, true},
+		{`{"command":"C:\\Tools\\Railway.exe","args":["mcp"]}`, true},
+		{`{"command":"sh","args":["-c","railway mcp"]}`, true},
+		{`{"command":"npx","args":["-y","@railway/mcp-server"]}`, true},
+		{`{"command":"npx","args":["mcp-remote","https://mcp.railway.com"]}`, true},
+		{`{"command":"npx","args":["mcp-remote","https://mcp.railway.com.example.com/mcp"]}`, false},
+		{`{"command":"railway","args":["run","node","server.js"]}`, false},
+		{`{"command":"node","args":["/home/sam/railway/mcp/server.js"]}`, false},
+		{`{"type":"http","url":"https://my-server.up.railway.app/mcp"}`, false},
+	} {
+		if found := len(ownServiceServers(mcpEntries{"mine": json.RawMessage(test.entry)}, railway)) > 0; found != test.serves {
+			t.Errorf("%s reaches Railway: %t", test.entry, found)
+		}
+	}
+}
+
 // The first start of OpenCode may take too long to tell its settings. Its turns
 // then run without the plugin and say so, until a later turn finds the server
 // unused. Reading lists for the interface never restarts it.

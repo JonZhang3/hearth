@@ -101,10 +101,37 @@ func (s Service) Serves(address string, command []string) bool {
 	if parsed, err := url.Parse(address); err == nil && address != "" {
 		return strings.EqualFold(parsed.Hostname(), s.Host())
 	}
-	return slices.ContainsFunc(command, func(word string) bool {
-		// A local bridge to the service's own server names its address.
-		return strings.Contains(word, "//"+s.Host()+"/") || slices.ContainsFunc(s.Programs, func(program string) bool {
-			return strings.Contains(word, program)
-		})
+	return slices.ContainsFunc(command, s.namesHost) || slices.ContainsFunc(s.Programs, func(program string) bool {
+		return runsProgram(command, program)
 	})
+}
+
+// namesHost reports whether word holds an address of the service's own server,
+// as a local bridge to it is given. The address may end with the host.
+func (s Service) namesHost(word string) bool {
+	_, rest, found := strings.Cut(word, "//"+s.Host())
+	return found && (rest == "" || strings.ContainsAny(rest[:1], "/?#:\"' "))
+}
+
+// runsProgram reports whether command starts program. A program that is known by
+// its name alone can be anywhere in a word, as in the path of a package. One with
+// arguments, such as "railway mcp", is a general tool that is an MCP server only
+// with them, so the words have to match.
+func runsProgram(command []string, program string) bool {
+	name, arguments, general := strings.Cut(program, " ")
+	if !general {
+		return slices.ContainsFunc(command, func(word string) bool { return strings.Contains(word, program) })
+	}
+	// A shell gets the whole command in one word.
+	words := strings.Fields(strings.Join(command, " "))
+	wanted := strings.Fields(arguments)
+	for i, word := range words {
+		// The path can be of another system, for an agent on an SSH host.
+		base := word[strings.LastIndexAny(word, `/\`)+1:]
+		rest := words[i+1:]
+		if strings.TrimSuffix(strings.ToLower(base), ".exe") == name && len(rest) >= len(wanted) && slices.Equal(rest[:len(wanted)], wanted) {
+			return true
+		}
+	}
+	return false
 }
