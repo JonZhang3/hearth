@@ -10,11 +10,11 @@ import (
 // ProjectIcon renders stored presentation in all navigation surfaces.
 func (t *Theme) ProjectIcon(ctx *native.Context, preference c.ProjectIconPreference, expanded bool) {
 	if preference.Kind == "emoji" {
-		// The box is as large as the other icons. The emoji is centered in it, whatever
-		// line height the surface sets, and is smaller because its glyph is wider than its
-		// font size.
+		// The emoji is centered in a box as large as the other icons, whatever line height
+		// the surface sets. A glyph is wider than its font size, up to a third, so the text
+		// is wider than the box and reaches over both sides alike.
 		native.Box(ctx).Size(16, 16).Shrink(0).Center().Children(func() {
-			native.Text(ctx, preference.Value).Shrink(0).SingleLine().FontSize(13).FixedLineHeight(16)
+			native.Text(ctx, preference.Value).Size(24, 16).Shrink(0).MarginX(-4).TextAlign(native.Center).SingleLine().FontSize(12).FixedLineHeight(16)
 		})
 		return
 	}
