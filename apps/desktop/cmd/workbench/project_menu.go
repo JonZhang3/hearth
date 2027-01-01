@@ -94,7 +94,9 @@ func (d *desktop) projectRows(ctx *n.Context) {
 	}
 
 	d.sidebarGroupHeader(ctx, sidebarProjectsGroup, d.tr.NavigationProjects(), func() {
-		if d.theme.Button(ctx, u.ButtonOptions{Label: d.tr.NavigationAddProject(), Variant: u.ButtonGhost, Size: "icon-sm", Disabled: d.projectAddBlocked(), Children: func() { n.Icon(ctx, icons.Get("FolderAddIcon", false)).Size(16, 16) }}).Clicked() {
+		button := d.theme.Button(ctx, u.ButtonOptions{Label: d.tr.NavigationAddProject(), Variant: u.ButtonGhost, Size: "icon-sm", Disabled: d.projectAddBlocked(), Children: func() { n.Icon(ctx, icons.Get("FolderAddIcon", false)).Size(16, 16) }})
+		d.quietSidebarButton(button)
+		if button.Clicked() {
 			d.openProject()
 		}
 	})

@@ -30,15 +30,21 @@ func (d *desktop) sidebarGroupHeader(ctx *n.Context, id, label string, action fu
 			}
 			arrow.Rotate(angle)
 		}).Width(0).Grow(1).MinWidth(0).Gap(4).FontWeight(500).Background(n.Transparent).Expanded(expanded)
-		if !title.Hovered() && !title.FocusVisible() {
-			title.TextColor(t.Tokens.Color("faint-foreground"))
-		}
+		d.quietSidebarButton(title)
 		if title.Clicked() {
 			d.toggleSidebarDisclosure(id)
 			ctx.Invalidate()
 		}
 		action()
 	})
+}
+
+// quietSidebarButton keeps a group's title and the buttons around its rows
+// fainter than the rows, until the pointer or the keyboard is on them.
+func (d *desktop) quietSidebarButton(button n.Element) {
+	if !button.Hovered() && !button.FocusVisible() {
+		button.TextColor(d.theme.Tokens.Color("faint-foreground"))
+	}
 }
 
 // sidebarGroupContent shows a group's rows while it is expanded, and clips

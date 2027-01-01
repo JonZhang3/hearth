@@ -82,6 +82,7 @@ func (d *desktop) standaloneChatRows(ctx *n.Context, selection sidebarAgentSelec
 			session := d.presentedChatView()
 			disabled := session != nil && d.worktreeBlocked(session.WorktreeID) || d.worktreeBlocked(c.HomeWorktreeID) || !d.worktreeAvailable(c.HomeWorktreeID)
 			button := d.theme.Button(ctx, u.ButtonOptions{Label: d.tr.TabsNewChat(), Variant: u.ButtonGhost, Size: "icon-sm", Disabled: disabled, Children: func() { n.Icon(ctx, icons.Get("Add01Icon", false)).Size(16, 16) }})
+			d.quietSidebarButton(button)
 			d.theme.Tooltip(ctx, button, d.tr.TabsNewChat())
 			if button.Clicked() && !d.sidebarNavigating && len(d.movingChatWorktrees) == 0 {
 				d.createChatInWorktree(c.HomeWorktreeID)
