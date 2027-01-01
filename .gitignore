@@ -39,7 +39,6 @@ report.[0-9]_.[0-9]_.[0-9]_.[0-9]_.json
 /apps/desktop/cmd/workbench/workbench
 /apps/runtime/cmd/codex-probe/codex-probe
 /apps/runtime/cmd/provider-probe/provider-probe
-/apps/runtime/cmd/relay/relay
 /apps/runtime/cmd/runtime/runtime
 /apps/runtime/cmd/ssh-askpass/ssh-askpass
 # Test binaries from go test -c

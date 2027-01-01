@@ -19,7 +19,7 @@ import (
 func newTestClients(t *testing.T) (*clients, string) {
 	t.Helper()
 	root := t.TempDir()
-	s, err := newClients(root, "1", new(r.DesktopProcess))
+	s, err := newClients(runtimeOptions{root: root, appVersion: "1"}, new(r.DesktopProcess))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -29,6 +29,7 @@ func newTestClients(t *testing.T) (*clients, string) {
 	}
 	s.attached = func(map[string]string) {}
 	s.live = func() int { return 0 }
+	s.remote = r.NewRemoteAccess(root, nil)
 	close(s.started)
 	go s.accept(t.Context())
 	t.Cleanup(s.close)
@@ -114,7 +115,7 @@ func TestClientsEndWhenNobodyNeedsThem(t *testing.T) {
 		defer func() { _ = other.Close() }()
 		var live atomic.Int32
 		live.Store(1)
-		s := &clients{listener: pipeListener{listener}, stopped: make(chan struct{}), live: func() int { return int(live.Load()) }}
+		s := &clients{listener: pipeListener{listener}, stopped: make(chan struct{}), live: func() int { return int(live.Load()) }, remote: r.NewRemoteAccess(t.TempDir(), nil)}
 		ended := make(chan struct{})
 		go func() {
 			s.wait(t.Context())

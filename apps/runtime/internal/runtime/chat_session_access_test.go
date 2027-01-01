@@ -2182,7 +2182,7 @@ while IFS= read -r line; do
 done
 `
 	binary = fakeProgram(t, binary, fixture)
-	service := &ChatService{resources: NewWorktreeResources(), remoteBrowserTools: true}
+	service := &ChatService{resources: NewWorktreeResources(), browserHost: noBrowser}
 	t.Cleanup(service.shutdownCodexHosts)
 	config := c.ProviderInstanceConfig{InstanceID: "codex", Kind: "codex", Enabled: true, BinaryPath: binary}
 	launch := codexHostLaunch{config: config, usageConfig: config, env: map[string]string{"CODEX_HOME": codexHome, "PATH": os.Getenv("PATH")}, home: root}

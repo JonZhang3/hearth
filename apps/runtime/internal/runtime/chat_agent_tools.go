@@ -205,7 +205,7 @@ func (s *ChatService) prepareNamedAgentLaunch(ctx context.Context, cfg c.Provide
 
 	var browserTools []agentTool
 	if offersBrowser {
-		browserTools = browserAgentTools(s.browserHost != nil && !s.remoteBrowserTools)
+		browserTools = browserAgentTools(true)
 		launch.browserSource.tools = make(map[string]bool, len(browserTools))
 		for _, tool := range browserTools {
 			launch.browserSource.tools[tool.Name] = true

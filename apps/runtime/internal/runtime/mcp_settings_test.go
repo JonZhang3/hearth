@@ -950,7 +950,7 @@ func checkInstalledCodexBrowserBindings(t *testing.T, binary string, occupied []
 		}
 	}
 	cfg := c.ProviderInstanceConfig{Kind: "codex", InstanceID: "codex", BinaryPath: binary}
-	service := &ChatService{remoteBrowserTools: true}
+	service := &ChatService{browserHost: noBrowser}
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
 	client, err := codex.Start(providers.Launch{Path: binary}, home, probeEnvironmentEntries(env), nil)
@@ -1023,7 +1023,7 @@ func TestClaudeBrowserLaunchPreservesUserMcpName(t *testing.T) {
 	home := t.TempDir()
 	native := `{"mcpServers":{"hearth_browser":{"type":"http","url":"https://example.invalid/mcp"}}}`
 	args := []string{"--mcp-config", native}
-	service := &ChatService{remoteBrowserTools: true}
+	service := &ChatService{browserHost: noBrowser}
 	cfg := c.ProviderInstanceConfig{Kind: "claude", InstanceID: "claude"}
 	launch, err := service.prepareAgentLaunch(t.Context(), cfg, home, map[string]string{"HOME": home}, args, c.ChatThread{ID: "browser-owner"})
 	if err != nil {

@@ -43,7 +43,7 @@ func TestOpenCodeLiveConcurrentTurns(t *testing.T) {
 	db, _ := sqliteFixture(t)
 	seedSQLiteWorktrees(t, db, "work")
 	bus, _ := NewRuntimeEventBus("shared")
-	s := &ChatService{events: bus, storage: db, resources: NewWorktreeResources(), remoteBrowserTools: true}
+	s := &ChatService{events: bus, storage: db, resources: NewWorktreeResources(), browserHost: noBrowser}
 	defer s.openCodeHosts.stop("")
 	cfg := c.ProviderInstanceConfig{InstanceID: "opencode", Kind: "opencode", BinaryPath: binary}
 	calls := make(chan string, 1)

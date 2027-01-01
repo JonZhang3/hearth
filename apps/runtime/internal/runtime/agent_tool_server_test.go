@@ -83,7 +83,7 @@ func callAgentServer(t *testing.T, server claudeServer, tool string, edit func(*
 func TestChatsOnOnePortKeepTheirToolsApart(t *testing.T) {
 	t.Parallel()
 	home := t.TempDir()
-	service := &ChatService{remoteBrowserTools: true, live: map[string]*chatExecution{}}
+	service := &ChatService{browserHost: noBrowser, live: map[string]*chatExecution{}}
 	t.Cleanup(service.toolServer.close)
 	type chat struct {
 		launch  mcpLaunch
@@ -441,4 +441,9 @@ func TestAntigravityTerminalsReachTheirOwnBrowser(t *testing.T) {
 	if output, err := start(first.env, "browser_tabs").CombinedOutput(); err == nil {
 		t.Fatalf("the command outlived its Terminal: %s", output)
 	}
+}
+
+// noBrowser stands for a desktop whose browser no test reaches.
+func noBrowser(context.Context, c.BrowserAgentRequest) c.BrowserAgentResult {
+	return c.BrowserAgentResult{Error: "no browser"}
 }

@@ -35,12 +35,12 @@ func AssertOwnedProviderAccountPath(root string, config c.ProviderInstanceConfig
 	if err != nil {
 		return "", err
 	}
-	matches := actual == expected
-	if runtime.GOOS == "windows" {
-		canonicalExpected := strings.ToLower(expected)
-		matches = strings.ToLower(actual) == canonicalExpected
+	// Accounts of an SSH host may date from hearth-relay, whose folders stay.
+	legacy, err := resolveAccountPath(LegacyRelayRoot(filepath.Dir(root)), filepath.Base(root), config.Kind, config.InstanceID, accountID, "auth")
+	if err != nil {
+		return "", err
 	}
-	if !matches {
+	if !samePathText(actual, expected) && !samePathText(actual, legacy) {
 		return "", errors.New("Managed Provider account path is outside its owned root.")
 	}
 	markerPath := filepath.Join(actual, managedProviderAccountMarker)
@@ -59,6 +59,14 @@ func AssertOwnedProviderAccountPath(root string, config c.ProviderInstanceConfig
 		return "", errors.New("Managed Provider account marker does not match its owner.")
 	}
 	return actual, nil
+}
+
+// samePathText compares two absolute paths as the system does.
+func samePathText(a, b string) bool {
+	if runtime.GOOS == "windows" {
+		return strings.EqualFold(a, b)
+	}
+	return a == b
 }
 
 // Node path.resolve resets earlier segments when it encounters an absolute one.

@@ -14,6 +14,7 @@ import (
 
 type runtimeRequests struct {
 	clients               *clients
+	providers             *r.HostProviders
 	simulator             *r.SimulatorService
 	path                  *programPath
 	pathReady             <-chan struct{}
@@ -125,7 +126,7 @@ func (rpc *runtimeRequests) handle(ctx context.Context, request c.Request) (any,
 		return rpc.usage.Handle(ctx, request)
 	}
 	if strings.HasPrefix(request.Method, "provider.accounts.") {
-		return rpc.accounts.Handle(request)
+		return rpc.accounts.Handle(request, false)
 	}
 	if strings.HasPrefix(request.Method, "plugins.") {
 		return rpc.plugins.Handle(ctx, request)
@@ -142,7 +143,7 @@ func (rpc *runtimeRequests) handle(ctx context.Context, request c.Request) (any,
 			rpc.clients.stop()
 			return nil, nil
 		case "runtime.activity":
-			return c.RuntimeActivity{Chats: rpc.navigation.LiveChats()}, nil
+			return c.RuntimeActivity{Chats: rpc.navigation.LiveChats(), Computers: rpc.clients.remote.Connected(), Desktop: rpc.clients.desktopConnected()}, nil
 		case "runtime.background":
 			var input c.RuntimeBackground
 			if err := json.Unmarshal(request.Params, &input); err != nil {

@@ -315,6 +315,7 @@ func (h *RemoteHosts) attach(id string, attachment *hostAttachment, expected SSH
 					}
 				}
 			} else {
+				event.Origin = id
 				if _, err := h.events.Publish(event); err != nil {
 					return err
 				}

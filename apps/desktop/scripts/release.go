@@ -161,7 +161,7 @@ func buildRelease(root string, r releaseBuild) error {
 	}
 	for _, name := range []string{"hearth-runtime", "hearth-ssh-askpass"} {
 		path := filepath.Join(bin, executable(name))
-		build := command(root, "go", "build", "-trimpath", "-ldflags=-s -w "+target.ldflags(), "-o", path, desktopCommandPackage(name))
+		build := command(root, "go", "build", "-trimpath", "-ldflags=-s -w -X main.version="+r.version+" "+target.ldflags(), "-o", path, desktopCommandPackage(name))
 		build.Env = append(os.Environ(), "GOARCH="+r.arch)
 		if runtime.GOOS == "darwin" {
 			// Go turns cgo off when it builds for another architecture.
@@ -223,7 +223,10 @@ func buildRelease(root string, r releaseBuild) error {
 		}
 	}
 	if runtime.GOOS == "linux" {
-		return finishDebianPackage(root, r.out, r.version)
+		if err := finishDebianPackage(root, r.out, r.version); err != nil {
+			return err
+		}
+		return buildServerPackage(root, r.out, r.version, target)
 	}
 	return nil
 }

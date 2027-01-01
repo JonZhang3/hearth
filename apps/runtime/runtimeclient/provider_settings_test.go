@@ -383,7 +383,7 @@ func durableAccountRuntimeFixture(args []string) int {
 	if err != nil {
 		return 3
 	}
-	return serveRuntimeFixture(nil, func(_ context.Context, request c.Request) (any, error) { return owner.Handle(request) })
+	return serveRuntimeFixture(nil, func(_ context.Context, request c.Request) (any, error) { return owner.Handle(request, false) })
 }
 
 // The typed client must exercise the real account mutation owner and durable
