@@ -26,9 +26,9 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/JonZhang3/hearth/apps/desktop/internal/runtimeclient"
 	"github.com/JonZhang3/hearth/apps/desktop/internal/shortcuts"
 	u "github.com/JonZhang3/hearth/apps/desktop/internal/ui"
+	"github.com/JonZhang3/hearth/apps/runtime/runtimeclient"
 	c "github.com/JonZhang3/hearth/internal/contracts"
 	"github.com/JonZhang3/hearth/internal/core"
 	"github.com/egoist/mygo"

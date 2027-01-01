@@ -19,8 +19,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/JonZhang3/hearth/apps/desktop/internal/runtime/processes"
 	c "github.com/JonZhang3/hearth/internal/contracts"
+	"github.com/JonZhang3/hearth/internal/processes"
 	"github.com/egoist/mygo"
 	n "github.com/egoist/mygo/ui"
 )

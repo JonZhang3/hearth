@@ -9,9 +9,9 @@ import (
 	"sync/atomic"
 
 	"github.com/JonZhang3/hearth/apps/desktop/internal/icons"
-	"github.com/JonZhang3/hearth/apps/desktop/internal/plugins"
 	c "github.com/JonZhang3/hearth/internal/contracts"
 	"github.com/JonZhang3/hearth/internal/plugincatalog"
+	"github.com/JonZhang3/hearth/internal/plugins"
 	"github.com/egoist/mygo"
 	n "github.com/egoist/mygo/ui"
 )

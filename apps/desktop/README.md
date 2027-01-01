@@ -1,10 +1,9 @@
 # Hearth desktop
 
-The main `hearth` executable is built from `cmd/workbench`. Its helpers live in
-`cmd/runtime`, `cmd/relay`, and `cmd/ssh-askpass`. The standalone diagnostic
-commands live in `cmd/codex-probe` and `cmd/provider-probe`. The desktop supervises `hearth-runtime`,
-which uses `hearth-ssh-askpass` locally and deploys `hearth-relay` to SSH hosts.
-Runtime and Relay share their Go implementation under `internal/runtime`.
+The main `hearth` executable is built from `cmd/workbench`. It supervises
+`hearth-runtime`, which lives with its helper programs in
+[`apps/runtime`](../runtime/README.md), and talks to it through
+`apps/runtime/runtimeclient`.
 
 Run UI acceptance through the production entry points in the main
 `Hearth Dev.app`. Use the same bundle with an isolated data directory when
@@ -76,7 +75,7 @@ login Keychain.
 While editing, test only the packages you changed, without the race detector:
 
 ```sh
-go test ./apps/desktop/internal/runtime -run TestChatQueue
+go test ./apps/runtime/internal/runtime -run TestChatQueue
 go build ./...
 ```
 
@@ -143,7 +142,7 @@ Maintain file type mappings and light and dark colors in
 upstream licenses under [`internal/fileicons/svg/`](internal/fileicons/svg/).
 Go embeds these resources directly.
 
-Maintain bundled plugins in [`internal/plugins/`](internal/plugins/).
+Maintain bundled plugins in [`internal/plugins/`](../../internal/plugins/) of the repository root.
 Go embeds the selected plugin manifests, icons and Skill files directly.
 
 Run `go run ./apps/desktop/scripts relay --all` to build the six SSH Relay

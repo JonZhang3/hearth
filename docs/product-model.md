@@ -159,5 +159,5 @@ Runtime normalizes Provider events into append-only product events and durable T
 
 - `internal/contracts` defines transport-neutral types, events and validation.
 - `internal/core` contains pure domain rules.
-- `apps/desktop/internal/runtime` owns Provider integration, SQLite, Git, PTY, SSH and worktree operations.
-- `apps/desktop/cmd/workbench` owns the MyGo desktop and window lifecycle. It communicates with the supervised Runtime through `apps/desktop/internal/runtimeclient`.
+- `apps/runtime/internal/runtime` owns Provider integration, SQLite, Git, PTY, SSH and worktree operations.
+- `apps/desktop/cmd/workbench` owns the MyGo desktop and window lifecycle. It communicates with the supervised Runtime through `apps/runtime/runtimeclient`.

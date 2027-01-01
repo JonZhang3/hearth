@@ -9,7 +9,7 @@ import { visitorLocale } from "../i18n/locales";
  * this address to get hold of it. Nothing is kept.
  *
  * The app then sends the browser here once more, without an answer, for a last
- * page. See mcpAuthorizationCallback in apps/desktop/internal/runtime/mcp_oauth.go.
+ * page. See mcpAuthorizationCallback in apps/runtime/internal/runtime/mcp_oauth.go.
  */
 export const Route = createFileRoute("/oauth/desktop/callback")({
   server: {

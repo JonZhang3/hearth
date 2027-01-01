@@ -69,8 +69,8 @@ var reply string
 func main() { print(reply) }
 `)
 	write("apps/desktop/cmd/workbench/reply.txt", "first")
-	write("apps/desktop/cmd/runtime/main.go", "package main\nfunc main() {}\n")
-	write("apps/desktop/cmd/ssh-askpass/main.go", "package main\nfunc main() {}\n")
+	write("apps/runtime/cmd/runtime/main.go", "package main\nfunc main() {}\n")
+	write("apps/runtime/cmd/ssh-askpass/main.go", "package main\nfunc main() {}\n")
 	goBin := filepath.Join(root, "go-bin")
 	build := func() {
 		t.Helper()

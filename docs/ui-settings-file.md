@@ -135,7 +135,7 @@ hidden = ["gpt-5.6-terra"]
 - **Desktop 直接读写 `config.toml` 中的这些表，不经过 Runtime。** Desktop 的表是 `[general]`、`[appearance]`、`[editor]`、`[diff]`、`[browser]`、`[open_in]`、`[notifications]`、`[power]`、`[model_picker]`，以及它们的子表。 窗口创建前就要知道主题、语言和字号，那时 Runtime 可能还没启动或者启动失败；UI 偏好也只属于本机 Desktop。
 - **两个进程写同一个文件。** Runtime 写 `[mcp]`、`[chat]`、`[git]`、`[providers]` 等表，Desktop 写第 3 节的表。双方都用 `writeHearthConfig`：先写临时文件，确认磁盘内容仍是读取时那份，再原子替换，不会互相覆盖。
 - **Runtime 忽略这些表。** `parseProviderSettings` 只取自己的表，MCP 只读 `[mcp]`，现在就不受影响。
-- **读写工具改为共享包。** `hearth_config.go` 中的 `readHearthConfig`、`editHearthConfigTable`、`editHearthConfigValue`、`writeHearthConfig` 移到 `apps/desktop/internal/hearthconfig`，Runtime 和 Desktop 都调用它。两边都是真实调用方，符合 AGENTS.md 的共享规则。
+- **读写工具改为共享包。** `hearth_config.go` 中的 `readHearthConfig`、`editHearthConfigTable`、`editHearthConfigValue`、`writeHearthConfig` 移到 `internal/hearthconfig`，Runtime 和 Desktop 都调用它。两边都是真实调用方，符合 AGENTS.md 的共享规则。
 - Desktop 只认自己的表名，同样忽略其他表。
 
 ## 6. 读取
@@ -194,7 +194,7 @@ Desktop 启动时、读取设置之前执行一次：
 
 | 位置 | 改动 |
 | --- | --- |
-| `apps/desktop/internal/hearthconfig`（新） | 从 `runtime/hearth_config.go` 移来的读写函数；Runtime 改为调用它 |
+| `internal/hearthconfig`（新） | 从 `runtime/hearth_config.go` 移来的读写函数；Runtime 改为调用它 |
 | `apps/desktop/internal/app/preferences.go` | 拆成 `UISettingsStore`（`config.toml`）和状态存储（`desktop-state.json`）；TOML 和现有结构体互相转换；第 9 节的升级 |
 | `apps/desktop/internal/app/power.go` | 改为读写 `UISettingsStore` |
 | `apps/desktop/internal/shortcuts`、`apps/desktop/internal/app` | 读写 `keybindings.json`：`{ command, key }` 和现有覆盖结构互相转换，`key` 字符串的格式化和解析 |
