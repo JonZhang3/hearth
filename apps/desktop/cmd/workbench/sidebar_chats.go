@@ -340,10 +340,7 @@ func (d *desktop) projectChatRows(ctx *n.Context, project c.ProjectWithWorktrees
 						}
 						n.Text(ctx, label).FontWeight(400).SingleLine()
 					}})
-					// Quieter than the Chats above, like the headings of the groups.
-					if !button.Hovered() && !button.FocusVisible() {
-						button.TextColor(t.Tokens.Color("faint-foreground"))
-					}
+					d.quietSidebarButton(button)
 					if button.Clicked() && layer.interactive() {
 						run(id, h, label)
 					}
