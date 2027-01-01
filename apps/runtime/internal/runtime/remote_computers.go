@@ -59,11 +59,12 @@ func pairedComputerMethod(method string) bool {
 
 // pairedPhoneMethod is all that a paired phone may ask of this computer. It is
 // part of what a paired computer may: a phone shows Chats and works with them,
-// but has no Terminals, files, Git or Projects to manage.
+// but has no Terminals, files, Git or Projects to manage. It may create a
+// Worktree, as a new Chat can start in one of its own.
 func pairedPhoneMethod(method string) bool {
 	switch method {
 	case "provider.list", "project.list", "chatNavigation.getSnapshot", "chatNavigation.list",
-		"chat.thread.get", "chat.attachments.readImageChunk", "chat.manage", "chat.archived.list":
+		"chat.thread.get", "chat.attachments.readImageChunk", "chat.manage", "chat.archived.list", "worktree.create":
 		return true
 	}
 	return c.IsRemoteChatExecutionMethod(method)
