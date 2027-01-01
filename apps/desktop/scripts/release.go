@@ -83,7 +83,8 @@ func buildRelease(root string, r releaseBuild) error {
 		"icon": filepath.Join(root, desktopDir, "internal/assets/app-icon/Hearth.png"),
 	}
 	if runtime.GOOS == "linux" {
-		config["linux"] = map[string]any{"depends": map[string][]string{
+		// The command is how a terminal reaches the Runtime, as in "hearth status".
+		config["linux"] = map[string]any{"command": "hearth", "depends": map[string][]string{
 			"deb":  {"libnss3", "libgbm1", "libasound2t64 | libasound2", "libcups2t64 | libcups2", "libayatana-appindicator3-1"},
 			"rpm":  {"nss", "mesa-libgbm", "alsa-lib", "cups-libs", "libayatana-appindicator3.so.1()(64bit)"},
 			"arch": {"nss", "mesa", "alsa-lib", "libcups", "libayatana-appindicator"},
