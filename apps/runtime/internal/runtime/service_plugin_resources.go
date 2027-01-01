@@ -16,8 +16,8 @@ import (
 	"sync"
 
 	c "github.com/JonZhang3/hearth/internal/contracts"
-	"github.com/JonZhang3/hearth/internal/plugincatalog"
 	"github.com/JonZhang3/hearth/internal/plugins"
+	"github.com/JonZhang3/hearth/shared/plugincatalog"
 )
 
 // serviceResourceLimit is how many resources are read for one account. Their

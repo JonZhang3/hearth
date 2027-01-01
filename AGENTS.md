@@ -39,7 +39,9 @@ Hearth desktop coding workspace built with Go and MyGo.
 | `internal/hearthconfig` | Reading and writing `config.toml` |
 | `internal/plugins` | Plugins that ship with the app |
 | `internal/processes`, `internal/ownership` | Process handling, and the lock on a data folder |
-| `internal/plugincatalog` | What the server and the desktop exchange about plugins, and its signature |
+| `shared/plugincatalog` | What the server and the desktop exchange about plugins, and its signature |
+
+Packages in `shared` are also imported by other repositories, which `internal` does not allow. Keep them few, and existing fields and signatures compatible.
 
 ## Architecture
 

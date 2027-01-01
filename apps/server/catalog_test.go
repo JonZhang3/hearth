@@ -16,7 +16,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/JonZhang3/hearth/internal/plugincatalog"
+	"github.com/JonZhang3/hearth/shared/plugincatalog"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
