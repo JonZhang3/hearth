@@ -58,6 +58,8 @@ type terminalPane struct {
 	pasteDirectory        string
 	pasteBytes            int
 	pasted                []terminalPastedImage // Oldest first.
+	// device is the paired computer that started the pane, if one did.
+	device string
 	// restarting closes once the agent that takes the pane over has started.
 	restarting chan struct{}
 }
@@ -438,7 +440,7 @@ func (s *TerminalService) attachPane(ctx context.Context, key terminalKey, strea
 			NoClipboardWrite: true, ImageLimit: -1, Theme: theme,
 		}
 		options.Env = append(options.Env, terminalTabVariable+"="+key.tab)
-		pane = &terminalPane{cwd: dir, cellWidth: 8, cellHeight: 16, hooks: s.hooks}
+		pane = &terminalPane{cwd: dir, cellWidth: 8, cellHeight: 16, hooks: s.hooks, device: remoteDevice(ctx)}
 		if config.ProviderInstanceID == nil {
 			if s.hooks != nil {
 				var hookEnv []string

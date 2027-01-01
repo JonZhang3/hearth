@@ -16,6 +16,9 @@ type SSHTargetFields struct {
 	GSSAPIAuthentication *bool   `json:"gssapiAuthentication,omitempty"`
 	ProxyCommand         *string `json:"proxyCommand,omitempty"`
 	ProxyJump            *string `json:"proxyJump,omitempty"`
+	// Computer is set for a computer that was paired with this one. It is not
+	// reached with SSH, so the fields about that mean nothing.
+	Computer *PairedComputer `json:"computer,omitempty"`
 }
 type SSHTarget struct {
 	SSHTargetFields
@@ -55,6 +58,11 @@ func (o *schemaObject) optionalSSHBool(key string) *bool {
 	return &value
 }
 func parseSSHTargetFields(o *schemaObject) SSHTargetFields {
+	if raw, ok := o.fields["computer"]; ok {
+		computer, err := parsePairedComputer(raw)
+		o.accept("computer", err)
+		return SSHTargetFields{Label: o.safeSSHText("label"), Source: o.oneOf("source", "manual"), Computer: computer}
+	}
 	value := SSHTargetFields{
 		Label:                o.safeSSHText("label"),
 		Source:               o.oneOf("source", "ssh-config", "manual"),

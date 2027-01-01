@@ -10,11 +10,6 @@ import (
 	"time"
 )
 
-// ObservePowerAgents reports how many Chats are at work, for sleep prevention.
-func (client *Client) ObservePowerAgents(report func(int, bool)) (refresh func(), stopObserver func()) {
-	return client.ObserveLiveChats(func(chats []c.ChatSummary, failed bool) { report(WorkingChats(chats), failed) })
-}
-
 // WorkingChats counts the Chats that work, not those that wait for the user.
 func WorkingChats(chats []c.ChatSummary) int {
 	count := 0

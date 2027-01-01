@@ -144,7 +144,13 @@ func relayFailure(id string, err error) c.Response {
 	}
 	return c.Response{Kind: "response", ID: id, Error: typed}
 }
+
+// Serve answers a computer that is signed in to this one through SSH.
 func (s *RemoteRelayServer) Serve(channel io.ReadWriteCloser) error {
+	return s.serve(channel, remotePeer{})
+}
+
+func (s *RemoteRelayServer) serve(channel io.ReadWriteCloser, peer remotePeer) error {
 	var writeMu sync.Mutex
 	closed := false
 	send := func(value any) error {
@@ -300,6 +306,9 @@ func (s *RemoteRelayServer) Serve(channel io.ReadWriteCloser) error {
 		if err != nil {
 			return err
 		}
+		if refusal := peer.refuse(request); refusal != nil {
+			return send(relayFailure(request.ID, refusal))
+		}
 		s.mu.Lock()
 		channelMu.Lock()
 		if previewCancels[request.ID] != nil {
@@ -321,6 +330,7 @@ func (s *RemoteRelayServer) Serve(channel io.ReadWriteCloser) error {
 			s.waiting++
 			requestCtx = s.waits
 		}
+		requestCtx = peer.context(requestCtx)
 		if browserEnabled && relayStartsTurn(request.Method, request.Params) {
 			route := c.BrowserAgentHost(func(ctx context.Context, req c.BrowserAgentRequest) c.BrowserAgentResult {
 				return browser.call(request.ID, ctx, req)
@@ -329,7 +339,7 @@ func (s *RemoteRelayServer) Serve(channel io.ReadWriteCloser) error {
 		}
 		var cancelPreview context.CancelFunc
 		if request.Method == c.FilePreviewOpenMethod || request.Method == c.FilePreviewReadMethod {
-			requestCtx, cancelPreview = context.WithCancel(channelCtx)
+			requestCtx, cancelPreview = context.WithCancel(peer.context(channelCtx))
 			previewCancels[request.ID] = cancelPreview
 		}
 		channelMu.Unlock()
@@ -388,6 +398,10 @@ func (s *RemoteRelayServer) Serve(channel io.ReadWriteCloser) error {
 				}
 				if cancelPreview != nil {
 					opened, _ = result.(*c.FilePreviewResource)
+					if opened != nil && peer.maxFileBytes > 0 && opened.Size > peer.maxFileBytes {
+						closePreview()
+						return relayFailure(request.ID, remoteFileTooLarge(peer.maxFileBytes))
+					}
 					if err := requestCtx.Err(); err != nil {
 						closePreview()
 						return relayFailure(request.ID, err)

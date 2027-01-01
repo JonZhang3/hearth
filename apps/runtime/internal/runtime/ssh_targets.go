@@ -57,6 +57,27 @@ func (m *SSHTargetManager) Add(input c.SSHTargetFields) (*c.SSHTarget, error) {
 	now := m.now().UTC().Format("2006-01-02T15:04:05.000Z")
 	return m.storage.SaveSSHTarget(c.SSHTarget{SSHTargetFields: input, ID: uuid.NewString(), CreatedAt: now, UpdatedAt: now})
 }
+
+// AddComputer saves a computer that this one was paired with. One that was
+// paired before keeps its Projects.
+func (m *SSHTargetManager) AddComputer(name string, computer c.PairedComputer) (*c.SSHTarget, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	targets, err := m.storage.ListSSHTargets()
+	if err != nil {
+		return nil, err
+	}
+	now := m.now().UTC().Format("2006-01-02T15:04:05.000Z")
+	target := c.SSHTarget{ID: uuid.NewString(), CreatedAt: now}
+	for _, known := range targets {
+		if known.Computer != nil && known.Computer.Key == computer.Key {
+			target = known
+		}
+	}
+	target.Label, target.Source, target.Computer, target.UpdatedAt = name, "manual", &computer, now
+	return m.storage.SaveSSHTarget(target)
+}
+
 func (m *SSHTargetManager) Update(id string, patch c.SSHTargetUpdate) (*c.SSHTarget, error) {
 	if id == "" {
 		return nil, sshPromptError("INVALID_PARAMS", "SSH connection profile is required")
@@ -103,6 +124,9 @@ func (m *SSHTargetManager) ResolveExecutionTarget(ctx context.Context, id string
 		return SSHExecutionTarget{}, nil, err
 	}
 	execution := SSHExecutionTarget{Target: *target}
+	if target.Computer != nil {
+		return execution, &c.SSHResolvedConfig{}, nil // Its keys are all it needs.
+	}
 	config, err := ResolveSSHTarget(ctx, execution)
 	if err != nil {
 		return SSHExecutionTarget{}, nil, err

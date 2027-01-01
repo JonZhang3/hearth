@@ -174,6 +174,14 @@ func (d *desktop) explorerError(title string, err error) {
 	}
 }
 
+// explorerReadError is explorerError for what Hearth reads by itself. A host that
+// is out of reach is shown in the window already.
+func (d *desktop) explorerReadError(worktree, title string, err error) {
+	if !d.sshOutOfReach(worktree) {
+		d.explorerError(title, err)
+	}
+}
+
 func (d *desktop) loadExplorerDirectory(v *explorerView, p string, force bool) {
 	if _, exists := v.loading[p]; exists && !force {
 		return
@@ -197,7 +205,7 @@ func (d *desktop) loadExplorerDirectory(v *explorerView, p string, force bool) {
 				return
 			}
 			if err != nil {
-				d.explorerError(d.tr.ErrorTitlesReadFolder(), err)
+				d.explorerReadError(v.worktree, d.tr.ErrorTitlesReadFolder(), err)
 			} else if v.loader.Current(p, revision) {
 				v.dirty = true
 			}
@@ -335,7 +343,7 @@ func (d *desktop) startExplorerRefresh(v *explorerView) {
 				}
 			}
 			d.purgeExplorerSubtrees(v, purge)
-			d.explorerError(d.tr.ErrorTitlesReadFolder(), failure)
+			d.explorerReadError(v.worktree, d.tr.ErrorTitlesReadFolder(), failure)
 			if len(v.pendingRefresh) != 0 {
 				d.startExplorerRefresh(v)
 			}
@@ -596,7 +604,7 @@ func (d *desktop) expandExplorer(v *explorerView, p string) {
 					}
 				}
 				v.dirty = true
-				d.explorerError(d.tr.ErrorTitlesReadFolder(), failure)
+				d.explorerReadError(v.worktree, d.tr.ErrorTitlesReadFolder(), failure)
 				d.window.Invalidate()
 			})
 			select {
@@ -761,7 +769,7 @@ func (d *desktop) renderFileExplorer(ctx *n.Context, v *explorerView) {
 		n.Row(ctx).Height(36).Shrink(0).FillWidth().BorderWidth(0, 0, 1, 0).BorderColor(t.Tokens.Color("edge")).Padding(0, 8).AlignItems(n.Center).Children(func() {
 			n.Row(ctx).Grow(1).MinWidth(0).Children(func() {
 				if !d.panelFolderSwitch(ctx, false) {
-					n.Text(ctx, path.Base(d.chatWorktreePath(v.worktree))).MinWidth(0).SingleLine().FontSize(t.CaptionFontSize()).FontWeight(500)
+					n.Text(ctx, c.HostPathName(d.chatWorktreePath(v.worktree))).MinWidth(0).SingleLine().FontSize(t.CaptionFontSize()).FontWeight(500)
 				}
 			})
 			for _, action := range []struct{ id, label, icon string }{{"file", tr.FileExplorerNewFile(), "FileAddIcon"}, {"directory", tr.FileExplorerNewFolder(), "FolderAddIcon"}, {"collapse", tr.FileExplorerCollapseAll(), "UnfoldLessIcon"}} {

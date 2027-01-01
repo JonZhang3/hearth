@@ -50,14 +50,16 @@ func unencryptedHTTP2() *http.Protocols {
 
 // ServeRemoteChannels runs on the host until the session ends.
 func ServeRemoteChannels(session io.ReadWriteCloser) error {
-	listener := &remoteSessionListener{conn: newSessionConn(session)}
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /exec", serveRemoteExec)
 	mux.HandleFunc("POST /forward", serveRemoteForward)
-	server := &http.Server{
-		Handler: mux, Protocols: unencryptedHTTP2(), ErrorLog: log.New(io.Discard, "", 0),
-		HTTP2: remoteChannelFlow(),
-	}
+	return serveChannels(session, mux, remoteChannelFlow())
+}
+
+// serveChannels answers the channels of one session until it ends.
+func serveChannels(session io.ReadWriteCloser, handler http.Handler, flow *http.HTTP2Config) error {
+	listener := &remoteSessionListener{conn: newSessionConn(session)}
+	server := &http.Server{Handler: handler, Protocols: unencryptedHTTP2(), ErrorLog: log.New(io.Discard, "", 0), HTTP2: flow}
 	err := server.Serve(listener)
 	if errors.Is(err, net.ErrClosed) {
 		return nil
@@ -159,8 +161,12 @@ func sendRemoteStream(w http.ResponseWriter, from io.Reader) {
 type remoteChannels struct{ session *http.ClientConn }
 
 func newRemoteChannels(ctx context.Context, session io.ReadWriteCloser) (*remoteChannels, error) {
+	return newRemoteChannelsWith(ctx, session, remoteChannelFlow())
+}
+
+func newRemoteChannelsWith(ctx context.Context, session io.ReadWriteCloser, flow *http.HTTP2Config) (*remoteChannels, error) {
 	transport := &http.Transport{
-		Protocols: unencryptedHTTP2(), HTTP2: remoteChannelFlow(), DisableCompression: true,
+		Protocols: unencryptedHTTP2(), HTTP2: flow, DisableCompression: true,
 		DialContext: func(context.Context, string, string) (net.Conn, error) { return newSessionConn(session), nil },
 	}
 	conn, err := transport.NewClientConn(ctx, "http", "host:80")
@@ -187,7 +193,9 @@ func (r *remoteChannels) open(kind, header, value string) (SSHChannel, error) {
 		cancel()
 		return nil, err
 	}
-	request.Header.Set(header, value)
+	if header != "" {
+		request.Header.Set(header, value)
+	}
 	ch := &remoteChannel{input: input, cancel: cancel, command: kind == "exec", opened: make(chan struct{})}
 	go func() {
 		defer close(ch.opened)

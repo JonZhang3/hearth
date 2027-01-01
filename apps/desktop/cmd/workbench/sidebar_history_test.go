@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"testing"
@@ -86,5 +87,19 @@ func TestSidebarHistoryReachesEveryChat(t *testing.T) {
 	settle()
 	if !slices.Equal(threads(h.items), threads(all)) {
 		t.Fatalf("a dropped host took its Chats away: %v", threads(h.items))
+	}
+}
+
+// A host out of reach has its Chats read again by itself once it is back, so
+// the list offers no button for it. Any other failure stays until the person
+// tries again and must keep the button.
+func TestOnlyReadableSourcesOfferAnotherTry(t *testing.T) {
+	d := &desktop{data: chatHostsFixture("away", "connected")}
+	d.sshAuth.connections = map[string]c.SSHConnectionState{"away": {Status: "error"}, "connected": {Status: "connected"}}
+	for worktree, want := range map[string]bool{"": true, "on-connected": true, "on-away": false} {
+		list := &sidebarHistoryList{source: sidebarHistorySource{worktree: worktree}, err: errors.New("unreadable")}
+		if got := d.retriesSidebarSource(list); got != want {
+			t.Errorf("the source %q offers another try: %v, want %v", worktree, got, want)
+		}
 	}
 }

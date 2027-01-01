@@ -306,7 +306,12 @@ func (d *desktop) sideChatConversation(ctx *n.Context, tab *c.SideChatTab) {
 		d.loadChat(tab.ThreadID, view)
 	}
 	t, tr := d.theme, d.tr
+	d.readChatAgain(tab.ThreadID, view)
+	view.hostLost = d.sshOutOfReach(view.worktreeID)
 	if view.snapshot == nil {
+		if d.remoteHostOffline(ctx, view.worktreeID, view.loadFailed) {
+			return
+		}
 		n.Column(ctx).Fill().Center().Gap(8).Children(func() {
 			if !view.loadFailed || view.loading {
 				t.Spinner(ctx, tr.ChatLoading())

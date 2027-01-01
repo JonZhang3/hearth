@@ -341,6 +341,9 @@ func (i *RelayInstaller) deploy(ctx context.Context, relay *relayPackage, run re
 type agentForwarder interface{ ForwardsAgent() bool }
 
 func (i *RelayInstaller) Connect(ctx context.Context, transport SSHTransport) (*RemoteRPCClient, error) {
+	if computer, ok := transport.(*computerTransport); ok {
+		return computer.attach(ctx) // It has a Runtime of its own.
+	}
 	platform, arch, err := relayPlatform(ctx, transport)
 	if err != nil {
 		return nil, err

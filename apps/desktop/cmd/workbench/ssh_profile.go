@@ -52,167 +52,27 @@ func (s *sshProfileForm) askRevoke(key c.SSHPasswordlessAuthorization) {
 func sshKeyAccount(key c.SSHPasswordlessAuthorization) string {
 	return key.Username + "@" + key.Host + ":" + strconv.Itoa(key.Port)
 }
+
+// sshProfileDialog edits a host that is there already, or only its key. New ones
+// are described in remoteJoinDialog.
 func (d *desktop) sshProfileDialog(ctx *n.Context, s *sshProfileForm, onSaved func(c.SSHTarget)) {
 	t, tr := d.theme, d.tr
-	title, desc := tr.SshAdd(), tr.SshProfileDescription()
-	if s.id != "" {
-		title = tr.SshEdit()
-	}
+	title, desc := tr.SshEdit(), tr.SshProfileDescription()
 	if s.fromConfig {
 		desc = tr.SshConfigDescription()
 	}
 	if !s.open {
 		return
 	}
-	keys := d.sshAuth.keys[s.id]
-	enabled := false
-	var operation *string
-	for _, key := range keys {
-		enabled = enabled || key.Enabled
-		if key.OperationID != nil {
-			operation = key.OperationID
-		}
-	}
-
-	if !s.keyInitialized && (s.id == "" || d.sshAuth.keys != nil) {
-		s.keyInitialized = true
-
-		if enabled {
-			s.key = n.CheckOn
-		}
-	}
 	if s.keyOnly {
 		title = tr.SshPasswordlessManage()
 		desc = s.user + "@" + s.host + ":" + s.port
 	}
 	t.DialogContent(ctx, &s.dialog, &s.open, u.DialogOptions{Title: title, Description: desc, Width: 640, Scrollable: true, CloseLabel: tr.SshCancel(), AllowDismiss: func(u.DialogDismissReason) bool { return !s.busy }}, func(panel n.Element) {
-		width, height := ctx.Size()
+		_, height := ctx.Size()
 		panel.MaxHeight(height * .85)
 		t.DialogHeader(ctx).Children(func() { t.DialogTitle(ctx, title); t.DialogDescription(ctx, desc) })
-		submitted := false
-		fields := func(fields []sshProfileField) {
-			for _, field := range fields {
-				t.Field(ctx.Key(field.label), u.FieldLayoutOptions{}).Children(func() {
-					l := t.FieldLabel(ctx, field.label, u.LabelOptions{})
-					options := u.FieldOptions{Label: field.label, Disabled: s.busy || field.disabled}
-					if field.value == &s.jump {
-						options.Placeholder = "user@host:port"
-					}
-					var input n.Element
-					if field.value == &s.port {
-						input = t.NumberInput(ctx, field.value, u.NumberFieldOptions{FieldOptions: options, Min: 1, Max: 65535, Step: 1})
-					} else if field.value == &s.identity {
-						n.Row(ctx).FillWidth().Gap(8).AlignItems(n.Center).Children(func() {
-							input = t.Input(ctx, field.value, options).Grow(1).MinWidth(0)
-							if d.sshHostAction(ctx, tr.SshChooseIdentity(), "FolderOpenIcon", u.ButtonOutline, options.Disabled) {
-								d.chooseSSHIdentity(s)
-							}
-						})
-					} else {
-						input = t.Input(ctx, field.value, options)
-					}
-					input.LabelledBy(l)
-					if field.value == &s.label {
-						input.AutoFocus()
-					}
-					submitted = submitted || input.Submitted()
-				})
-			}
-		}
-
-		n.Column(ctx).FillWidth().Gap(16).Children(func() {
-			if !s.keyOnly {
-				fields([]sshProfileField{{tr.SshLabel(), &s.label, false}, {tr.SshHost(), &s.host, s.fromConfig}, {tr.SshUsername(), &s.user, s.fromConfig}, {tr.SshPort(), &s.port, s.fromConfig}})
-			}
-			n.Row(ctx.Key("passwordless")).FillWidth().AlignItems(n.Start).Gap(10).Children(func() {
-				before := s.key
-				control := t.Checkbox(ctx, &s.key, u.CheckboxOptions{Label: tr.SshPasswordlessLabel(), Disabled: s.busy || !s.keyInitialized})
-				if before != s.key && s.key == n.CheckOn {
-					s.configurationRequested = true
-				}
-				n.Column(ctx).Grow(1).MinWidth(0).Gap(8).Children(func() {
-					lab := t.FieldLabel(ctx, tr.SshPasswordlessLabel(), u.LabelOptions{})
-					control.LabelledBy(lab)
-					t.FieldDescription(ctx, tr.SshPasswordlessDescription()).Wrap()
-				})
-			})
-			for _, key := range keys {
-				n.Column(ctx.Key(key.ID)).FillWidth().Gap(8).Children(func() {
-					account, fingerprint := sshKeyAccount(key), ""
-					if key.Fingerprint != nil {
-						fingerprint = *key.Fingerprint
-					}
-					if account == sshAddress(s.original) {
-						account = ""
-					}
-					d.sshKeyBlock(ctx, account, fingerprint, func() {
-						status := tr.SSHKeyLabel("status", key.Status)
-						if key.Phase != nil {
-							status = tr.SSHKeyLabel("phase", *key.Phase)
-						}
-						n.Text(ctx, status).Grow(1).MinWidth(0).SingleLine().FontWeight(500).Role(n.RoleStatus)
-						// The footer has room for the one key a host normally has.
-						if len(keys) > 1 && t.Button(ctx, u.ButtonOptions{Label: tr.SshPasswordlessRevoke(), Variant: u.ButtonDestructiveGhost, Size: "xs", Disabled: s.busy}).Clicked() {
-							s.askRevoke(key)
-						}
-					})
-					if key.RemoteMayContainKey && key.Status != "configured" && key.OperationID == nil {
-						t.FieldDescription(ctx, tr.SshPasswordlessRemoteWarning()).Wrap()
-					}
-					if key.Error != nil && s.message.Text == "" {
-						d.errorNotice(ctx, &c.RuntimeError{Code: key.Error.Code, Message: key.Error.Message}, "userErrors.ssh")
-					}
-				})
-			}
-			if !s.keyOnly {
-				n.Column(ctx.Key("advanced")).FillWidth().Children(func() {
-					t.DisclosureButton(ctx, tr.SshAdvanced(), &s.advanced)
-					t.Disclosure(ctx, &s.advancedDisclosure, s.advanced, func() {
-						n.Column(ctx).FillWidth().Gap(16).Padding(8, 0, 0, 0).Children(func() {
-							fields([]sshProfileField{{tr.SshIdentity(), &s.identity, s.fromConfig}, {tr.SshJump(), &s.jump, s.fromConfig}})
-						})
-					})
-				})
-			}
-		})
-
-		if s.message.Text != "" {
-			d.failureNotice(ctx, "", s.message)
-		}
-		t.DialogFooter(ctx).Children(func() {
-			if len(keys) == 1 {
-				revoke := t.Button(ctx, u.ButtonOptions{Label: tr.SshPasswordlessRevoke(), Variant: u.ButtonDestructiveGhost, Disabled: s.busy})
-				if revoke.Clicked() {
-					s.askRevoke(keys[0])
-				}
-				if width >= 640 {
-					n.Box(ctx).Grow(1).AccessHidden(true)
-				} else {
-					revoke.AlignSelf(n.Start)
-				}
-			}
-			if t.Button(ctx, u.ButtonOptions{Label: tr.SshCancel(), Variant: u.ButtonOutline, Disabled: s.busy && operation == nil}).Clicked() {
-				if s.busy && operation != nil {
-					id := *operation
-					go func() {
-						_ = d.client.Request(context.Background(), "sshPasswordless.cancel", map[string]string{"id": id}, nil)
-					}()
-				} else {
-					s.open = false
-				}
-			}
-			if t.Button(ctx, u.ButtonOptions{Label: tr.SshSave(), Disabled: s.busy}).Clicked() || submitted {
-				if s.keyOnly {
-					if (s.key == n.CheckOn) == enabled && (s.key != n.CheckOn || !s.configurationRequested) {
-						s.open = false
-					} else {
-						d.changeSSHKey(s, keyAction(s.key), func() { s.open = false })
-					}
-				} else {
-					d.saveSSHProfile(s, onSaved)
-				}
-			}
-		})
+		d.sshProfileBody(ctx, s, onSaved)
 	})
 	if s.revoke {
 		host := sshKeyAccount(s.selectedKey)
@@ -232,7 +92,155 @@ func (d *desktop) sshProfileDialog(ctx *n.Context, s *sshProfileForm, onSaved fu
 			})
 		})
 	}
+}
 
+// sshProfileBody is the content of a dialog with the form, down to its buttons.
+func (d *desktop) sshProfileBody(ctx *n.Context, s *sshProfileForm, onSaved func(c.SSHTarget)) {
+	t, tr := d.theme, d.tr
+	keys := d.sshAuth.keys[s.id]
+	enabled := false
+	var operation *string
+	for _, key := range keys {
+		enabled = enabled || key.Enabled
+		if key.OperationID != nil {
+			operation = key.OperationID
+		}
+	}
+	if !s.keyInitialized && (s.id == "" || d.sshAuth.keys != nil) {
+		s.keyInitialized = true
+		if enabled {
+			s.key = n.CheckOn
+		}
+	}
+	width, _ := ctx.Size()
+	submitted := false
+	fields := func(fields []sshProfileField) {
+		for _, field := range fields {
+			t.Field(ctx.Key(field.label), u.FieldLayoutOptions{}).Children(func() {
+				l := t.FieldLabel(ctx, field.label, u.LabelOptions{})
+				options := u.FieldOptions{Label: field.label, Disabled: s.busy || field.disabled}
+				if field.value == &s.jump {
+					options.Placeholder = "user@host:port"
+				}
+				var input n.Element
+				if field.value == &s.port {
+					input = t.NumberInput(ctx, field.value, u.NumberFieldOptions{FieldOptions: options, Min: 1, Max: 65535, Step: 1})
+				} else if field.value == &s.identity {
+					n.Row(ctx).FillWidth().Gap(8).AlignItems(n.Center).Children(func() {
+						input = t.Input(ctx, field.value, options).Grow(1).MinWidth(0)
+						if d.sshHostAction(ctx, tr.SshChooseIdentity(), "FolderOpenIcon", u.ButtonOutline, options.Disabled) {
+							d.chooseSSHIdentity(s)
+						}
+					})
+				} else {
+					input = t.Input(ctx, field.value, options)
+				}
+				input.LabelledBy(l)
+				if field.value == &s.label {
+					input.AutoFocus()
+				}
+				submitted = submitted || input.Submitted()
+			})
+		}
+	}
+
+	n.Column(ctx).FillWidth().Gap(16).Children(func() {
+		if !s.keyOnly {
+			fields([]sshProfileField{{tr.SshLabel(), &s.label, false}, {tr.SshHost(), &s.host, s.fromConfig}, {tr.SshUsername(), &s.user, s.fromConfig}, {tr.SshPort(), &s.port, s.fromConfig}})
+		}
+		n.Row(ctx.Key("passwordless")).FillWidth().AlignItems(n.Start).Gap(10).Children(func() {
+			before := s.key
+			control := t.Checkbox(ctx, &s.key, u.CheckboxOptions{Label: tr.SshPasswordlessLabel(), Disabled: s.busy || !s.keyInitialized})
+			if before != s.key && s.key == n.CheckOn {
+				s.configurationRequested = true
+			}
+			n.Column(ctx).Grow(1).MinWidth(0).Gap(8).Children(func() {
+				lab := t.FieldLabel(ctx, tr.SshPasswordlessLabel(), u.LabelOptions{})
+				control.LabelledBy(lab)
+				t.FieldDescription(ctx, tr.SshPasswordlessDescription()).Wrap()
+			})
+		})
+		for _, key := range keys {
+			n.Column(ctx.Key(key.ID)).FillWidth().Gap(8).Children(func() {
+				account, fingerprint := sshKeyAccount(key), ""
+				if key.Fingerprint != nil {
+					fingerprint = *key.Fingerprint
+				}
+				if account == sshAddress(s.original) {
+					account = ""
+				}
+				d.sshKeyBlock(ctx, account, fingerprint, func() {
+					status := tr.SSHKeyLabel("status", key.Status)
+					if key.Phase != nil {
+						status = tr.SSHKeyLabel("phase", *key.Phase)
+					}
+					n.Text(ctx, status).Grow(1).MinWidth(0).SingleLine().FontWeight(500).Role(n.RoleStatus)
+					// The footer has room for the one key a host normally has.
+					if len(keys) > 1 && t.Button(ctx, u.ButtonOptions{Label: tr.SshPasswordlessRevoke(), Variant: u.ButtonDestructiveGhost, Size: "xs", Disabled: s.busy}).Clicked() {
+						s.askRevoke(key)
+					}
+				})
+				if key.RemoteMayContainKey && key.Status != "configured" && key.OperationID == nil {
+					t.FieldDescription(ctx, tr.SshPasswordlessRemoteWarning()).Wrap()
+				}
+				if key.Error != nil && s.message.Text == "" {
+					d.errorNotice(ctx, &c.RuntimeError{Code: key.Error.Code, Message: key.Error.Message}, "userErrors.ssh")
+				}
+			})
+		}
+		if !s.keyOnly {
+			n.Column(ctx.Key("advanced")).FillWidth().Children(func() {
+				t.DisclosureButton(ctx, tr.SshAdvanced(), &s.advanced)
+				t.Disclosure(ctx, &s.advancedDisclosure, s.advanced, func() {
+					n.Column(ctx).FillWidth().Gap(16).Padding(8, 0, 0, 0).Children(func() {
+						fields([]sshProfileField{{tr.SshIdentity(), &s.identity, s.fromConfig}, {tr.SshJump(), &s.jump, s.fromConfig}})
+					})
+				})
+			})
+		}
+	})
+
+	if s.message.Text != "" {
+		d.failureNotice(ctx, "", s.message)
+	}
+	t.DialogFooter(ctx).Children(func() {
+		if len(keys) == 1 {
+			revoke := t.Button(ctx, u.ButtonOptions{Label: tr.SshPasswordlessRevoke(), Variant: u.ButtonDestructiveGhost, Disabled: s.busy})
+			if revoke.Clicked() {
+				s.askRevoke(keys[0])
+			}
+			if width >= 640 {
+				n.Box(ctx).Grow(1).AccessHidden(true)
+			} else {
+				revoke.AlignSelf(n.Start)
+			}
+		}
+		if t.Button(ctx, u.ButtonOptions{Label: tr.SshCancel(), Variant: u.ButtonOutline, Disabled: s.busy && operation == nil}).Clicked() {
+			if s.busy && operation != nil {
+				id := *operation
+				go func() {
+					_ = d.client.Request(context.Background(), "sshPasswordless.cancel", map[string]string{"id": id}, nil)
+				}()
+			} else {
+				s.open = false
+			}
+		}
+		save := tr.SshSave()
+		if s.id == "" {
+			save = tr.CommonAdd()
+		}
+		if t.Button(ctx, u.ButtonOptions{Label: save, Disabled: s.busy}).Clicked() || submitted {
+			if s.keyOnly {
+				if (s.key == n.CheckOn) == enabled && (s.key != n.CheckOn || !s.configurationRequested) {
+					s.open = false
+				} else {
+					d.changeSSHKey(s, keyAction(s.key), func() { s.open = false })
+				}
+			} else {
+				d.saveSSHProfile(s, onSaved)
+			}
+		}
+	})
 }
 
 // chooseSSHIdentity picks a key file, starting where OpenSSH keeps them.

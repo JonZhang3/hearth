@@ -43,6 +43,8 @@ type clients struct {
 	attached func(environment map[string]string)
 	// remote serves other computers.
 	remote *r.RemoteAccess
+	// controlled tells that other devices may connect to this computer.
+	controlled func() bool
 	// live counts the Chats at work.
 	live func() int
 
@@ -172,11 +174,6 @@ func (s *clients) serveRequests(ctx context.Context, raw net.Conn, hello runtime
 	if desktop {
 		s.desktopID = hello.Desktop
 		s.desktop.Set(hello.PID)
-		for other := range s.requests {
-			if other.role == runtimesocket.RoleStatus {
-				other.endInput()
-			}
-		}
 	}
 	s.mu.Unlock()
 	defer s.serving.Done()
@@ -197,6 +194,19 @@ func (s *clients) serveRequests(ctx context.Context, raw net.Conn, hello runtime
 	}
 	if err := s.serve(ctx, connection, desktop); err != nil && ctx.Err() == nil && !connection.left.Load() {
 		log.Printf("Connection of a %s: %v", hello.Role, err)
+	}
+}
+
+// endStatus ends the connections that only show that the Runtime runs. The
+// desktop asks for it once its window and icon are there, so that the icon in
+// the background does not go before.
+func (s *clients) endStatus() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for other := range s.requests {
+		if other.role == runtimesocket.RoleStatus {
+			other.endInput()
+		}
 	}
 }
 
@@ -327,7 +337,7 @@ func (s *clients) wait(ctx context.Context) {
 		case <-s.stopped:
 			waiting = false
 		case <-tick.C:
-			if s.service != "" || s.keepRunning.Load() || s.desktopConnected() || s.live() > 0 || s.remote.Connected() > 0 {
+			if s.service != "" || s.keepRunning.Load() || s.desktopConnected() || s.controlled() || s.live() > 0 || s.remote.Connected() > 0 {
 				needed = time.Now()
 			} else if time.Since(needed) > unattendedLimit {
 				waiting = false

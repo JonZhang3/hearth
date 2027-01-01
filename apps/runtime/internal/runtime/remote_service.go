@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"io"
 	"net"
 	"os"
 	"path/filepath"
@@ -19,18 +20,26 @@ type RemoteAccess struct {
 	agent       *forwardedSSHAgent
 	mu          sync.Mutex
 	closed      bool
-	connections map[net.Conn]bool
+	connections map[io.Closer]bool
 	workers     sync.WaitGroup
 }
 
 // NewRemoteAccess keeps the address of the forwarded SSH agent in directory.
 func NewRemoteAccess(directory string, server *RemoteRelayServer) *RemoteAccess {
-	return &RemoteAccess{server: server, agent: newForwardedSSHAgent(directory), connections: map[net.Conn]bool{}}
+	return &RemoteAccess{server: server, agent: newForwardedSSHAgent(directory), connections: map[io.Closer]bool{}}
 }
 
 // Serve answers one computer until it disconnects. agent is the socket of the
 // SSH agent it offers, if any.
 func (a *RemoteAccess) Serve(connection net.Conn, agent string) error {
+	return a.serve(connection, func() error {
+		defer a.agent.attach(agent)()
+		return a.server.Serve(connection)
+	})
+}
+
+// serve runs answer, which ends with connection, as one of the connections.
+func (a *RemoteAccess) serve(connection io.Closer, answer func() error) error {
 	a.mu.Lock()
 	if a.closed || len(a.connections) >= maxRemoteConnections {
 		a.mu.Unlock()
@@ -41,8 +50,7 @@ func (a *RemoteAccess) Serve(connection net.Conn, agent string) error {
 	a.mu.Unlock()
 	defer a.workers.Done()
 	defer func() { a.mu.Lock(); delete(a.connections, connection); a.mu.Unlock() }()
-	defer a.agent.attach(agent)()
-	return a.server.Serve(connection)
+	return answer()
 }
 
 // Connected counts the connections from other computers.

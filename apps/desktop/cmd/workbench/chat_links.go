@@ -99,6 +99,16 @@ func resolveChatPath(value, root string, destination bool) (chatPathTarget, bool
 			return target, false
 		}
 	}
+	// The Worktree may be on a host with another system, whose absolute paths are none here.
+	foreign := root != "" && !filepath.IsAbs(root)
+	if foreign {
+		if len(value) > 3 && value[0] == '/' && value[2] == ':' {
+			value = value[1:]
+		}
+		if relative, inside := c.RelativeHostPath(root, value); inside {
+			value = relative
+		}
+	}
 	if destination && !filepath.IsAbs(value) && strings.Contains(strings.SplitN(value, "/", 2)[0], ":") {
 		suffix := chatPathPosition.FindStringSubmatchIndex(value)
 		if suffix == nil || !chatFileExtension.MatchString(value[:suffix[0]]) {
@@ -134,6 +144,14 @@ func resolveChatPath(value, root string, destination bool) (chatPathTarget, bool
 			target.column = column
 		}
 	}
+	if foreign && !filepath.IsAbs(value) {
+		target.inside = true
+		if target.relative = path.Clean(filepath.ToSlash(value)); target.relative == "." {
+			target.relative = ""
+		}
+		target.full = c.JoinHostPath(root, target.relative)
+		return target, true
+	}
 	if !filepath.IsAbs(value) {
 		if root == "" {
 			return target, false
@@ -159,6 +177,11 @@ func chatInlineLooksLikePath(value, root string) bool {
 	}
 	if strings.HasPrefix(value, "/") {
 		return chatFilesystemRoot.MatchString(value) || root != "" && (value == root || strings.HasPrefix(value, root+"/"))
+	}
+	if root != "" && !filepath.IsAbs(root) {
+		if _, inside := c.RelativeHostPath(root, value); inside {
+			return true
+		}
 	}
 	plain := chatPathPosition.ReplaceAllString(value, "")
 	if strings.ContainsAny(plain, " \r\n\t*?[]{}") {

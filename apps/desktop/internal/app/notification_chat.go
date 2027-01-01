@@ -59,7 +59,7 @@ func (t *ChatNotificationTracker) UpdateTranscript(event c.ChatUpdatedEvent) {
 }
 
 // ObserveSummary follows the canonical Runtime navigation upsert. Initial
-// snapshots seed presentation silently; only active status transitions notify.
+// snapshots seed presentation silently; only status transitions notify.
 func (t *ChatNotificationTracker) ObserveSummary(summary c.ChatSummary, active, notify bool) (ChatNotificationTransition, bool) {
 	if summary.Kind != "chat" || summary.Sequence == nil {
 		return ChatNotificationTransition{}, false
@@ -68,7 +68,10 @@ func (t *ChatNotificationTracker) ObserveSummary(summary c.ChatSummary, active, 
 	if seen && *summary.Sequence < previous.Sequence {
 		return previous, false
 	}
-	if !active {
+	// A remote host no longer counts a Chat as active once its turn is done, as it
+	// does not know the Tab here.
+	done := seen && summary.Activity == "done" && summary.TabID != nil
+	if !active && !done {
 		delete(t.latest, summary.ThreadID)
 		delete(t.snapshots, summary.ThreadID)
 		return ChatNotificationTransition{}, false

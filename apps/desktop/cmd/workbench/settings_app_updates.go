@@ -99,6 +99,7 @@ func (d *desktop) mountApplicationUpdates(root string) {
 			return
 		}
 		d.updates.finalizing = true
+		d.removeTrayIcon() // The program in the background shows its own.
 		d.notifications.stop()
 		d.power.stop()
 		d.chat.stop()

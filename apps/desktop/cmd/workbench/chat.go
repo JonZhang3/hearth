@@ -74,6 +74,9 @@ type chatAreaState struct {
 	leavingDraft *draftLeave
 	stop         func()
 	closing      bool
+	// draftLossTold lets Hearth quit without text that an unreachable host
+	// cannot save, once the person was told.
+	draftLossTold bool
 }
 type chatView struct {
 	// unbound marks the Composer shown before any Project exists: it has no
@@ -161,6 +164,8 @@ type chatView struct {
 	draft                        *app.ChatDraftOwner
 	input                        string
 	loadFailed                   bool
+	loadEpoch                    uint64 // The connection of its host when it was last read.
+	hostLost                     bool   // Its host is out of reach, so nothing can be sent.
 	loading, sending, saving     bool
 	resyncAfterLoad              bool
 	opening                      bool // An open request will bring the first snapshot.
@@ -437,6 +442,7 @@ func (d *desktop) loadChat(id string, view *chatView) {
 	}
 	view.loading = true
 	worktree := view.worktreeID
+	view.loadEpoch = d.worktreeConnectionEpoch(worktree)
 	if view.snapshot == nil && view.minimap.questions.sequence == 0 {
 		d.readChatQuestions(view, id, worktree)
 	}
@@ -454,7 +460,10 @@ func (d *desktop) loadChat(id string, view *chatView) {
 			resync := view.resyncAfterLoad
 			view.resyncAfterLoad = false
 			if err != nil {
-				d.showChatError(d.tr.ErrorTitlesOpenChat(), err)
+				// The Chat itself shows a host that is out of reach.
+				if !d.sshOutOfReach(worktree) {
+					d.showChatError(d.tr.ErrorTitlesOpenChat(), err)
+				}
 			} else {
 				d.acceptChat(view, snapshot)
 				if !resync && view.snapshot != nil && view.snapshot.SnapshotSequence < view.wantedSequence {
@@ -953,8 +962,10 @@ func (d *desktop) chatDraftSaveFailed(view *chatView, err error) {
 	}
 }
 
+// flushChat saves what is typed. A host that is out of reach gets it once it is
+// back; the Chat shows that state itself.
 func (d *desktop) flushChat(view *chatView) {
-	if view.saving || view.sending || view.composerHeld || view.draft == nil {
+	if d.sshOutOfReach(view.worktreeID) || view.saving || view.sending || view.composerHeld || view.draft == nil {
 		return
 	}
 	view.saving = true
@@ -1134,6 +1145,9 @@ func (d *desktop) flushChatsBeforeClose() bool {
 			view.saveTimer.Stop()
 		}
 		if view.draft != nil && view.draft.ViewSnapshot().Dirty {
+			if d.chat.draftLossTold && d.sshOutOfReach(view.worktreeID) {
+				continue
+			}
 			owners[view.draft] = view
 		}
 	}
@@ -1146,7 +1160,16 @@ func (d *desktop) flushChatsBeforeClose() bool {
 		for owner, view := range owners {
 			if err := owner.Flush(context.Background()); err != nil {
 				failure = errors.Join(failure, err)
-				mygo.RunOnMain(func() { d.chatDraftSaveFailed(view, err) })
+				mygo.RunOnMain(func() {
+					if !d.sshOutOfReach(view.worktreeID) {
+						d.chatDraftSaveFailed(view, err)
+						return
+					}
+					// It cannot be saved now, and must not keep Hearth from quitting.
+					d.chat.draftLossTold = true
+					host := d.sshAuth.targets[d.worktreeSSHProfile(view.worktreeID)].Label
+					d.toasts.Show(u.ToastError, d.tr.ErrorTitlesSaveDraft(), u.ToastOptions{Description: d.tr.RemoteHostOfflineDraft(host)})
+				})
 			}
 		}
 		mygo.RunOnMain(func() {
@@ -1162,6 +1185,13 @@ func (d *desktop) flushChatsBeforeClose() bool {
 	return true
 }
 
+// readChatAgain reads a Chat that failed to load once its host is back.
+func (d *desktop) readChatAgain(id string, view *chatView) {
+	if view.snapshot == nil && view.loadFailed && !view.loading && view.loadEpoch != d.worktreeConnectionEpoch(view.worktreeID) {
+		d.loadChat(id, view)
+	}
+}
+
 func (d *desktop) chatContent(ctx *n.Context, tab *c.ChatTab) {
 	view := d.chat.views[tab.ThreadID]
 	if view == nil {
@@ -1170,7 +1200,12 @@ func (d *desktop) chatContent(ctx *n.Context, tab *c.ChatTab) {
 		d.loadChat(tab.ThreadID, view)
 	}
 	t, tr := d.theme, d.tr
+	d.readChatAgain(tab.ThreadID, view)
+	view.hostLost = d.sshOutOfReach(view.worktreeID)
 	if view.snapshot == nil {
+		if d.remoteHostOffline(ctx, view.worktreeID, view.loadFailed) {
+			return
+		}
 		n.Column(ctx).Fill().Center().Gap(8).Children(func() {
 			if !view.loadFailed || view.loading {
 				t.Spinner(ctx, tr.ChatLoading())
@@ -1361,6 +1396,11 @@ func (d *desktop) chatContent(ctx *n.Context, tab *c.ChatTab) {
 					d.chatMissingAccountNotice(ctx.Key("session-access"), view)
 				}
 				d.chatMcpAuthNotices(ctx.Key("mcp-auth"), view.snapshot.Thread)
+				if view.hostLost {
+					n.Box(ctx.Key("host-lost")).FillWidth().Padding(0, 0, 8, 0).Children(func() {
+						d.sshHostCard(ctx, d.worktreeSSHProfile(view.worktreeID))
+					})
+				}
 				d.chatComposerSurface(ctx.Key("chat-composer"), view, focused && view.sessionAccess != "account_missing")
 			})
 		})

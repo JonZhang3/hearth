@@ -238,7 +238,7 @@ func (d *desktop) startExplorerWatch(v *explorerView) {
 				d.invalidateComposerBranches(v.worktree)
 			}
 			v.watchFailed = err != nil
-			d.explorerError(d.tr.ErrorTitlesWatchFolder(), err)
+			d.explorerReadError(v.worktree, d.tr.ErrorTitlesWatchFolder(), err)
 			d.window.Invalidate()
 		})
 	}()

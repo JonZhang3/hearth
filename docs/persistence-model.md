@@ -135,7 +135,9 @@ The first user Message, `messageCount`, and `configurationLocked` update in one 
 
 ## SSH targets
 
-`ssh_targets` stores a target ID, source, JSON configuration, and update time. Allowed data includes endpoint, username, identity-file path, identity-agent configuration, `IdentitiesOnly`, GSSAPI, `ProxyCommand`, and `ProxyJump`.
+`ssh_targets` stores a target ID, source, JSON configuration, and update time. Allowed data includes endpoint, username, identity-file path, identity-agent configuration, `IdentitiesOnly`, GSSAPI, `ProxyCommand`, and `ProxyJump`. A paired computer is a target as well, with its public key, its address at the relay, and the relay if there is one, instead of an endpoint.
+
+`remote-control.json` in the data folder, which only the user can read, holds this computer's own key, its secret for the relay, its name, whether it may be controlled, the devices that may control it, and where the computers that it controls were last reached in the network. It never leaves the computer.
 
 It must not store passwords, passphrases, private-key content, agent identity material, Kerberos tickets, or temporary host-key confirmation. An `ssh-config` target changes only through explicit import; a `manual` target is never overwritten by import. Removing a target does not silently restore it from OpenSSH configuration.
 

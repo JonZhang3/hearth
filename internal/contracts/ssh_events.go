@@ -25,12 +25,27 @@ type SSHError struct {
 	KeyAccount string `json:"keyAccount,omitempty"`
 }
 type SSHConnectionState struct {
-	ConnectionProfileID string    `json:"connectionProfileId"`
-	Generation          string    `json:"generation"`
-	Status              string    `json:"status"`
-	Transport           *string   `json:"transport,omitempty"`
-	Error               *SSHError `json:"error,omitempty"`
+	ConnectionProfileID string `json:"connectionProfileId"`
+	Generation          string `json:"generation"`
+	Status              string `json:"status"`
+	// Recovering tells, while connecting, that the connection was lost and is
+	// being tried again, until the host answers or someone disconnects it.
+	Recovering bool      `json:"recovering,omitempty"`
+	Transport  *string   `json:"transport,omitempty"`
+	Error      *SSHError `json:"error,omitempty"`
 }
+
+// SSHFailurePasses reports a failure to connect a host that time or the network
+// can repair, so that trying again is worthwhile.
+func SSHFailurePasses(code string) bool {
+	switch code {
+	case "SSH_CONNECTION_FAILED", "SSH_CONNECTION_LOST", "SSH_CONNECTION_STALE", "SSH_HOST_UNRESOLVED", "SSH_CONNECTION_REFUSED",
+		"SSH_HOST_UNREACHABLE", "REMOTE_COMPUTER_OFFLINE", "REMOTE_CONTROL_RELAY_UNREACHABLE":
+		return true
+	}
+	return false
+}
+
 type SSHPrompt struct {
 	ID                  string  `json:"id"`
 	ConnectionProfileID string  `json:"connectionProfileId"`
@@ -160,7 +175,10 @@ func (o *schemaObject) safeSSHText(key string) string {
 }
 func parseSSHState(data []byte) (*SSHConnectionState, error) {
 	o := readSchemaObject(data)
-	state := &SSHConnectionState{ConnectionProfileID: o.text("connectionProfileId", 1, -1), Generation: o.uuid("generation"), Status: o.oneOf("status", "connecting", "connected", "disconnected", "error"), Transport: o.optionalEnum("transport", "ssh2", "openssh"), Error: o.sshError("error")}
+	state := &SSHConnectionState{ConnectionProfileID: o.text("connectionProfileId", 1, -1), Generation: o.uuid("generation"), Status: o.oneOf("status", "connecting", "connected", "disconnected", "error"), Transport: o.optionalEnum("transport", "ssh2", "openssh", "paired"), Error: o.sshError("error")}
+	if _, ok := o.fields["recovering"]; ok {
+		state.Recovering = o.boolean("recovering")
+	}
 	return state, o.err
 }
 func parseSSHPrompt(data []byte) (*SSHPrompt, error) {

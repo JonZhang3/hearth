@@ -46,7 +46,7 @@ const (
 	// RoleDesktop presents Chats and answers questions. A Runtime has one.
 	RoleDesktop = "desktop"
 	// RoleStatus shows that the Runtime runs while no desktop does. The
-	// Runtime closes it when a desktop connects.
+	// Runtime closes it once a desktop shows its window.
 	RoleStatus = "status"
 	// RoleCommand is a short-lived command that keeps nothing running.
 	RoleCommand = "command"

@@ -77,6 +77,7 @@ jobs:
       HEARTH_UPDATE_PUBLIC_KEY: ${{ needs.prepare.outputs.public-key || vars.HEARTH_UPDATE_PUBLIC_KEY }}
       HEARTH_SITE_URL: ${{ vars.HEARTH_SITE_URL }}
       HEARTH_API_URL: ${{ vars.HEARTH_API_URL }}
+      HEARTH_RELAY_URL: ${{ vars.HEARTH_RELAY_URL }} # Without it computers only connect in the same network.
       HEARTH_PLUGIN_KEY: ${{ vars.HEARTH_PLUGIN_KEY }}
       HEARTH_APP_ID: ${{ vars.HEARTH_APP_ID }}
     defaults:

@@ -73,8 +73,9 @@ func (f *FileTransfers) Handle(ctx context.Context, request c.Request) (any, err
 	return transfer.progress(), err
 }
 
-// open starts the host's part of a transfer.
-func (f *FileTransfers) open(ctx context.Context, input c.FileTransferRequest, send bool) (SSHChannel, error) {
+// open starts the host's part of a transfer: to send, or to receive files of
+// size bytes together.
+func (f *FileTransfers) open(ctx context.Context, input c.FileTransferRequest, send bool, size int64) (SSHChannel, error) {
 	binding, err := f.storage.ResolveWorktreeBinding(input.WorktreeID)
 	if err != nil {
 		return nil, err
@@ -101,7 +102,11 @@ func (f *FileTransfers) open(ctx context.Context, input c.FileTransferRequest, s
 	if err != nil {
 		return nil, err
 	}
-	channel, err := transport.Exec(fileArchiveCommand(client.installed, hello.Platform, fileArchiveJob{Root: worktree.Path, Path: input.RelativePath, Send: send}))
+	job := fileArchiveJob{Root: worktree.Path, Path: input.RelativePath, Send: send, Bytes: size}
+	if computer, ok := transport.(*computerTransport); ok {
+		return computer.archive(job)
+	}
+	channel, err := transport.Exec(fileArchiveCommand(client.installed, hello.Platform, job))
 	if err != nil {
 		return nil, err
 	}
@@ -126,6 +131,9 @@ func readArchiveReply(from *bufio.Reader) (fileArchiveReply, error) {
 	if err != nil {
 		return reply, sshPromptError("SSH_DISCONNECTED", "The SSH host ended the transfer.")
 	}
+	if reply.MaxBytes > 0 {
+		return reply, remoteFileTooLarge(reply.MaxBytes)
+	}
 	if reply.Error != "" {
 		return reply, errors.New(reply.Error)
 	}
@@ -139,7 +147,7 @@ func (f *FileTransfers) download(ctx context.Context, input c.FileTransferReques
 		return err
 	}
 	defer func() { _ = folder.Close() }()
-	channel, err := f.open(ctx, input, true)
+	channel, err := f.open(ctx, input, true, 0)
 	if err != nil {
 		return err
 	}
@@ -168,7 +176,7 @@ func (f *FileTransfers) upload(ctx context.Context, input c.FileTransferRequest,
 	if err != nil {
 		return err
 	}
-	channel, err := f.open(ctx, input, false)
+	channel, err := f.open(ctx, input, false, size)
 	if err != nil {
 		return err
 	}

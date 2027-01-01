@@ -28,7 +28,7 @@ const (
 	bluetoothUsageDescriptionKey    = "NSBluetoothAlwaysUsageDescription"
 	bluetoothUsageDescription       = "Hearth’s built-in browser may use Bluetooth for website features such as signing in with a nearby device."
 	localNetworkUsageDescriptionKey = "NSLocalNetworkUsageDescription"
-	localNetworkUsageDescription    = "Hearth’s built-in browser uses the local network to open local development servers and other sites on your network."
+	localNetworkUsageDescription    = "Hearth uses the local network to connect to your other computers, and its built-in browser to open sites on your network."
 )
 
 // desktopCommandPackage maps a packaged executable name to its Go command.

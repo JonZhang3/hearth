@@ -427,7 +427,7 @@ func TestPowerObserverReconcilesActivityGapsAndFailedSnapshots(t *testing.T) {
 		failed bool
 	}
 	updates := make(chan update, 64)
-	refresh, stop := client.ObservePowerAgents(func(count int, failed bool) { updates <- update{count, failed} })
+	refresh, stop := client.ObserveLiveChats(func(chats []contracts.ChatSummary, failed bool) { updates <- update{WorkingChats(chats), failed} })
 	defer stop()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()

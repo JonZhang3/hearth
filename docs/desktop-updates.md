@@ -39,6 +39,7 @@ An administrator sets them once in the repository settings, or with
 | Name | Kind | Value |
 | ---- | ---- | ----- |
 | `HEARTH_UPDATE_PUBLIC_KEY` | Variable | Public half of the update signing pair |
+| `HEARTH_RELAY_URL` | Variable | The [relay](../apps/relay/README.md) for remote control. Without it, computers only connect in the same network. |
 | `HEARTH_SITE_URL`, `HEARTH_API_URL`, `HEARTH_PLUGIN_KEY`, `HEARTH_APP_ID` | Variable | What the build belongs to, see [.env.example](../.env.example) |
 | `MYGO_UPDATER_PRIVATE_KEY` | Secret | Private half of the update signing pair |
 | `MAC_CERTIFICATE_BASE64` | Secret | Developer ID Application certificate with its key, as base64 PKCS#12 |

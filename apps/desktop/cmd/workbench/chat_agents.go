@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -447,7 +446,7 @@ func (d *desktop) agentDoing(a c.ChatActivity) (label, icon string) {
 		return d.tr.ToolRunningCommand(), chatToolIcon("run")
 	}
 	if changes := chatToolChanges(a); action == "edit" && len(changes) == 1 {
-		return chatToolActionLabel(d.tr, action, "running") + " " + filepath.Base(changes[0].path), chatToolIcon(action)
+		return chatToolActionLabel(d.tr, action, "running") + " " + c.HostPathName(changes[0].path), chatToolIcon(action)
 	}
 	return d.runningToolHeader(a)
 }

@@ -21,6 +21,7 @@ type chatLanding struct {
 	// persisted, so the tab bar does not list it.
 	tab                        c.ChatTab
 	loading, failed, promoting bool
+	epoch                      uint64 // The connection of its host when it was last asked for.
 	// reselected records the one retry that gives a page created before any
 	// Provider was ready the model a new Chat would get.
 	reselected bool
@@ -223,6 +224,12 @@ func (d *desktop) chatLandingContent(ctx *n.Context, worktree string) {
 		d.chat.landing[worktree] = l
 	}
 	if !l.ready() {
+		if l.failed && !l.loading && l.epoch != d.worktreeConnectionEpoch(worktree) {
+			l.failed = false
+		}
+		if d.remoteHostOffline(ctx, worktree, l.failed) {
+			return
+		}
 		if !l.loading && !l.failed && !d.worktreeBusy(worktree) && !d.chatCheckingOut() {
 			d.loadChatLanding(worktree, l)
 		}
@@ -262,6 +269,7 @@ func (d *desktop) chatProvidersReady() bool {
 // with the same Provider selection a new Chat would start with.
 func (d *desktop) loadChatLanding(worktree string, l *chatLanding) {
 	l.loading = true
+	l.epoch = d.worktreeConnectionEpoch(worktree)
 	intent := d.navigationID.Load()
 	type selection struct {
 		provider string

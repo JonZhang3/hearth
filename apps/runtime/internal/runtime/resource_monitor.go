@@ -6,7 +6,6 @@ import (
 	"maps"
 	"math"
 	"os"
-	"path/filepath"
 	goruntime "runtime"
 	"slices"
 	"strconv"
@@ -320,7 +319,7 @@ func (m *ResourceMonitor) summarize(at time.Time, rows []processes.Sample, proje
 		for _, worktree := range project.Worktrees {
 			worktrees[worktree.ID] = &resourceSum{}
 			local[worktree.ID] = worktree.BindingID == nil || localBindings[*worktree.BindingID]
-			name := filepath.Base(worktree.Path)
+			name := c.HostPathName(worktree.Path)
 			if worktree.Branch != nil && *worktree.Branch != "" {
 				name = *worktree.Branch
 			}

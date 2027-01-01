@@ -27,6 +27,11 @@ const usage = `Usage: hearth <command>
   project list                List the projects
   project add <folder>        Add a project
   login <agent> [arguments]   Sign in to an agent, such as claude or codex
+  pair                        Let another computer control this one
+  remote on|off               Allow or stop control by the paired computers
+  remote name <name>          Change the name that they show for this computer
+  devices                     List the computers that may control this one
+  devices remove <name>       Take that from a computer
   version                     Show the version
 `
 
@@ -35,7 +40,8 @@ const usage = `Usage: hearth <command>
 func runCommand(name string, arguments []string) {
 	run := map[string]func([]string) error{
 		"service": serviceCommand, "status": statusCommand, "stop": stopCommand,
-		"logs": logsCommand, "project": projectCommand, "login": loginCommand, "version": versionCommand,
+		"logs": logsCommand, "project": projectCommand, "login": loginCommand,
+		"pair": pairCommand, "remote": remoteCommand, "devices": devicesCommand, "version": versionCommand,
 	}[name]
 	switch {
 	case name == "help" || name == "--help":
@@ -177,11 +183,15 @@ func logsCommand(arguments []string) error {
 	if err != nil {
 		return err
 	}
+	path := runtimesocket.LogPath(data)
+	if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
+		return errors.New("there is no log file. \"hearth serve\" writes to the terminal it was started in")
+	}
 	options := []string{"-n", "100"}
 	if follow {
 		options = append(options, "-f")
 	}
-	return runInTerminal("tail", append(options, runtimesocket.LogPath(data)), nil)
+	return runInTerminal("tail", append(options, path), nil)
 }
 
 func projectCommand(arguments []string) error {

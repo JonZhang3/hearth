@@ -28,18 +28,16 @@ type sshProjectState struct {
 	failure                   i18n.UserMessage
 	mode                      int
 	folders                   sshFolderBrowser
-	profile                   sshProfileForm
 	// bound receives the main Worktree on the host once it is there.
 	bound func(worktree string)
 }
-
-const sshProjectAddHost = "add-host"
 
 // openSSHProjectFor adds an SSH host to project and hands its main Worktree
 // there to bound. Closing the dialog changes nothing.
 func (d *desktop) openSSHProjectFor(project c.ProjectWithWorktrees, bound func(worktree string)) {
 	s := &sshProjectState{open: true, project: project, parent: "~", bound: bound}
 	d.sshProject = s
+	d.loadRemoteControl()
 	d.loadSSHProjectTargets(s)
 	d.loadSSHProjectOrigin(s)
 }
@@ -63,8 +61,8 @@ func (d *desktop) loadSSHProjectTargets(s *sshProjectState) {
 					}
 				}
 				if len(targets) == 0 {
-					// The first host has to be described before anything else.
-					s.profile.edit(c.SSHTarget{SSHTargetFields: c.SSHTargetFields{Port: 22}})
+					// The first computer has to be added before anything else.
+					d.openRemoteJoin(func(saved c.SSHTarget) { d.projectHostAdded(s, saved) })
 				}
 			}
 			d.window.Invalidate()
@@ -159,7 +157,7 @@ func (d *desktop) sshProjectDialog(ctx *n.Context) {
 			s.folders.stop()
 			return false
 		}
-		return !s.busy
+		return !s.busy && !d.remote.join.open
 	}}, func(panel n.Element) {
 		panel.LineHeight(1.5)
 		t.DialogHeader(ctx).Children(func() { t.DialogTitle(ctx, tr.SshBindProject()); t.DialogDescription(ctx, description) })
@@ -169,7 +167,10 @@ func (d *desktop) sshProjectDialog(ctx *n.Context) {
 		}
 		if s.folders.open {
 			n.Column(ctx.Key("folders")).FillWidth().Gap(16).Children(func() {
-				d.sshDirectoryPicker(ctx, &s.folders)
+				if chosen := d.sshDirectoryPicker(ctx, &s.folders); chosen != "" {
+					*location = chosen
+					s.folders.stop()
+				}
 				t.DialogFooter(ctx).Children(func() {
 					if t.Button(ctx, u.ButtonOptions{Label: tr.CommonBack(), Variant: u.ButtonOutline}).Clicked() {
 						s.folders.stop()
@@ -186,20 +187,13 @@ func (d *desktop) sshProjectDialog(ctx *n.Context) {
 			t.FieldGroup(ctx).Children(func() {
 				t.Field(ctx, u.FieldLayoutOptions{}).Children(func() {
 					label := t.FieldLabel(ctx, tr.ProjectAddHost(), u.LabelOptions{})
-					options := []u.SelectOption{}
-					for _, target := range s.targets {
-						// A Project has one repository on each host.
-						options = append(options, u.SelectOption{Value: target.ID, Label: target.Label, Icon: "ServerStack01Icon", Disabled: projectHostBinding(s.project, target.ID) != nil})
-					}
-					if len(options) == 0 {
-						options = append(options, u.SelectOption{Value: "", Label: tr.SshEmpty(), Disabled: true})
-					}
-					options = append(options, u.SelectOption{Value: sshProjectAddHost, Label: tr.SshAdd(), Icon: "Add01Icon", SeparatorBefore: true})
+					// A Project has one repository on each host.
+					options := d.remoteHostOptions(s.targets, func(id string) bool { return projectHostBinding(s.project, id) != nil }, true)
 					before := s.target
-					t.SelectChoiceWithOptions(ctx, &s.target, options, u.SelectChoiceOptions{Label: tr.ProjectAddHost(), Placeholder: tr.SshEmpty(), Disabled: s.busy, MatchTriggerWidth: true}).LabelledBy(label)
-					if s.target == sshProjectAddHost {
+					t.SelectChoiceWithOptions(ctx, &s.target, options, u.SelectChoiceOptions{Label: tr.ProjectAddHost(), Placeholder: tr.RemoteControlNoComputers(), Disabled: s.busy, MatchTriggerWidth: true}).LabelledBy(label)
+					if s.target == addComputerOption {
 						s.target = before
-						s.profile.edit(c.SSHTarget{SSHTargetFields: c.SSHTargetFields{Port: 22}})
+						d.openRemoteJoin(func(saved c.SSHTarget) { d.projectHostAdded(s, saved) })
 						d.window.Invalidate()
 					}
 				})
@@ -242,7 +236,7 @@ func (d *desktop) sshProjectDialog(ctx *n.Context) {
 				})
 				if s.mode == 1 {
 					name, _ := c.ProjectCloneDirectory(trimSSHForm(s.remoteURL))
-					d.projectDestination(ctx, s.parent, "/", name)
+					d.projectDestination(ctx, s.parent, name)
 				}
 			})
 			if s.failure.Text != "" {
@@ -262,15 +256,19 @@ func (d *desktop) sshProjectDialog(ctx *n.Context) {
 			})
 		})
 	})
-	d.sshProfileDialog(ctx.Key("bind-host-profile"), &s.profile, func(saved c.SSHTarget) {
-		if d.sshProject != s || !s.open {
-			return
-		}
-		s.targets = append([]c.SSHTarget{saved}, s.targets...)
-		s.target = saved.ID
-		d.loadSSHProjectTargets(s)
-	})
 }
+
+// projectHostAdded chooses a computer that was added from the form.
+func (d *desktop) projectHostAdded(s *sshProjectState, saved c.SSHTarget) {
+	if d.sshProject != s || !s.open {
+		return
+	}
+	if saved.ID != "" {
+		s.targets, s.target = append([]c.SSHTarget{saved}, s.targets...), saved.ID
+	}
+	d.loadSSHProjectTargets(s)
+}
+
 func trimSSHForm(value string) string {
 	return strings.Trim(value, "\u0009\u000a\u000b\u000c\u000d\u0020\u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff")
 }
@@ -372,10 +370,10 @@ func (d *desktop) replaceSSHProject(project c.ProjectWithWorktrees) {
 
 // projectDestination shows the folder that parent and name lead to, once both
 // are known.
-func (d *desktop) projectDestination(ctx *n.Context, parent, separator, name string) {
+func (d *desktop) projectDestination(ctx *n.Context, parent, name string) {
 	parent, t := strings.TrimSpace(parent), d.theme
 	if parent == "" || name == "" {
 		return
 	}
-	n.Text(ctx, strings.TrimRight(parent, `/\`)+separator+name).FillWidth().MinWidth(0).Ellipsis("…").Padding(8, 12).Radius(u.RadiusLG).BorderWidth(1).BorderColor(t.Tokens.Color("border")).Background(t.Tokens.Color("well")).Font(t.CodeFont).FontSize(t.CaptionFontSize()).FixedLineHeight(t.UIFontSize + 2).TextColor(t.Tokens.Color("muted-foreground"))
+	n.Text(ctx, c.JoinHostPath(parent, name)).FillWidth().MinWidth(0).Ellipsis("…").Padding(8, 12).Radius(u.RadiusLG).BorderWidth(1).BorderColor(t.Tokens.Color("border")).Background(t.Tokens.Color("well")).Font(t.CodeFont).FontSize(t.CaptionFontSize()).FixedLineHeight(t.UIFontSize + 2).TextColor(t.Tokens.Color("muted-foreground"))
 }
