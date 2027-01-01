@@ -79,32 +79,47 @@ func (d *desktop) projectCommandRow(ctx *n.Context, item c.ScriptDefinition) {
 			n.Text(ctx, item.Name).FillWidth().SingleLine().FontWeight(500)
 			n.Text(ctx, item.Command).FillWidth().SingleLine().Font(t.CodeFont).FontSize(t.CaptionFontSize()).TextColor(t.Tokens.Color("muted-foreground"))
 		})
-		if dir := strings.TrimSpace(item.WorkingDirectory); dir != "" && dir != "." {
-			// The directory is marked when this Worktree lacks it; the command
-			// stays editable, since another Worktree may have it.
-			missing := d.commandRuns.missing[d.projectCommandsView.worktreeID][item.ID]
-			color, icon := t.Tokens.Color("faint-foreground"), "Folder01Icon"
-			if missing {
-				color, icon = t.Tokens.Color("warning"), "FolderRemoveIcon"
-			}
-			chip := n.Row(ctx).Shrink(1).MinWidth(0).MaxWidth(160).Gap(4).AlignItems(n.Center).TextColor(color).Children(func() {
-				n.Icon(ctx, icons.Get(icon, false)).Size(14, 14).Shrink(0)
-				n.Text(ctx, dir).MinWidth(0).SingleLine().FontSize(t.CaptionFontSize())
-			})
-			if missing {
-				label := d.tr.ScriptsDirectoryUnavailable(dir)
-				chip.Label(label)
-				t.Tooltip(ctx, chip, label)
-			}
-		}
-		d.projectCommandActions(ctx, item)
+		// The directory is marked when this Worktree lacks it; the command
+		// stays editable, since another Worktree may have it.
+		d.projectCommandDirectory(ctx, item, d.commandRuns.missing[d.projectCommandsView.worktreeID][item.ID])
+		d.projectCommandActions(ctx, item, func() {
+			view := &d.projectCommandsView
+			view.open = false
+			d.editScript(view.project, item, view.worktreeID)
+			d.scriptEditor.returnToCommands = true
+		})
 	})
 }
 
-// projectCommandActions offers editing and deleting a saved command.
-func (d *desktop) projectCommandActions(ctx *n.Context, item c.ScriptDefinition) {
+// projectCommandDirectory shows where a saved command runs, unless that is the
+// Worktree root. missing marks a directory that the Worktree in view lacks.
+func (d *desktop) projectCommandDirectory(ctx *n.Context, item c.ScriptDefinition, missing bool) {
+	t := d.theme
+	dir := strings.TrimSpace(item.WorkingDirectory)
+	if dir == "" || dir == "." {
+		return
+	}
+	color, icon := t.Tokens.Color("faint-foreground"), "Folder01Icon"
+	if missing {
+		color, icon = t.Tokens.Color("warning"), "FolderRemoveIcon"
+	}
+	chip := n.Row(ctx).Shrink(1).MinWidth(0).MaxWidth(160).Gap(4).AlignItems(n.Center).TextColor(color).Children(func() {
+		n.Icon(ctx, icons.Get(icon, false)).Size(14, 14).Shrink(0)
+		n.Text(ctx, dir).MinWidth(0).SingleLine().FontSize(t.CaptionFontSize())
+	})
+	if missing {
+		label := d.tr.ScriptsDirectoryUnavailable(dir)
+		chip.Label(label)
+		t.Tooltip(ctx, chip, label)
+	}
+}
+
+// projectCommandActions offers editing and deleting a saved command, in the
+// Commands dialog and in Project settings. edit opens the editor for the caller;
+// deleting asks for confirmation first.
+func (d *desktop) projectCommandActions(ctx *n.Context, item c.ScriptDefinition, edit func()) {
 	view, t, tr := &d.projectCommandsView, d.theme, d.tr
-	busy := d.projectMutationPending(view.project.Project.ID)
+	busy := d.projectMutationPending(item.ProjectID)
 	button := func(key, icon, label string, color string) bool {
 		b := t.Button(ctx.Key(key), u.ButtonOptions{Label: label, Variant: u.ButtonGhost, Size: "icon-sm", Disabled: busy, Children: func() {
 			glyph := n.Icon(ctx, icons.Get(icon, false)).Size(16, 16)
@@ -117,9 +132,7 @@ func (d *desktop) projectCommandActions(ctx *n.Context, item c.ScriptDefinition)
 	}
 	n.Row(ctx).Shrink(0).Gap(2).AlignItems(n.Center).Children(func() {
 		if button("edit", "Edit02Icon", tr.ScriptsEdit(), "") {
-			view.open = false
-			d.editScript(view.project, item, view.worktreeID)
-			d.scriptEditor.returnToCommands = true
+			edit()
 		}
 		if button("delete", "Delete02Icon", tr.ScriptsDelete(), "destructive") {
 			deleting := item

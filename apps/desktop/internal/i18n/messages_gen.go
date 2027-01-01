@@ -3622,9 +3622,6 @@ func (t Translator) ProjectSettingsDangerZone() string {
 func (t Translator) ProjectSettingsMainWorktree() string {
 	return catalog.Format(t.Locale, "projectSettings.mainWorktree", map[string]any{})
 }
-func (t Translator) ProjectSettingsManageScripts() string {
-	return catalog.Format(t.Locale, "projectSettings.manageScripts", map[string]any{})
-}
 func (t Translator) ProjectSettingsNoScripts() string {
 	return catalog.Format(t.Locale, "projectSettings.noScripts", map[string]any{})
 }

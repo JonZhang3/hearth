@@ -1082,7 +1082,6 @@
   "projectAdd.sourceCreateTitle": "Create New Project",
   "projectSettings.dangerZone": "Danger zone",
   "projectSettings.mainWorktree": "Main",
-  "projectSettings.manageScripts": "Manage commands",
   "projectSettings.noScripts": "No commands yet.",
   "projectSettings.removeProjectHint": "Hide this project from Hearth. Its Chats are kept and come back when you add the folder again.",
   "projectSettings.worktreeActions": "Worktree actions",

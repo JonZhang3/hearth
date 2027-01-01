@@ -1082,7 +1082,6 @@
   "projectAdd.sourceCreateTitle": "新しいプロジェクトを作成",
   "projectSettings.dangerZone": "危険な操作",
   "projectSettings.mainWorktree": "メイン",
-  "projectSettings.manageScripts": "コマンドを管理",
   "projectSettings.noScripts": "コマンドはまだありません。",
   "projectSettings.removeProjectHint": "このプロジェクトを Hearth から削除します。チャットは保持され、フォルダを再度追加すると復元されます。",
   "projectSettings.worktreeActions": "ワークツリーの操作",
