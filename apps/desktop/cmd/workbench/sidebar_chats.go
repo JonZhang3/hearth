@@ -268,10 +268,13 @@ func (d *desktop) projectChatRows(ctx *n.Context, project c.ProjectWithWorktrees
 		h = &sidebarChatHistory{limit: sidebarHistoryPage}
 		s.projects[id] = h
 	}
+	rows := d.sidebarProjectRows(project, h, expanded)
+	if expanded {
+		h.present(rows)
+	}
 	if layer.interactive() && expanded && h.refresh == nil {
 		d.readSidebarHistory(project, h)
 	}
-	rows := d.sidebarProjectRows(project, h, expanded)
 	if !expanded {
 		d.compactSidebarChats(ctx, rows, selection, layer)
 		return
@@ -279,10 +282,11 @@ func (d *desktop) projectChatRows(ctx *n.Context, project c.ProjectWithWorktrees
 	if len(rows) == 0 && !h.listsChats() {
 		return
 	}
-	expand, retry := tr.NavigationExpandAgents(), tr.NavigationRetryAgents()
+	expand, retry, collapse := tr.NavigationExpandAgents(), tr.NavigationRetryAgents(), tr.NavigationCollapseAgents()
 	canExpand := h.more() || h.footerAction == expand
 	canRetry := h.footerAction == retry || slices.ContainsFunc(h.sources, d.retriesSidebarSource)
-	footer := canExpand || canRetry || h.limit > sidebarHistoryPage
+	canCollapse := min(h.limit, len(h.items)) > sidebarHistoryPage
+	footer := canExpand || canRetry || canCollapse
 	// The final row's ghost is painted separately. Keep its layout slot
 	// until the RPC settles, then replace it with the empty state directly.
 	empty := len(rows) == 0 && !footer
@@ -328,7 +332,7 @@ func (d *desktop) projectChatRows(ctx *n.Context, project c.ProjectWithWorktrees
 			row.Children(func() {
 				action := func(label, icon string, run func(string, *sidebarChatHistory, string)) {
 					showProgress := h.footerAction == label
-					if t.Button(ctx.Key(label), u.ButtonOptions{Label: label, Variant: u.ButtonGhost, Size: "sm", MutedForeground: bare, InlineStart: showProgress || icon != "", Disabled: h.footerAction != "", Children: func() {
+					if t.Button(ctx.Key(label), u.ButtonOptions{Label: label, Variant: u.ButtonGhost, Size: "sm", MutedForeground: bare, InlineStart: showProgress || icon != "", Disabled: h.footerAction != "" && label != collapse, Children: func() {
 						if showProgress {
 							t.Spinner(ctx, label).Size(14, 14).Shrink(0).AccessHidden(true)
 						} else if icon != "" {
@@ -345,14 +349,8 @@ func (d *desktop) projectChatRows(ctx *n.Context, project c.ProjectWithWorktrees
 				if canRetry {
 					action(retry, "RefreshIcon", d.retrySidebarHistory)
 				}
-				if bare {
-					return
-				}
-				n.Box(ctx).Grow(1)
-				if h.limit > sidebarHistoryPage && t.Button(ctx, u.ButtonOptions{Label: tr.NavigationCollapseAgents(), Variant: u.ButtonGhost, Size: "icon-sm", Children: func() {
-					n.Icon(ctx, icons.Get("ArrowUp01Icon", false)).Size(14, 14)
-				}}).Clicked() && layer.interactive() {
-					h.limit = sidebarHistoryPage
+				if canCollapse && !bare {
+					action(collapse, "", func(string, *sidebarChatHistory, string) { h.limit = sidebarHistoryPage })
 				}
 			})
 		}
