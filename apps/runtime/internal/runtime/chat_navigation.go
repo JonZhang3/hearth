@@ -166,6 +166,19 @@ func (n *ChatNavigation) Snapshot() (c.ChatNavigationSnapshot, error) {
 	return c.ChatNavigationSnapshot{RuntimeInstanceID: watermark.RuntimeInstanceID, Sequence: n.sequence, Items: items}, nil
 }
 
+// LiveChats counts the Chats that are at work or wait for the user.
+func (n *ChatNavigation) LiveChats() int {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	count := 0
+	for _, item := range n.active {
+		if item.ExecutionLive != nil && *item.ExecutionLive && slices.Contains([]string{"connecting", "working", "waiting-input", "waiting-permission"}, item.Activity) {
+			count++
+		}
+	}
+	return count
+}
+
 // ApplyRemote publishes the Relay's admitted projection at a local watermark,
 // so a subsequent snapshot cannot clear remote active rows as if they were stale.
 func (n *ChatNavigation) ApplyRemote(event c.ChatNavigationEvent) error {

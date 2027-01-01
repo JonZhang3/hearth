@@ -23,6 +23,12 @@ type desktopQuitRequest struct {
 	savingSince time.Time
 	asked       bool
 	quitNow     bool
+	// sessionEnding is set when the system logs out or shuts down, which
+	// leaves no time for questions.
+	sessionEnding bool
+	// decided once it is known whether the Runtime goes on, as background says.
+	decided    bool
+	background bool
 }
 
 type desktopQuitStep struct {
@@ -32,6 +38,7 @@ type desktopQuitStep struct {
 }
 
 var desktopQuitSteps = [...]desktopQuitStep{
+	{advance: (*desktop).decideBackgroundBeforeClose},
 	{advance: (*desktop).finishSimulatorRecordingsBeforeClose, label: i18n.Translator.SimulatorSavingRecording},
 	{advance: (*desktop).finishTerminalsBeforeClose},
 	{advance: func(d *desktop) bool { return !d.cancelDownloadsBeforeClose() }},
@@ -73,7 +80,7 @@ func (d *desktop) runQuitStep(work func()) bool {
 
 func (d *desktop) applicationCloseDialog(ctx *n.Context) {
 	request := d.quitRequest
-	closing := request != nil && request.waiting && !d.fileClose.open && len(d.chatEndings.list) == 0 && !d.terminalClose.open && !d.simulatorSaveClose.open
+	closing := request != nil && request.waiting && !d.fileClose.open && len(d.chatEndings.list) == 0 && !d.terminalClose.open && !d.simulatorSaveClose.open && !d.quitChoice.open
 	label := d.tr.CommonClosing()
 	width := float32(192)
 	t := d.theme

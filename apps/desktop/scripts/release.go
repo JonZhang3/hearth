@@ -84,9 +84,9 @@ func buildRelease(root string, r releaseBuild) error {
 	}
 	if runtime.GOOS == "linux" {
 		config["linux"] = map[string]any{"depends": map[string][]string{
-			"deb":  {"libnss3", "libgbm1", "libasound2t64 | libasound2", "libcups2t64 | libcups2"},
-			"rpm":  {"nss", "mesa-libgbm", "alsa-lib", "cups-libs"},
-			"arch": {"nss", "mesa", "alsa-lib", "libcups"},
+			"deb":  {"libnss3", "libgbm1", "libasound2t64 | libasound2", "libcups2t64 | libcups2", "libayatana-appindicator3-1"},
+			"rpm":  {"nss", "mesa-libgbm", "alsa-lib", "cups-libs", "libayatana-appindicator3.so.1()(64bit)"},
+			"arch": {"nss", "mesa", "alsa-lib", "libcups", "libayatana-appindicator"},
 		}}
 	}
 	var identity string
@@ -140,8 +140,14 @@ func buildRelease(root string, r releaseBuild) error {
 		config["macos"] = mac
 	}
 	if runtime.GOOS == "windows" {
+		include, err := windowsInstallerInclude(project, target.appID)
+		if err != nil {
+			return err
+		}
+		windows := map[string]string{"installerInclude": include}
+		config["windows"] = windows
 		if cert := os.Getenv("HEARTH_WINDOWS_CERTIFICATE"); cert != "" {
-			config["windows"] = map[string]string{"certificate": cert}
+			windows["certificate"] = cert
 		} else {
 			fmt.Fprintln(os.Stderr, "HEARTH_WINDOWS_CERTIFICATE is not set: the Windows installer is unsigned and SmartScreen warns about it.")
 		}

@@ -2503,6 +2503,9 @@ func (t Translator) ErrorTitlesListTerminals() string {
 func (t Translator) ErrorTitlesLoadAgent() string {
 	return catalog.Format(t.Locale, "errorTitles.loadAgent", map[string]any{})
 }
+func (t Translator) ErrorTitlesLoginStart() string {
+	return catalog.Format(t.Locale, "errorTitles.loginStart", map[string]any{})
+}
 func (t Translator) ErrorTitlesMoveChat() string {
 	return catalog.Format(t.Locale, "errorTitles.moveChat", map[string]any{})
 }
@@ -3964,6 +3967,19 @@ func (t Translator) QuickSearchSearchingFiles() string {
 func (t Translator) QuickSearchTitle() string {
 	return catalog.Format(t.Locale, "quickSearch.title", map[string]any{})
 }
+func (t Translator) QuitAll() string { return catalog.Format(t.Locale, "quit.all", map[string]any{}) }
+func (t Translator) QuitBackground() string {
+	return catalog.Format(t.Locale, "quit.background", map[string]any{})
+}
+func (t Translator) QuitDescription() string {
+	return catalog.Format(t.Locale, "quit.description", map[string]any{})
+}
+func (t Translator) QuitRunning() string {
+	return catalog.Format(t.Locale, "quit.running", map[string]any{})
+}
+func (t Translator) QuitTitle() string {
+	return catalog.Format(t.Locale, "quit.title", map[string]any{})
+}
 func (t Translator) ResourcesActionsCancel() string {
 	return catalog.Format(t.Locale, "resources.actions.cancel", map[string]any{})
 }
@@ -4368,6 +4384,18 @@ func (t Translator) SettingsAutoSaveOnWindowChange() string {
 }
 func (t Translator) SettingsAutoSaveTitle() string {
 	return catalog.Format(t.Locale, "settings.autoSave.title", map[string]any{})
+}
+func (t Translator) SettingsBackgroundGroup() string {
+	return catalog.Format(t.Locale, "settings.background.group", map[string]any{})
+}
+func (t Translator) SettingsBackgroundKeepDescription() string {
+	return catalog.Format(t.Locale, "settings.background.keepDescription", map[string]any{})
+}
+func (t Translator) SettingsBackgroundKeepTitle() string {
+	return catalog.Format(t.Locale, "settings.background.keepTitle", map[string]any{})
+}
+func (t Translator) SettingsBackgroundLoginTitle() string {
+	return catalog.Format(t.Locale, "settings.background.loginTitle", map[string]any{})
 }
 func (t Translator) SettingsCodeFontDescription() string {
 	return catalog.Format(t.Locale, "settings.codeFont.description", map[string]any{})
@@ -5289,6 +5317,9 @@ func (t Translator) SettingsPowerErrorsSync() string {
 }
 func (t Translator) SettingsPowerErrorsUnavailable() string {
 	return catalog.Format(t.Locale, "settings.power.errors.unavailable", map[string]any{})
+}
+func (t Translator) SettingsPowerGroup() string {
+	return catalog.Format(t.Locale, "settings.power.group", map[string]any{})
 }
 func (t Translator) SettingsPowerLidTitle() string {
 	return catalog.Format(t.Locale, "settings.power.lidTitle", map[string]any{})
@@ -7733,6 +7764,15 @@ func (t Translator) StartupErrorsCorrupt() string {
 func (t Translator) StartupErrorsDataTitle() string {
 	return catalog.Format(t.Locale, "startupErrors.dataTitle", map[string]any{})
 }
+func (t Translator) StartupErrorsInUse() string {
+	return catalog.Format(t.Locale, "startupErrors.inUse", map[string]any{})
+}
+func (t Translator) StartupErrorsInUseTitle() string {
+	return catalog.Format(t.Locale, "startupErrors.inUseTitle", map[string]any{})
+}
+func (t Translator) StartupErrorsOtherVersion() string {
+	return catalog.Format(t.Locale, "startupErrors.otherVersion", map[string]any{})
+}
 func (t Translator) StartupErrorsService() string {
 	return catalog.Format(t.Locale, "startupErrors.service", map[string]any{})
 }
@@ -7959,6 +7999,24 @@ func (t Translator) ToolDetailsResult() string {
 func (t Translator) ToolDetailsUrl() string {
 	return catalog.Format(t.Locale, "toolDetails.url", map[string]any{})
 }
+func (t Translator) TrayIdle() string { return catalog.Format(t.Locale, "tray.idle", map[string]any{}) }
+func (t Translator) TrayNoticeMenuBar() string {
+	return catalog.Format(t.Locale, "tray.noticeMenuBar", map[string]any{})
+}
+func (t Translator) TrayNoticeNoIcon() string {
+	return catalog.Format(t.Locale, "tray.noticeNoIcon", map[string]any{})
+}
+func (t Translator) TrayNoticeTitle() string {
+	return catalog.Format(t.Locale, "tray.noticeTitle", map[string]any{})
+}
+func (t Translator) TrayNoticeTray() string {
+	return catalog.Format(t.Locale, "tray.noticeTray", map[string]any{})
+}
+func (t Translator) TrayOpen() string { return catalog.Format(t.Locale, "tray.open", map[string]any{}) }
+func (t Translator) TrayRunning(count int) string {
+	return catalog.Format(t.Locale, "tray.running", map[string]any{"count": count})
+}
+func (t Translator) TrayStop() string { return catalog.Format(t.Locale, "tray.stop", map[string]any{}) }
 func (t Translator) UserErrorsAgentProfileMissing() string {
 	return catalog.Format(t.Locale, "userErrors.agentProfileMissing", map[string]any{})
 }

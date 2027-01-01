@@ -22,14 +22,18 @@ type desktopPower struct {
 	observeActivity func(n.InputEvent)
 }
 
-func (d *desktop) mountPower() {
-	platformName := "other"
+// powerPlatform is this system's name in the power settings.
+func powerPlatform() string {
 	switch runtime.GOOS {
 	case "darwin", "linux":
-		platformName = runtime.GOOS
+		return runtime.GOOS
 	case "windows":
-		platformName = "win32"
+		return "win32"
 	}
+	return "other"
+}
+
+func (d *desktop) mountPower() {
 	var service *app.PowerService
 	changed := func() {
 		status := service.Status()
@@ -62,7 +66,7 @@ func (d *desktop) mountPower() {
 		}
 		return err
 	}
-	service = app.NewPowerService(d.preferences.Current.Power, platformName, platform.NewSleepAssertion(), lid, persist, changed)
+	service = app.NewPowerService(d.preferences.Current.Power, powerPlatform(), platform.NewSleepAssertion(), lid, persist, changed)
 	d.power.service = service
 	d.power.status = service.Status()
 	refresh, stop := d.client.ObservePowerAgents(service.SetWorkingCount)
@@ -123,6 +127,9 @@ func (d *desktop) powerRows() []settingRow {
 		rows = append(rows, settingRow{id: "general-power-error", section: "general", searchSkip: true, standalone: func(ctx *n.Context) {
 			n.Row(ctx).FillWidth().Gap(12).AlignItems(n.Center).Justify(n.SpaceBetween).Role(n.RoleAlert).TextColor(d.theme.Tokens.Color("destructive")).Children(func() { n.Text(ctx, d.powerError(&d.power.error)) })
 		}})
+	}
+	for i := range rows {
+		rows[i].group = tr.SettingsPowerGroup()
 	}
 	return rows
 }

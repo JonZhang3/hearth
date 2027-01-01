@@ -41,7 +41,7 @@ Hearth desktop coding workspace built with Go and MyGo.
 
 ## Architecture
 
-- Let the Hearth desktop own window lifecycle, platform integration, and Runtime supervision. Keep Provider, Git, PTY, SQLite, and worktree operations in the supervised Go Runtime.
+- Let the Hearth desktop own window lifecycle and platform integration. Keep Provider, Git, PTY, SQLite, and worktree operations in the Go Runtime, a process of its own that may outlive the desktop. A data folder has one Runtime and one desktop. They talk over a Unix socket that only the user can open. Whoever reaches it has the user's full authority, so never let a sandboxed agent, a web page or another user connect. [Local socket](internal/runtimesocket/socket.go)
 - Serve Hearth's own tools to every agent, in a Chat or a Terminal, from the one port of `agentToolServer`: open a session per agent and close it when the agent ends. Never put a secret in a process's arguments, which other users can read. Pass it in a private file under `agent-launch` in the data directory, or in the environment.
 - Never write an address, key or ID of the official deployment into code or `.env.example`, which only describes the variables. The official values are variables of the GitHub environment `release` and in the ignored `.env` of the machines that deploy. The packaging scripts build it into the desktop, the website and the Cloudflare deployment read it when they build. Released apps keep the values they were built with, so the official ones must not change. [Desktop values](internal/deployment/deployment.go)
 - Keep the server free of any hosting platform: it takes environment variables and PostgreSQL. Code for one platform, such as `apps/server/cloudflare`, only starts it and passes requests on.
@@ -77,7 +77,8 @@ Hearth desktop coding workspace built with Go and MyGo.
 - Keep read-only Diff views mounted and full-width across right Sidebar and Source Control tab switches. Preserve file expansion, selection, and scroll state. Recover legacy Diff drafts in ordinary file tabs before removing their write ownership.
 - Run Project commands per Worktree, not per Chat: one live run per command, shared output Terminal by Tab ID, started without a view. Closing the output in a view leaves the command running; stop it from the commands menu. Never retire a command's output Tab, so it can run again. Removing the Project stops its commands, Terminals and services only once the person agrees to the ones listed.
 - Run a command from an agent's reply through the same runs, with an ID made from its Chat, message and place. Offer it only for what is surely a complete command in a finished reply. Give its result, success or failure, to that Chat's agent once, after the current Turn. Wait for the person when the output held a suspected secret, and never send such output unmasked. Send nothing of a command the person stopped. Closing the Chat stops its commands with its other services. [Command results](apps/runtime/internal/runtime/script_handover.go)
-- Keep shutdown owned by the Hearth desktop. Resolve dirty drafts before Runtime teardown. The Runtime ignores `SIGINT` and handles `SIGTERM` for graceful shutdown.
+- Quitting the desktop ends the Runtime too, unless the user chose to let it go on in the background: always, by the setting, or once, until its Chats finish. Then the desktop runs again without a window (`--background`), only to show the tray icon. An app update always ends the Runtime. Resolve dirty drafts before either. [Background mode](apps/desktop/cmd/workbench/background.go)
+- The Runtime ignores `SIGINT` and handles `SIGTERM` for graceful shutdown.
 
 ## Testing
 
@@ -121,6 +122,6 @@ Preserve essential labels, accessibility, input constraints, error messages, and
 | ---- | ---- |
 | Desktop lifecycle and windows | `apps/desktop/cmd/workbench/main.go` |
 | Runtime startup and request routing | `apps/runtime/cmd/runtime` |
-| Runtime supervision and typed client | `apps/runtime/runtimeclient` |
+| Starting, finding and calling the Runtime | `apps/runtime/runtimeclient` |
 | SSH Relay | `apps/runtime/cmd/relay` |
 | Development packaging | `apps/desktop/scripts/dev.go` |

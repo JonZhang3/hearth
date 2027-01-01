@@ -527,10 +527,11 @@ type desktopState struct {
 	HearthlingPlace          float32                            `json:"hearthlingPlace,omitempty"`
 	Onboarding               bool                               `json:"onboarding,omitempty"`
 	OpeningSeen              bool                               `json:"openingSeen,omitempty"`
+	BackgroundNoticed        bool                               `json:"backgroundNoticed,omitempty"`
 }
 
 func stateBytes(p Preferences) []byte {
-	raw, _ := json.Marshal(desktopState{p.LastChatProvider, p.ChatSelections, p.HostChatSelections, p.AgentModels, p.SourceDiffTabs, p.SourceCommitDrafts, p.SidebarCollapsedProjects, p.HearthlingPlace, p.Onboarding, p.OpeningSeen})
+	raw, _ := json.Marshal(desktopState{p.LastChatProvider, p.ChatSelections, p.HostChatSelections, p.AgentModels, p.SourceDiffTabs, p.SourceCommitDrafts, p.SidebarCollapsedProjects, p.HearthlingPlace, p.Onboarding, p.OpeningSeen, p.BackgroundNoticed})
 	return raw
 }
 
@@ -546,7 +547,7 @@ func (s *PreferenceStore) loadState() {
 		return
 	}
 	p := &s.Current
-	for key, target := range map[string]any{"lastChatProvider": &p.LastChatProvider, "chatSelections": &p.ChatSelections, "hostChatSelections": &p.HostChatSelections, "agentModels": &p.AgentModels, "sourceDiffTabs": &p.SourceDiffTabs, "sourceCommitDrafts": &p.SourceCommitDrafts, "sidebarCollapsedProjects": &p.SidebarCollapsedProjects, "hearthlingPlace": &p.HearthlingPlace, "onboarding": &p.Onboarding, "openingSeen": &p.OpeningSeen} {
+	for key, target := range map[string]any{"lastChatProvider": &p.LastChatProvider, "chatSelections": &p.ChatSelections, "hostChatSelections": &p.HostChatSelections, "agentModels": &p.AgentModels, "sourceDiffTabs": &p.SourceDiffTabs, "sourceCommitDrafts": &p.SourceCommitDrafts, "sidebarCollapsedProjects": &p.SidebarCollapsedProjects, "hearthlingPlace": &p.HearthlingPlace, "onboarding": &p.Onboarding, "openingSeen": &p.OpeningSeen, "backgroundNoticed": &p.BackgroundNoticed} {
 		_ = json.Unmarshal(fields[key], target)
 	}
 	p.HearthlingPlace = min(1, max(0, p.HearthlingPlace))

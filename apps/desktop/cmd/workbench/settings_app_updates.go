@@ -89,6 +89,11 @@ func (d *desktop) mountApplicationUpdates(root string) {
 		if d.updates.finished {
 			return
 		}
+		if event.SessionEnding {
+			// The process ends once this returns.
+			d.client.Close()
+			return
+		}
 		event.PreventDefault()
 		if d.updates.finalizing {
 			return
@@ -100,8 +105,13 @@ func (d *desktop) mountApplicationUpdates(root string) {
 		d.sshAuth.controller.Unmount()
 		d.sshAuth.stop()
 		tr := d.tr
+		background := d.quitRequest != nil && d.quitRequest.background
 		go func() {
-			d.client.Close()
+			if background {
+				d.client.Detach()
+			} else {
+				d.client.Close()
+			}
 			_, err := d.updates.owner.CommitInstall(context.Background())
 			d.updates.owner.Close()
 			if err != nil {
@@ -115,9 +125,12 @@ func (d *desktop) mountApplicationUpdates(root string) {
 			}
 			mygo.RunOnMain(func() {
 				d.updates.finished = true
-				if d.updates.requested || err != nil {
+				switch {
+				case d.updates.requested || err != nil:
 					mygo.App.Relaunch()
-				} else {
+				case background:
+					mygo.App.Relaunch(d.launch.arguments(true)...)
+				default:
 					mygo.App.Quit()
 				}
 			})

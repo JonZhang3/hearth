@@ -3,7 +3,6 @@
 package runtimeclient
 
 import (
-	"errors"
 	"os"
 	"os/exec"
 
@@ -14,6 +13,5 @@ import (
 // has none to share with. Closing that window would end the Runtime.
 func leaveTerminal(cmd *exec.Cmd) { processes.ConfigureCommand(cmd) }
 
-func signalRuntimeTermination(*os.Process) error {
-	return errors.New("native graceful Runtime termination is not yet implemented on this platform")
-}
+// waitForeignProcess returns when a process that is no child has ended.
+func waitForeignProcess(process *os.Process) { _, _ = process.Wait() }

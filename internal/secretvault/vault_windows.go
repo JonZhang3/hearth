@@ -1,6 +1,6 @@
 //go:build windows
 
-package platform
+package secretvault
 
 import (
 	"crypto/rand"
@@ -12,7 +12,7 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-func mcpVaultKey(root, service string, create bool) ([]byte, error) {
+func systemKey(root, service string, create bool) ([]byte, error) {
 	path := filepath.Join(root, "mcp.key")
 	blob, err := os.ReadFile(path)
 	if err == nil {
@@ -77,4 +77,4 @@ func mcpDPAPI(input, entropy []byte, protect bool) ([]byte, error) {
 	return out, nil
 }
 
-func mcpKeyringPresent() error { return nil }
+func systemPresent() error { return nil }

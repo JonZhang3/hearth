@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"io"
 	"log"
 	"os"
 	"path/filepath"
@@ -13,9 +14,9 @@ import (
 
 	r "github.com/JonZhang3/hearth/apps/runtime/internal/runtime"
 	c "github.com/JonZhang3/hearth/internal/contracts"
-	"github.com/JonZhang3/hearth/internal/mcphost"
 	"github.com/JonZhang3/hearth/internal/ownership"
 	"github.com/JonZhang3/hearth/internal/plugins"
+	"github.com/JonZhang3/hearth/internal/runtimesocket"
 	"github.com/google/uuid"
 )
 
@@ -33,6 +34,14 @@ func runRuntime(ctx context.Context, options runtimeOptions) (err error) {
 		return runtimeStorageFailure(err)
 	}
 	defer closeStorage()
+	desktop := &r.DesktopProcess{}
+	clients, err := newClients(options.root, options.appVersion, desktop)
+	if err != nil {
+		return err
+	}
+	defer clients.close()
+	go clients.accept(ctx)
+	limitLog(ctx, options.root)
 	if cleanupErr := storage.RecoverChatAttachments(); cleanupErr != nil {
 		log.Printf("Incomplete Chat attachment cleanup: %v", cleanupErr)
 	}
@@ -110,6 +119,7 @@ func runRuntime(ctx context.Context, options runtimeOptions) (err error) {
 	}
 	relays := r.NewRelayInstaller(options.relayAssets)
 	connections := r.NewSSHConnectionManager(targets, events, knownHosts, r.OpenSSHConnector(helper, relays))
+	connections.SetAttended(false)
 	connections.RenewHostKeysWith(r.OpenSSHHostKeyRenewal(helper))
 	defer connections.Close()
 	keys := r.NewSSHPasswordless(filepath.Join(options.root, "ssh", "managed-keys"), helper, targets, connections)
@@ -125,9 +135,9 @@ func runRuntime(ctx context.Context, options runtimeOptions) (err error) {
 	// End Provider servers a previous Runtime kept and could not close.
 	go r.ReapKeptServers()
 	go r.RemoveStaleChatWriters()
-	resourceMonitor := r.NewResourceMonitor(ctx, events.Watermark().RuntimeInstanceID, options.desktopPID, storage, resources)
+	resourceMonitor := r.NewResourceMonitor(ctx, events.Watermark().RuntimeInstanceID, desktop, storage, resources)
 	defer resourceMonitor.Close()
-	webServers := r.NewWebServerMonitor(options.desktopPID, storage, resources)
+	webServers := r.NewWebServerMonitor(desktop, storage, resources)
 	webServers.AttachViews(snapshots)
 	resourceMonitor.AttachServices(webServers)
 	probeContext, stopProbes := context.WithCancel(ctx)
@@ -141,13 +151,8 @@ func runRuntime(ctx context.Context, options runtimeOptions) (err error) {
 		}
 		return env
 	}
-	var vault func(string, string) (string, error)
-	if options.mcpHostPipe != "" {
-		bridge := mcphost.FromInheritedFiles(options.mcpHostPipe)
-		defer bridge.Close()
-		vault = bridge.Call
-		r.SetProviderSecretVault(vault)
-	}
+	vault := openVault(options.root, clients)
+	r.SetProviderSecretVault(vault)
 	hostProviders, err := r.OpenHostProviders(probeContext, storage, events, home, environment)
 	if err != nil {
 		return err
@@ -183,9 +188,7 @@ func runRuntime(ctx context.Context, options runtimeOptions) (err error) {
 		servicePlugins.AuthorizationChanged(state)
 		_, _ = events.Publish(c.RuntimeEvent{Type: "provider.mcp.changed", McpChanged: &state})
 	})
-	if vault != nil {
-		mcp.SetVault(vault)
-	}
+	mcp.SetVault(vault)
 	defer mcp.Close()
 	defer servicePlugins.Close()
 	terminals.AttachMcpSettings(mcp)
@@ -257,10 +260,7 @@ func runRuntime(ctx context.Context, options runtimeOptions) (err error) {
 	chats.AttachChatFolders(filepath.Join(home, "Documents", "Hearth"))
 	terminals.AttachChats(chats)
 	chats.AttachMcpSettings(mcp)
-	if bridge := mcphost.BrowserFromInheritedFiles(options.browserHostPipe); bridge != nil {
-		defer bridge.Close()
-		chats.AttachBrowserHost(bridge.Call)
-	}
+	chats.AttachBrowserHost(clients.callBrowser)
 	defer chats.Close()
 	chats.AttachSkills(skills)
 	queue := &r.KeyedOperationQueue{}
@@ -454,10 +454,22 @@ func runRuntime(ctx context.Context, options runtimeOptions) (err error) {
 		events:      events,
 		sessions:    sessions,
 	}
-	err = r.ServeContextWithEvents(ctx, connections.AskWhile(os.Stdin), os.Stdout, events, requests.handle)
-	stopBackground()
-	if err != nil && ctx.Err() == nil {
-		log.Print(err)
+	requests.clients = clients
+	clients.live = navigation.LiveChats
+	clients.attached = func(environment map[string]string) {
+		runtimesocket.ApplyEnvironment(environment)
+		// Programs installed since the last desktop closed are found again.
+		go path.refresh(probeContext)
 	}
+	clients.serve = func(ctx context.Context, connection io.ReadWriteCloser, desktop bool) error {
+		var input io.ReadCloser = connection
+		if desktop {
+			input = connections.AskWhile(connection)
+		}
+		return r.ServeContextWithEvents(ctx, input, connection, events, requests.handle)
+	}
+	close(clients.started)
+	clients.wait(ctx)
+	stopBackground()
 	return nil
 }

@@ -138,6 +138,7 @@ var uiSettings = func() []uiSetting {
 		boolSetting(notifications, "question", func(p *Preferences) *bool { return &p.Notifications.QuestionEnabled }),
 		enumSetting(notifications, "sound", sounds, func(p *Preferences) *string { return &p.Notifications.Sound }),
 		intSetting(notifications, "volume", 0, 100, func(p *Preferences) *int { return &p.Notifications.SoundVolume }),
+		boolSetting([]string{"background"}, "keep_running", func(p *Preferences) *bool { return &p.KeepRunning }),
 		boolSetting([]string{"power"}, "prevent_sleep", func(p *Preferences) *bool { return &p.Power.PreventSleep }),
 		boolSetting([]string{"power"}, "keep_awake_on_lid_close", func(p *Preferences) *bool { return &p.Power.KeepAwakeOnLidClose }),
 	}

@@ -380,7 +380,7 @@ func TestChatServicesBelongToTheChatThatStartedThem(t *testing.T) {
 	scripts := NewScriptService(storage)
 	scripts.AttachRuns(terminals, nil)
 	processes := NewWorktreeResources()
-	resources := NewChatResources(storage, sessions, terminals, scripts, NewWebServerMonitor(0, storage, processes), nil)
+	resources := NewChatResources(storage, sessions, terminals, scripts, NewWebServerMonitor(nil, storage, processes), nil)
 	start := func(environment ...string) int {
 		t.Helper()
 		// The shell leaves at once, as when an agent detaches a server.

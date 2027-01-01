@@ -1,9 +1,13 @@
 # Hearth desktop
 
-The main `hearth` executable is built from `cmd/workbench`. It supervises
-`hearth-runtime`, which lives with its helper programs in
-[`apps/runtime`](../runtime/README.md), and talks to it through
-`apps/runtime/runtimeclient`.
+The main `hearth` executable is built from `cmd/workbench`. It starts
+`hearth-runtime`, or finds the one that already runs, and talks to it through
+`apps/runtime/runtimeclient`. The Runtime lives with its helper programs in
+[`apps/runtime`](../runtime/README.md).
+
+`hearth --background` is the same program without a window. It keeps the tray
+icon while the Runtime works on after the user quit. Linux needs
+`libayatana-appindicator3` for the icon; the packages depend on it.
 
 Run UI acceptance through the production entry points in the main
 `Hearth Dev.app`. Use the same bundle with an isolated data directory when

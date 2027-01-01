@@ -112,7 +112,7 @@ func TestStandaloneChatOwnsAFolderFromItsFirstMessage(t *testing.T) {
 		t.Fatalf("the file opened beside the draft can no longer be read: %v", err)
 	}
 	// A server that Terminal runs belongs to the Chat, not to the next draft.
-	web := NewWebServerMonitor(0, storage, NewWorktreeResources())
+	web := NewWebServerMonitor(nil, storage, NewWorktreeResources())
 	web.AttachViews(sessions)
 	if shown, err := web.presentedIn(webOwnedListener{worktree: c.HomeWorktreeID, origin: serviceOrigin{tab: "shell"}}); err != nil || shown != worktree.ID {
 		t.Fatalf("the Terminal's server is offered in %q: %v", shown, err)
@@ -184,7 +184,7 @@ func TestStandaloneFolderKeepsItsOwner(t *testing.T) {
 	if err != nil || added.Project == nil {
 		t.Fatalf("the folder could not become a Project: %v", err)
 	}
-	paths, err := NewWebServerMonitor(0, storage, NewWorktreeResources()).localWorktreePaths()
+	paths, err := NewWebServerMonitor(nil, storage, NewWorktreeResources()).localWorktreePaths()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -310,7 +310,7 @@ func TestStandaloneChatsAreNoProject(t *testing.T) {
 // them as its own.
 func TestHomePageClaimsNoServiceByDirectory(t *testing.T) {
 	storage, _, _, home := standaloneChatFixture(t)
-	paths, err := NewWebServerMonitor(0, storage, NewWorktreeResources()).localWorktreePaths()
+	paths, err := NewWebServerMonitor(nil, storage, NewWorktreeResources()).localWorktreePaths()
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -1,4 +1,4 @@
-package platform
+package secretvault
 
 import (
 	"bytes"
@@ -16,9 +16,9 @@ type fakeKeyring struct {
 	key []byte
 }
 
-func (f *fakeKeyring) keyring() mcpKeyring {
-	return mcpKeyring{
-		key: func(_, _ string, create bool) ([]byte, error) {
+func (f *fakeKeyring) keyring() Keyring {
+	return Keyring{
+		Key: func(_, _ string, create bool) ([]byte, error) {
 			if f.err != nil {
 				return nil, f.err
 			}
@@ -30,7 +30,7 @@ func (f *fakeKeyring) keyring() mcpKeyring {
 			}
 			return bytes.Clone(f.key), nil
 		},
-		present: func() error { return f.err },
+		Present: func() error { return f.err },
 	}
 }
 
@@ -48,8 +48,8 @@ func vaultCall(t *testing.T, vault func(string, string) (string, error), operati
 // secrets go to it, and what the local key sealed still opens.
 func TestMcpVaultUsesLocalKeyOnlyWithoutKeyringAndKeepsItsSecrets(t *testing.T) {
 	root := t.TempDir()
-	keyring := &fakeKeyring{err: errMcpKeyringAbsent}
-	vault := newMcpVault(root, nil, keyring.keyring())
+	keyring := &fakeKeyring{err: ErrAbsent}
+	vault := New(root, nil, keyring.keyring())
 	if status := vaultCall(t, vault, "status", ""); status != "local" {
 		t.Fatalf("status without a keyring is %q", status)
 	}
@@ -83,7 +83,7 @@ func TestMcpVaultUsesLocalKeyOnlyWithoutKeyringAndKeepsItsSecrets(t *testing.T) 
 func TestMcpVaultNeverReplacesAFailingKeyring(t *testing.T) {
 	root := t.TempDir()
 	keyring := &fakeKeyring{}
-	vault := newMcpVault(root, nil, keyring.keyring())
+	vault := New(root, nil, keyring.keyring())
 	sealed := vaultCall(t, vault, "encrypt", "token")
 	original := bytes.Clone(keyring.key)
 

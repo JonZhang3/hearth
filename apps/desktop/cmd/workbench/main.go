@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"flag"
-	"fmt"
 
 	"github.com/JonZhang3/hearth/apps/desktop/internal/app"
 	"github.com/JonZhang3/hearth/apps/desktop/internal/assets"
@@ -31,6 +30,7 @@ import (
 	"github.com/JonZhang3/hearth/apps/runtime/runtimeclient"
 	c "github.com/JonZhang3/hearth/internal/contracts"
 	"github.com/JonZhang3/hearth/internal/core"
+	"github.com/JonZhang3/hearth/internal/secretvault"
 	"github.com/egoist/mygo"
 	n "github.com/egoist/mygo/ui"
 )
@@ -50,6 +50,8 @@ type desktop struct {
 	closeOperations             int
 	simulatorSaving             int // recordings stopped whose video the Runtime is still saving
 	simulatorSaveClose          simulatorSaveCloseState
+	quitChoice                  quitChoiceState
+	launch                      launchOptions
 	providerHistoryDialog       nativeProviderHistoryDialog
 	browser                     browserWorktree
 	simulators                  map[string]*simulatorTabView
@@ -206,6 +208,10 @@ func runtimeStartupNotice(tr i18n.Translator, err error) (title, message string)
 		return tr.StartupErrorsDataTitle(), tr.StartupErrorsCorrupt()
 	case "STORAGE_UNAVAILABLE":
 		return tr.StartupErrorsDataTitle(), tr.StartupErrorsUnavailable()
+	case "RUNTIME_IN_USE":
+		return tr.StartupErrorsInUseTitle(), tr.StartupErrorsInUse()
+	case "RUNTIME_PROTOCOL":
+		return tr.StartupErrorsServiceTitle(), tr.StartupErrorsOtherVersion()
 	case "RUNTIME_STARTUP_TIMEOUT":
 		return tr.StartupErrorsServiceTitle(), tr.UserErrorsStartupTimeout()
 	default:
@@ -223,6 +229,8 @@ func main() {
 	root := flag.String("data-root", "", "absolute Hearth data directory")
 	workRoot := flag.String("work-root", "", "absolute managed Worktree directory")
 	runtimePath := flag.String("runtime", "", "Runtime executable")
+	background := flag.Bool("background", false, "keep the Runtime running and show only a tray icon")
+	atLogin := flag.Bool("at-login", false, "with --background, started by the system at login")
 	flag.Parse()
 	if *root == "" {
 		if exe, err := os.Executable(); err == nil {
@@ -260,24 +268,31 @@ func main() {
 	}
 	// The Runtime creates its database, so this has to be asked before it starts.
 	_, err := os.Stat(filepath.Join(*root, "hearth.sqlite3"))
+	launch := launchOptions{dataRoot: *root, workRoot: *workRoot, runtime: *runtimePath}
+	// macOS tells how it started an app only once it runs: see WhenReady.
+	if *background || runtime.GOOS != "darwin" && mygo.App.WasOpenedAtLogin() {
+		if err == nil {
+			runBackground(launch, *atLogin || !*background)
+		}
+		return
+	}
 	windowTests := os.Getenv("HEARTH_RUN_WINDOW_TESTS") == "1"
 	firstLaunch := errors.Is(err, fs.ErrNotExist) && !windowTests
 	var readyBrowserHost atomic.Pointer[desktop]
 	defer readyBrowserHost.Store(nil)
-	vault := platform.NewMcpVault(*root, mygo.Shell.OpenExternal)
-	arguments := []string{"--data-root", *root, "--work-root", *workRoot, "--desktop-pid", fmt.Sprint(os.Getpid()), "--app-version", mygo.App.Version()}
+	vault := secretvault.New(*root, mygo.Shell.OpenExternal, secretvault.System())
+	options := launch.runtimeOptions()
 	if firstLaunch {
-		arguments = append(arguments, "--await-opening")
+		options.Arguments = append(options.Arguments, "--await-opening")
 	}
-	if developmentBuild == "1" {
-		arguments = append(arguments, "--development")
-	}
-	client, err := runtimeclient.StartSupervisedWithHosts(*runtimePath, vault, func(ctx context.Context, request c.BrowserAgentRequest) c.BrowserAgentResult {
+	options.Vault = vault
+	options.Browser = func(ctx context.Context, request c.BrowserAgentRequest) c.BrowserAgentResult {
 		if d := readyBrowserHost.Load(); d != nil {
 			return d.callBrowserAgent(ctx, request)
 		}
 		return c.BrowserAgentResult{Error: "Browser is unavailable"}
-	}, arguments...)
+	}
+	client, err := runtimeclient.Connect(options)
 	if err != nil {
 		log.Print(err)
 		// The workbench never opens, so its language is chosen here.
@@ -289,11 +304,12 @@ func main() {
 		return
 	}
 	defer client.Close()
-	d := &desktop{dataRoot: *root, client: client, mcpVault: vault, owner: app.NewProjectActivation(client), theme: u.NewTheme(true, nil), tr: i18n.Translator{Locale: "zh-CN"}, tabs: map[string]*viewTabs{}, collapsed: map[string]bool{}}
+	d := &desktop{launch: launch, dataRoot: *root, client: client, mcpVault: vault, owner: app.NewProjectActivation(client), theme: u.NewTheme(true, nil), tr: i18n.Translator{Locale: "zh-CN"}, tabs: map[string]*viewTabs{}, collapsed: map[string]bool{}}
 	d.preferences = app.OpenPreferences(*root, func(err error) { log.Print(err) })
 	// A write that kept a hand edit shows the file's value at once.
 	d.preferences.OnExternalEdit(func() { go mygo.RunOnMain(d.reloadPreferences) })
 	defer d.preferences.Close()
+	d.sendKeepRunning()
 	// After an update from a version without the opening, it plays once too, but
 	// without the pages: everything they ask is already set up. Someone still on
 	// the pages has seen it. The Runtime does not wait this time, as the system
@@ -363,6 +379,7 @@ func main() {
 				// The new Runtime waits for the opening again.
 				d.reportOpeningEnd()
 			}
+			d.sendKeepRunning()
 			d.resetBrowserAgents()
 			d.resetResourceUsage()
 			d.providerUsage.loaded, d.providerUsage.lastOpenRefresh, d.providerUsage.values = false, time.Time{}, nil
@@ -377,6 +394,12 @@ func main() {
 		})
 	})()
 	mygo.App.WhenReady(func() {
+		if mygo.App.WasOpenedAtLogin() {
+			// Only macOS gets here, see above.
+			client.Detach()
+			mygo.App.Relaunch(append(launch.arguments(true), "--at-login")...)
+			return
+		}
 		d.window = mygo.NewWindow(mygo.WindowOptions{
 			Title:     mygo.App.Name(),
 			ForceSRGB: runtime.GOOS == "darwin",
@@ -445,7 +468,10 @@ func main() {
 		})
 		// A quit starts here (Quit menu, Cmd+Q, Dock, update, session end);
 		// a close the window receives without one is its close button.
-		mygo.App.OnBeforeQuit(func(*mygo.QuitEvent) { d.beginQuit() })
+		mygo.App.OnBeforeQuit(func(e *mygo.QuitEvent) {
+			d.beginQuit()
+			d.quitRequest.sessionEnding = e.SessionEnding
+		})
 		mygo.App.OnQuitCanceled(d.dropUnstartedQuit)
 		d.window.OnClose(d.handleApplicationClose)
 		d.watchVideoScreen()
@@ -459,6 +485,9 @@ func main() {
 	})
 	if err := mygo.App.Run(); err != nil {
 		log.Print(err)
+	}
+	if d.window == nil {
+		return
 	}
 	d.stopResourceUsage()
 	client.Close()
@@ -842,6 +871,7 @@ func (d *desktop) render(ctx *n.Context) {
 		d.messageRewindDialog(ctx)
 		d.providerSwitchDialog(ctx)
 		d.simulatorSaveCloseDialog(ctx)
+		d.quitChoiceDialog(ctx)
 		d.sshAuthenticationDialog(ctx)
 		d.pluginApprovalDialog(ctx.Key("plugin-approval"))
 		d.updateFileAutoSave()

@@ -42,6 +42,11 @@ type Preferences struct {
 	SidebarCollapsedProjects     map[string]bool                    `json:"sidebarCollapsedProjects,omitempty"`
 	Notifications                NotificationPreferences            `json:"notifications"`
 	Power                        c.PowerPreferences                 `json:"-"`
+	// KeepRunning leaves the Runtime running when the desktop quits.
+	KeepRunning bool `json:"-"`
+	// BackgroundNoticed is true once the person was told that Hearth goes on
+	// without its window.
+	BackgroundNoticed bool `json:"-"`
 	// Zoom is the interface zoom in percent, one of design.ZoomLevels.
 	Zoom int `json:"-"`
 	// HearthlingPlace is where Hearthling stands on the Composer, from 0 at the

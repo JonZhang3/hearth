@@ -102,7 +102,7 @@ func run() (err error) {
 	projects := r.NewProjectAdder(storage, home, filepath.Join(*root, "worktrees"), nil)
 	resources := r.NewWorktreeResources()
 	scripts := r.NewScriptService(storage)
-	webServers := r.NewWebServerMonitor(0, storage, resources)
+	webServers := r.NewWebServerMonitor(nil, storage, resources)
 	archiveEvents, err := r.NewRuntimeEventBus(uuid.NewString())
 	if err != nil {
 		return err

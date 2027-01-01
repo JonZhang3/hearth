@@ -95,10 +95,11 @@ type WebServerMonitor struct {
 	terminalView func(tab string) (string, error)
 	// runtimePID launches every Terminal, command, and Agent; desktopPID
 	// also owns Hearth's browser helpers, which never serve project pages.
-	runtimePID, desktopPID int
-	now                    func() time.Time
-	probe                  func(ctx context.Context, host string, port int) webProbeResult
-	compose                composeEngine
+	runtimePID int
+	desktop    *DesktopProcess
+	now        func() time.Time
+	probe      func(ctx context.Context, host string, port int) webProbeResult
+	compose    composeEngine
 
 	mu   sync.Mutex
 	scan *webScan
@@ -109,10 +110,10 @@ type WebServerMonitor struct {
 	probes   map[webProbeKey]*webProbe
 }
 
-func NewWebServerMonitor(desktopPID int, storage *SQLiteStorage, resources *WorktreeResources) *WebServerMonitor {
+func NewWebServerMonitor(desktop *DesktopProcess, storage *SQLiteStorage, resources *WorktreeResources) *WebServerMonitor {
 	return &WebServerMonitor{
 		projects: storage.ListProjects, roots: resources.processRoots, now: time.Now, probe: probeWebPage,
-		runtimePID: os.Getpid(), desktopPID: desktopPID,
+		runtimePID: os.Getpid(), desktop: desktop,
 		probes: map[webProbeKey]*webProbe{},
 	}
 }
@@ -257,7 +258,7 @@ func (m *WebServerMonitor) collect(ctx context.Context) ([]webOwnedListener, map
 		if _, seen := owners[pid]; seen || slices.Contains(unowned, pid) {
 			continue
 		}
-		if _, ok := rows[pid]; !ok || hearthInternalProcess(pid, rows, m.runtimePID, m.desktopPID) {
+		if _, ok := rows[pid]; !ok || hearthInternalProcess(pid, rows, m.runtimePID, m.desktop.PID()) {
 			owners[pid] = ""
 			continue
 		}
@@ -540,7 +541,7 @@ func (m *WebServerMonitor) HostPorts(ctx context.Context) ([]c.SSHHostPort, erro
 	ports := []c.SSHHostPort{}
 	for _, listener := range listeners {
 		// A process of another user is not known, and never Hearth's.
-		if listener.pid != 0 && hearthInternalProcess(listener.pid, rows, m.runtimePID, m.desktopPID) || ownProvider(listener.pid) ||
+		if listener.pid != 0 && hearthInternalProcess(listener.pid, rows, m.runtimePID, m.desktop.PID()) || ownProvider(listener.pid) ||
 			slices.ContainsFunc(ports, func(p c.SSHHostPort) bool { return p.Port == listener.port }) {
 			continue
 		}

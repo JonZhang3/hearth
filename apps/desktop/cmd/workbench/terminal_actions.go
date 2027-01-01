@@ -229,6 +229,9 @@ func terminalTerminationName(target c.TerminalTarget) string {
 }
 
 func (d *desktop) finishTerminalsBeforeClose() bool {
+	if d.quitRequest.background {
+		return true // They belong to the Runtime, which goes on.
+	}
 	if d.terminalShutdownDone {
 		return true
 	}

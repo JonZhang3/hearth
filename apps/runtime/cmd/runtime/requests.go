@@ -13,6 +13,7 @@ import (
 )
 
 type runtimeRequests struct {
+	clients               *clients
 	simulator             *r.SimulatorService
 	path                  *programPath
 	pathReady             <-chan struct{}
@@ -130,12 +131,25 @@ func (rpc *runtimeRequests) handle(ctx context.Context, request c.Request) (any,
 		return rpc.plugins.Handle(ctx, request)
 	}
 	switch request.Method {
-	case "runtime.flush", "runtime.ready", "runtime.restartCheck", "runtime.openingEnded":
+	case "runtime.flush", "runtime.ready", "runtime.restartCheck", "runtime.openingEnded", "runtime.stop", "runtime.activity", "runtime.background":
 		if len(request.Host) != 0 {
 			return nil, &c.RuntimeError{Code: "INVALID_REQUEST", Message: "Runtime lifecycle belongs to the local host."}
 		}
-		if request.Method == "runtime.flush" {
+		switch request.Method {
+		case "runtime.flush":
 			return nil, rpc.snapshots.Flush()
+		case "runtime.stop":
+			rpc.clients.stop()
+			return nil, nil
+		case "runtime.activity":
+			return c.RuntimeActivity{Chats: rpc.navigation.LiveChats()}, nil
+		case "runtime.background":
+			var input c.RuntimeBackground
+			if err := json.Unmarshal(request.Params, &input); err != nil {
+				return nil, err
+			}
+			rpc.clients.keepRunning.Store(input.KeepRunning)
+			return nil, nil
 		}
 		if request.Method == "runtime.openingEnded" {
 			rpc.endOpening()

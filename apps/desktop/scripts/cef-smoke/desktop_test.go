@@ -75,7 +75,7 @@ check();
 
 	root := t.TempDir()
 	args := []string{"--data-root", filepath.Join(root, "data"), "--work-root", filepath.Join(root, "work")}
-	seedBrowserSession(t, dir, args, site.URL)
+	seedBrowserSession(t, dir, root, site.URL)
 	desktop := exec.Command(filepath.Join(dir, packagedExecutable("hearth")), args...)
 	if runtime.GOOS == "darwin" {
 		// PrepareDataRoot resolves symlinks before the desktop initializes CEF.
@@ -116,9 +116,12 @@ check();
 	}
 }
 
-func seedBrowserSession(t *testing.T, dir string, args []string, url string) {
+func seedBrowserSession(t *testing.T, dir, root, url string) {
 	t.Helper()
-	rt, err := runtimeclient.StartSupervisedWithHosts(filepath.Join(dir, packagedExecutable("hearth-runtime")), nil, nil, args...)
+	rt, err := runtimeclient.Connect(runtimeclient.Options{
+		Executable: filepath.Join(dir, packagedExecutable("hearth-runtime")),
+		DataRoot:   filepath.Join(root, "data"), Arguments: []string{"--work-root", filepath.Join(root, "work")},
+	})
 	if err != nil {
 		t.Fatal(err)
 	}

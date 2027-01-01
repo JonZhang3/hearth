@@ -13,17 +13,21 @@ import (
 
 	r "github.com/JonZhang3/hearth/apps/runtime/internal/runtime"
 	c "github.com/JonZhang3/hearth/internal/contracts"
+	"github.com/JonZhang3/hearth/internal/ownership"
 )
 
 type runtimeOptions struct {
-	root, workRoot, relayAssets, mcpHostPipe, browserHostPipe string
-	desktopPID                                                int
-	awaitOpening, development                                 bool
-	appVersion                                                string
+	root, workRoot, relayAssets string
+	awaitOpening, development   bool
+	appVersion                  string
 }
 
 func main() {
 	if err := run(); err != nil {
+		if errors.Is(err, ownership.ErrInUse) {
+			log.Print(err)
+			os.Exit(c.RuntimeExitInUse)
+		}
 		if classified := r.ClassifyStorageError(err); errors.Is(classified, r.ErrStorageCorrupt) {
 			err = runtimeStorageFailure(classified)
 		}
@@ -68,9 +72,6 @@ func run() error {
 	flag.StringVar(&options.root, "data-root", "", "absolute application data directory")
 	flag.StringVar(&options.workRoot, "work-root", "", "absolute managed Worktree directory")
 	flag.StringVar(&options.relayAssets, "relay-assets", "", "packaged relay assets directory")
-	flag.StringVar(&options.mcpHostPipe, "mcp-host", "", "inherited MCP host pipe handles")
-	flag.StringVar(&options.browserHostPipe, "browser-host", "", "inherited browser host pipe handles")
-	flag.IntVar(&options.desktopPID, "desktop-pid", 0, "PID of the supervising desktop")
 	flag.BoolVar(&options.awaitOpening, "await-opening", false, "start no program until the desktop's opening animation has ended")
 	flag.BoolVar(&options.development, "development", false, "read the plugins from the server on this computer instead of Hearth's own")
 	flag.StringVar(&options.appVersion, "app-version", "", "version of the desktop")

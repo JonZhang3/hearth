@@ -439,7 +439,7 @@ func TestReplyCommandHandsItsResultToTheAgent(t *testing.T) {
 
 	stopped := start("echo started; sleep 30")
 	// Closing the Chat first asks about the command that still runs for it.
-	resources := NewChatResources(f.storage, sqliteChatViews(t, f.storage), terminals, scripts, NewWebServerMonitor(0, f.storage, NewWorktreeResources()), nil)
+	resources := NewChatResources(f.storage, sqliteChatViews(t, f.storage), terminals, scripts, NewWebServerMonitor(nil, f.storage, NewWorktreeResources()), nil)
 	ending, err := resources.inspectEnding(t.Context(), c.ChatResourcesRequest{WorktreeID: "ws", ThreadID: "chat"})
 	if err != nil || len(ending.Commands) != 1 || ending.Commands[0].ScriptID != stopped.ScriptID {
 		t.Fatal("closing the Chat would leave its command running", ending, err)

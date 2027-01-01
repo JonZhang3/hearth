@@ -88,7 +88,28 @@ func runtimeFixtureCommand(mode string, args ...string) *exec.Cmd {
 }
 
 func startRuntimeFixture(mode string, args ...string) (*Client, error) {
-	return start(os.Args[0], nil, nil, append([]string{runtimeFixtureArg, mode}, args...)...)
+	cmd := runtimeFixtureCommand(mode, args...)
+	leaveTerminal(cmd)
+	cmd.Stderr = os.Stderr
+	input, err := cmd.StdinPipe()
+	if err != nil {
+		return nil, err
+	}
+	// Wait closes the pipe of StdoutPipe, possibly before all of it is read.
+	output, childOutput, err := os.Pipe()
+	if err != nil {
+		return nil, err
+	}
+	cmd.Stdout = childOutput
+	process, err := startProcess(cmd)
+	_ = childOutput.Close()
+	if err != nil {
+		_ = output.Close()
+		return nil, err
+	}
+	client := newClient(input, output, process)
+	client.requestStop = input.Close
+	return client, nil
 }
 
 func requireRuntimeFixture(t *testing.T, mode string, args ...string) *Client {

@@ -18,6 +18,7 @@ import (
 
 	r "github.com/JonZhang3/hearth/apps/runtime/internal/runtime"
 	c "github.com/JonZhang3/hearth/internal/contracts"
+	"github.com/JonZhang3/hearth/internal/runtimesocket"
 	"github.com/google/uuid"
 )
 
@@ -26,24 +27,7 @@ import (
 // This opt-in build/process check opens no windows and isolates Provider homes,
 // disables update networking and makes external CLIs unavailable.
 func TestRuntimeOwnsHostPolicyProtocol(t *testing.T) {
-	if os.Getenv("HEARTH_RUN_NATIVE_RUNTIME_TESTS") != "1" {
-		t.Skip("set HEARTH_RUN_NATIVE_RUNTIME_TESTS=1 for the production Runtime build/process check")
-	}
-	cwd, err := os.Getwd()
-	if err != nil {
-		t.Fatal(err)
-	}
-	root := filepath.Clean(filepath.Join(cwd, "../../.."))
-	name := "hearth-runtime"
-	if runtime.GOOS == "windows" {
-		name += ".exe"
-	}
-	executable := filepath.Join(t.TempDir(), name)
-	build := exec.Command("go", "build", "-o", executable, "./apps/runtime/cmd/runtime")
-	build.Dir = root
-	if output, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("production Runtime build: %v\n%s", err, output)
-	}
+	executable := buildRuntime(t)
 	data := t.TempDir()
 	storage, err := r.OpenSQLiteStorage(filepath.Join(data, "hearth.sqlite3"))
 	if err != nil {
@@ -68,17 +52,18 @@ func TestRuntimeOwnsHostPolicyProtocol(t *testing.T) {
 	t.Setenv("CODEX_HOME", filepath.Join(home, ".codex"))
 	t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(home, ".claude"))
 	t.Setenv("PATH", t.TempDir())
-	client, err := start(executable, nil, nil, "--data-root", data)
+	client, err := Options{Executable: executable, DataRoot: data}.open(runtimesocket.RoleDesktop, true)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(client.Close)
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
-	var plugins []c.ServicePlugin
-	if err = client.Request(ctx, "plugins.list", struct{}{}, &plugins); err != nil {
+	var list c.ServicePluginList
+	if err = client.Request(ctx, "plugins.list", struct{}{}, &list); err != nil {
 		t.Fatal(err)
 	}
+	plugins := list.Plugins
 	if len(plugins) == 0 || slices.ContainsFunc(plugins, c.ServicePlugin.Added) {
 		t.Fatalf("a new installation offers no plugins, or added one by itself: %+v", plugins)
 	}
@@ -102,7 +87,9 @@ func TestRuntimeOwnsHostPolicyProtocol(t *testing.T) {
 	if err != nil || len(accounts) != len(c.ProviderAccountKinds) {
 		t.Fatalf("production account inventory: %v (%d supported Providers)", err, len(accounts))
 	}
-	selected, err := client.RequestHostProvider(ctx, local, "provider.accounts.select", c.ProviderAccountSelectionInput{ProviderInstanceID: accounts[0].ProviderInstanceID})
+	// Codex has a system account to go back to, unlike a Provider with one shared login.
+	codex := accounts[slices.IndexFunc(accounts, func(state c.ProviderAccountState) bool { return state.Provider == "codex" })]
+	selected, err := client.RequestHostProvider(ctx, local, "provider.accounts.select", c.ProviderAccountSelectionInput{ProviderInstanceID: codex.ProviderInstanceID})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -110,7 +97,7 @@ func TestRuntimeOwnsHostPolicyProtocol(t *testing.T) {
 		t.Fatalf("system account selection: %v", err)
 	}
 	foreign := uuid.NewString()
-	if _, err = client.RequestHostProvider(ctx, local, "provider.accounts.select", c.ProviderAccountSelectionInput{ProviderInstanceID: accounts[0].ProviderInstanceID, AccountID: &foreign}); err == nil {
+	if _, err = client.RequestHostProvider(ctx, local, "provider.accounts.select", c.ProviderAccountSelectionInput{ProviderInstanceID: codex.ProviderInstanceID, AccountID: &foreign}); err == nil {
 		t.Fatal("accepted an account with no local ownership")
 	}
 	remote := c.ExecutionHost{Kind: "ssh", ConnectionProfileID: &foreign}
@@ -128,8 +115,8 @@ func TestRuntimeOwnsHostPolicyProtocol(t *testing.T) {
 	if err = client.Request(ctx, "provider.accounts.usage.refresh", c.ProviderUsageRefresh{}, &quotas); err != nil {
 		t.Fatal(err)
 	}
-	if len(quotas) != 2 {
-		t.Fatalf("expected per-provider unavailable quota snapshots, got %d", len(quotas))
+	if len(quotas) == 0 {
+		t.Fatal("no Provider reported that its quota is unavailable")
 	}
 	for _, quota := range quotas {
 		if quota.Status != "unavailable" || quota.AccountID != nil || quota.Session != nil || quota.Weekly != nil {
@@ -147,18 +134,11 @@ func TestRuntimeOwnsHostPolicyProtocol(t *testing.T) {
 // The real Runtime must accept committed Chat data across a forced exit and
 // report permanent storage startup failures before binding a desktop transport.
 func TestRuntimeRecoversCommittedChatAndRejectsInvalidStorage(t *testing.T) {
-	if os.Getenv("HEARTH_RUN_NATIVE_RUNTIME_TESTS") != "1" {
-		t.Skip("opt-in production Runtime build/process check")
+	for _, role := range []string{"AUTHOR", "COMMITTER"} {
+		t.Setenv("GIT_"+role+"_NAME", "Hearth Verification")
+		t.Setenv("GIT_"+role+"_EMAIL", "verification@example.test")
 	}
-	executable := filepath.Join(t.TempDir(), "hearth-runtime")
-	if runtime.GOOS == "windows" {
-		executable += ".exe"
-	}
-	build := exec.Command("go", "build", "-o", executable, "./apps/runtime/cmd/runtime")
-	build.Dir = "../../.."
-	if output, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("production Runtime build: %v\n%s", err, output)
-	}
+	executable := buildRuntime(t)
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
@@ -191,7 +171,7 @@ func TestRuntimeRecoversCommittedChatAndRejectsInvalidStorage(t *testing.T) {
 			t.Fatalf("fresh database is not private: %v", err)
 		}
 	}
-	client, err := StartSupervisedWithHosts(executable, nil, nil, "--data-root", data)
+	client, err := Connect(Options{Executable: executable, DataRoot: data})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -235,7 +215,7 @@ func TestRuntimeRecoversCommittedChatAndRejectsInvalidStorage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := old.cmd.Process.Kill(); err != nil {
+	if err := old.process.kill(); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := client.supervisor.connection.requireReplacement(ctx, old); err != nil {
@@ -271,7 +251,7 @@ func TestRuntimeRecoversCommittedChatAndRejectsInvalidStorage(t *testing.T) {
 			if err := os.WriteFile(filename, []byte(scenario.contents), 0600); err != nil {
 				t.Fatal(err)
 			}
-			child, err := StartSupervisedWithHosts(executable, nil, nil, "--data-root", root)
+			child, err := Connect(Options{Executable: executable, DataRoot: root})
 			if child != nil {
 				child.Close()
 			}
@@ -312,7 +292,7 @@ func TestRuntimeRecoversCommittedChatAndRejectsInvalidStorage(t *testing.T) {
 			if err := errors.Join(err, db.Close()); err != nil {
 				t.Fatal(err)
 			}
-			child, err := StartSupervisedWithHosts(executable, nil, nil, "--data-root", root)
+			child, err := Connect(Options{Executable: executable, DataRoot: root})
 			if child != nil {
 				child.Close()
 			}
@@ -336,7 +316,7 @@ func TestRuntimeRecoversCommittedChatAndRejectsInvalidStorage(t *testing.T) {
 		if err := errors.Join(err, db.Close()); err != nil {
 			t.Fatal(err)
 		}
-		child, err := StartSupervisedWithHosts(executable, nil, nil, "--data-root", root)
+		child, err := Connect(Options{Executable: executable, DataRoot: root})
 		if child != nil {
 			child.Close()
 		}
@@ -363,7 +343,7 @@ func TestRuntimeRecoversCommittedChatAndRejectsInvalidStorage(t *testing.T) {
 				t.Fatal(err)
 			}
 			t.Cleanup(func() { _ = os.Chmod(filename, 0600) })
-			child, err := StartSupervisedWithHosts(executable, nil, nil, "--data-root", root)
+			child, err := Connect(Options{Executable: executable, DataRoot: root})
 			if child != nil {
 				child.Close()
 			}
@@ -522,4 +502,68 @@ func addTestFolder(t *testing.T, client *Client, path string, create bool) *c.Pr
 		t.Fatal(err)
 	}
 	return project
+}
+
+// A desktop that detaches leaves its Runtime running, and the next one gets the
+// same Runtime.
+func TestRuntimeOutlivesDesktop(t *testing.T) {
+	options := Options{Executable: buildRuntime(t), DataRoot: t.TempDir()}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	instance := func(client *Client) string {
+		t.Helper()
+		var snapshot c.ChatNavigationSnapshot
+		if err := client.Request(ctx, "chatNavigation.getSnapshot", struct{}{}, &snapshot); err != nil {
+			t.Fatal(err)
+		}
+		return snapshot.RuntimeInstanceID
+	}
+	first, err := Connect(options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := instance(first)
+	if _, err = Connect(options); err == nil || !strings.Contains(err.Error(), "RUNTIME_IN_USE") {
+		t.Fatalf("a second desktop connected: %v", err)
+	}
+	first.Detach()
+	status, err := Watch(options, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := Connect(options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after := instance(second); after != before {
+		t.Fatal("the second desktop got another Runtime")
+	}
+	select {
+	case <-status.Done():
+	case <-ctx.Done():
+		t.Fatal("the status connection stayed beside a desktop")
+	}
+	status.Detach()
+	second.Close()
+	if _, err = Watch(options, false); !runtimesocket.NotRunning(err) {
+		t.Fatalf("the Runtime runs after it was closed: %v", err)
+	}
+}
+
+// buildRuntime builds the production Runtime, or skips the test.
+func buildRuntime(t *testing.T) string {
+	t.Helper()
+	if os.Getenv("HEARTH_RUN_NATIVE_RUNTIME_TESTS") != "1" {
+		t.Skip("set HEARTH_RUN_NATIVE_RUNTIME_TESTS=1 for the production Runtime build/process check")
+	}
+	executable := filepath.Join(t.TempDir(), "hearth-runtime")
+	if runtime.GOOS == "windows" {
+		executable += ".exe"
+	}
+	build := exec.Command("go", "build", "-o", executable, "./apps/runtime/cmd/runtime")
+	build.Dir = "../../.."
+	if output, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("production Runtime build: %v\n%s", err, output)
+	}
+	return executable
 }

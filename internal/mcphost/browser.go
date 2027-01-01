@@ -5,9 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
-	"os"
-	"strconv"
-	"strings"
+	"net"
 	"sync"
 
 	c "github.com/JonZhang3/hearth/internal/contracts"
@@ -23,7 +21,7 @@ type browserFrame struct {
 
 // BrowserClient carries cancellable browser calls separately from the credential vault.
 type BrowserClient struct {
-	in, out *os.File
+	conn    net.Conn
 	mu      sync.Mutex
 	write   sync.Mutex
 	next    uint64
@@ -31,19 +29,14 @@ type BrowserClient struct {
 	done    chan struct{}
 }
 
-func BrowserFromInheritedFiles(handles string) *BrowserClient {
-	r, w, ok := strings.Cut(handles, ",")
-	read, rerr := strconv.ParseUint(r, 10, 64)
-	write, werr := strconv.ParseUint(w, 10, 64)
-	if !ok || rerr != nil || werr != nil || read < 3 || write < 3 || read == write {
-		return nil
-	}
-	in := inheritedMcpFile(uintptr(read), "browser-host-response")
-	out := inheritedMcpFile(uintptr(write), "browser-host-request")
-	client := &BrowserClient{in: in, out: out, pending: make(map[uint64]chan c.BrowserAgentResult), done: make(chan struct{})}
+func NewBrowserClient(conn net.Conn) *BrowserClient {
+	client := &BrowserClient{conn: conn, pending: make(map[uint64]chan c.BrowserAgentResult), done: make(chan struct{})}
 	go client.read()
 	return client
 }
+
+// Done closes when the browser host is gone.
+func (b *BrowserClient) Done() <-chan struct{} { return b.done }
 
 func readBrowserFrames(in io.Reader, fn func(browserFrame)) {
 	scan := bufio.NewScanner(in)
@@ -59,7 +52,7 @@ func readBrowserFrames(in io.Reader, fn func(browserFrame)) {
 
 func (b *BrowserClient) read() {
 	defer close(b.done)
-	readBrowserFrames(b.in, func(frame browserFrame) {
+	readBrowserFrames(b.conn, func(frame browserFrame) {
 		b.mu.Lock()
 		defer b.mu.Unlock()
 		if ch := b.pending[frame.ID]; ch != nil && frame.Result != nil {
@@ -72,7 +65,7 @@ func (b *BrowserClient) read() {
 func (b *BrowserClient) send(frame browserFrame) error {
 	b.write.Lock()
 	defer b.write.Unlock()
-	return json.NewEncoder(b.out).Encode(frame)
+	return json.NewEncoder(b.conn).Encode(frame)
 }
 
 func (b *BrowserClient) Call(ctx context.Context, req c.BrowserAgentRequest) c.BrowserAgentResult {
@@ -104,16 +97,11 @@ func (b *BrowserClient) Call(ctx context.Context, req c.BrowserAgentRequest) c.B
 	}
 }
 
-func (b *BrowserClient) Close() {
-	if b != nil {
-		_ = b.out.Close()
-		_ = b.in.Close()
-	}
-}
+func (b *BrowserClient) Close() { _ = b.conn.Close() }
 
-func ServeBrowser(in io.ReadCloser, out io.WriteCloser, host c.BrowserAgentHost) {
-	defer func() { _ = in.Close() }()
-	defer func() { _ = out.Close() }()
+// ServeBrowser runs the calls that arrive on conn until it closes.
+func ServeBrowser(conn net.Conn, host c.BrowserAgentHost) {
+	defer func() { _ = conn.Close() }()
 	ctx, stop := context.WithCancel(context.Background())
 	defer stop()
 	var mu, writer sync.Mutex
@@ -121,11 +109,11 @@ func ServeBrowser(in io.ReadCloser, out io.WriteCloser, host c.BrowserAgentHost)
 	reply := func(id uint64, result c.BrowserAgentResult) {
 		writer.Lock()
 		defer writer.Unlock()
-		if err := json.NewEncoder(out).Encode(browserFrame{ID: id, Result: &result}); err != nil {
+		if err := json.NewEncoder(conn).Encode(browserFrame{ID: id, Result: &result}); err != nil {
 			stop()
 		}
 	}
-	readBrowserFrames(in, func(frame browserFrame) {
+	readBrowserFrames(conn, func(frame browserFrame) {
 		mu.Lock()
 		defer mu.Unlock()
 		if frame.Request == nil {
