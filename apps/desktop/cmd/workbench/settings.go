@@ -1102,7 +1102,9 @@ func (d *desktop) settingColor(ctx *n.Context, field, label string) {
 				})
 			})
 			if appearance.Overrides[appearance.Series][mode][field] != "" {
-				if d.settingButton(ctx, u.ButtonOptions{Label: d.tr.SettingsColorsReset(), Variant: u.ButtonGhost}).Clicked() {
+				resetLabel := d.tr.SettingsColorsReset()
+				reset := d.settingButton(ctx, u.ButtonOptions{Label: resetLabel, Variant: u.ButtonGhost, Size: "icon", Children: func() { n.Icon(ctx, icons.Get("ReloadIcon", false)).Size(16, 16) }}).Shrink(0)
+				if d.theme.Tooltip(ctx, reset, resetLabel).Clicked() {
 					apply("")
 				}
 			}
