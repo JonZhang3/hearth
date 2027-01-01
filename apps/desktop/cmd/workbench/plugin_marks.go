@@ -10,8 +10,8 @@ import (
 
 	"github.com/JonZhang3/hearth/apps/desktop/internal/icons"
 	c "github.com/JonZhang3/hearth/internal/contracts"
-	"github.com/JonZhang3/hearth/internal/plugincatalog"
 	"github.com/JonZhang3/hearth/internal/plugins"
+	"github.com/JonZhang3/hearth/shared/plugincatalog"
 	"github.com/egoist/mygo"
 	n "github.com/egoist/mygo/ui"
 )

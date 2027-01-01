@@ -10,7 +10,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/JonZhang3/hearth/internal/plugincatalog"
+	"github.com/JonZhang3/hearth/shared/plugincatalog"
 )
 
 // Service is a plugin for an online service, as the server describes it.

@@ -26,8 +26,8 @@ import (
 	"time"
 
 	c "github.com/JonZhang3/hearth/internal/contracts"
-	"github.com/JonZhang3/hearth/internal/plugincatalog"
 	"github.com/JonZhang3/hearth/internal/plugins"
+	"github.com/JonZhang3/hearth/shared/plugincatalog"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"golang.org/x/oauth2"
 )
