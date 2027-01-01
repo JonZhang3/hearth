@@ -52,7 +52,7 @@ func TestRuntimeOwnsHostPolicyProtocol(t *testing.T) {
 	t.Setenv("CODEX_HOME", filepath.Join(home, ".codex"))
 	t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(home, ".claude"))
 	t.Setenv("PATH", t.TempDir())
-	client, err := Options{Executable: executable, DataRoot: data}.open(runtimesocket.RoleDesktop, true)
+	client, err := Options{Executable: executable, DataRoot: data}.open(runtimesocket.RoleDesktop, true, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -148,7 +148,12 @@ func TestRuntimeRecoversCommittedChatAndRejectsInvalidStorage(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 
-	data := t.TempDir()
+	// The name of this test makes t.TempDir too long for a socket.
+	data, err := os.MkdirTemp("", "hearth")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(data) })
 	database := filepath.Join(data, "hearth.sqlite3")
 	storage, err := r.OpenSQLiteStorage(database)
 	if err != nil {
@@ -550,20 +555,72 @@ func TestRuntimeOutlivesDesktop(t *testing.T) {
 	}
 }
 
+// A Runtime that something else started goes on without the desktop. One that
+// another computer started makes way for the version of the desktop, but a
+// system service does not.
+func TestIndependentRuntimeOutlivesItsDesktop(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("stops the Runtime with a signal")
+	}
+	executable := buildRuntime(t)
+	for _, arguments := range [][]string{{"serve"}, {"serve", "--ssh"}} {
+		home := t.TempDir()
+		serve := exec.Command(executable, arguments...)
+		serve.Env = append(os.Environ(), "HOME="+home)
+		if err := serve.Start(); err != nil {
+			t.Fatal(err)
+		}
+		ended := make(chan struct{})
+		go func() { _ = serve.Wait(); close(ended) }()
+		t.Cleanup(func() { _ = serve.Process.Kill(); <-ended })
+
+		options := Options{Executable: executable, DataRoot: filepath.Join(home, ".hearth")}
+		var client *Client
+		for deadline := time.Now().Add(20 * time.Second); client == nil; time.Sleep(20 * time.Millisecond) {
+			var err error
+			if client, err = Watch(options, false); err != nil && (!runtimesocket.NotRunning(err) || time.Now().After(deadline)) {
+				t.Fatal(err)
+			}
+		}
+		client.Close()
+		select {
+		case <-ended:
+			t.Fatal("ended with a program that used it", arguments)
+		case <-time.After(time.Second):
+		}
+
+		options.Version = "other"
+		client, err := Connect(options)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if replaced := !client.Independent(); replaced != (len(arguments) == 2) {
+			t.Fatal("replaced:", replaced, arguments)
+		}
+		client.Close()
+	}
+}
+
 // buildRuntime builds the production Runtime, or skips the test.
 func buildRuntime(t *testing.T) string {
 	t.Helper()
 	if os.Getenv("HEARTH_RUN_NATIVE_RUNTIME_TESTS") != "1" {
 		t.Skip("set HEARTH_RUN_NATIVE_RUNTIME_TESTS=1 for the production Runtime build/process check")
 	}
-	executable := filepath.Join(t.TempDir(), "hearth-runtime")
+	return buildProgram(t, "./apps/runtime/cmd/runtime")
+}
+
+// buildProgram builds the command in folder, which begins at the repository's root.
+func buildProgram(t *testing.T, folder string) string {
+	t.Helper()
+	executable := filepath.Join(t.TempDir(), "program")
 	if runtime.GOOS == "windows" {
 		executable += ".exe"
 	}
-	build := exec.Command("go", "build", "-o", executable, "./apps/runtime/cmd/runtime")
+	build := exec.Command("go", "build", "-o", executable, folder)
 	build.Dir = "../../.."
 	if output, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("production Runtime build: %v\n%s", err, output)
+		t.Fatalf("build of %s: %v\n%s", folder, err, output)
 	}
 	return executable
 }

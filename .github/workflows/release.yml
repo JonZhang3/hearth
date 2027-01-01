@@ -77,6 +77,7 @@ jobs:
       HEARTH_UPDATE_PUBLIC_KEY: ${{ needs.prepare.outputs.public-key || vars.HEARTH_UPDATE_PUBLIC_KEY }}
       HEARTH_SITE_URL: ${{ vars.HEARTH_SITE_URL }}
       HEARTH_API_URL: ${{ vars.HEARTH_API_URL }}
+      HEARTH_RELAY_URL: ${{ vars.HEARTH_RELAY_URL }} # Without it computers only connect in the same network.
       HEARTH_PLUGIN_KEY: ${{ vars.HEARTH_PLUGIN_KEY }}
       HEARTH_APP_ID: ${{ vars.HEARTH_APP_ID }}
     defaults:
@@ -266,6 +267,15 @@ jobs:
           cp .build/release/SHA256SUMS "$dir/update-${{ matrix.target }}.json" outgoing/
           while read -r digest name; do cp "$dir/$name" outgoing/; done < outgoing/SHA256SUMS
           if command -v sha256sum >/dev/null; then (cd outgoing && sha256sum -c SHA256SUMS); else (cd outgoing && shasum -a 256 -c SHA256SUMS); fi
+      - name: Install, start and remove the server package
+        if: runner.os == 'Linux'
+        run: |
+          hearth version
+          sudo loginctl enable-linger "$USER"
+          HEARTH_DOWNLOAD_URL="file://$PWD/outgoing" sh outgoing/install-server.sh
+          ~/.local/bin/hearth status | tee /dev/stderr | grep -F 'Hearth is running'
+          sh outgoing/install-server.sh --uninstall
+          test ! -e ~/.local/bin/hearth
       - uses: actions/upload-artifact@v7
         with:
           name: ${{ matrix.target }}

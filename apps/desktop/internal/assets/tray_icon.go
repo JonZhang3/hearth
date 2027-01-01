@@ -14,6 +14,11 @@ import (
 //go:embed tray.png
 var TrayIcon []byte
 
+// TrayIconColor is the same flame in the colors of the logo.
+//
+//go:embed tray-color.png
+var TrayIconColor []byte
+
 // ProviderMenuIcon is the Provider's mark for a system menu, or nil for an
 // unknown Provider.
 func ProviderMenuIcon(kind string) *mygo.MenuIcon {

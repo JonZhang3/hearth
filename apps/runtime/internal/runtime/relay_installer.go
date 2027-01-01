@@ -118,7 +118,7 @@ func relayInstallFailure(output []byte) error {
 	case strings.Contains(reason, "ermission denied"):
 		return sshPromptError("REMOTE_HOME_NOEXEC", "The SSH host does not run programs from the home directory: "+reason)
 	}
-	return sshPromptError("REMOTE_PLATFORM_UNSUPPORTED", "The SSH host cannot run the packaged relay: "+reason)
+	return sshPromptError("REMOTE_PLATFORM_UNSUPPORTED", "The SSH host cannot run Hearth: "+reason)
 }
 
 func diskFull(reason string) bool {
@@ -282,7 +282,7 @@ func (p *relayPackage) installed() string {
 // attach connects to the running service. A missing binary or service is an
 // expected bootstrap probe, not a failed command.
 func (p *relayPackage) attach(forwardsAgent bool) string {
-	options := " --attach"
+	options := " attach"
 	if forwardsAgent && p.platform != "win32" {
 		options += " --forward-agent"
 	}
@@ -298,7 +298,7 @@ func (p *relayPackage) start(forwardsAgent bool) string {
 	if forwardsAgent {
 		posix = "unset SSH_AUTH_SOCK; " + posix
 	}
-	return p.command(posix, `Start-Process -FilePath $bin -ArgumentList @('--data-root',$root) -WindowStyle Hidden -RedirectStandardOutput (Join-Path $root 'service.stdout.log') -RedirectStandardError (Join-Path $root 'service.log')`)
+	return p.command(posix, `$logs=Join-Path $root 'logs';New-Item -ItemType Directory -Force $logs|Out-Null;Start-Process -FilePath $bin -ArgumentList @('serve','--ssh') -WindowStyle Hidden -RedirectStandardOutput (Join-Path $logs 'runtime.stdout.log') -RedirectStandardError (Join-Path $logs 'runtime.log')`)
 }
 
 // channels serves every later channel of a connection from one command.
@@ -341,6 +341,9 @@ func (i *RelayInstaller) deploy(ctx context.Context, relay *relayPackage, run re
 type agentForwarder interface{ ForwardsAgent() bool }
 
 func (i *RelayInstaller) Connect(ctx context.Context, transport SSHTransport) (*RemoteRPCClient, error) {
+	if computer, ok := transport.(*computerTransport); ok {
+		return computer.attach(ctx) // It has a Runtime of its own.
+	}
 	platform, arch, err := relayPlatform(ctx, transport)
 	if err != nil {
 		return nil, err
@@ -365,7 +368,8 @@ func (i *RelayInstaller) Connect(ctx context.Context, transport SSHTransport) (*
 			client.Close()
 			return nil, err
 		}
-		client.SetBuildCompatible(hello.BuildID == relay.buildID)
+		client.installed = relay.buildID
+		client.SetBuildCompatible(hello.BuildID == relay.buildID || slices.Contains(hello.Capabilities, RemoteStandaloneCapability))
 		return client, nil
 	}
 	if existing, err := attachClient(); err == nil {
@@ -435,17 +439,17 @@ func relayStartFailure(reason string) error {
 
 // posixRelayPrelude keeps what Hearth installs on a host private to its user.
 func posixRelayPrelude(build string) string {
-	return `mask=$(umask); umask 077; root="$HOME/.hearth/remote"; dir="$root/bin/` + build + `"; bin="$dir/hearth-relay"; `
+	return `mask=$(umask); umask 077; root="$HOME/.hearth"; dir="$root/bin/` + build + `"; bin="$dir/hearth-runtime"; `
 }
 
 func windowsRelayPrelude(build string) string {
-	return `$root=Join-Path $HOME '.hearth/remote';$dir=Join-Path $root 'bin/` + build + `';$bin=Join-Path $dir 'hearth-relay.exe';`
+	return `$root=Join-Path $HOME '.hearth';$dir=Join-Path $root 'bin/` + build + `';$bin=Join-Path $dir 'hearth-runtime.exe';`
 }
 
 // posixRelayStart starts the service with the user's own umask, since its
 // Terminals and Agents create the user's files. Its private root guards the
 // service's files.
-const posixRelayStart = `chmod 700 "$root" || exit; { umask "$mask"; exec nohup "$bin"; } >"$root/service.log" 2>&1 </dev/null &`
+const posixRelayStart = `chmod 700 "$root" && mkdir -p "$root/logs" && : >"$root/logs/runtime.log" || exit; { umask "$mask"; exec nohup "$bin" serve --ssh; } >>"$root/logs/runtime.log" 2>&1 </dev/null &`
 
 // read returns a packaged file after checking it against the manifest.
 func (i *RelayInstaller) read(artifact relayArtifact) ([]byte, error) {

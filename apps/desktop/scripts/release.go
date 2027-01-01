@@ -83,7 +83,8 @@ func buildRelease(root string, r releaseBuild) error {
 		"icon": filepath.Join(root, desktopDir, "internal/assets/app-icon/Hearth.png"),
 	}
 	if runtime.GOOS == "linux" {
-		config["linux"] = map[string]any{"depends": map[string][]string{
+		// The command is how a terminal reaches the Runtime, as in "hearth status".
+		config["linux"] = map[string]any{"command": "hearth", "depends": map[string][]string{
 			"deb":  {"libnss3", "libgbm1", "libasound2t64 | libasound2", "libcups2t64 | libcups2", "libayatana-appindicator3-1"},
 			"rpm":  {"nss", "mesa-libgbm", "alsa-lib", "cups-libs", "libayatana-appindicator3.so.1()(64bit)"},
 			"arch": {"nss", "mesa", "alsa-lib", "libcups", "libayatana-appindicator"},
@@ -161,7 +162,7 @@ func buildRelease(root string, r releaseBuild) error {
 	}
 	for _, name := range []string{"hearth-runtime", "hearth-ssh-askpass"} {
 		path := filepath.Join(bin, executable(name))
-		build := command(root, "go", "build", "-trimpath", "-ldflags=-s -w "+target.ldflags(), "-o", path, desktopCommandPackage(name))
+		build := command(root, "go", "build", "-trimpath", "-ldflags=-s -w -X main.version="+r.version+" "+target.ldflags(), "-o", path, desktopCommandPackage(name))
 		build.Env = append(os.Environ(), "GOARCH="+r.arch)
 		if runtime.GOOS == "darwin" {
 			// Go turns cgo off when it builds for another architecture.
@@ -223,7 +224,10 @@ func buildRelease(root string, r releaseBuild) error {
 		}
 	}
 	if runtime.GOOS == "linux" {
-		return finishDebianPackage(root, r.out, r.version)
+		if err := finishDebianPackage(root, r.out, r.version); err != nil {
+			return err
+		}
+		return buildServerPackage(root, r.out, r.version, target)
 	}
 	return nil
 }

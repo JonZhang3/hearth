@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"io"
 	"log"
 	"net"
@@ -32,12 +33,18 @@ const (
 type clients struct {
 	listener net.Listener
 	build    string
-	desktop  *r.DesktopProcess
+	// service tells that this Runtime was started to run without a desktop.
+	service string
+	desktop *r.DesktopProcess
 	// started closes when requests can be served by serve.
 	started chan struct{}
 	serve   func(ctx context.Context, connection io.ReadWriteCloser, desktop bool) error
 	// attached runs when a desktop connects, with the environment of its session.
 	attached func(environment map[string]string)
+	// remote serves other computers.
+	remote *r.RemoteAccess
+	// controlled tells that other devices may connect to this computer.
+	controlled func() bool
 	// live counts the Chats at work.
 	live func() int
 
@@ -78,14 +85,14 @@ func (q *requestConnection) Read(p []byte) (int, error) {
 	return n, err
 }
 
-func newClients(root, version string, desktop *r.DesktopProcess) (*clients, error) {
-	listener, err := runtimesocket.Listen(root)
+func newClients(options runtimeOptions, desktop *r.DesktopProcess) (*clients, error) {
+	listener, err := runtimesocket.Listen(options.root)
 	if err != nil {
 		return nil, err
 	}
 	executable, _ := os.Executable()
 	return &clients{
-		listener: listener, build: runtimesocket.Build(executable, version), desktop: desktop,
+		listener: listener, build: runtimesocket.Build(executable, options.appVersion), service: options.service, desktop: desktop,
 		started: make(chan struct{}), stopped: make(chan struct{}), hostChanged: make(chan struct{}),
 		requests: map[*requestConnection]bool{},
 	}, nil
@@ -117,7 +124,7 @@ func (s *clients) greet(ctx context.Context, raw net.Conn) {
 		_ = raw.Close()
 		return
 	}
-	welcome := runtimesocket.Welcome{PID: os.Getpid(), Build: s.build}
+	welcome := runtimesocket.Welcome{PID: os.Getpid(), Build: s.build, Service: s.service}
 	if hello.Protocol != runtimesocket.Protocol {
 		welcome.Error = &c.RuntimeError{Code: "RUNTIME_PROTOCOL", Message: "Another version of Hearth is still running in the background. Stop it and try again."}
 		_ = runtimesocket.Answer(connection, welcome)
@@ -128,6 +135,8 @@ func (s *clients) greet(ctx context.Context, raw net.Conn) {
 		s.serveRequests(ctx, connection, hello, welcome)
 	case runtimesocket.ChannelHost, runtimesocket.ChannelBrowser:
 		s.attachHost(connection, hello, welcome)
+	case runtimesocket.ChannelRemote:
+		s.serveRemote(ctx, connection, hello, welcome)
 	default:
 		welcome.Error = &c.RuntimeError{Code: "INVALID_REQUEST", Message: "Unknown channel."}
 		_ = runtimesocket.Answer(connection, welcome)
@@ -165,11 +174,6 @@ func (s *clients) serveRequests(ctx context.Context, raw net.Conn, hello runtime
 	if desktop {
 		s.desktopID = hello.Desktop
 		s.desktop.Set(hello.PID)
-		for other := range s.requests {
-			if other.role == runtimesocket.RoleStatus {
-				other.endInput()
-			}
-		}
 	}
 	s.mu.Unlock()
 	defer s.serving.Done()
@@ -191,6 +195,45 @@ func (s *clients) serveRequests(ctx context.Context, raw net.Conn, hello runtime
 	if err := s.serve(ctx, connection, desktop); err != nil && ctx.Err() == nil && !connection.left.Load() {
 		log.Printf("Connection of a %s: %v", hello.Role, err)
 	}
+}
+
+// endStatus ends the connections that only show that the Runtime runs. The
+// desktop asks for it once its window and icon are there, so that the icon in
+// the background does not go before.
+func (s *clients) endStatus() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for other := range s.requests {
+		if other.role == runtimesocket.RoleStatus {
+			other.endInput()
+		}
+	}
+}
+
+// serveRemote answers another computer until it disconnects.
+func (s *clients) serveRemote(ctx context.Context, connection net.Conn, hello runtimesocket.Hello, welcome runtimesocket.Welcome) {
+	select {
+	case <-s.started:
+	case <-s.stopped:
+		_ = connection.Close()
+		return
+	case <-ctx.Done():
+		_ = connection.Close()
+		return
+	}
+	if runtimesocket.Answer(connection, welcome) != nil {
+		return
+	}
+	if err := s.remote.Serve(connection, hello.Agent); err != nil && !errors.Is(err, net.ErrClosed) {
+		log.Printf("Connection of another computer: %v", err)
+	}
+}
+
+// desktopConnected tells whether the desktop of this computer is open.
+func (s *clients) desktopConnected() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.desktopID != ""
 }
 
 // attachHost takes a channel on which the Runtime asks the desktop.
@@ -294,10 +337,7 @@ func (s *clients) wait(ctx context.Context) {
 		case <-s.stopped:
 			waiting = false
 		case <-tick.C:
-			s.mu.Lock()
-			connected := s.desktopID != ""
-			s.mu.Unlock()
-			if connected || s.keepRunning.Load() || s.live() > 0 {
+			if s.service != "" || s.keepRunning.Load() || s.desktopConnected() || s.controlled() || s.live() > 0 || s.remote.Connected() > 0 {
 				needed = time.Now()
 			} else if time.Since(needed) > unattendedLimit {
 				waiting = false

@@ -123,6 +123,8 @@ func (d *desktop) sshServiceBody(ctx *n.Context, v *sshServiceDialog) {
 		state := tr.SshServiceCurrent()
 		if status.Error != nil {
 			state = tr.SshServiceFailed()
+		} else if status.Managed {
+			state = tr.SshServiceManaged()
 		} else if status.Outdated {
 			state = tr.SshServiceOutdated()
 		}
@@ -150,6 +152,9 @@ func (d *desktop) sshServiceBody(ctx *n.Context, v *sshServiceDialog) {
 	})
 	if v.message.Text != "" {
 		d.failureNotice(ctx, "", v.message)
+	}
+	if status != nil && status.Managed {
+		return // Only the host may change it.
 	}
 	t.DialogFooter(ctx).Children(func() {
 		change := func(name string) {

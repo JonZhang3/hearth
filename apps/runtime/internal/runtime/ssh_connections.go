@@ -134,6 +134,7 @@ func copySSHState(state c.SSHConnectionState) c.SSHConnectionState {
 	return state
 }
 func (m *SSHConnectionManager) publishLocked(conn *sshManagedConnection) {
+	conn.state.Recovering = conn.recovering && conn.state.Status == "connecting"
 	state := copySSHState(conn.state)
 	m.effects.add(func() {
 		event := c.SSHConnectionEvent{Type: "ssh.connection", State: &state}
@@ -254,8 +255,8 @@ func isSSHCode(err error, codes ...string) bool {
 
 // retryableSSHFailure reports failures that time or the network can repair.
 func retryableSSHFailure(err error) bool {
-	return isSSHCode(err, "SSH_CONNECTION_FAILED", "SSH_CONNECTION_LOST", "SSH_CONNECTION_STALE",
-		"SSH_HOST_UNRESOLVED", "SSH_CONNECTION_REFUSED", "SSH_HOST_UNREACHABLE")
+	var failure *c.RuntimeError
+	return errors.As(err, &failure) && c.SSHFailurePasses(failure.Code)
 }
 
 // join shares the attempt in progress or starts one. The manager's own attempts
@@ -435,7 +436,11 @@ func (m *SSHConnectionManager) requireAnswer(conn *sshManagedConnection) {
 	ctx, cancel := context.WithTimeout(conn.ctx, m.answers)
 	defer cancel()
 	// Any answer will do: a host may refuse one more channel and be well.
-	_ = probeSSHConnection(ctx, conn.transport)
+	if computer, ok := conn.transport.(*computerTransport); ok {
+		computer.probe(ctx)
+	} else {
+		_ = probeSSHConnection(ctx, conn.transport)
+	}
 	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 		conn.transport.Close()
 	}

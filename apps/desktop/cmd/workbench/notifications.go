@@ -6,7 +6,6 @@ import (
 	"github.com/JonZhang3/hearth/internal/core"
 	"log"
 	"os"
-	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
@@ -876,7 +875,7 @@ func (d *desktop) notificationContextName(worktreeID string) string {
 				if project.Standalone() {
 					return d.projectName(project)
 				}
-				name := filepath.Base(worktree.Path)
+				name := c.HostPathName(worktree.Path)
 				if worktree.Branch != nil && strings.TrimSpace(*worktree.Branch) != "" {
 					name = *worktree.Branch
 				}

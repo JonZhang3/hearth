@@ -179,7 +179,7 @@ func (d *desktop) explorerAction(v *explorerView, entry *c.DirectoryEntry, actio
 			v.copied = &explorerCopy{worktree: v.worktree, path: p, kind: entry.Kind}
 			d.toasts.Show(u.ToastSuccess, d.tr.FileExplorerCopied(), u.ToastOptions{})
 		case "absolute":
-			mygo.Clipboard.WriteText(path.Join(d.chatWorktreePath(v.worktree), p))
+			mygo.Clipboard.WriteText(c.JoinHostPath(d.chatWorktreePath(v.worktree), p))
 			v.copied = nil
 			d.toasts.Show(u.ToastSuccess, d.tr.FileExplorerPathCopied(), u.ToastOptions{})
 		default:
@@ -447,7 +447,7 @@ func (d *desktop) remoteEditorURL(worktree, relativePath, application string, fi
 		return ""
 	}
 	target, known := d.sshAuth.targets[*host.ConnectionProfileID]
-	if !known {
+	if !known || target.Computer != nil {
 		return ""
 	}
 	return platform.RemoteEditorURL(application, target, path.Join(d.chatWorktreePath(worktree), relativePath), file)

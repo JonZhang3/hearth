@@ -15,7 +15,7 @@ import (
 
 // deployment is what a build belongs to. .env.example describes each value.
 type deployment struct {
-	siteURL, apiURL, pluginKey, appID, repository string
+	siteURL, apiURL, relayURL, pluginKey, appID, repository string
 }
 
 var (
@@ -59,14 +59,14 @@ func loadEnvironment(root string) error {
 // keep spaces out of the values, which would split the linker flags.
 func readDeployment(development bool) (deployment, error) {
 	d := deployment{
-		siteURL: os.Getenv("HEARTH_SITE_URL"), apiURL: os.Getenv("HEARTH_API_URL"), pluginKey: os.Getenv("HEARTH_PLUGIN_KEY"),
+		siteURL: os.Getenv("HEARTH_SITE_URL"), apiURL: os.Getenv("HEARTH_API_URL"), relayURL: os.Getenv("HEARTH_RELAY_URL"), pluginKey: os.Getenv("HEARTH_PLUGIN_KEY"),
 		appID: os.Getenv("HEARTH_APP_ID"), repository: os.Getenv("HEARTH_RELEASE_REPOSITORY"),
 	}
 	if d.appID == "" || d.repository == "" {
 		return d, errors.New("HEARTH_APP_ID and HEARTH_RELEASE_REPOSITORY are not set: copy .env.example to .env")
 	}
-	for name, value := range map[string]string{"HEARTH_SITE_URL": d.siteURL, "HEARTH_API_URL": d.apiURL} {
-		if development && value == "" {
+	for name, value := range map[string]string{"HEARTH_SITE_URL": d.siteURL, "HEARTH_API_URL": d.apiURL, "HEARTH_RELAY_URL": d.relayURL} {
+		if (development || name == "HEARTH_RELAY_URL") && value == "" {
 			continue
 		}
 		if address, err := url.Parse(value); err != nil || address.Host == "" || value != "https://"+address.Host {
@@ -91,6 +91,7 @@ func (d deployment) ldflags() string {
 	return strings.Join([]string{
 		variable + "SiteURL=" + d.siteURL,
 		variable + "APIURL=" + d.apiURL,
+		variable + "RelayURL=" + d.relayURL,
 		variable + "PluginKey=" + d.pluginKey,
 		variable + "AppID=" + d.appID,
 		variable + "ReleaseRepository=" + d.repository,

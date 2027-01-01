@@ -220,6 +220,9 @@ func TestDroppedSSHConnectionReturnsUnattended(t *testing.T) {
 	}
 	drop(func() error { return sshPromptError("SSH_CONNECTION_FAILED", "unreachable") })
 	waitSSHStatus(t, manager, "connecting")
+	if !manager.List()[0].Recovering {
+		t.Fatal("a lost connection reads like a first one")
+	}
 	manager.Disconnect(id)
 	mu.Lock()
 	before := dials

@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"syscall"
 
 	r "github.com/JonZhang3/hearth/apps/runtime/internal/runtime"
@@ -20,6 +21,9 @@ type runtimeOptions struct {
 	root, workRoot, relayAssets string
 	awaitOpening, development   bool
 	appVersion                  string
+	// service is how a Runtime without a desktop of its own was started, see
+	// runtimesocket.ServiceSSH. It is empty if a desktop started it.
+	service string
 }
 
 func main() {
@@ -68,6 +72,25 @@ func run() error {
 	if len(os.Args) >= 2 && os.Args[1] == r.BrowserBridgeMode {
 		return r.RunBrowserBridge(os.Args[2:])
 	}
+	if len(os.Args) == 3 && os.Args[1] == r.FileArchiveMode {
+		return r.RunFileArchive(os.Args[2], os.Stdin, os.Stdout)
+	}
+	if len(os.Args) == 2 && os.Args[1] == r.RemoteChannelsMode {
+		return r.ServeRemoteChannels(r.StandardStreams{})
+	}
+	if len(os.Args) == 1 {
+		runCommand("help", nil)
+		return nil
+	}
+	switch name := os.Args[1]; {
+	case name == "serve":
+		return serveCommand(os.Args[2:])
+	case name == "attach":
+		return attachCommand(os.Args[2:])
+	case name == "--help" || !strings.HasPrefix(name, "-"):
+		runCommand(name, os.Args[2:])
+		return nil
+	}
 	var options runtimeOptions
 	flag.StringVar(&options.root, "data-root", "", "absolute application data directory")
 	flag.StringVar(&options.workRoot, "work-root", "", "absolute managed Worktree directory")
@@ -86,7 +109,11 @@ func run() error {
 		return errors.New("absolute --work-root is required")
 	}
 	r.SurviveSignals(os.Interrupt)
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM)
+	return runUntilStopped(options, syscall.SIGTERM)
+}
+
+func runUntilStopped(options runtimeOptions, signals ...os.Signal) error {
+	ctx, stop := signal.NotifyContext(context.Background(), signals...)
 	defer stop()
 	return runRuntime(ctx, options)
 }

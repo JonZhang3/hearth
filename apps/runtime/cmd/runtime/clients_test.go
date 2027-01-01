@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net"
 	"os"
@@ -19,7 +20,7 @@ import (
 func newTestClients(t *testing.T) (*clients, string) {
 	t.Helper()
 	root := t.TempDir()
-	s, err := newClients(root, "1", new(r.DesktopProcess))
+	s, err := newClients(runtimeOptions{root: root, appVersion: "1"}, new(r.DesktopProcess))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -29,6 +30,8 @@ func newTestClients(t *testing.T) (*clients, string) {
 	}
 	s.attached = func(map[string]string) {}
 	s.live = func() int { return 0 }
+	s.controlled = func() bool { return false }
+	s.remote = r.NewRemoteAccess(root, nil)
 	close(s.started)
 	go s.accept(t.Context())
 	t.Cleanup(s.close)
@@ -65,7 +68,12 @@ func TestClientsAdmitOneDesktop(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The window replaces the icon that stood in for it.
+	// The icon stays until the window that replaces it is there.
+	_ = status.SetReadDeadline(time.Now().Add(50 * time.Millisecond))
+	if _, err = status.Read(make([]byte, 1)); !errors.Is(err, os.ErrDeadlineExceeded) {
+		t.Fatalf("the status connection ended with the desktop's start: %v", err)
+	}
+	s.endStatus()
 	_ = status.SetReadDeadline(time.Now().Add(10 * time.Second))
 	if _, err = status.Read(make([]byte, 1)); err != io.EOF {
 		t.Fatalf("the status connection goes on: %v", err)
@@ -114,7 +122,8 @@ func TestClientsEndWhenNobodyNeedsThem(t *testing.T) {
 		defer func() { _ = other.Close() }()
 		var live atomic.Int32
 		live.Store(1)
-		s := &clients{listener: pipeListener{listener}, stopped: make(chan struct{}), live: func() int { return int(live.Load()) }}
+		var controlled atomic.Bool
+		s := &clients{listener: pipeListener{listener}, stopped: make(chan struct{}), live: func() int { return int(live.Load()) }, controlled: controlled.Load, remote: r.NewRemoteAccess(t.TempDir(), nil)}
 		ended := make(chan struct{})
 		go func() {
 			s.wait(t.Context())
@@ -133,7 +142,10 @@ func TestClientsEndWhenNobodyNeedsThem(t *testing.T) {
 		s.keepRunning.Store(true)
 		live.Store(0)
 		running("it is to keep running")
+		controlled.Store(true)
 		s.keepRunning.Store(false)
+		running("other devices may connect")
+		controlled.Store(false)
 		time.Sleep(unattendedLimit / 2)
 		select {
 		case <-ended:

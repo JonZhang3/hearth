@@ -34,8 +34,14 @@ func runRuntime(ctx context.Context, options runtimeOptions) (err error) {
 		return runtimeStorageFailure(err)
 	}
 	defer closeStorage()
+	if err := storage.AdoptLegacyRelay(ctx); err != nil {
+		if options.service == runtimesocket.ServiceSSH {
+			return err // The other computer looks for the Projects that are missing.
+		}
+		log.Printf("The data of the earlier SSH service was not taken over yet: %v", err)
+	}
 	desktop := &r.DesktopProcess{}
-	clients, err := newClients(options.root, options.appVersion, desktop)
+	clients, err := newClients(options, desktop)
 	if err != nil {
 		return err
 	}
@@ -118,7 +124,8 @@ func runRuntime(ctx context.Context, options runtimeOptions) (err error) {
 		}
 	}
 	relays := r.NewRelayInstaller(options.relayAssets)
-	connections := r.NewSSHConnectionManager(targets, events, knownHosts, r.OpenSSHConnector(helper, relays))
+	remoteControl := &remoteControl{targets: targets}
+	connections := r.NewSSHConnectionManager(targets, events, knownHosts, r.ComputerConnector(remoteControl.dial, r.OpenSSHConnector(helper, relays)))
 	connections.SetAttended(false)
 	connections.RenewHostKeysWith(r.OpenSSHHostKeyRenewal(helper))
 	defer connections.Close()
@@ -455,6 +462,19 @@ func runRuntime(ctx context.Context, options runtimeOptions) (err error) {
 		sessions:    sessions,
 	}
 	requests.clients = clients
+	requests.remoteControl = remoteControl
+	requests.providers = hostProviders
+	remote, closeRemote, err := openRemoteAccess(options.root, home, options.service, &requests, files)
+	if err != nil {
+		return runtimeStorageFailure(err)
+	}
+	defer func() { err = errors.Join(err, closeRemote()) }()
+	// It lets nobody in before everything that a device may ask for is there.
+	if err := remoteControl.open(options.root, storage, remote, terminals, events); err != nil {
+		log.Printf("Remote control is not available: %v", err) // Hearth works without it.
+	}
+	defer remoteControl.close()
+	clients.remote, clients.controlled = remote, remoteControl.enabled
 	clients.live = navigation.LiveChats
 	clients.attached = func(environment map[string]string) {
 		runtimesocket.ApplyEnvironment(environment)

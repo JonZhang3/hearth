@@ -1,0 +1,14 @@
+{
+  "name": "hearth-relay-cloudflare",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "check": "wrangler types && tsc",
+    "dev": "wrangler dev",
+    "deploy": "node deploy.mjs"
+  },
+  "devDependencies": {
+    "typescript": "^7.1.2",
+    "wrangler": "^4.177.0"
+  }
+}

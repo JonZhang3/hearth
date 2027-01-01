@@ -56,7 +56,7 @@ func (source browserToolSource) tool(provider string, item map[string]any) strin
 
 // offersBrowser tells whether a Chat gets the browser tools.
 func (s *ChatService) offersBrowser(thread c.ChatThread) bool {
-	return thread.ID != "" && !thread.IsSideChat() && thread.CreatedBy != "agent" && (s.browserHost != nil || s.remoteBrowserTools)
+	return thread.ID != "" && !thread.IsSideChat() && thread.CreatedBy != "agent" && s.browserHost != nil
 }
 
 func browserAgentTools(localFiles bool) []agentTool {

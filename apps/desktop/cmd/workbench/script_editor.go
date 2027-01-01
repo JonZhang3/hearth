@@ -8,7 +8,6 @@ import (
 	c "github.com/JonZhang3/hearth/internal/contracts"
 	"github.com/egoist/mygo"
 	n "github.com/egoist/mygo/ui"
-	"path/filepath"
 	"strings"
 	"time"
 )
@@ -145,7 +144,7 @@ func (d *desktop) scriptWorktreePicker(ctx *n.Context, s *scriptEditorState, opt
 func (d *desktop) scriptWorktreeRoot(s *scriptEditorState) string {
 	for _, w := range s.project.Worktrees {
 		if w.ID == s.worktreeID {
-			return filepath.Base(w.Path)
+			return c.HostPathName(w.Path)
 		}
 	}
 	return ""

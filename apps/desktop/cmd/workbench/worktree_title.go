@@ -1,7 +1,6 @@
 package main
 
 import (
-	"path/filepath"
 	"regexp"
 	"strings"
 
@@ -153,7 +152,7 @@ func (d *desktop) worktreeTitlePicker(ctx *n.Context, s *worktreeTitleState, onS
 			if binding != nil && binding.Host.ConnectionProfileID != nil {
 				badge = "remote"
 				status = d.sshAuth.connections[*binding.Host.ConnectionProfileID].Status
-				description = "SSH · " + d.sshStatusLabel(status)
+				description = d.remoteHostDescription(*binding.Host.ConnectionProfileID)
 			}
 			options = append(options, u.PopoverListOption{ID: w.ID, Label: projectWorktreeName(*pending, w), Description: description, Icon: func() {
 				d.sidebarBadgedIcon(ctx, func() n.Element { return drawWorktreeIcon(ctx, worktreeInGit(*pending, w)).Size(16, 16) }, badge, status)
@@ -197,7 +196,7 @@ func worktreeFolderName(project c.ProjectWithWorktrees, w c.Worktree) string {
 			return name
 		}
 	}
-	return filepath.Base(w.Path)
+	return c.HostPathName(w.Path)
 }
 
 // projectWorktreeName is worktreeName where a Project's Worktrees are told apart.

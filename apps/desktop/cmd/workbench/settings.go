@@ -40,14 +40,17 @@ func (d *desktop) settingsProviderBadge(ctx *n.Context, kind, name, disabledDesc
 type settingsView struct {
 	// openAtLogin is what the system said when Settings opened.
 	openAtLogin bool
-	ssh         sshSettingsView
-	skills      skillSettingsView
-	mcp         mcpSettingsView
-	plugins     pluginSettingsView
-	shortcuts   shortcutSettings
-	source      sourceSettings
-	providers   providerSettingsView
-	projects    projectSettingsView
+	// loginBlocked tells that macOS does not start it until the user allows it.
+	loginBlocked bool
+	ssh          sshSettingsView
+	remote       remoteControlSettings
+	skills       skillSettingsView
+	mcp          mcpSettingsView
+	plugins      pluginSettingsView
+	shortcuts    shortcutSettings
+	source       sourceSettings
+	providers    providerSettingsView
+	projects     projectSettingsView
 	// projectSaves are the running saves of Project names and icons, by Project ID.
 	projectSaves                       map[string]*projectSave
 	layoutEvidencePath, layoutEvidence string
@@ -110,6 +113,9 @@ func (d *desktop) applyPreferences() {
 		mygo.App.SetLocale(locale)
 		d.syncBrowserLanguage()
 		d.relabelApplicationMenu()
+		if d.trayIcon.icon != nil {
+			_ = d.syncTrayIcon()
+		}
 		for _, terminal := range d.terminals {
 			if terminal.window != nil && terminal.tab != nil {
 				terminal.window.SetTitle(d.terminalDisplayTitle(terminal.tab))
@@ -155,6 +161,7 @@ func (d *desktop) reloadPreferences() {
 
 func (d *desktop) applyReloadedPreferences() {
 	d.sendKeepRunning()
+	_ = d.syncTrayIcon() // It logs its error.
 	d.syncShortcutPreferences()
 	if power := d.preferences.Current.Power; d.power.service != nil && power != d.power.status.Preferences {
 		d.updatePower(c.PowerPreferencesPatch{PreventSleep: &power.PreventSleep, KeepAwakeOnLidClose: &power.KeepAwakeOnLidClose})
@@ -172,10 +179,11 @@ func (d *desktop) showSettings(ctx *n.Context) {
 	d.shell.CloseSheet()
 	d.external.initialized = false
 	d.settings.ssh.loaded = false
+	d.loadRemoteControl()
 	// Provider settings may have been edited in config.toml meanwhile.
 	d.loadProviderSettings()
 	// The system's own settings can turn it off as well.
-	d.settings.openAtLogin = mygo.App.OpenAtLogin()
+	d.refreshLoginStart()
 	if d.settings.section == "notifications" {
 		d.settings.notificationInitialized = false
 	}
@@ -236,7 +244,7 @@ func (d *desktop) settingsPage(ctx *n.Context) {
 		settingRow{id: "mcp-overview", section: "mcp", label: "MCP", description: d.tr.SettingsMcpDescription(), keywords: []string{"mcp", "model context protocol", "stdio", "http", "Codex", "Claude", "OpenCode", "Pi"}, searchOnly: true},
 		settingRow{id: "plugins-overview", section: "plugins", label: tr.SettingsSectionsPlugins(), description: tr.SettingsPluginsDescription(), keywords: []string{"plugin", "supabase", "cloudflare", "github"}, searchOnly: true},
 		settingRow{id: agentModelsRow, section: agentModelsPage, label: tr.SettingsProvidersAgentModels(), description: tr.SettingsProvidersAgentModelsDescription(), keywords: []string{tr.SettingsProvidersAgentModelsUseFor(), tr.ChatAgentsSubagents()}, searchOnly: true},
-		settingRow{id: "ssh-targets", section: "ssh", label: tr.SshTargets(), description: tr.SshDescription(), keywords: []string{"ssh", "remote", "host", "worktree", "远程", "主机"}, searchOnly: true},
+		settingRow{id: "remote-control", section: "remote", label: tr.SettingsSectionsRemote(), description: tr.RemoteControlAllow(), keywords: []string{"ssh", "remote", "host", "pair", "远程", "主机", tr.RemoteControlPair(), tr.RemoteControlAddComputer()}, searchOnly: true},
 	)
 	rows = append(rows, settingRow{id: "archived-chats", section: "archived-chats", label: tr.SettingsArchiveTitle(), keywords: []string{"archive", tr.SettingsArchiveRestore()}, searchOnly: true})
 	if strings.TrimSpace(state.query) != "" && (state.skills.inventory == nil && state.skills.err == nil || state.skills.dirty) && !state.skills.loading {
@@ -392,8 +400,8 @@ func (d *desktop) settingsPage(ctx *n.Context) {
 								}
 								return
 							}
-							if state.section == "ssh" && state.open {
-								d.sshSettingsPage(ctx)
+							if state.section == "remote" {
+								d.remoteControlPage(ctx, width)
 								return
 							}
 							if state.section == "mcp" {
@@ -592,7 +600,7 @@ var settingsNavigation = []struct {
 	}},
 	{i18n.Translator.SettingsGroupsWorkflow, []settingsDestination{
 		{"git", "GitCompareArrowsIcon", i18n.Translator.SettingsSectionsGitSourceControl},
-		{"ssh", "ServerStack01Icon", i18n.Translator.SettingsSectionsSsh},
+		{"remote", "LaptopPhoneSyncIcon", i18n.Translator.SettingsSectionsRemote},
 		{"plugins", "PuzzleIcon", i18n.Translator.SettingsSectionsPlugins},
 		{agentModelsPage, "HearthlingIcon", i18n.Translator.SettingsProvidersAgentModels},
 	}},
@@ -648,10 +656,13 @@ func (d *desktop) selectSettingsSection(section, reveal string) {
 		// Choosing the page from the navigation returns to the list.
 		d.closeAgentModel()
 	}
-	if section == "ssh" && state.section != section {
+	if section == "remote" && state.section != section {
 		state.ssh.loaded = false
 		state.ssh.mode = ""
 		state.ssh.message = i18n.UserMessage{}
+	}
+	if section == "remote" {
+		d.loadRemoteControl()
 	}
 	if section == "providers" && reveal == "" {
 		// Choosing Agents from the navigation returns to the list.

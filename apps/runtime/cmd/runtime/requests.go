@@ -14,6 +14,7 @@ import (
 
 type runtimeRequests struct {
 	clients               *clients
+	providers             *r.HostProviders
 	simulator             *r.SimulatorService
 	path                  *programPath
 	pathReady             <-chan struct{}
@@ -67,6 +68,7 @@ type runtimeRequests struct {
 	folders               *r.ProjectFolders
 	events                *r.RuntimeEventBus
 	sessions              *r.SessionService
+	remoteControl         *remoteControl
 }
 
 func (rpc *runtimeRequests) handle(ctx context.Context, request c.Request) (any, error) {
@@ -125,13 +127,16 @@ func (rpc *runtimeRequests) handle(ctx context.Context, request c.Request) (any,
 		return rpc.usage.Handle(ctx, request)
 	}
 	if strings.HasPrefix(request.Method, "provider.accounts.") {
-		return rpc.accounts.Handle(request)
+		return rpc.accounts.Handle(request, false)
 	}
 	if strings.HasPrefix(request.Method, "plugins.") {
 		return rpc.plugins.Handle(ctx, request)
 	}
+	if strings.HasPrefix(request.Method, "remoteControl.") {
+		return rpc.remoteControl.handle(ctx, request)
+	}
 	switch request.Method {
-	case "runtime.flush", "runtime.ready", "runtime.restartCheck", "runtime.openingEnded", "runtime.stop", "runtime.activity", "runtime.background":
+	case "runtime.flush", "runtime.ready", "runtime.restartCheck", "runtime.openingEnded", "runtime.stop", "runtime.activity", "runtime.background", "runtime.presented":
 		if len(request.Host) != 0 {
 			return nil, &c.RuntimeError{Code: "INVALID_REQUEST", Message: "Runtime lifecycle belongs to the local host."}
 		}
@@ -142,13 +147,16 @@ func (rpc *runtimeRequests) handle(ctx context.Context, request c.Request) (any,
 			rpc.clients.stop()
 			return nil, nil
 		case "runtime.activity":
-			return c.RuntimeActivity{Chats: rpc.navigation.LiveChats()}, nil
+			return c.RuntimeActivity{Chats: rpc.navigation.LiveChats(), Computers: rpc.clients.remote.Connected(), Desktop: rpc.clients.desktopConnected()}, nil
 		case "runtime.background":
 			var input c.RuntimeBackground
 			if err := json.Unmarshal(request.Params, &input); err != nil {
 				return nil, err
 			}
 			rpc.clients.keepRunning.Store(input.KeepRunning)
+			return nil, nil
+		case "runtime.presented":
+			rpc.clients.endStatus()
 			return nil, nil
 		}
 		if request.Method == "runtime.openingEnded" {
@@ -329,6 +337,8 @@ func (rpc *runtimeRequests) handle(ctx context.Context, request c.Request) (any,
 		}
 		params, _ := json.Marshal(folder)
 		return client.Request(ctx, "project.directory.list", params, r.RemoteRPCOptions{})
+	case c.HostProjectsMethod:
+		return rpc.hostProjects(ctx, request)
 	case "project.host.add":
 		input, err := c.ParseRemoteProjectAddInput(request.Params)
 		if err != nil {
@@ -397,6 +407,7 @@ func (rpc *runtimeRequests) handle(ctx context.Context, request c.Request) (any,
 			return nil, err
 		}
 		rpc.connections.Wake()
+		rpc.remoteControl.wake()
 		return nil, nil
 	case "sshConnection.list":
 		if err := c.ParseEmptySessionInput(request.Params); err != nil {
@@ -514,4 +525,33 @@ func (rpc *runtimeRequests) reserveSSHProfileEdit(id string) (func(), error) {
 		return nil, err
 	}
 	return func() { releaseConnection(); releaseKey() }, nil
+}
+
+// hostProjects lists the folders of the Projects that another computer has.
+func (rpc *runtimeRequests) hostProjects(ctx context.Context, request c.Request) (any, error) {
+	id, err := c.ParseSSHConnectionID(request.Params)
+	if err != nil {
+		return nil, err
+	}
+	client, err := rpc.remoteHosts.Relay(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	value, err := client.Request(ctx, "project.list", json.RawMessage(`{}`), r.RemoteRPCOptions{})
+	if err != nil {
+		return nil, err
+	}
+	raw, err := json.Marshal(value)
+	if err != nil {
+		return nil, err
+	}
+	var projects []c.ProjectWithWorktrees
+	if err := json.Unmarshal(raw, &projects); err != nil {
+		return nil, err
+	}
+	result := []c.HostProject{}
+	for _, project := range projects {
+		result = append(result, c.HostProject{Name: project.Project.Name, Path: project.Project.RootPath})
+	}
+	return result, nil
 }

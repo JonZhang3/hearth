@@ -8,7 +8,6 @@ import (
 	"errors"
 	"maps"
 	"net/url"
-	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -442,7 +441,7 @@ func (d *desktop) chatViewedImageThumbnail(ctx *n.Context, view *chatView, activ
 		}
 		return nil, errors.New("recorded tool image is unavailable")
 	}
-	picture := pictureSource{name: filepath.Base(path), load: load}
+	picture := pictureSource{name: c.HostPathName(path), load: load}
 	if ok && d.chatWorktreeIsLocal(worktree) && !networkOrDevicePath(target.full) {
 		// The agent may have changed the file since it looked at it.
 		picture.locate = func() (pictureFile, error) { return pictureFile{path: target.full, private: true}, nil }

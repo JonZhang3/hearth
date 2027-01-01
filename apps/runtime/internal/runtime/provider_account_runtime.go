@@ -24,9 +24,6 @@ type ProviderAccountRuntimeEffects struct {
 	RefreshInstanceUsage   func(string) error
 	RefreshAllAccountUsage func(string) error
 	Warn                   func(string, error)
-	// Remote is set on an SSH host, where a sign-in cannot open a browser or
-	// receive a callback on this machine's loopback address.
-	Remote bool
 	// Changed reports accounts that changed on their own, as when one
 	// reached its limit. It may be nil.
 	Changed func(instance string)
@@ -46,7 +43,6 @@ type ProviderAccountRuntime struct {
 	authentication         *accountAuthentication
 	refreshAllAccountUsage func(string) error
 	onChange               func(string)
-	remote                 bool
 	// rotationMu guards an instance's order and cooldowns, which reaching a
 	// limit changes outside the queue.
 	rotationMu sync.Mutex
@@ -78,7 +74,7 @@ func NewProviderAccountRuntime(storage *SQLiteStorage, root, home, cwd string, e
 	if queue == nil {
 		queue = &KeyedOperationQueue{}
 	}
-	owner := &ProviderAccountRuntime{storage: storage, executions: executions, snapshots: snapshots, queue: queue, logins: newAccountLoginTasks(queue), refreshAllAccountUsage: effects.RefreshAllAccountUsage, onChange: effects.Changed, remote: effects.Remote,
+	owner := &ProviderAccountRuntime{storage: storage, executions: executions, snapshots: snapshots, queue: queue, logins: newAccountLoginTasks(queue), refreshAllAccountUsage: effects.RefreshAllAccountUsage, onChange: effects.Changed,
 		selection: NewProviderAccountSelection(executions, snapshots, queue, effects.RefreshProvider, effects.RefreshAccountUsage),
 		removal:   NewProviderAccountRemoval(storage, executions, snapshots, queue, keychain, effects.CloseTerminals, effects.DisposeAdapter, effects.RefreshProvider, effects.RefreshInstanceUsage, effects.Warn)}
 	if effects.Context != nil {
@@ -139,7 +135,9 @@ func (r *ProviderAccountRuntime) RemoveAll(instance string) error {
 
 // Handle dispatches local account operations. The host must route SSH requests
 // before calling this owner so remote mutations cannot target local storage.
-func (r *ProviderAccountRuntime) Handle(request c.Request) (any, error) {
+// remote is set for one from another computer, whose user cannot use a browser
+// or a loopback callback of this one to sign in.
+func (r *ProviderAccountRuntime) Handle(request c.Request, remote bool) (any, error) {
 	if len(request.Host) > 0 {
 		host, err := c.ParseExecutionHost(request.Host)
 		if err != nil {
@@ -158,7 +156,7 @@ func (r *ProviderAccountRuntime) Handle(request c.Request) (any, error) {
 		if config, err := r.accountConfig(input.ProviderInstanceID); err == nil && c.ProviderSharesLogin(config.Kind) {
 			return r.completeLogin(input.ProviderInstanceID, func() (*c.ProviderAccountState, error) { return r.saveSharedLogin(config) })
 		}
-		return r.completeLogin(input.ProviderInstanceID, r.authentication.add(input.ProviderInstanceID, accountLoginRequest{Backend: input.Backend, APIKey: input.APIKey}))
+		return r.completeLogin(input.ProviderInstanceID, r.authentication.add(input.ProviderInstanceID, accountLoginRequest{Backend: input.Backend, APIKey: input.APIKey, Remote: remote}))
 	case "provider.accounts.rename":
 		input, err := c.ParseProviderAccountRenameInput(request.Params)
 		if err != nil {
@@ -200,7 +198,7 @@ func (r *ProviderAccountRuntime) Handle(request c.Request) (any, error) {
 		if err != nil {
 			return nil, err
 		}
-		result, err := r.completeLogin(input.ProviderInstanceID, r.authentication.reauthenticate(input.ProviderInstanceID, input.AccountID))
+		result, err := r.completeLogin(input.ProviderInstanceID, r.authentication.reauthenticate(input.ProviderInstanceID, input.AccountID, remote))
 		if err == nil && result.Status == "completed" {
 			// The account may have signed in anew because its limit is gone.
 			if err := r.LimitLifted(input.ProviderInstanceID, &input.AccountID); err != nil {

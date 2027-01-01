@@ -183,10 +183,6 @@ func relayBrowserTool(tool string) bool {
 	}
 }
 
-// EnableRemoteBrowserTools registers browser tools on the Relay. Each turn
-// still requires a callback from the specific desktop that started it.
-func (s *ChatService) EnableRemoteBrowserTools() { s.remoteBrowserTools = true }
-
 func (e *RemoteChatExecution) browserRoute(client *RemoteRPCClient, owner archiveOwner, thread string) relayBrowserRoute {
 	client.mu.Lock()
 	defer client.mu.Unlock()

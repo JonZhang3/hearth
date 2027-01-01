@@ -47,6 +47,10 @@ const (
 // RuntimeActivity is what quitting the Runtime would stop.
 type RuntimeActivity struct {
 	Chats int `json:"chats"`
+	// Computers are the other computers that work with this Runtime.
+	Computers int `json:"computers"`
+	// Desktop tells that the desktop of this computer is open.
+	Desktop bool `json:"desktop"`
 }
 
 // RuntimeBackground tells a Runtime whether to go on without a desktop.

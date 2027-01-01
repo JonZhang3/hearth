@@ -6,6 +6,7 @@ import (
 	"github.com/JonZhang3/hearth/apps/desktop/internal/app"
 	"github.com/JonZhang3/hearth/apps/desktop/internal/platform"
 	u "github.com/JonZhang3/hearth/apps/desktop/internal/ui"
+	"github.com/JonZhang3/hearth/apps/runtime/runtimeclient"
 	c "github.com/JonZhang3/hearth/internal/contracts"
 	"github.com/egoist/mygo"
 	n "github.com/egoist/mygo/ui"
@@ -69,7 +70,15 @@ func (d *desktop) mountPower() {
 	service = app.NewPowerService(d.preferences.Current.Power, powerPlatform(), platform.NewSleepAssertion(), lid, persist, changed)
 	d.power.service = service
 	d.power.status = service.Status()
-	refresh, stop := d.client.ObservePowerAgents(service.SetWorkingCount)
+	refresh, stop := d.client.ObserveLiveChats(func(chats []c.ChatSummary, failed bool) {
+		service.SetWorkingCount(runtimeclient.WorkingChats(chats), failed)
+		go mygo.RunOnMain(func() {
+			d.trayIcon.chats = chats
+			if d.trayIcon.icon != nil {
+				_ = d.syncTrayIcon()
+			}
+		})
+	})
 	d.power.refresh = refresh
 	offResume := mygo.Power.OnResume(func() { refresh(); go service.Reconcile() })
 	d.power.stop = func() {

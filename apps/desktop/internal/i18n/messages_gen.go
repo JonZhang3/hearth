@@ -2635,6 +2635,9 @@ func (t Translator) ErrorTitlesTogglePlugin() string {
 func (t Translator) ErrorTitlesToggleSkill() string {
 	return catalog.Format(t.Locale, "errorTitles.toggleSkill", map[string]any{})
 }
+func (t Translator) ErrorTitlesTrayIcon() string {
+	return catalog.Format(t.Locale, "errorTitles.trayIcon", map[string]any{})
+}
 func (t Translator) ErrorTitlesUpdateAgent(name string) string {
 	return catalog.Format(t.Locale, "errorTitles.updateAgent", map[string]any{"name": name})
 }
@@ -3980,6 +3983,180 @@ func (t Translator) QuitRunning() string {
 func (t Translator) QuitTitle() string {
 	return catalog.Format(t.Locale, "quit.title", map[string]any{})
 }
+func (t Translator) RemoteControlAccept() string {
+	return catalog.Format(t.Locale, "remoteControl.accept", map[string]any{})
+}
+func (t Translator) RemoteControlAddComputer() string {
+	return catalog.Format(t.Locale, "remoteControl.addComputer", map[string]any{})
+}
+func (t Translator) RemoteControlAddProject() string {
+	return catalog.Format(t.Locale, "remoteControl.addProject", map[string]any{})
+}
+func (t Translator) RemoteControlAddress() string {
+	return catalog.Format(t.Locale, "remoteControl.address", map[string]any{})
+}
+func (t Translator) RemoteControlAddressExample() string {
+	return catalog.Format(t.Locale, "remoteControl.addressExample", map[string]any{})
+}
+func (t Translator) RemoteControlAddressHint(address string) string {
+	return catalog.Format(t.Locale, "remoteControl.addressHint", map[string]any{"address": address})
+}
+func (t Translator) RemoteControlAllow() string {
+	return catalog.Format(t.Locale, "remoteControl.allow", map[string]any{})
+}
+func (t Translator) RemoteControlAllowDescription() string {
+	return catalog.Format(t.Locale, "remoteControl.allowDescription", map[string]any{})
+}
+func (t Translator) RemoteControlAllowLocalNetwork() string {
+	return catalog.Format(t.Locale, "remoteControl.allowLocalNetwork", map[string]any{})
+}
+func (t Translator) RemoteControlAllowTitle(name string) string {
+	return catalog.Format(t.Locale, "remoteControl.allowTitle", map[string]any{"name": name})
+}
+func (t Translator) RemoteControlAllowWarning() string {
+	return catalog.Format(t.Locale, "remoteControl.allowWarning", map[string]any{})
+}
+func (t Translator) RemoteControlCodeLabel() string {
+	return catalog.Format(t.Locale, "remoteControl.codeLabel", map[string]any{})
+}
+func (t Translator) RemoteControlComputers() string {
+	return catalog.Format(t.Locale, "remoteControl.computers", map[string]any{})
+}
+func (t Translator) RemoteControlDeviceAdded(name string) string {
+	return catalog.Format(t.Locale, "remoteControl.deviceAdded", map[string]any{"name": name})
+}
+func (t Translator) RemoteControlDevices() string {
+	return catalog.Format(t.Locale, "remoteControl.devices", map[string]any{})
+}
+func (t Translator) RemoteControlDone() string {
+	return catalog.Format(t.Locale, "remoteControl.done", map[string]any{})
+}
+func (t Translator) RemoteControlEnterThere(time string) string {
+	return catalog.Format(t.Locale, "remoteControl.enterThere", map[string]any{"time": time})
+}
+func (t Translator) RemoteControlExpired() string {
+	return catalog.Format(t.Locale, "remoteControl.expired", map[string]any{})
+}
+func (t Translator) RemoteControlFolders() string {
+	return catalog.Format(t.Locale, "remoteControl.folders", map[string]any{})
+}
+func (t Translator) RemoteControlJoinedTitle(name string) string {
+	return catalog.Format(t.Locale, "remoteControl.joinedTitle", map[string]any{"name": name})
+}
+func (t Translator) RemoteControlJoining() string {
+	return catalog.Format(t.Locale, "remoteControl.joining", map[string]any{})
+}
+func (t Translator) RemoteControlLastConnected(time string) string {
+	return catalog.Format(t.Locale, "remoteControl.lastConnected", map[string]any{"time": time})
+}
+func (t Translator) RemoteControlName() string {
+	return catalog.Format(t.Locale, "remoteControl.name", map[string]any{})
+}
+func (t Translator) RemoteControlNeverConnected() string {
+	return catalog.Format(t.Locale, "remoteControl.neverConnected", map[string]any{})
+}
+func (t Translator) RemoteControlNewCode() string {
+	return catalog.Format(t.Locale, "remoteControl.newCode", map[string]any{})
+}
+func (t Translator) RemoteControlNoComputers() string {
+	return catalog.Format(t.Locale, "remoteControl.noComputers", map[string]any{})
+}
+func (t Translator) RemoteControlNoDevices() string {
+	return catalog.Format(t.Locale, "remoteControl.noDevices", map[string]any{})
+}
+func (t Translator) RemoteControlNotFound() string {
+	return catalog.Format(t.Locale, "remoteControl.notFound", map[string]any{})
+}
+func (t Translator) RemoteControlNotFoundHint() string {
+	return catalog.Format(t.Locale, "remoteControl.notFoundHint", map[string]any{})
+}
+func (t Translator) RemoteControlOffline() string {
+	return catalog.Format(t.Locale, "remoteControl.offline", map[string]any{})
+}
+func (t Translator) RemoteControlOfflineSince(time string) string {
+	return catalog.Format(t.Locale, "remoteControl.offlineSince", map[string]any{"time": time})
+}
+func (t Translator) RemoteControlOnline() string {
+	return catalog.Format(t.Locale, "remoteControl.online", map[string]any{})
+}
+func (t Translator) RemoteControlPair() string {
+	return catalog.Format(t.Locale, "remoteControl.pair", map[string]any{})
+}
+func (t Translator) RemoteControlProjectsOn(name string) string {
+	return catalog.Format(t.Locale, "remoteControl.projectsOn", map[string]any{"name": name})
+}
+func (t Translator) RemoteControlRefuse() string {
+	return catalog.Format(t.Locale, "remoteControl.refuse", map[string]any{})
+}
+func (t Translator) RemoteControlRemoveComputer() string {
+	return catalog.Format(t.Locale, "remoteControl.removeComputer", map[string]any{})
+}
+func (t Translator) RemoteControlRemoveDevice() string {
+	return catalog.Format(t.Locale, "remoteControl.removeDevice", map[string]any{})
+}
+func (t Translator) RemoteControlRemoveTitle(name string) string {
+	return catalog.Format(t.Locale, "remoteControl.removeTitle", map[string]any{"name": name})
+}
+func (t Translator) RemoteControlSameNumber() string {
+	return catalog.Format(t.Locale, "remoteControl.sameNumber", map[string]any{})
+}
+func (t Translator) RemoteControlUnreachable() string {
+	return catalog.Format(t.Locale, "remoteControl.unreachable", map[string]any{})
+}
+func (t Translator) RemoteControlWaitTitle(name string) string {
+	return catalog.Format(t.Locale, "remoteControl.waitTitle", map[string]any{"name": name})
+}
+func (t Translator) RemoteControlWhereCode() string {
+	return catalog.Format(t.Locale, "remoteControl.whereCode", map[string]any{})
+}
+func (t Translator) RemoteControlWithCode() string {
+	return catalog.Format(t.Locale, "remoteControl.withCode", map[string]any{})
+}
+func (t Translator) RemoteControlWithSsh() string {
+	return catalog.Format(t.Locale, "remoteControl.withSsh", map[string]any{})
+}
+func (t Translator) RemoteHostOfflineAllowed() string {
+	return catalog.Format(t.Locale, "remoteHostOffline.allowed", map[string]any{})
+}
+func (t Translator) RemoteHostOfflineAuto() string {
+	return catalog.Format(t.Locale, "remoteHostOffline.auto", map[string]any{})
+}
+func (t Translator) RemoteHostOfflineChats() string {
+	return catalog.Format(t.Locale, "remoteHostOffline.chats", map[string]any{})
+}
+func (t Translator) RemoteHostOfflineCheck(host string) string {
+	return catalog.Format(t.Locale, "remoteHostOffline.check", map[string]any{"host": host})
+}
+func (t Translator) RemoteHostOfflineDraft(host string) string {
+	return catalog.Format(t.Locale, "remoteHostOffline.draft", map[string]any{"host": host})
+}
+func (t Translator) RemoteHostOfflineInternet() string {
+	return catalog.Format(t.Locale, "remoteHostOffline.internet", map[string]any{})
+}
+func (t Translator) RemoteHostOfflineNetwork() string {
+	return catalog.Format(t.Locale, "remoteHostOffline.network", map[string]any{})
+}
+func (t Translator) RemoteHostOfflinePower() string {
+	return catalog.Format(t.Locale, "remoteHostOffline.power", map[string]any{})
+}
+func (t Translator) RemoteHostOfflineRetry() string {
+	return catalog.Format(t.Locale, "remoteHostOffline.retry", map[string]any{})
+}
+func (t Translator) RemoteHostOfflineRetrying(host string) string {
+	return catalog.Format(t.Locale, "remoteHostOffline.retrying", map[string]any{"host": host})
+}
+func (t Translator) RemoteHostOfflineRunning() string {
+	return catalog.Format(t.Locale, "remoteHostOffline.running", map[string]any{})
+}
+func (t Translator) RemoteHostOfflineSeen(time string) string {
+	return catalog.Format(t.Locale, "remoteHostOffline.seen", map[string]any{"time": time})
+}
+func (t Translator) RemoteHostOfflineSettings() string {
+	return catalog.Format(t.Locale, "remoteHostOffline.settings", map[string]any{})
+}
+func (t Translator) RemoteHostOfflineTitle(host string) string {
+	return catalog.Format(t.Locale, "remoteHostOffline.title", map[string]any{"host": host})
+}
 func (t Translator) ResourcesActionsCancel() string {
 	return catalog.Format(t.Locale, "resources.actions.cancel", map[string]any{})
 }
@@ -4388,11 +4565,32 @@ func (t Translator) SettingsAutoSaveTitle() string {
 func (t Translator) SettingsBackgroundGroup() string {
 	return catalog.Format(t.Locale, "settings.background.group", map[string]any{})
 }
+func (t Translator) SettingsBackgroundIconDescription() string {
+	return catalog.Format(t.Locale, "settings.background.iconDescription", map[string]any{})
+}
+func (t Translator) SettingsBackgroundIconTitle() string {
+	return catalog.Format(t.Locale, "settings.background.iconTitle", map[string]any{})
+}
+func (t Translator) SettingsBackgroundIconTitleTray() string {
+	return catalog.Format(t.Locale, "settings.background.iconTitleTray", map[string]any{})
+}
 func (t Translator) SettingsBackgroundKeepDescription() string {
 	return catalog.Format(t.Locale, "settings.background.keepDescription", map[string]any{})
 }
+func (t Translator) SettingsBackgroundKeepDescriptionTray() string {
+	return catalog.Format(t.Locale, "settings.background.keepDescriptionTray", map[string]any{})
+}
+func (t Translator) SettingsBackgroundKeepLocked() string {
+	return catalog.Format(t.Locale, "settings.background.keepLocked", map[string]any{})
+}
 func (t Translator) SettingsBackgroundKeepTitle() string {
 	return catalog.Format(t.Locale, "settings.background.keepTitle", map[string]any{})
+}
+func (t Translator) SettingsBackgroundLoginApproval(app string) string {
+	return catalog.Format(t.Locale, "settings.background.loginApproval", map[string]any{"app": app})
+}
+func (t Translator) SettingsBackgroundLoginDescription() string {
+	return catalog.Format(t.Locale, "settings.background.loginDescription", map[string]any{})
 }
 func (t Translator) SettingsBackgroundLoginTitle() string {
 	return catalog.Format(t.Locale, "settings.background.loginTitle", map[string]any{})
@@ -6077,14 +6275,14 @@ func (t Translator) SettingsSectionsPlugins() string {
 func (t Translator) SettingsSectionsProviders() string {
 	return catalog.Format(t.Locale, "settings.sections.providers", map[string]any{})
 }
+func (t Translator) SettingsSectionsRemote() string {
+	return catalog.Format(t.Locale, "settings.sections.remote", map[string]any{})
+}
 func (t Translator) SettingsSectionsShortcuts() string {
 	return catalog.Format(t.Locale, "settings.sections.shortcuts", map[string]any{})
 }
 func (t Translator) SettingsSectionsSkills() string {
 	return catalog.Format(t.Locale, "settings.sections.skills", map[string]any{})
-}
-func (t Translator) SettingsSectionsSsh() string {
-	return catalog.Format(t.Locale, "settings.sections.ssh", map[string]any{})
 }
 func (t Translator) SettingsShowHearthlingTitle() string {
 	return catalog.Format(t.Locale, "settings.showHearthling.title", map[string]any{})
@@ -7400,7 +7598,6 @@ func (t Translator) SourceControlUnsetUpstream() string {
 func (t Translator) SourceControlUnstageChanges() string {
 	return catalog.Format(t.Locale, "sourceControl.unstageChanges", map[string]any{})
 }
-func (t Translator) SshAdd() string { return catalog.Format(t.Locale, "ssh.add", map[string]any{}) }
 func (t Translator) SshAdvanced() string {
 	return catalog.Format(t.Locale, "ssh.advanced", map[string]any{})
 }
@@ -7436,9 +7633,6 @@ func (t Translator) SshConnect() string {
 func (t Translator) SshContinue() string {
 	return catalog.Format(t.Locale, "ssh.continue", map[string]any{})
 }
-func (t Translator) SshDescription() string {
-	return catalog.Format(t.Locale, "ssh.description", map[string]any{})
-}
 func (t Translator) SshDisconnect() string {
 	return catalog.Format(t.Locale, "ssh.disconnect", map[string]any{})
 }
@@ -7448,11 +7642,7 @@ func (t Translator) SshDownload() string {
 func (t Translator) SshDownloadFolder() string {
 	return catalog.Format(t.Locale, "ssh.downloadFolder", map[string]any{})
 }
-func (t Translator) SshEdit() string  { return catalog.Format(t.Locale, "ssh.edit", map[string]any{}) }
-func (t Translator) SshEmpty() string { return catalog.Format(t.Locale, "ssh.empty", map[string]any{}) }
-func (t Translator) SshEmptyDescription() string {
-	return catalog.Format(t.Locale, "ssh.emptyDescription", map[string]any{})
-}
+func (t Translator) SshEdit() string { return catalog.Format(t.Locale, "ssh.edit", map[string]any{}) }
 func (t Translator) SshExisting() string {
 	return catalog.Format(t.Locale, "ssh.existing", map[string]any{})
 }
@@ -7486,6 +7676,9 @@ func (t Translator) SshHostPorts() string {
 }
 func (t Translator) SshHostReconnecting(host string) string {
 	return catalog.Format(t.Locale, "ssh.hostReconnecting", map[string]any{"host": host})
+}
+func (t Translator) SshHostRecovering(host string) string {
+	return catalog.Format(t.Locale, "ssh.hostRecovering", map[string]any{"host": host})
 }
 func (t Translator) SshHostToolsAuthentication() string {
 	return catalog.Format(t.Locale, "ssh.hostToolsAuthentication", map[string]any{})
@@ -7620,6 +7813,9 @@ func (t Translator) SshRelayMessagesREMOTERELAYUPGRADEPENDING() string {
 func (t Translator) SshRelayMessagesREMOTERELAYUPGRADEREQUIRED() string {
 	return catalog.Format(t.Locale, "ssh.relayMessages.REMOTE_RELAY_UPGRADE_REQUIRED", map[string]any{})
 }
+func (t Translator) SshRelayMessagesREMOTESERVICEMANAGED() string {
+	return catalog.Format(t.Locale, "ssh.relayMessages.REMOTE_SERVICE_MANAGED", map[string]any{})
+}
 func (t Translator) SshRelayMessagesREMOTESERVICENEWER() string {
 	return catalog.Format(t.Locale, "ssh.relayMessages.REMOTE_SERVICE_NEWER", map[string]any{})
 }
@@ -7690,6 +7886,9 @@ func (t Translator) SshServiceLog() string {
 func (t Translator) SshServiceManage() string {
 	return catalog.Format(t.Locale, "ssh.service.manage", map[string]any{})
 }
+func (t Translator) SshServiceManaged() string {
+	return catalog.Format(t.Locale, "ssh.service.managed", map[string]any{})
+}
 func (t Translator) SshServiceOutdated() string {
 	return catalog.Format(t.Locale, "ssh.service.outdated", map[string]any{})
 }
@@ -7729,10 +7928,10 @@ func (t Translator) SshStatusDisconnected() string {
 func (t Translator) SshStatusError() string {
 	return catalog.Format(t.Locale, "ssh.status.error", map[string]any{})
 }
-func (t Translator) SshSync() string { return catalog.Format(t.Locale, "ssh.sync", map[string]any{}) }
-func (t Translator) SshTargets() string {
-	return catalog.Format(t.Locale, "ssh.targets", map[string]any{})
+func (t Translator) SshStatusReconnecting() string {
+	return catalog.Format(t.Locale, "ssh.status.reconnecting", map[string]any{})
 }
+func (t Translator) SshSync() string  { return catalog.Format(t.Locale, "ssh.sync", map[string]any{}) }
 func (t Translator) SshTrust() string { return catalog.Format(t.Locale, "ssh.trust", map[string]any{}) }
 func (t Translator) SshTrustAgain() string {
 	return catalog.Format(t.Locale, "ssh.trustAgain", map[string]any{})
@@ -8263,8 +8462,50 @@ func (t Translator) UserErrorsProviderSecretUnavailable() string {
 func (t Translator) UserErrorsRateLimit() string {
 	return catalog.Format(t.Locale, "userErrors.rateLimit", map[string]any{})
 }
+func (t Translator) UserErrorsRemoteCodeInvalid() string {
+	return catalog.Format(t.Locale, "userErrors.remoteCodeInvalid", map[string]any{})
+}
+func (t Translator) UserErrorsRemoteComputerInUse() string {
+	return catalog.Format(t.Locale, "userErrors.remoteComputerInUse", map[string]any{})
+}
+func (t Translator) UserErrorsRemoteComputerOffline() string {
+	return catalog.Format(t.Locale, "userErrors.remoteComputerOffline", map[string]any{})
+}
+func (t Translator) UserErrorsRemoteControl() string {
+	return catalog.Format(t.Locale, "userErrors.remoteControl", map[string]any{})
+}
+func (t Translator) UserErrorsRemoteFileTooLarge(megabytes string) string {
+	return catalog.Format(t.Locale, "userErrors.remoteFileTooLarge", map[string]any{"megabytes": megabytes})
+}
 func (t Translator) UserErrorsRemoteMethod() string {
 	return catalog.Format(t.Locale, "userErrors.remoteMethod", map[string]any{})
+}
+func (t Translator) UserErrorsRemoteNotAllowed() string {
+	return catalog.Format(t.Locale, "userErrors.remoteNotAllowed", map[string]any{})
+}
+func (t Translator) UserErrorsRemoteNotFound() string {
+	return catalog.Format(t.Locale, "userErrors.remoteNotFound", map[string]any{})
+}
+func (t Translator) UserErrorsRemoteNotPaired() string {
+	return catalog.Format(t.Locale, "userErrors.remoteNotPaired", map[string]any{})
+}
+func (t Translator) UserErrorsRemotePairingEnded() string {
+	return catalog.Format(t.Locale, "userErrors.remotePairingEnded", map[string]any{})
+}
+func (t Translator) UserErrorsRemoteRefused() string {
+	return catalog.Format(t.Locale, "userErrors.remoteRefused", map[string]any{})
+}
+func (t Translator) UserErrorsRemoteRelayUnreachable() string {
+	return catalog.Format(t.Locale, "userErrors.remoteRelayUnreachable", map[string]any{})
+}
+func (t Translator) UserErrorsRemoteSameComputer() string {
+	return catalog.Format(t.Locale, "userErrors.remoteSameComputer", map[string]any{})
+}
+func (t Translator) UserErrorsRemoteUpdateHere() string {
+	return catalog.Format(t.Locale, "userErrors.remoteUpdateHere", map[string]any{})
+}
+func (t Translator) UserErrorsRemoteUpdateThere() string {
+	return catalog.Format(t.Locale, "userErrors.remoteUpdateThere", map[string]any{})
 }
 func (t Translator) UserErrorsRepositoryRequired() string {
 	return catalog.Format(t.Locale, "userErrors.repositoryRequired", map[string]any{})
@@ -8463,9 +8704,6 @@ func (t Translator) WindowHeaderCommandsUndo() string {
 }
 func (t Translator) WorktreeMissingTerminalsClosed(count int) string {
 	return catalog.Format(t.Locale, "worktree.missingTerminalsClosed", map[string]any{"count": count})
-}
-func (t Translator) WorktreeCreateAddSsh() string {
-	return catalog.Format(t.Locale, "worktreeCreate.addSsh", map[string]any{})
 }
 func (t Translator) WorktreeCreateAdvanced() string {
 	return catalog.Format(t.Locale, "worktreeCreate.advanced", map[string]any{})

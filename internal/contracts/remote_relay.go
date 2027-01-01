@@ -104,6 +104,9 @@ func ParseSSHServiceChange(data []byte) (SSHServiceChange, error) {
 type SSHServiceStatus struct {
 	// Outdated marks another build, which this Hearth replaces once its work ends.
 	Outdated bool `json:"outdated"`
+	// Managed marks a Runtime that the host itself started, with its own Hearth
+	// or as a system service. Only the host may change it.
+	Managed bool `json:"managed,omitempty"`
 	// Blockers name the work that a restart ends.
 	Blockers []string `json:"blockers"`
 	Log      string   `json:"log"`

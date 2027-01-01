@@ -29,6 +29,16 @@ const (
 	ChannelRequests = "requests" // Requests, responses and events.
 	ChannelHost     = "host"     // The Runtime asks for the secret key and to open the browser.
 	ChannelBrowser  = "browser"  // The Runtime uses the built-in browser.
+	ChannelRemote   = "remote"   // Another computer uses this Runtime, through SSH.
+)
+
+// Services tell how a Runtime without a desktop of its own was started.
+const (
+	// ServiceSSH was started by another computer over SSH, which may replace it
+	// with its own version while it has nothing to do.
+	ServiceSSH = "ssh"
+	// ServiceSystem was started by the system or the user, who alone end it.
+	ServiceSystem = "system"
 )
 
 // Roles of a requests channel.
@@ -36,7 +46,7 @@ const (
 	// RoleDesktop presents Chats and answers questions. A Runtime has one.
 	RoleDesktop = "desktop"
 	// RoleStatus shows that the Runtime runs while no desktop does. The
-	// Runtime closes it when a desktop connects.
+	// Runtime closes it once a desktop shows its window.
 	RoleStatus = "status"
 	// RoleCommand is a short-lived command that keeps nothing running.
 	RoleCommand = "command"
@@ -58,6 +68,8 @@ type Hello struct {
 	// Desktop ties the channels of one desktop together.
 	Desktop string `json:"desktop,omitempty"`
 	PID     int    `json:"pid,omitempty"`
+	// Agent is the socket of the SSH agent that a remote channel offers.
+	Agent string `json:"agent,omitempty"`
 	// Environment holds the variables that go out of date in a Runtime that
 	// runs for days. See SessionEnvironment.
 	Environment map[string]string `json:"environment,omitempty"`
@@ -68,6 +80,7 @@ type Welcome struct {
 	Protocol int             `json:"protocol"`
 	PID      int             `json:"pid"`
 	Build    string          `json:"build"`
+	Service  string          `json:"service,omitempty"`
 	Error    *c.RuntimeError `json:"error,omitempty"`
 }
 
@@ -222,6 +235,14 @@ type bufferedConn struct {
 }
 
 func (b *bufferedConn) Read(p []byte) (int, error) { return b.reader.Read(p) }
+
+// CloseWrite ends the output and still reads what the other side sends.
+func (b *bufferedConn) CloseWrite() error {
+	if half, ok := b.Conn.(interface{ CloseWrite() error }); ok {
+		return half.CloseWrite()
+	}
+	return b.Close()
+}
 
 // Build identifies the program at path, so a desktop notices that the Runtime
 // it finds was started from an older one.

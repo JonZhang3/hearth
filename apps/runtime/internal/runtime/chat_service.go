@@ -67,7 +67,6 @@ type ChatService struct {
 	mcp                 *McpSettings
 	browserHost         c.BrowserAgentHost
 	toolServer          agentToolServer // Terminals use it for their browser tools too.
-	remoteBrowserTools  bool
 	queuedBrowserRoutes map[string]c.BrowserAgentHost
 	providerProcesses   providerProcessPool
 	worktrees           *agentWorktrees          // Nil where children share their parent's.
@@ -162,8 +161,8 @@ func (service *ChatService) AttachAccounts(accounts *ProviderAccountExecutions) 
 }
 
 // OmitToolOutput lets transcript pages and updates leave out large finished
-// tool outputs and the rest of long commands, which the Desktop reads when a row is expanded. A Relay keeps
-// them: an older desktop behind it could not read them back.
+// tool outputs and the rest of long commands, which the Desktop reads when a row is
+// expanded.
 func (service *ChatService) OmitToolOutput() { service.omitToolOutput = true }
 
 // AttachProviderUsage enables account-scoped quotas from live Chat sessions.
