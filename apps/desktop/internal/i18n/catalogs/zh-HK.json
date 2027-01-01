@@ -889,7 +889,7 @@
   "navigation.branchName": "分支名稱",
   "navigation.branchPreservedWarning": "工作樹已移除，但分支 {branch} 無法刪除並已保留。",
   "navigation.chats": "聊天",
-  "navigation.collapseAgents": "摺疊",
+  "navigation.collapseAgents": "收起",
   "navigation.createFrom": "名稱或建立來源",
   "navigation.createWorktree": "建立工作樹",
   "navigation.deleteLocalBranch": "刪除本機分支",

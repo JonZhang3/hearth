@@ -48,8 +48,9 @@ func TestSidebarHistoryReachesEveryChat(t *testing.T) {
 	h := &sidebarChatHistory{limit: sidebarHistoryPage}
 	h.syncSources([]sidebarHistorySource{local, remote})
 	settle := func() {
+		h.present(h.items[:min(h.limit, len(h.items))])
 		for _, list := range h.sources {
-			for !list.source.offline && (!list.loaded || h.needs(list)) {
+			for !list.source.offline && (!list.loaded || h.needs(list, h.ahead())) {
 				rows, next, err := readSidebarRows(t.Context(), read, c.ChatListRead{ProjectID: list.source.project, WorktreeID: list.source.worktree}, list.cursor, sidebarHistoryPage)
 				if err != nil {
 					t.Fatal(err)
@@ -72,7 +73,7 @@ func TestSidebarHistoryReachesEveryChat(t *testing.T) {
 		if !h.more() {
 			break
 		}
-		h.limit += sidebarHistoryPage
+		h.expand()
 	}
 	if len(h.items) != len(all) {
 		t.Fatalf("expanding reached %d of %d Chats", len(h.items), len(all))
@@ -87,6 +88,62 @@ func TestSidebarHistoryReachesEveryChat(t *testing.T) {
 	settle()
 	if !slices.Equal(threads(h.items), threads(all)) {
 		t.Fatalf("a dropped host took its Chats away: %v", threads(h.items))
+	}
+}
+
+// Chats that are open are listed wherever they stand, so the button must not
+// promise more when they are all that is left, and must reveal a full page of
+// Chats the person does not see yet when there are others.
+func TestExpandingCountsOnlyChatsNotListed(t *testing.T) {
+	for _, test := range []struct {
+		name            string
+		total, revealed int
+		open            []int
+	}{
+		{"only open Chats are left", 9, 0, []int{8}},
+		{"more than a page of open Chats is left", 18, 0, []int{8, 9, 10, 11, 12, 13, 14, 15, 16, 17}},
+		{"others follow a page of open Chats", 30, 8, []int{8, 9, 10, 11, 12, 13, 14, 15, 16, 17}},
+		{"fewer than a page follow", 12, 3, []int{9}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			var all []c.ChatSummary
+			for i := range test.total {
+				all = append(all, c.ChatSummary{Kind: "chat", ThreadID: fmt.Sprintf("chat-%02d", i), SortAt: fmt.Sprintf("2026-01-01T00:00:%02dZ", 59-i)})
+			}
+			list := &sidebarHistoryList{}
+			h := &sidebarChatHistory{limit: sidebarHistoryPage, sources: []*sidebarHistoryList{list}}
+			// Presents the list and reads what it asks for, as the Sidebar does.
+			settle := func() int {
+				for {
+					rows := slices.Clone(h.items[:min(h.limit, len(h.items))])
+					for _, i := range test.open {
+						if i >= len(rows) {
+							rows = append(rows, all[i])
+						}
+					}
+					h.present(rows)
+					if list.loaded && !h.needs(list, h.ahead()) {
+						return len(rows)
+					}
+					count := min(h.ahead(), len(all))
+					list.rows, list.loaded, list.cursor = all[:count], true, nil
+					if count < len(all) {
+						list.cursor = &c.ChatListCursor{SortAt: all[count-1].SortAt, ChatID: all[count-1].ThreadID}
+					}
+					h.merge()
+				}
+			}
+			before := settle()
+			if h.more() != (test.revealed > 0) {
+				t.Fatalf("offers more: %v, with %d Chats left", h.more(), test.revealed)
+			}
+			if h.more() {
+				h.expand()
+				if got := settle() - before; got != test.revealed {
+					t.Fatalf("expanding revealed %d Chats, want %d", got, test.revealed)
+				}
+			}
+		})
 	}
 }
 
