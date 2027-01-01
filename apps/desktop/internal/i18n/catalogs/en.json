@@ -889,7 +889,7 @@
   "navigation.branchName": "Branch name",
   "navigation.branchPreservedWarning": "Worktree removed, but branch {branch} could not be deleted and was preserved.",
   "navigation.chats": "Chats",
-  "navigation.collapseAgents": "Collapse",
+  "navigation.collapseAgents": "Show less",
   "navigation.createFrom": "Name or Create From",
   "navigation.createWorktree": "Create Worktree",
   "navigation.deleteLocalBranch": "Delete local branch",

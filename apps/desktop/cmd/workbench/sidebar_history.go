@@ -18,7 +18,10 @@ const sidebarHistoryPage = c.ChatListPageSize
 type sidebarChatHistory struct {
 	sources []*sidebarHistoryList
 	items   []c.ChatSummary // What the sources have read, newest first.
-	limit   int
+	limit   int             // How many of items the list shows by position.
+	// shown holds the keys of all rows the list presents. Chats that are open
+	// or at work are presented wherever they stand, also past limit.
+	shown map[string]bool
 	// footerAction labels the button whose reads are under way.
 	footerAction string
 	refresh      *time.Timer
@@ -192,11 +195,26 @@ func (h *sidebarChatHistory) remove(gone func(c.ChatSummary) bool) {
 	h.merge()
 }
 
-// needs reports that a source has unread Chats that belong among the rows
-// shown: where it stopped is newer than the last of them.
-func (h *sidebarChatHistory) needs(list *sidebarHistoryList) bool {
-	return list.cursor != nil && (len(h.items) < h.limit ||
-		compareSidebarHistory(c.ChatSummary{SortAt: list.cursor.SortAt, ChatID: list.cursor.ChatID}, h.items[h.limit-1]) < 0)
+// present records the rows the list presents.
+func (h *sidebarChatHistory) present(rows []c.ChatSummary) {
+	h.shown = make(map[string]bool, len(rows))
+	for _, row := range rows {
+		h.shown[row.Key()] = true
+	}
+}
+
+// ahead is how many Chats to keep read: those shown by position and the next
+// page. Rows presented from past limit do not count towards that page, so what
+// was read always tells whether a Chat is left to show.
+func (h *sidebarChatHistory) ahead() int {
+	return h.limit + sidebarHistoryPage + max(0, len(h.shown)-min(h.limit, len(h.items)))
+}
+
+// needs reports that a source has unread Chats that belong among the newest
+// count: where it stopped is newer than the last of them.
+func (h *sidebarChatHistory) needs(list *sidebarHistoryList, count int) bool {
+	return list.cursor != nil && (len(h.items) < count ||
+		compareSidebarHistory(c.ChatSummary{SortAt: list.cursor.SortAt, ChatID: list.cursor.ChatID}, h.items[count-1]) < 0)
 }
 
 // failed reports a source that could not be read and can be tried again.
@@ -204,11 +222,21 @@ func (h *sidebarChatHistory) failed() bool {
 	return slices.ContainsFunc(h.sources, (*sidebarHistoryList).failed)
 }
 
-// more reports Chats not yet shown that can be.
+// more reports Chats not yet shown that can be. An unread rest alone does not
+// count, since all of it may be presented already, except while it is being
+// read, so that the button stays in place between two pages.
 func (h *sidebarChatHistory) more() bool {
-	return len(h.items) > h.limit || slices.ContainsFunc(h.sources, func(list *sidebarHistoryList) bool {
-		return list.cursor != nil && list.err == nil && !list.source.offline
-	})
+	return slices.ContainsFunc(h.items[min(h.limit, len(h.items)):], func(item c.ChatSummary) bool { return !h.shown[item.Key()] }) ||
+		slices.ContainsFunc(h.sources, func(list *sidebarHistoryList) bool { return list.loading && list.cursor != nil })
+}
+
+// expand shows a page of Chats that were not presented yet.
+func (h *sidebarChatHistory) expand() {
+	for added := 0; added < sidebarHistoryPage; h.limit++ {
+		if h.limit >= len(h.items) || !h.shown[h.items[h.limit].Key()] {
+			added++
+		}
+	}
 }
 
 // waiting reports a source that has yet to answer for the first time.
@@ -224,7 +252,7 @@ func (h *sidebarChatHistory) listsChats() bool {
 	})
 }
 
-// readSidebarHistory starts the reads a Project's shown rows need. A source
+// readSidebarHistory starts the reads a Project's list needs. A source
 // that failed waits until it changes or the person tries again.
 func (d *desktop) readSidebarHistory(project c.ProjectWithWorktrees, h *sidebarChatHistory) {
 	h.syncSources(d.projectHistorySources(project))
@@ -232,7 +260,7 @@ func (d *desktop) readSidebarHistory(project c.ProjectWithWorktrees, h *sidebarC
 		if list.loading || list.source.offline || list.err != nil && !list.stale {
 			continue
 		}
-		if list.stale || !list.loaded || h.needs(list) {
+		if list.stale || !list.loaded || h.needs(list, h.ahead()) {
 			d.readSidebarSource(project.Project.ID, h, list)
 		}
 	}
@@ -243,7 +271,7 @@ func (d *desktop) readSidebarHistory(project c.ProjectWithWorktrees, h *sidebarC
 func (d *desktop) readSidebarSource(project string, h *sidebarChatHistory, list *sidebarHistoryList) {
 	want, cursor, reread := sidebarHistoryPage, list.cursor, list.stale || !list.loaded
 	if reread {
-		want, cursor = max(h.limit, sidebarHistoryPage), nil
+		want, cursor = h.ahead(), nil
 	}
 	input := c.ChatListRead{ProjectID: list.source.project, WorktreeID: list.source.worktree,
 		// Trying this source again is the person's own request.
@@ -295,10 +323,11 @@ func readSidebarRows(ctx context.Context, read func(context.Context, c.ChatListR
 	}
 }
 
-// expandSidebarHistory shows another page, reading what it needs.
+// expandSidebarHistory shows another page. The button waits only for Chats
+// that page lacks; the one after it is read in the background.
 func (d *desktop) expandSidebarHistory(project string, h *sidebarChatHistory, label string) {
-	h.limit += sidebarHistoryPage
-	d.askSidebarSources(project, h, label, func(list *sidebarHistoryList) bool { return list.err == nil && h.needs(list) })
+	h.expand()
+	d.askSidebarSources(project, h, label, func(list *sidebarHistoryList) bool { return list.err == nil && h.needs(list, h.limit) })
 }
 
 // retriesSidebarSource reports a failed source that the person can try again.

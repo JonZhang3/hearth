@@ -72,14 +72,20 @@ def verify(work):
             exe = bundle / "Contents/MacOS/Hearth"
 
             def version():
-                return run(exe, "--rehearsal-version", capture_output=True, text=True).stdout.strip()
+                """Return the installed version, or "" while the update replaces the bundle."""
+                try:
+                    return run(exe, "--rehearsal-version", capture_output=True, text=True).stdout.strip()
+                except FileNotFoundError:
+                    # The bundle can be moved away at any moment, so checking
+                    # that the file exists first would not be enough.
+                    return ""
 
             if version() != old:
                 raise RuntimeError("installed baseline version mismatch")
             requests.clear()
             run(exe, "--rehearsal-install", timeout=360)
             deadline = time.monotonic() + 45
-            while not exe.exists() or version() != new:
+            while version() != new:
                 if time.monotonic() >= deadline:
                     raise RuntimeError("installed app did not switch versions")
                 time.sleep(.25)
