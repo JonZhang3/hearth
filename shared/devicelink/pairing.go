@@ -64,6 +64,7 @@ type Computer struct {
 type Pairing struct {
 	Key    PublicKey
 	Name   string
+	Kind   string // See Greeting.Kind.
 	Number string
 
 	connection *Conn
@@ -75,17 +76,18 @@ type verdict struct {
 	Computer Computer `json:"computer"`
 }
 
-// Pair starts a pairing on either device. controlled tells whether this is the
-// computer that the other one is to control. It closes messages if that fails.
-func Pair(messages Messages, identity *Identity, code, name string, controlled bool) (*Pairing, error) {
-	pairing, err := pair(messages, identity, code, name, controlled)
+// Pair starts a pairing on either device. own is its name and kind. controlled
+// tells whether this is the computer that the other one is to control. It closes
+// messages if that fails.
+func Pair(messages Messages, identity *Identity, code string, own Greeting, controlled bool) (*Pairing, error) {
+	pairing, err := pair(messages, identity, code, own, controlled)
 	if err != nil {
 		_ = messages.Close()
 	}
 	return pairing, err
 }
 
-func pair(messages Messages, identity *Identity, code, name string, controlled bool) (*Pairing, error) {
+func pair(messages Messages, identity *Identity, code string, own Greeting, controlled bool) (*Pairing, error) {
 	state, err := noise.NewHandshakeState(noise.Config{
 		CipherSuite: suite, Pattern: noise.HandshakeXX, Initiator: !controlled, Prologue: []byte("hearth-pair:" + code), StaticKeypair: identity.pair,
 	})
@@ -121,7 +123,7 @@ func pair(messages Messages, identity *Identity, code, name string, controlled b
 	if err != nil {
 		return nil, err
 	}
-	if err := sendJSON(connection, Greeting{Protocol: Protocol, Name: name}); err != nil {
+	if err := sendJSON(connection, Greeting{Protocol: Protocol, Name: own.Name, Kind: own.Kind}); err != nil {
 		return nil, err
 	}
 	var greeting Greeting
@@ -131,7 +133,7 @@ func pair(messages Messages, identity *Identity, code, name string, controlled b
 	if greeting.Protocol != Protocol {
 		return nil, &RefusedError{RefusedVersion, greeting.Protocol}
 	}
-	return &Pairing{Key: PublicKey(state.PeerStatic()), Name: CleanName(greeting.Name), Number: number, connection: connection}, nil
+	return &Pairing{Key: PublicKey(state.PeerStatic()), Name: CleanName(greeting.Name), Kind: greeting.Kind, Number: number, connection: connection}, nil
 }
 
 // compareNumber agrees on the number that both devices show.

@@ -18,7 +18,8 @@ import (
 	c "github.com/JonZhang3/hearth/internal/contracts"
 	"github.com/JonZhang3/hearth/internal/deployment"
 	"github.com/JonZhang3/hearth/internal/hearthconfig"
-	"github.com/JonZhang3/hearth/internal/relaylink"
+	"github.com/JonZhang3/hearth/shared/nearby"
+	"github.com/JonZhang3/hearth/shared/relaylink"
 	"github.com/pelletier/go-toml/v2"
 )
 
@@ -50,8 +51,12 @@ func (m *remoteControl) open(root string, storage *r.SQLiteStorage, remote *r.Re
 		File: filepath.Join(root, "remote-control.json"), Name: computerName(),
 		Relay: func() string { return relayAddress(root) },
 		Port:  func() int { return directPort(root) },
-		Serve: func(device string, connection io.ReadWriteCloser, maxFileBytes int64) {
-			remote.ServeComputer(device, connection, maxFileBytes, ownsFolder)
+		Serve: func(device, kind string, connection io.ReadWriteCloser, maxFileBytes int64) {
+			if kind == "" {
+				remote.ServeComputer(device, connection, maxFileBytes, ownsFolder)
+			} else {
+				remote.ServePhone(device, connection, maxFileBytes)
+			}
 		},
 		Removed: func(device string) {
 			if err := terminals.CloseDeviceTerminals(device); err != nil {
@@ -238,7 +243,7 @@ func directPort(root string) int {
 	port := readRemoteControlConfig(root).Port
 	switch {
 	case port == nil:
-		return remotecontrol.DirectPort
+		return nearby.Port
 	case *port < 0 || *port > 65535:
 		log.Printf("config.toml: %d is not a port", *port)
 		return 0

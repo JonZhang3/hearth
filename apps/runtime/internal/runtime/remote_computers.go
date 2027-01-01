@@ -57,10 +57,23 @@ func pairedComputerMethod(method string) bool {
 		c.IsSourceControlMethod(method) || c.IsFileRelayMethod(method)
 }
 
+// pairedPhoneMethod is all that a paired phone may ask of this computer. It is
+// part of what a paired computer may: a phone shows Chats and works with them,
+// but has no Terminals, files, Git or Projects to manage.
+func pairedPhoneMethod(method string) bool {
+	switch method {
+	case "provider.list", "project.list", "chatNavigation.getSnapshot", "chatNavigation.list",
+		"chat.thread.get", "chat.attachments.readImageChunk", "chat.manage", "chat.archived.list":
+		return true
+	}
+	return c.IsRemoteChatExecutionMethod(method)
+}
+
 // remotePeer is the paired computer behind a connection. It is empty for one
 // that is signed in through SSH, which may do everything.
 type remotePeer struct {
 	device       string
+	phone        bool
 	maxFileBytes int64
 }
 
@@ -84,7 +97,7 @@ func (p remotePeer) refuse(request c.Request) error {
 	if p.device == "" {
 		return nil
 	}
-	if !pairedComputerMethod(request.Method) {
+	if p.phone && !pairedPhoneMethod(request.Method) || !pairedComputerMethod(request.Method) {
 		return &c.RuntimeError{Code: "REMOTE_CONTROL_NOT_ALLOWED", Message: "This can only be done on that computer."}
 	}
 	if request.Method == c.ChatAttachmentUploadBeginMethod && p.maxFileBytes > 0 {
@@ -106,17 +119,32 @@ func remoteFileTooLarge(limit int64) error {
 	}
 }
 
-// ServeComputer answers the paired computer device until session ends.
-func (a *RemoteAccess) ServeComputer(device string, session io.ReadWriteCloser, maxFileBytes int64, ownsFolder func(string) bool) {
-	peer := remotePeer{device, maxFileBytes}
+// ServePhone answers the paired phone device until session ends. It offers the
+// channel for requests alone.
+func (a *RemoteAccess) ServePhone(device string, session io.ReadWriteCloser, maxFileBytes int64) {
 	mux := http.NewServeMux()
-	mux.HandleFunc("POST /"+computerRequests, func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("POST /"+computerRequests, a.requestsOf(remotePeer{device: device, phone: true, maxFileBytes: maxFileBytes}))
+	_ = a.serve(session, func() error {
+		return serveChannels(session, mux, computerFlow())
+	})
+}
+
+// requestsOf serves the channel for the requests of a paired device.
+func (a *RemoteAccess) requestsOf(peer remotePeer) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
 		channel := newServedChannel(w, r)
 		defer channel.end()
 		if err := a.server.serve(channel, peer); err != nil && r.Context().Err() == nil {
-			log.Printf("Connection of a paired computer: %v", err)
+			log.Printf("Connection of a paired device: %v", err)
 		}
-	})
+	}
+}
+
+// ServeComputer answers the paired computer device until session ends.
+func (a *RemoteAccess) ServeComputer(device string, session io.ReadWriteCloser, maxFileBytes int64, ownsFolder func(string) bool) {
+	peer := remotePeer{device: device, maxFileBytes: maxFileBytes}
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /"+computerRequests, a.requestsOf(peer))
 	mux.HandleFunc("POST /"+computerForward, func(w http.ResponseWriter, r *http.Request) {
 		// Other computers in the network of this one are not part of the bargain.
 		if host, _, err := net.SplitHostPort(r.Header.Get(remoteAddressHeader)); err != nil || !loopbackHost(host) {

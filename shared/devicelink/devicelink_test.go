@@ -155,10 +155,10 @@ type paired struct {
 	err     error
 }
 
-func startPairing(messages Messages, identity *Identity, code, name string, controlled bool) <-chan paired {
+func startPairing(messages Messages, identity *Identity, code string, own Greeting, controlled bool) <-chan paired {
 	result := make(chan paired, 1)
 	go func() {
-		pairing, err := Pair(messages, identity, code, name, controlled)
+		pairing, err := Pair(messages, identity, code, own, controlled)
 		result <- paired{pairing, err}
 	}()
 	return result
@@ -172,14 +172,14 @@ func TestPairing(t *testing.T) {
 	if err != nil || typed != code {
 		t.Fatalf("%q was read as %q: %v", code, typed, err)
 	}
-	a, b := startPairing(near, laptop, code, "Laptop", false), startPairing(far, studio, code, "Studio", true)
+	a, b := startPairing(near, laptop, code, Greeting{Name: "Laptop", Kind: KindPhone}, false), startPairing(far, studio, code, Greeting{Name: "Studio"}, true)
 	laptopSide, studioSide := <-a, <-b
 	if laptopSide.err != nil || studioSide.err != nil {
 		t.Fatal(laptopSide.err, studioSide.err)
 	}
 	one, two := laptopSide.pairing, studioSide.pairing
 	if one.Number != two.Number || len(one.Number) != 6 || one.Name != "Studio" || two.Name != "Laptop" ||
-		one.Key != studio.Public() || two.Key != laptop.Public() {
+		one.Kind != "" || two.Kind != KindPhone || one.Key != studio.Public() || two.Key != laptop.Public() {
 		t.Fatalf("the devices disagree: %+v, %+v", one, two)
 	}
 	want := Computer{Relay: "https://relay.example.com", Address: "abc"}
@@ -193,8 +193,8 @@ func TestPairing(t *testing.T) {
 
 func TestPairingNeedsTheSameCode(t *testing.T) {
 	near, far := newLine()
-	a := startPairing(near, newTestIdentity(t), "AAAAAAAA", "Laptop", false)
-	b := startPairing(far, newTestIdentity(t), "BBBBBBBB", "Studio", true)
+	a := startPairing(near, newTestIdentity(t), "AAAAAAAA", Greeting{Name: "Laptop"}, false)
+	b := startPairing(far, newTestIdentity(t), "BBBBBBBB", Greeting{Name: "Studio"}, true)
 	if first, second := <-a, <-b; first.err == nil || second.err == nil {
 		t.Fatal("paired with another code")
 	}
@@ -207,10 +207,10 @@ func TestSomebodyInBetweenChangesTheNumber(t *testing.T) {
 		near, relayNear := newLine()
 		relayFar, far := newLine()
 		between := newTestIdentity(t)
-		a := startPairing(near, newTestIdentity(t), "AAAAAAAA", "Laptop", false)
-		b := startPairing(far, newTestIdentity(t), "AAAAAAAA", "Studio", true)
-		startPairing(relayNear, between, "AAAAAAAA", "Studio", true)
-		startPairing(relayFar, between, "AAAAAAAA", "Laptop", false)
+		a := startPairing(near, newTestIdentity(t), "AAAAAAAA", Greeting{Name: "Laptop"}, false)
+		b := startPairing(far, newTestIdentity(t), "AAAAAAAA", Greeting{Name: "Studio"}, true)
+		startPairing(relayNear, between, "AAAAAAAA", Greeting{Name: "Studio"}, true)
+		startPairing(relayFar, between, "AAAAAAAA", Greeting{Name: "Laptop"}, false)
 		first, second := <-a, <-b
 		if first.err != nil || second.err != nil {
 			t.Fatal(first.err, second.err)

@@ -29,6 +29,14 @@ func noRequests(context.Context, c.Request) (any, error) { return nil, errors.Ne
 // carries files of up to a megabyte.
 func pairForTest(t *testing.T, folder string, handle func(context.Context, c.Request) (any, error)) *computerTransport {
 	t.Helper()
+	return pairDeviceForTest(t, handle, func(access *RemoteAccess, session io.ReadWriteCloser) {
+		access.ServeComputer("laptop", session, 1<<20, func(path string) bool { return path == folder })
+	})
+}
+
+// pairDeviceForTest connects a device that serve answers.
+func pairDeviceForTest(t *testing.T, handle func(context.Context, c.Request) (any, error), serve func(*RemoteAccess, io.ReadWriteCloser)) *computerTransport {
+	t.Helper()
 	receipts, err := OpenRemoteOperationStore(filepath.Join(t.TempDir(), "receipts.sqlite"))
 	if err != nil {
 		t.Fatal(err)
@@ -42,7 +50,7 @@ func pairForTest(t *testing.T, folder string, handle func(context.Context, c.Req
 	access := NewRemoteAccess(t.TempDir(), server)
 	t.Cleanup(access.Close)
 	near, far := net.Pipe()
-	go access.ServeComputer("laptop", far, 1<<20, func(path string) bool { return path == folder })
+	go serve(access, far)
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
 	transport, err := newComputerTransport(ctx, near)
@@ -89,6 +97,46 @@ func TestPairedComputerMayOnlyWork(t *testing.T) {
 	}
 	if _, err := transport.Exec("true"); err == nil {
 		t.Fatal("a command ran")
+	}
+}
+
+// A phone works with Chats, and gets nothing else of the computer.
+func TestPairedPhoneOnlyReachesChats(t *testing.T) {
+	transport := pairDeviceForTest(t, func(context.Context, c.Request) (any, error) { return []c.ProjectWithWorktrees{}, nil },
+		func(access *RemoteAccess, session io.ReadWriteCloser) { access.ServePhone("phone", session, 1<<20) })
+	client, err := transport.attach(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	if _, err := client.Request(t.Context(), "project.list", json.RawMessage(`{}`), RemoteRPCOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := client.Request(t.Context(), "project.directory.list", json.RawMessage(`{"path":"/"}`), RemoteRPCOptions{}); errorCode(err) != "REMOTE_CONTROL_NOT_ALLOWED" {
+		t.Errorf("listed a folder: %v", err)
+	}
+	for _, method := range []string{"chat.turn.start", "chat.approval.respond", c.ChatRemoteAdoptMethod} {
+		if !pairedPhoneMethod(method) {
+			t.Errorf("%s is refused", method)
+		}
+	}
+	for _, method := range []string{"terminal.create", "files.read", "git.commit", "script.run.start", "project.add", "worktree.create", "provider.accounts.list", c.SSHHostPortsMethod} {
+		if pairedPhoneMethod(method) {
+			t.Errorf("%s is allowed", method)
+		}
+	}
+	for _, open := range []func() (SSHChannel, error){
+		func() (SSHChannel, error) { return transport.Forward("127.0.0.1", 80) },
+		func() (SSHChannel, error) { return transport.archive(fileArchiveJob{Root: "/"}) },
+	} {
+		channel, err := open()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := channel.Read(make([]byte, 1)); err == nil || errors.Is(err, io.EOF) {
+			t.Errorf("a phone got a channel: %v", err)
+		}
+		_ = channel.Close()
 	}
 }
 

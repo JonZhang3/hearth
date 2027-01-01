@@ -8,7 +8,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/JonZhang3/hearth/internal/devicelink"
+	"github.com/JonZhang3/hearth/shared/devicelink"
 )
 
 // saved is the file with the identity of this computer and the devices that may
@@ -32,6 +32,7 @@ type saved struct {
 type savedDevice struct {
 	Key        string `json:"key"`
 	Name       string `json:"name"`
+	Kind       string `json:"kind,omitempty"` // See devicelink.Greeting.
 	PairedAt   string `json:"pairedAt"`
 	LastSeenAt string `json:"lastSeenAt,omitempty"`
 }

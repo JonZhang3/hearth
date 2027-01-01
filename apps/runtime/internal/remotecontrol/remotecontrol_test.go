@@ -82,7 +82,7 @@ func openComputerAt(t *testing.T, relay string, port int, file, name string) *co
 	service, err := Open(Options{
 		File: file, Name: name, Relay: func() string { return relay }, Port: func() int { return port },
 		// An echo stands in for the Runtime.
-		Serve: func(device string, connection io.ReadWriteCloser, maxFileBytes int64) {
+		Serve: func(device, _ string, connection io.ReadWriteCloser, maxFileBytes int64) {
 			if port == 0 && maxFileBytes != 1<<20 {
 				t.Errorf("the relay's limit arrived as %d", maxFileBytes)
 			}

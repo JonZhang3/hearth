@@ -27,11 +27,11 @@ const usage = `Usage: hearth <command>
   project list                List the projects
   project add <folder>        Add a project
   login <agent> [arguments]   Sign in to an agent, such as claude or codex
-  pair                        Let another computer control this one
-  remote on|off               Allow or stop control by the paired computers
+  pair                        Let another computer or a phone control this one
+  remote on|off               Allow or stop control by the paired devices
   remote name <name>          Change the name that they show for this computer
-  devices                     List the computers that may control this one
-  devices remove <name>       Take that from a computer
+  devices                     List the devices that may control this one
+  devices remove <name>       Take that from a device
   version                     Show the version
 `
 

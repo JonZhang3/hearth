@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/JonZhang3/hearth/internal/relaylink"
+	"github.com/JonZhang3/hearth/shared/relaylink"
 	"github.com/coder/websocket"
 )
 
@@ -21,7 +21,7 @@ func TestRelayCannotReadWhatItCarries(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, name := range strings.Fields(string(output)) {
-		if strings.HasSuffix(name, "internal/devicelink") || strings.Contains(name, "flynn/noise") || strings.Contains(name, "hearth/apps/") && !strings.HasSuffix(name, "apps/relay") {
+		if strings.HasSuffix(name, "shared/devicelink") || strings.Contains(name, "flynn/noise") || strings.Contains(name, "hearth/apps/") && !strings.HasSuffix(name, "apps/relay") {
 			t.Errorf("the relay imports %s", name)
 		}
 	}
