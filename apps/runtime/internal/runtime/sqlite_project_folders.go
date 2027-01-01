@@ -126,7 +126,7 @@ func (s *SQLiteStorage) folderUsed(folder string) (bool, error) {
 	defer s.mu.Unlock()
 	var used bool
 	err := s.conn.QueryRowContext(context.Background(), `SELECT EXISTS(SELECT 1 FROM project_scripts WHERE binding_id=?1)
-		OR EXISTS(SELECT 1 FROM worktrees WHERE binding_id=?1 AND is_main_worktree=0 AND availability NOT IN ('removed','detached'))
+		OR EXISTS(SELECT 1 FROM worktrees WHERE binding_id=?1 AND is_main_worktree=0 AND `+presentedAvailability+`!='removed')
 		OR EXISTS(SELECT 1 FROM chats JOIN worktrees w ON w.id=chats.worktree_id WHERE w.binding_id=?1)
 		OR EXISTS(SELECT 1 FROM chat_threads t JOIN worktrees w ON w.id=t.worktree_id WHERE w.binding_id=?1)`, folder).Scan(&used)
 	return used, err

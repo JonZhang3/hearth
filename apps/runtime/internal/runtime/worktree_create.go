@@ -122,9 +122,13 @@ func defaultWorktreeBase(ctx context.Context, root string) string {
 }
 
 // addWorktreeCheckout makes a checkout of the repository at target, on a new branch from
-// base or, with reuse, on the branch as it is. Its error is what Git said.
-func addWorktreeCheckout(ctx context.Context, root, target, branch, base string, reuse bool) error {
+// base or, with reuse, on the branch as it is. With force, Git allows that although it still
+// knows another checkout on the branch. Its error is what Git said.
+func addWorktreeCheckout(ctx context.Context, root, target, branch, base string, reuse, force bool) error {
 	args := []string{"worktree", "add"}
+	if force {
+		args = append(args, "--force")
+	}
 	if reuse {
 		args = append(args, "--", target, branch)
 	} else {
@@ -140,6 +144,19 @@ func addWorktreeCheckout(ctx context.Context, root, target, branch, base string,
 	// other tools from removing it behind Hearth's back.
 	_, _ = worktreeGit(ctx, root, "worktree", "lock", "--reason", hearthWorktreeLock, "--", target)
 	return nil
+}
+
+// heldBranches tells of each branch that Git has a checkout on whether that checkout is
+// still there. One whose folder is gone, which Git knows until it is pruned, keeps nobody
+// from using the branch.
+func heldBranches(records []projectWorktree) map[string]bool {
+	held := map[string]bool{}
+	for _, record := range records {
+		if record.branch != nil {
+			held[*record.branch] = held[*record.branch] || !folderGone(record.path)
+		}
+	}
+	return held
 }
 
 func (p *ProjectAdder) WorktreeCreateOptions(ctx context.Context, input c.WorktreeReferenceInput, fetch bool) (c.WorktreeCreateOptions, error) {
@@ -213,12 +230,7 @@ func (p *ProjectAdder) SearchWorktreeReferences(ctx context.Context, input c.Wor
 	if err != nil {
 		return result, err
 	}
-	occupied := map[string]bool{}
-	for _, tree := range p.inspect(ctx, repository.RootPath) {
-		if tree.branch != nil {
-			occupied[*tree.branch] = true
-		}
-	}
+	occupied := heldBranches(p.inspect(ctx, repository.RootPath))
 	query := strings.ToLower(strings.TrimSpace(input.Query))
 	for line := range strings.SplitSeq(strings.TrimSpace(out), "\n") {
 		ref, sym, _ := strings.Cut(line, "\x00")
@@ -313,6 +325,9 @@ func (p *ProjectAdder) CreateWorktree(ctx context.Context, input c.WorktreeCreat
 	if err = os.MkdirAll(folder, 0700); err != nil {
 		return nil, err
 	}
+	records := p.inspect(ctx, repository.RootPath)
+	held, known := heldBranches(records)[branch]
+	force := input.ReuseExistingBranch && known && !held
 	for i := 1; i < 10000; i++ {
 		if err = ctx.Err(); err != nil {
 			return nil, err
@@ -327,6 +342,11 @@ func (p *ProjectAdder) CreateWorktree(ctx context.Context, input c.WorktreeCreat
 		} else if !errors.Is(err, os.ErrNotExist) {
 			return nil, err
 		}
+		target := filepath.Join(place, filepath.Base(repository.RootPath))
+		// Git refuses the place of a checkout that is gone but still known to it.
+		if slices.ContainsFunc(records, func(record projectWorktree) bool { return canonicalProjectPath(record.path) == target }) {
+			continue
+		}
 		usedBranch := branch
 		if usedBranch == "" {
 			usedBranch = candidate
@@ -337,8 +357,7 @@ func (p *ProjectAdder) CreateWorktree(ctx context.Context, input c.WorktreeCreat
 		if err = os.Mkdir(place, 0700); err != nil {
 			return nil, err
 		}
-		target := filepath.Join(place, filepath.Base(repository.RootPath))
-		if err = addWorktreeCheckout(ctx, repository.RootPath, target, usedBranch, base, input.ReuseExistingBranch); err != nil {
+		if err = addWorktreeCheckout(ctx, repository.RootPath, target, usedBranch, base, input.ReuseExistingBranch, force); err != nil {
 			_ = os.Remove(place)
 			return nil, err
 		}

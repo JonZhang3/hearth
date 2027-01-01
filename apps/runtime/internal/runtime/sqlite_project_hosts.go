@@ -160,10 +160,25 @@ func (s *SQLiteStorage) UpdateWorktreeDisplayName(id, name string) (*c.Worktree,
 	return s.getWorktreeLocked(id)
 }
 
-// presentedAvailability reads a Worktree's availability as Hearth presents it.
-// A checkout the user hid from the Sidebar is detached only in storage, so
-// adding it again revives it; everywhere else it is removed.
-const presentedAvailability = `CASE availability WHEN 'detached' THEN 'removed' ELSE availability END`
+// presentedAvailability reads a Worktree's availability as Hearth presents it, in a
+// statement that reads from worktrees without an alias. A checkout the user hid from the
+// Sidebar is detached only in storage, so adding it again revives it; everywhere else it is
+// removed.
+//
+// So is a checkout on this computer that is gone and has nothing of the user's: no Chat, no
+// unsaved file and no other repository's checkout beside it. Storage keeps it, since its
+// disk may only be unmounted: it returns as it was. While the Project's own folder is
+// missing too, all its checkouts stay, as the folder can be linked again.
+const presentedAvailability = `CASE WHEN availability='detached' THEN 'removed'
+	WHEN availability='unavailable' AND is_main_worktree=0
+		AND EXISTS(SELECT 1 FROM project_host_bindings b JOIN worktrees main ON main.binding_id=b.id
+			WHERE b.id=worktrees.binding_id AND b.host_key='local' AND main.is_main_worktree=1 AND main.availability='available')
+		AND NOT EXISTS(SELECT 1 FROM chats WHERE chats.worktree_id=worktrees.id)
+		AND NOT EXISTS(SELECT 1 FROM chat_threads WHERE chat_threads.worktree_id=worktrees.id)
+		AND NOT EXISTS(SELECT 1 FROM worktree_file_tabs f WHERE f.worktree_id=worktrees.id
+			AND CASE WHEN json_valid(f.snapshot_json) THEN json_extract(f.snapshot_json,'$.dirtyDraftContent') IS NOT NULL ELSE 1 END)
+		AND NOT EXISTS(SELECT 1 FROM worktrees beside WHERE beside.owner_worktree_id=worktrees.id AND beside.id!=worktrees.id AND beside.availability='available')
+	THEN 'removed' ELSE availability END`
 
 // presentedName reads a Worktree's own name. The main checkout is the Project's folder
 // itself, so it goes by its directory. Names that older versions or SSH hosts gave one
