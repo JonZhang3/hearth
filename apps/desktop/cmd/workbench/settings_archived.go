@@ -524,6 +524,8 @@ func (d *desktop) deleteArchivedChats() {
 						d.invalidateSidebarHistory(row.Thread.WorktreeID)
 					}
 				}
+				// A Worktree whose checkout is gone leaves the list with its last Chat.
+				d.rereadProjects()
 			}
 			if s.active && (err == nil || len(s.items) == 0) {
 				d.loadArchivedChats(false)

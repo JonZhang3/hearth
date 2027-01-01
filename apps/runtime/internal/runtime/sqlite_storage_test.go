@@ -3345,6 +3345,7 @@ func TestSQLiteProjectListPreservesHostAndWorktreeOwnership(t *testing.T) {
 	sqliteExec(t, storage, `INSERT INTO projects(id,name,root_path,vcs,created_at,updated_at) VALUES ('aaa','Second','/second','none','2026-01-01T00:00:00Z','2026-01-01T00:00:00Z')`)
 	sqliteExec(t, storage, `UPDATE worktrees SET is_main_worktree=1,branch='feature',path='/project/z' WHERE id='primary'`)
 	sqliteExec(t, storage, `UPDATE worktrees SET branch='main',path='/project/a',display_name='  Named  ',availability='unavailable' WHERE id='secondary'`)
+	seedSQLiteThread(t, storage, "secondary", "secondary-chat", map[string]any{"messageCount": 1})
 	sqliteExec(t, storage, `INSERT INTO ssh_targets(id,source,config_json,updated_at) VALUES ('server','manual','{}','2026-01-01T00:00:00Z')`)
 	profile := "server"
 	remoteID := "remote-project"
@@ -3607,6 +3608,7 @@ func TestSQLiteWorktreeSyncPreservesOwnersAndDrafts(t *testing.T) {
 	sqliteExec(t, storage, `INSERT INTO worktrees(id,project_id,binding_id,path,is_main_worktree,availability) VALUES ('remote-checkout','project','remote','/project/original',0,'available')`)
 	sqliteExec(t, storage, `UPDATE worktrees SET display_name='My checkout' WHERE id='original'`)
 	seedSQLiteThread(t, storage, "original", "retained-chat", map[string]any{"messageCount": 2})
+	seedSQLiteThread(t, storage, "missing", "missing-chat", map[string]any{"messageCount": 2})
 	branch := "feature/new"
 	input := c.Worktree{ID: "rediscovered-id", ProjectID: "project", Path: "/project/original", Branch: &branch, Availability: "available", IsMainWorktree: true}
 	if err := storage.SyncWorktrees("project", []c.Worktree{input}, nil); err != nil {
@@ -4975,6 +4977,94 @@ func TestHiddenWorktreeKeepsItsChatsUntilReadded(t *testing.T) {
 	opened, err := service.OpenTab(c.ChatTabOpenInput{WorktreeID: worktree, ThreadID: "hidden-chat", TabID: "hidden-tab", TargetGroupID: view.FocusedGroupID, OpenMode: "pinned"})
 	if err != nil || opened.Snapshot.Execution != "" {
 		t.Fatalf("the Chat stayed read-only after its Worktree came back: %v %v", opened, err)
+	}
+}
+
+// A checkout deleted outside Hearth leaves the list by itself, unless that would hide a
+// Chat or an unsaved file, or the Project's folder is missing as well. Its disk may only be
+// unmounted, so it returns as the same Worktree.
+func TestGoneCheckoutLeavesTheListUntilItReturns(t *testing.T) {
+	t.Parallel()
+	storage, root, adder, added := sqliteGitProject(t)
+	project := added.Project.Project.ID
+	created := map[string]c.Worktree{}
+	for _, name := range []string{"empty", "chat", "draft"} {
+		result, err := adder.CreateWorktree(t.Context(), c.WorktreeCreateInput{ProjectID: project, Name: name, BaseRef: "refs/heads/main"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		created[name] = result.Worktree
+	}
+	seedSQLiteThread(t, storage, created["chat"].ID, "kept-chat", map[string]any{"messageCount": 1})
+	sqliteExec(t, storage, `INSERT INTO worktree_file_tabs(worktree_id,tab_id,snapshot_json) VALUES(?,'file','{"dirtyDraftContent":""}')`, created["draft"].ID)
+	requireAvailability := func(when string, want map[string]string) {
+		t.Helper()
+		synced, err := adder.RefreshLocal(t.Context(), project)
+		if err != nil {
+			t.Fatal(when, err)
+		}
+		for name, availability := range want {
+			at := slices.IndexFunc(synced.Worktrees, func(w c.Worktree) bool { return w.ID == created[name].ID })
+			if at < 0 || synced.Worktrees[at].Availability != availability {
+				t.Fatalf("%s: %s is not %s: %#v", when, name, availability, synced.Worktrees)
+			}
+		}
+	}
+	move := func(from, to string) {
+		t.Helper()
+		if err := os.Rename(from, to); err != nil {
+			t.Fatal(err)
+		}
+	}
+	away := t.TempDir()
+	for name, worktree := range created {
+		move(worktree.Path, filepath.Join(away, name))
+	}
+	requireAvailability("checkouts gone", map[string]string{"empty": "removed", "chat": "unavailable", "draft": "unavailable"})
+	moved := filepath.Join(away, "project")
+	move(root, moved)
+	requireAvailability("Project gone too", map[string]string{"empty": "unavailable"})
+	move(moved, root)
+	for name, worktree := range created {
+		move(filepath.Join(away, name), worktree.Path)
+	}
+	requireAvailability("checkouts back", map[string]string{"empty": "available", "chat": "available", "draft": "available"})
+}
+
+// A checkout that is gone is no longer listed, so nobody could free the branch and the
+// place that Git still keeps for it. Both can be used again, but not a branch in use.
+func TestGoneCheckoutDoesNotKeepItsBranch(t *testing.T) {
+	t.Parallel()
+	_, _, adder, added := sqliteGitProject(t)
+	input := c.WorktreeCreateInput{ProjectID: added.Project.Project.ID, Name: "Cedar", BaseRef: "refs/heads/main", BranchName: "feature"}
+	first, err := adder.CreateWorktree(t.Context(), input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkedOut := func() bool {
+		t.Helper()
+		found, err := adder.SearchWorktreeReferences(t.Context(), c.WorktreeReferenceInput{ProjectID: input.ProjectID, Query: "feature"})
+		if err != nil || len(found.References) != 1 {
+			t.Fatal(found, err)
+		}
+		return found.References[0].CheckedOut
+	}
+	input.BaseRef, input.BranchName, input.ReuseExistingBranch = "refs/heads/feature", "", true
+	if _, err := adder.CreateWorktree(t.Context(), input); err == nil || !checkedOut() {
+		t.Fatal("a branch in use was given to a second checkout", err)
+	}
+	if err := os.RemoveAll(filepath.Dir(first.Worktree.Path)); err != nil {
+		t.Fatal(err)
+	}
+	if checkedOut() {
+		t.Fatal("a checkout that is gone holds its branch")
+	}
+	second, err := adder.CreateWorktree(t.Context(), input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if second.Worktree.ID == first.Worktree.ID || second.Worktree.Branch == nil || *second.Worktree.Branch != "feature" || !checkedOut() {
+		t.Fatalf("the branch was not checked out again: %#v", second.Worktree)
 	}
 }
 

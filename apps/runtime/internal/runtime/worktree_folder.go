@@ -327,7 +327,7 @@ func (p *ProjectAdder) replaceLink(ctx context.Context, owner c.Worktree, root, 
 	}
 	defer func() { _ = os.Remove(beside) }()
 	made := filepath.Join(beside, filepath.Base(path))
-	if err := addWorktreeCheckout(ctx, root, made, branch, base, false); err != nil {
+	if err := addWorktreeCheckout(ctx, root, made, branch, base, false, false); err != nil {
 		return err
 	}
 	link, linked := accountLinkTarget(path)

@@ -74,7 +74,7 @@ A Workspace contains:
 - a main-working-tree flag;
 - `available` or `unavailable` availability.
 
-Git is authoritative for working-tree membership and Git metadata. Synchronization updates known worktrees and marks missing ones unavailable instead of silently deleting persisted UI state. A regular-folder Workspace has null branch and HEAD values.
+Git is authoritative for working-tree membership and Git metadata. Synchronization updates known worktrees and marks missing ones unavailable instead of silently deleting persisted UI state. A missing local worktree that has no Chat and no unsaved file is no longer listed while its Project's folder is there; its record stays, so it returns with the same identity if its directory does. A regular-folder Workspace has null branch and HEAD values.
 
 Workspace identity, not a tab, authorizes filesystem and Git operations. Renderer-supplied paths are relative resource selectors; Runtime resolves them against the stored, available Workspace root.
 
