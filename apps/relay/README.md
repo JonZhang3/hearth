@@ -2,7 +2,7 @@
 
 Joins a computer and the devices that control it when they cannot reach each other directly. Both connect out to the relay, so no port has to be opened at home or in an office.
 
-The relay cannot read what it carries: the two sides encrypt it with keys that only they have ([devicelink](../../internal/devicelink/devicelink.go)). It sees the network addresses, when something is sent and how much. It has no accounts and no database, and writes nothing down.
+The relay cannot read what it carries: the two sides encrypt it with keys that only they have ([devicelink](../../shared/devicelink/devicelink.go)). It sees the network addresses, when something is sent and how much. It has no accounts and no database, and writes nothing down.
 
 ## Run it
 
@@ -63,5 +63,5 @@ npm run deploy   # Needs Docker and a Workers Paid plan.
 An address is the hash of a secret that only the computer has, so nobody else can wait in its place. Whoever knows an address still needs a key that the computer has accepted.
 
 ```sh
-go test ./apps/relay ./internal/relaylink ./internal/devicelink
+go test ./apps/relay ./shared/relaylink ./shared/devicelink
 ```

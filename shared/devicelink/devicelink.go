@@ -87,11 +87,17 @@ func (i *Identity) Public() PublicKey { return PublicKey(i.pair.Public) }
 type Greeting struct {
 	Protocol int    `json:"protocol"`
 	Name     string `json:"name"`
+	// Kind is what the connecting device says it is, see KindPhone. It is only
+	// kept from pairing, where a person allows the device.
+	Kind string `json:"kind,omitempty"`
 	// Addresses are where the controlled computer is in its own network.
 	Addresses []string `json:"addresses,omitempty"`
 	// Refused is why the controlled computer ends the connection.
 	Refused string `json:"refused,omitempty"`
 }
+
+// KindPhone is the Greeting.Kind of a phone or tablet. A computer has none.
+const KindPhone = "phone"
 
 // Reasons of Greeting.Refused.
 const (

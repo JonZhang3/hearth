@@ -12,7 +12,8 @@ import (
 	"testing"
 
 	c "github.com/JonZhang3/hearth/internal/contracts"
-	"github.com/JonZhang3/hearth/internal/relaylink"
+	"github.com/JonZhang3/hearth/shared/nearby"
+	"github.com/JonZhang3/hearth/shared/relaylink"
 )
 
 func freePort(t *testing.T) int {
@@ -175,7 +176,7 @@ func TestWrongCodesEndThePairing(t *testing.T) {
 		t.Fatal(err)
 	}
 	for range maxWrongCodes {
-		if _, err := dialNearby(t.Context(), "127.0.0.1:"+strconv.Itoa(port), relaylink.PairPath+"wrong"); err == nil {
+		if _, err := nearby.Dial(t.Context(), "127.0.0.1:"+strconv.Itoa(port), relaylink.PairPath+"wrong"); err == nil {
 			t.Fatal("a wrong room was opened")
 		}
 	}
@@ -238,27 +239,7 @@ func TestPagesCannotConnect(t *testing.T) {
 	}
 }
 
-func TestNear(t *testing.T) {
-	for text, want := range map[string]bool{
-		"127.0.0.1": true, "192.168.1.8": true, "10.1.2.3": true, "172.16.0.1": true, "169.254.1.1": true, "100.100.1.1": true,
-		"::1": true, "fe80::1%eth0": true, "fd00::1": true, "::ffff:192.168.1.8": true,
-		"8.8.8.8": false, "172.32.0.1": false, "100.128.0.1": false, "2001:4860:4860::8888": false, "::ffff:8.8.8.8": false, "0.0.0.0": false,
-	} {
-		if got := near(netip.MustParseAddr(text)); got != want {
-			t.Errorf("near(%s) = %v", text, got)
-		}
-	}
-}
-
-func TestTypedAddressForms(t *testing.T) {
-	for text, want := range map[string]string{
-		" 192.168.1.8 ": "192.168.1.8:7483", "192.168.1.8:9000": "192.168.1.8:9000", "studio.local": "studio.local:7483", "fd00::1": "[fd00::1]:7483",
-		"": "", "http://192.168.1.8": "", "192.168.1.8/x": "", "a@b": "", "host:0": "", "host:99999": "",
-	} {
-		if got, err := typedAddress(text); got != want || (err != nil) != (want == "") {
-			t.Errorf("typedAddress(%q) = %q, %v", text, got, err)
-		}
-	}
+func TestShownAddress(t *testing.T) {
 	if got := shownAddress("192.168.1.8:7483"); got != "192.168.1.8" {
 		t.Error(got)
 	}

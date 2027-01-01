@@ -1,6 +1,6 @@
 // Package relaylink is what a relay and the computers that use it say to each
 // other. The relay only joins connections: what goes over them is encrypted
-// between the computers, see internal/devicelink, which a relay never imports.
+// between the computers, see shared/devicelink, which a relay never imports.
 package relaylink
 
 import (

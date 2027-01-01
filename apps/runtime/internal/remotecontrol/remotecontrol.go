@@ -13,8 +13,8 @@ import (
 	"time"
 
 	c "github.com/JonZhang3/hearth/internal/contracts"
-	"github.com/JonZhang3/hearth/internal/devicelink"
-	"github.com/JonZhang3/hearth/internal/relaylink"
+	"github.com/JonZhang3/hearth/shared/devicelink"
+	"github.com/JonZhang3/hearth/shared/relaylink"
 	"github.com/coder/websocket"
 )
 
@@ -46,9 +46,10 @@ type Options struct {
 	Relay func() string
 	// Port returns where devices in this network connect, or zero to take none.
 	Port func() int
-	// Serve does what a paired device asks for until connection ends. No
+	// Serve does what a paired device of a kind, see devicelink.Greeting, asks for
+	// until connection ends. No
 	// transfer of files may be larger than maxFileBytes, unless that is zero.
-	Serve func(device string, connection io.ReadWriteCloser, maxFileBytes int64)
+	Serve func(device, kind string, connection io.ReadWriteCloser, maxFileBytes int64)
 	// Removed runs after a device lost its access and its connections.
 	Removed func(device string)
 	// Changed tells that State returns something else.
@@ -390,6 +391,7 @@ func (s *Service) admit(link *websocket.Conn, maxFileBytes int64, greeted func()
 		return
 	}
 	device := key.String()
+	kind := s.kindOf(device)
 	// The device may have been removed, or the switch turned off, since it was
 	// looked up.
 	if !late.Stop() || !s.enter(device, connection) {
@@ -403,7 +405,7 @@ func (s *Service) admit(link *websocket.Conn, maxFileBytes int64, greeted func()
 		s.leave(device, connection)
 		s.options.Changed()
 	}()
-	s.options.Serve(device, connection, maxFileBytes)
+	s.options.Serve(device, kind, connection, maxFileBytes)
 }
 
 // greeting is what a paired device learns of this computer.
@@ -423,6 +425,17 @@ func (s *Service) knows(key devicelink.PublicKey) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.deviceLocked(key.String()) >= 0
+}
+
+// kindOf returns what a device said it is when it was paired. What it says while
+// it connects does not count, as that could give it more than the user allowed.
+func (s *Service) kindOf(device string) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if index := s.deviceLocked(device); index >= 0 {
+		return s.saved.Devices[index].Kind
+	}
+	return ""
 }
 
 func (s *Service) deviceLocked(key string) int {

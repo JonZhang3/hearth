@@ -9,8 +9,9 @@ import (
 	"time"
 
 	c "github.com/JonZhang3/hearth/internal/contracts"
-	"github.com/JonZhang3/hearth/internal/devicelink"
-	"github.com/JonZhang3/hearth/internal/relaylink"
+	"github.com/JonZhang3/hearth/shared/devicelink"
+	"github.com/JonZhang3/hearth/shared/nearby"
+	"github.com/JonZhang3/hearth/shared/relaylink"
 	"github.com/coder/websocket"
 )
 
@@ -164,7 +165,7 @@ func (s *Service) pair(link *websocket.Conn) {
 		s.options.Changed()
 	}()
 	late := time.AfterFunc(handshakeLimit, func() { _ = link.CloseNow() })
-	device, err := devicelink.Pair(messages{link}, s.identity, code, name, true)
+	device, err := devicelink.Pair(messages{link}, s.identity, code, devicelink.Greeting{Name: name}, true)
 	if err != nil || !late.Stop() {
 		log.Printf("Remote control: a pairing failed: %v", err)
 		return
@@ -211,7 +212,7 @@ func (s *Service) add(device *devicelink.Pairing) error {
 	}
 	next := s.saved
 	next.Devices = slices.Clone(next.Devices)
-	value := savedDevice{Key: device.Key.String(), Name: device.Name, PairedAt: time.Now().UTC().Format(timeFormat)}
+	value := savedDevice{Key: device.Key.String(), Name: device.Name, Kind: device.Kind, PairedAt: time.Now().UTC().Format(timeFormat)}
 	if value.Name == "" {
 		value.Name = value.Key[:8]
 	}
@@ -239,11 +240,11 @@ func (s *Service) findRoom(ctx context.Context, code, address string) (*websocke
 	path := relaylink.PairPath + devicelink.Room(code)
 	notFound := failure("REMOTE_CONTROL_NOT_FOUND", "No computer with this pairing code was found.")
 	if address != "" {
-		address, err := typedAddress(address)
+		address, err := nearby.TypedAddress(address)
 		if err != nil {
 			return nil, "", notFound
 		}
-		link, err := dialNearby(ctx, address, path)
+		link, err := nearby.Dial(ctx, address, path)
 		switch {
 		case errors.Is(err, relaylink.ErrOffline):
 			return nil, "", errInvalidCode
@@ -259,8 +260,8 @@ func (s *Service) findRoom(ctx context.Context, code, address string) (*websocke
 	searching, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
 	wrong := false
-	for address := range findNearby(searching, s.searchPort, searchPairing) {
-		link, err := dialNearby(ctx, address, path)
+	for address := range nearby.Find(searching, s.searchPort, nearby.Pairing, searchTargets) {
+		link, err := nearby.Dial(ctx, address, path)
 		if err == nil {
 			return link, address, nil
 		}
@@ -328,7 +329,7 @@ func (s *Service) Join(ctx context.Context, text, address string) (*Joined, erro
 	stop := context.AfterFunc(ctx, func() { _ = link.CloseNow() })
 	defer stop()
 	late := time.AfterFunc(handshakeLimit, func() { _ = link.CloseNow() })
-	device, err := devicelink.Pair(messages{link}, s.identity, code, name, false)
+	device, err := devicelink.Pair(messages{link}, s.identity, code, devicelink.Greeting{Name: name}, false)
 	late.Stop()
 	if ctx.Err() != nil {
 		return nil, ctx.Err()

@@ -8,6 +8,7 @@ ARG TARGETOS TARGETARCH
 WORKDIR /src
 COPY go.mod go.sum ./
 COPY internal ./internal
+COPY shared ./shared
 COPY apps/relay ./apps/relay
 RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w" -o /hearth-relay ./apps/relay
 

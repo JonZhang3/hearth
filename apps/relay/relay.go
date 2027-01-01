@@ -13,7 +13,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/JonZhang3/hearth/internal/relaylink"
+	"github.com/JonZhang3/hearth/shared/relaylink"
 	"github.com/coder/websocket"
 )
 

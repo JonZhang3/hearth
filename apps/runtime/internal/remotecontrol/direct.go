@@ -12,12 +12,12 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	c "github.com/JonZhang3/hearth/internal/contracts"
-	"github.com/JonZhang3/hearth/internal/devicelink"
-	"github.com/JonZhang3/hearth/internal/relaylink"
+	"github.com/JonZhang3/hearth/shared/devicelink"
+	"github.com/JonZhang3/hearth/shared/nearby"
+	"github.com/JonZhang3/hearth/shared/relaylink"
 	"github.com/coder/websocket"
 )
 
@@ -41,7 +41,7 @@ type nearListener struct{ net.Listener }
 func (l nearListener) Accept() (net.Conn, error) {
 	for {
 		connection, err := l.Listener.Accept()
-		if err != nil || nearAddress(connection.RemoteAddr()) {
+		if err != nil || nearby.NearAddress(connection.RemoteAddr()) {
 			return connection, err
 		}
 		_ = connection.Close()
@@ -121,10 +121,10 @@ func (s *Service) waitNearby(ctx context.Context) {
 	var searches sync.WaitGroup
 	searches.Go(func() {
 		answerSearches(ctx, s.searchPort, own, func(find string) bool {
-			if find == searchPairing {
+			if find == nearby.Pairing {
 				return s.showsCode()
 			}
-			return find == searchName(address)
+			return find == nearby.Name(address)
 		})
 	})
 	defer context.AfterFunc(ctx, func() { _ = server.Close() })()
@@ -173,37 +173,6 @@ func (s *Service) opensRoom(room string) bool {
 	return false
 }
 
-// nearbyClient connects to computers of this network, and never through a proxy.
-var nearbyClient = &http.Client{
-	Transport: &http.Transport{DisableKeepAlives: true, DialContext: (&net.Dialer{
-		Timeout: dialNearbyLimit,
-		Control: func(_, address string, _ syscall.RawConn) error {
-			if parsed, err := netip.ParseAddrPort(address); err != nil || !near(parsed.Addr()) {
-				return errors.New("the address is not in this network")
-			}
-			return nil
-		},
-	}).DialContext},
-	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-}
-
-const dialNearbyLimit = 3 * time.Second
-
-// dialNearby opens a WebSocket at path of the computer at address.
-func dialNearby(ctx context.Context, address, path string) (*websocket.Conn, error) {
-	ctx, cancel := context.WithTimeout(ctx, handshakeLimit)
-	defer cancel()
-	link, response, err := websocket.Dial(ctx, "http://"+address+path, &websocket.DialOptions{HTTPClient: nearbyClient, CompressionMode: websocket.CompressionDisabled})
-	if err != nil {
-		if response != nil && response.StatusCode == http.StatusNotFound {
-			return nil, relaylink.ErrOffline
-		}
-		return nil, err
-	}
-	link.SetReadLimit(relaylink.MaxMessage)
-	return link, nil
-}
-
 // nearbyAddresses sends where a paired computer was before, and where it answers
 // now, until ctx ends.
 func (s *Service) nearbyAddresses(ctx context.Context, computer c.PairedComputer) <-chan string {
@@ -213,7 +182,7 @@ func (s *Service) nearbyAddresses(ctx context.Context, computer c.PairedComputer
 	all := make(chan string)
 	go func() {
 		defer close(all)
-		found := findNearby(ctx, s.searchPort, searchName(computer.Address))
+		found := nearby.Find(ctx, s.searchPort, nearby.Name(computer.Address), searchTargets)
 		for _, address := range known {
 			select {
 			case all <- address:
@@ -254,7 +223,7 @@ func (s *Service) dialAround(ctx context.Context, computer c.PairedComputer, key
 	var attempts sync.WaitGroup
 	for address := range s.nearbyAddresses(ctx, computer) {
 		attempts.Go(func() {
-			link, err := dialNearby(ctx, address, relaylink.ConnectPath+computer.Address)
+			link, err := nearby.Dial(ctx, address, relaylink.ConnectPath+computer.Address)
 			if err != nil {
 				return
 			}
@@ -297,7 +266,7 @@ func (s *Service) rememberAddresses(key, used string, told []string) {
 	add(used)
 	for _, address := range told {
 		// It cannot send this computer anywhere else than into this network.
-		if parsed, err := netip.ParseAddrPort(address); err == nil && near(parsed.Addr()) && !parsed.Addr().IsLoopback() {
+		if parsed, err := netip.ParseAddrPort(address); err == nil && nearby.Near(parsed.Addr()) && !parsed.Addr().IsLoopback() {
 			add(parsed.String())
 		}
 	}
@@ -339,7 +308,7 @@ func (s *Service) Online(ctx context.Context, computer c.PairedComputer) bool {
 			if err != nil {
 				return
 			}
-			response, err := nearbyClient.Do(request)
+			response, err := nearby.Client.Do(request)
 			if err != nil {
 				return
 			}
