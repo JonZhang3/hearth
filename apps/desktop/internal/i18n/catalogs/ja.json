@@ -1335,7 +1335,7 @@
   "settings.colors.foreground": "文字色",
   "settings.colors.foregroundDescription": "主な文字の色。",
   "settings.colors.reset": "リセット",
-  "settings.colors.resetAll": "現在の配色をリセット",
+  "settings.colors.resetAll": "既定の配色に戻す",
   "settings.colors.theme": "テーマ",
   "settings.colors.themeDescription": "好みのスタイルを選べます。ライトとダークは自動で切り替わります。",
   "settings.defaultOpenApplication.description": "ファイルとフォルダーを開く既定のアプリケーションを選択します。",

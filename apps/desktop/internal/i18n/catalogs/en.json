@@ -1335,7 +1335,7 @@
   "settings.colors.foreground": "Foreground",
   "settings.colors.foregroundDescription": "The color of the main text.",
   "settings.colors.reset": "Reset",
-  "settings.colors.resetAll": "Restore current colors",
+  "settings.colors.resetAll": "Restore default colors",
   "settings.colors.theme": "Theme",
   "settings.colors.themeDescription": "Choose a style; light and dark modes switch automatically.",
   "settings.defaultOpenApplication.description": "Choose the default application for opening files and folders.",

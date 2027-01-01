@@ -1335,7 +1335,7 @@
   "settings.colors.foreground": "前景",
   "settings.colors.foregroundDescription": "主要文字的颜色。",
   "settings.colors.reset": "重置",
-  "settings.colors.resetAll": "恢复当前配色",
+  "settings.colors.resetAll": "恢复默认配色",
   "settings.colors.theme": "主题",
   "settings.colors.themeDescription": "选择喜欢的风格，浅色和深色会自动切换。",
   "settings.defaultOpenApplication.description": "默认打开文件和文件夹的位置",
