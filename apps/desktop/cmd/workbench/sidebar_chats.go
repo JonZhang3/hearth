@@ -332,14 +332,19 @@ func (d *desktop) projectChatRows(ctx *n.Context, project c.ProjectWithWorktrees
 			row.Children(func() {
 				action := func(label, icon string, run func(string, *sidebarChatHistory, string)) {
 					showProgress := h.footerAction == label
-					if t.Button(ctx.Key(label), u.ButtonOptions{Label: label, Variant: u.ButtonGhost, Size: "sm", MutedForeground: bare, InlineStart: showProgress || icon != "", Disabled: h.footerAction != "" && label != collapse, Children: func() {
+					button := t.Button(ctx.Key(label), u.ButtonOptions{Label: label, Variant: u.ButtonGhost, Size: "sm", InlineStart: showProgress || icon != "", Disabled: h.footerAction != "" && label != collapse, Children: func() {
 						if showProgress {
 							t.Spinner(ctx, label).Size(14, 14).Shrink(0).AccessHidden(true)
 						} else if icon != "" {
 							n.Icon(ctx, icons.Get(icon, false)).Size(14, 14).Shrink(0).AccessHidden(true)
 						}
 						n.Text(ctx, label).FontWeight(400).SingleLine()
-					}}).Clicked() && layer.interactive() {
+					}})
+					// Quieter than the Chats above, like the headings of the groups.
+					if !button.Hovered() {
+						button.TextColor(t.Tokens.Color("faint-foreground"))
+					}
+					if button.Clicked() && layer.interactive() {
 						run(id, h, label)
 					}
 				}
