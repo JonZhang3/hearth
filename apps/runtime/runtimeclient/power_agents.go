@@ -1,17 +1,36 @@
 package runtimeclient
 
 import (
+	"cmp"
 	"context"
 	c "github.com/JonZhang3/hearth/internal/contracts"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
 )
 
-// ObservePowerAgents owns one subscription and snapshot repair loop. Its single
-// worker serializes count updates, so a delayed snapshot cannot revive an older
-// execution after the current Runtime has stopped.
+// ObservePowerAgents reports how many Chats are at work, for sleep prevention.
 func (client *Client) ObservePowerAgents(report func(int, bool)) (refresh func(), stopObserver func()) {
+	return client.ObserveLiveChats(func(chats []c.ChatSummary, failed bool) { report(WorkingChats(chats), failed) })
+}
+
+// WorkingChats counts the Chats that work, not those that wait for the user.
+func WorkingChats(chats []c.ChatSummary) int {
+	count := 0
+	for _, chat := range chats {
+		if chat.Activity == "connecting" || chat.Activity == "working" {
+			count++
+		}
+	}
+	return count
+}
+
+// ObserveLiveChats reports the Chats whose agent runs, in a stable order. It
+// owns one subscription and snapshot repair loop. Its single worker serializes
+// updates, so a delayed snapshot cannot revive an older execution after the
+// current Runtime has stopped.
+func (client *Client) ObserveLiveChats(report func([]c.ChatSummary, bool)) (refresh func(), stopObserver func()) {
 	ctx, cancel := context.WithCancel(context.Background())
 	events := make(chan c.RuntimeEventEnvelope, 1024)
 	wake := make(chan struct{}, 1)
@@ -33,22 +52,22 @@ func (client *Client) ObservePowerAgents(report func(int, bool)) (refresh func()
 	finished := make(chan struct{})
 	go func() {
 		defer close(finished)
-		defer report(0, false)
+		defer report(nil, false)
 		items := map[string]c.ChatSummary{}
 		sequence := uint64(0)
 		instance := ""
 		failed := false
 		reportItems := func() {
-			count := 0
+			var live []c.ChatSummary
 			for _, item := range items {
-				if item.ExecutionLive != nil && *item.ExecutionLive && (item.Activity == "connecting" || item.Activity == "working") {
-					count++
+				if !failed && item.ExecutionLive != nil && *item.ExecutionLive {
+					live = append(live, item)
 				}
 			}
-			if failed {
-				count = 0
-			}
-			report(count, failed)
+			slices.SortFunc(live, func(a, b c.ChatSummary) int {
+				return cmp.Or(cmp.Compare(a.CreatedAt, b.CreatedAt), cmp.Compare(a.Key(), b.Key()))
+			})
+			report(live, failed)
 		}
 		apply := func(e c.RuntimeEventEnvelope) bool {
 			if e.Sequence <= sequence {
@@ -86,7 +105,7 @@ func (client *Client) ObservePowerAgents(report func(int, bool)) (refresh func()
 			case <-ctx.Done():
 				return
 			case <-client.stopped:
-				report(0, true)
+				report(nil, true)
 				return
 			case <-timer.C:
 			case <-wake:

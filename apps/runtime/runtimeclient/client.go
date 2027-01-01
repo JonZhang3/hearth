@@ -6,14 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
-	"os/exec"
 	"sync"
 	"time"
 
 	"github.com/JonZhang3/hearth/apps/runtime/internal/jsonlines"
 	"github.com/JonZhang3/hearth/internal/contracts"
-	"github.com/JonZhang3/hearth/internal/mcphost"
 	"github.com/google/uuid"
 )
 
@@ -22,10 +19,13 @@ type reply struct {
 	err      error
 }
 
-// Client owns one supervised runtime and fails every pending call on disconnect.
+// Client is a connection to a Runtime and fails every pending call on disconnect.
 type Client struct {
-	supervisor   *clientSupervisor
-	cmd          *exec.Cmd
+	supervisor *clientSupervisor
+	process    *runtimeProcess
+	// requestStop asks the Runtime to end. It is nil if closing the
+	// connection ends it.
+	requestStop  func() error
 	input        io.WriteCloser
 	writeGate    chan struct{}
 	stopped      chan struct{}
@@ -42,80 +42,24 @@ type Client struct {
 	delivering   bool
 }
 
-func start(executable string, host func(string, string) (string, error), browser contracts.BrowserAgentHost, args ...string) (*Client, error) {
-	cmd := exec.Command(executable, args...)
-	leaveTerminal(cmd)
-	cmd.Stderr = os.Stderr
-	input, err := cmd.StdinPipe()
-	if err != nil {
-		return nil, err
-	}
-	output, err := cmd.StdoutPipe()
-	if err != nil {
-		_ = input.Close()
-		return nil, err
-	}
-	type hostPipe struct {
-		childIn, childOut, hostIn, hostOut *os.File
-		serve                              func(io.ReadCloser, io.WriteCloser)
-	}
-	var pipes []hostPipe
-	connect := func(flag string, serve func(io.ReadCloser, io.WriteCloser)) error {
-		childIn, hostOut, err := os.Pipe()
-		if err != nil {
-			return err
-		}
-		hostIn, childOut, err := os.Pipe()
-		if err != nil {
-			_ = childIn.Close()
-			_ = hostOut.Close()
-			return err
-		}
-		pipes = append(pipes, hostPipe{childIn, childOut, hostIn, hostOut, serve})
-		return attachHostPipe(cmd, flag, childIn, childOut)
-	}
-	if host != nil {
-		err = connect("mcp-host", func(in io.ReadCloser, out io.WriteCloser) { mcphost.Serve(in, out, host) })
-	}
-	if err == nil && browser != nil {
-		err = connect("browser-host", func(in io.ReadCloser, out io.WriteCloser) { mcphost.ServeBrowser(in, out, browser) })
-	}
-	if err == nil {
-		err = cmd.Start()
-	}
-	for _, pipe := range pipes {
-		_ = pipe.childIn.Close()
-		_ = pipe.childOut.Close()
-		if err == nil {
-			go pipe.serve(pipe.hostIn, pipe.hostOut)
-		} else {
-			_ = pipe.hostIn.Close()
-			_ = pipe.hostOut.Close()
-		}
-	}
-	if err != nil {
-		_ = input.Close()
-		_ = output.Close()
-		return nil, err
-	}
-	c := &Client{cmd: cmd, input: input, pending: make(map[string]chan reply), done: make(chan struct{}), stopped: make(chan struct{}), writeGate: make(chan struct{}, 1)}
+// connectionGrace is how long a lost connection waits for the Runtime's exit
+// status before the client gives up on it.
+const connectionGrace = 2 * time.Second
+
+// newClient talks to process over input and output.
+func newClient(input io.WriteCloser, output io.Reader, process *runtimeProcess) *Client {
+	c := &Client{process: process, input: input, pending: make(map[string]chan reply), done: make(chan struct{}), stopped: make(chan struct{}), writeGate: make(chan struct{}, 1)}
 	c.writeGate <- struct{}{}
 	c.eventWake = make(chan struct{}, 1)
 	go c.dispatchEvents()
 	go func() {
 		err := c.read(output)
-		if err != nil {
-			_ = cmd.Process.Kill()
-		}
-		waitErr := cmd.Wait()
-		if err == nil {
-			err = waitErr
-			var exited *exec.ExitError
-			if errors.As(waitErr, &exited) {
-				if storageErr := contracts.RuntimeStorageStartupError(exited.ExitCode()); storageErr != nil {
-					err = storageErr
-				}
+		select {
+		case <-process.exited:
+			if failure := contracts.RuntimeStorageStartupError(process.exitCode()); err == nil && failure != nil {
+				err = failure
 			}
+		case <-time.After(connectionGrace):
 		}
 		if err == nil {
 			err = io.EOF
@@ -123,7 +67,7 @@ func start(executable string, host func(string, string) (string, error), browser
 		c.fail(err)
 		close(c.done)
 	}()
-	return c, nil
+	return c
 }
 
 func (c *Client) read(output io.Reader) error {
@@ -215,7 +159,7 @@ func (c *Client) RequestWrite(ctx context.Context, method string, params any, re
 	if err == nil {
 		err = wait(result)
 	}
-	if err != nil && c.cmd != nil {
+	if err != nil && c.process != nil {
 		select {
 		case <-c.stopped:
 			<-c.done
@@ -369,10 +313,32 @@ func (c *Client) write(ctx context.Context, request contracts.Request, frameTime
 	}
 }
 
-// Close requests EOF shutdown and bounds teardown if the child stops responding.
-func (c *Client) Close() {
+// sendStop asks the Runtime to end once accepted requests have settled.
+func (c *Client) sendStop() error {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	return c.write(ctx, contracts.Request{Kind: "request", ID: uuid.NewString(), Method: "runtime.stop", Params: json.RawMessage("{}")}, 0)
+}
+
+// Done closes when the connection is gone for good.
+func (c *Client) Done() <-chan struct{} { return c.done }
+
+// SetKeepRunning tells the Runtime whether to go on when no desktop is
+// connected and no Chat is at work.
+func (c *Client) SetKeepRunning(ctx context.Context, keep bool) error {
+	return c.Request(ctx, "runtime.background", contracts.RuntimeBackground{KeepRunning: keep}, nil)
+}
+
+// Close ends the Runtime and bounds teardown if it stops responding.
+func (c *Client) Close() { c.end(true) }
+
+// Detach disconnects and leaves the Runtime running.
+func (c *Client) Detach() { c.end(false) }
+
+func (c *Client) end(stop bool) {
 	if c.supervisor != nil {
 		c.closeOnce.Do(func() {
+			c.supervisor.detach.Store(!stop)
 			c.supervisor.cancel()
 			c.supervisor.connection.Close()
 			close(c.stopped)
@@ -381,13 +347,20 @@ func (c *Client) Close() {
 		return
 	}
 	c.closeOnce.Do(func() {
+		if stop && c.requestStop != nil {
+			_ = c.requestStop()
+		}
 		c.fail(errors.New("runtime client closed"))
 		_ = c.input.Close()
-		select {
-		case <-c.done:
-		case <-time.After(3 * time.Second):
-			_ = c.cmd.Process.Kill()
-			<-c.done
+		if !stop {
+			return
 		}
+		select {
+		case <-c.process.exited:
+		case <-time.After(3 * time.Second):
+			_ = c.process.kill()
+			<-c.process.exited
+		}
+		<-c.done
 	})
 }

@@ -304,7 +304,7 @@ func (r *ChatResources) tasks(ctx context.Context, worktree string, owner chatOw
 	native := map[string]string{}
 	var result []c.ChatService
 	for _, row := range table {
-		if row.pid <= 1 || row.pid == r.web.runtimePID || row.pid == r.web.desktopPID || roots[row.pid] != nil || ownProvider(row.pid) {
+		if row.pid <= 1 || row.pid == r.web.runtimePID || row.pid == r.web.desktop.PID() || roots[row.pid] != nil || ownProvider(row.pid) {
 			continue
 		}
 		origin := readServiceOrigin(processEnvironment(row.pid))
@@ -589,7 +589,7 @@ func (m *WebServerMonitor) stopServices(ctx context.Context, ids []string) error
 		pidText, startText, _ := strings.Cut(id, ":")
 		pid, _ := strconv.Atoi(pidText)
 		start, _ := strconv.ParseInt(startText, 10, 64)
-		if pid <= 1 || start == 0 || pid == m.runtimePID || pid == m.desktopPID || roots[pid] != nil && !replacesShell(pid) || ownProvider(pid) {
+		if pid <= 1 || start == 0 || pid == m.runtimePID || pid == m.desktop.PID() || roots[pid] != nil && !replacesShell(pid) || ownProvider(pid) {
 			return errors.New("unknown service")
 		}
 		if !(serviceProcess{pid, start}).alive() {
@@ -668,7 +668,7 @@ func (m *WebServerMonitor) serviceCommand(pid int, rows map[int]processRow, root
 	command := pid
 	for range 64 {
 		parent := rows[pid].ppid
-		if parent <= 1 || parent == m.runtimePID || parent == m.desktopPID || roots[parent] != nil || ownProvider(parent) {
+		if parent <= 1 || parent == m.runtimePID || parent == m.desktop.PID() || roots[parent] != nil || ownProvider(parent) {
 			return command
 		}
 		// An agent in a Terminal carries the Terminal's marker too.

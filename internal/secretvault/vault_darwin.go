@@ -1,6 +1,6 @@
 //go:build darwin && cgo
 
-package platform
+package secretvault
 
 /*
 #cgo LDFLAGS: -framework Security -framework CoreFoundation
@@ -59,7 +59,7 @@ import (
 	"unsafe"
 )
 
-func mcpVaultKey(_ string, service string, create bool) ([]byte, error) {
+func systemKey(_ string, service string, create bool) ([]byte, error) {
 	name := C.CString(service)
 	defer C.free(unsafe.Pointer(name))
 	var login *C.char
@@ -95,4 +95,4 @@ func mcpKeychainPath() string {
 	return ""
 }
 
-func mcpKeyringPresent() error { return nil }
+func systemPresent() error { return nil }

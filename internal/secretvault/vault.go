@@ -1,4 +1,6 @@
-package platform
+// Package secretvault seals secrets with a key that the operating system's
+// protected store keeps.
+package secretvault
 
 import (
 	"crypto/aes"
@@ -21,25 +23,25 @@ const (
 	mcpLocalKeyFile    = "mcp-local.key"
 )
 
-// errMcpKeyringAbsent marks a system with no keyring service at all. Only
+// ErrAbsent marks a system with no keyring service at all. Only
 // then are secrets sealed with the local key file: any other keyring failure
 // must not make a new key, or what the old key sealed could not be opened.
-var errMcpKeyringAbsent = errors.New("MCP keyring service is absent")
+var ErrAbsent = errors.New("MCP keyring service is absent")
 
-// mcpKeyring is the host's protected key store. key returns the vault key,
-// creating it when asked; present reports whether the store exists, without
-// prompting the user.
-type mcpKeyring struct {
-	key     func(root, service string, create bool) ([]byte, error)
-	present func() error
+// Keyring is a protected store of the vault key. Key returns it, creating it
+// when asked. Present reports whether the store exists, without prompting the
+// user.
+type Keyring struct {
+	Key     func(root, service string, create bool) ([]byte, error)
+	Present func() error
 }
 
-// NewMcpVault returns the native host's private storage and browser dispatch.
-func NewMcpVault(root string, browser func(string) error) func(string, string) (string, error) {
-	return newMcpVault(root, browser, mcpKeyring{key: mcpVaultKey, present: mcpKeyringPresent})
-}
+// System returns the store of the operating system.
+func System() Keyring { return Keyring{Key: systemKey, Present: systemPresent} }
 
-func newMcpVault(root string, browser func(string) error, keyring mcpKeyring) func(string, string) (string, error) {
+// New returns the vault of the data directory root, which seals and opens
+// secrets and opens sign-in pages with browser.
+func New(root string, browser func(string) error, keyring Keyring) func(string, string) (string, error) {
 	if canonical, err := filepath.EvalSymlinks(root); err == nil {
 		root = canonical
 	}
@@ -60,15 +62,24 @@ func newMcpVault(root string, browser func(string) error, keyring mcpKeyring) fu
 			return "", browser(address.String())
 		case "status":
 			// Where new secrets are sealed: the keyring, the local key file, or nowhere.
-			switch err := keyring.present(); {
+			switch err := keyring.Present(); {
 			case err == nil:
 				return "keyring", nil
-			case errors.Is(err, errMcpKeyringAbsent):
+			case errors.Is(err, ErrAbsent):
 				return "local", nil
 			default:
 				log.Print(err)
 				return "unavailable", nil
 			}
+		case "key":
+			// For the Runtime, which may not read what the desktop stored.
+			key, err := keyring.Key(root, service, value == "create")
+			if err != nil {
+				log.Print(err)
+				return "", denied
+			}
+			defer clear(key)
+			return base64.StdEncoding.EncodeToString(key), nil
 		case "encrypt", "decrypt":
 		default:
 			return "", denied
@@ -78,8 +89,8 @@ func newMcpVault(root string, browser func(string) error, keyring mcpKeyring) fu
 		envelope := mcpKeyringEnvelope
 		switch {
 		case operation == "encrypt":
-			key, err = keyring.key(root, service, true)
-			if errors.Is(err, errMcpKeyringAbsent) {
+			key, err = keyring.Key(root, service, true)
+			if errors.Is(err, ErrAbsent) {
 				envelope = mcpLocalEnvelope
 				key, err = mcpLocalKey(root, true)
 			}
@@ -87,7 +98,7 @@ func newMcpVault(root string, browser func(string) error, keyring mcpKeyring) fu
 			envelope = mcpLocalEnvelope
 			key, err = mcpLocalKey(root, false)
 		case strings.HasPrefix(value, mcpKeyringEnvelope):
-			key, err = keyring.key(root, service, false)
+			key, err = keyring.Key(root, service, false)
 		default:
 			return "", denied
 		}

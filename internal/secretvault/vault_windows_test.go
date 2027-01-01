@@ -1,4 +1,4 @@
-package platform
+package secretvault
 
 import (
 	"bytes"
@@ -16,7 +16,7 @@ func TestWindowsMcpVaultKeepsOneKey(t *testing.T) {
 	keys := make([][]byte, 8)
 	for i := range keys {
 		wait.Go(func() {
-			key, err := mcpVaultKey(root, "hearth", true)
+			key, err := systemKey(root, "hearth", true)
 			if err != nil {
 				t.Error(err)
 			}
@@ -39,8 +39,8 @@ func TestWindowsMcpVaultKeepsOneKey(t *testing.T) {
 
 	// A vault seals its key for its own service, so it needs its own folder.
 	root = t.TempDir()
-	sealed := vaultCall(t, NewMcpVault(root, nil), "encrypt", "token")
-	if opened := vaultCall(t, NewMcpVault(root, nil), "decrypt", sealed); opened != "token" {
+	sealed := vaultCall(t, New(root, nil, System()), "encrypt", "token")
+	if opened := vaultCall(t, New(root, nil, System()), "decrypt", sealed); opened != "token" {
 		t.Fatalf("the secret opened as %q after a restart", opened)
 	}
 }
@@ -50,7 +50,7 @@ func TestWindowsMcpVaultKeepsOneKey(t *testing.T) {
 func TestWindowsMcpVaultNeverReplacesAnUnreadableKey(t *testing.T) {
 	root := t.TempDir()
 	path := filepath.Join(root, "mcp.key")
-	if _, err := mcpVaultKey(root, "another service", true); err != nil {
+	if _, err := systemKey(root, "another service", true); err != nil {
 		t.Fatal(err)
 	}
 	foreign, err := os.ReadFile(path)
@@ -61,7 +61,7 @@ func TestWindowsMcpVaultNeverReplacesAnUnreadableKey(t *testing.T) {
 		if err := os.WriteFile(path, content, 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := NewMcpVault(root, nil)("encrypt", "token"); err == nil {
+		if _, err := New(root, nil, System())("encrypt", "token"); err == nil {
 			t.Errorf("%s key was accepted", name)
 		}
 		if kept, err := os.ReadFile(path); err != nil || !bytes.Equal(kept, content) {

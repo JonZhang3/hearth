@@ -38,14 +38,16 @@ func (d *desktop) settingsProviderBadge(ctx *n.Context, kind, name, disabledDesc
 }
 
 type settingsView struct {
-	ssh       sshSettingsView
-	skills    skillSettingsView
-	mcp       mcpSettingsView
-	plugins   pluginSettingsView
-	shortcuts shortcutSettings
-	source    sourceSettings
-	providers providerSettingsView
-	projects  projectSettingsView
+	// openAtLogin is what the system said when Settings opened.
+	openAtLogin bool
+	ssh         sshSettingsView
+	skills      skillSettingsView
+	mcp         mcpSettingsView
+	plugins     pluginSettingsView
+	shortcuts   shortcutSettings
+	source      sourceSettings
+	providers   providerSettingsView
+	projects    projectSettingsView
 	// projectSaves are the running saves of Project names and icons, by Project ID.
 	projectSaves                       map[string]*projectSave
 	layoutEvidencePath, layoutEvidence string
@@ -152,6 +154,7 @@ func (d *desktop) reloadPreferences() {
 }
 
 func (d *desktop) applyReloadedPreferences() {
+	d.sendKeepRunning()
 	d.syncShortcutPreferences()
 	if power := d.preferences.Current.Power; d.power.service != nil && power != d.power.status.Preferences {
 		d.updatePower(c.PowerPreferencesPatch{PreventSleep: &power.PreventSleep, KeepAwakeOnLidClose: &power.KeepAwakeOnLidClose})
@@ -171,6 +174,8 @@ func (d *desktop) showSettings(ctx *n.Context) {
 	d.settings.ssh.loaded = false
 	// Provider settings may have been edited in config.toml meanwhile.
 	d.loadProviderSettings()
+	// The system's own settings can turn it off as well.
+	d.settings.openAtLogin = mygo.App.OpenAtLogin()
 	if d.settings.section == "notifications" {
 		d.settings.notificationInitialized = false
 	}
@@ -877,8 +882,9 @@ func (d *desktop) settingRows() []settingRow {
 	}}}
 	rows = append(rows, d.generalAutoSaveRows()...)
 	rows = append(rows, d.externalApplicationRow())
-	rows = append(rows, d.powerRows()...)
 	rows = append(rows, d.applicationUpdateRow())
+	rows = append(rows, d.backgroundRows()...)
+	rows = append(rows, d.powerRows()...)
 	rows = append(rows, d.notificationRows()...)
 	rows = append(rows, settingRow{id: "git-default-diff-layout", section: "git", label: tr.SettingsGitSourceControlDefaultDiffLayoutTitle(), description: tr.SettingsGitSourceControlDefaultDiffLayoutDescription(), control: func(ctx *n.Context) {
 		d.preferenceChoice(ctx, d.preferences.Current.DefaultDiffLayout, tr.SettingsGitSourceControlDefaultDiffLayoutTitle(), []u.SelectOption{{Value: "side-by-side", Label: tr.SettingsGitSourceControlSideBySide(), Icon: "LayoutTwoColumnIcon"}, {Value: "inline", Label: tr.SettingsGitSourceControlInline(), Icon: "LayoutTwoRowIcon"}}, func(p *app.Preferences, value string) { p.DefaultDiffLayout = value })

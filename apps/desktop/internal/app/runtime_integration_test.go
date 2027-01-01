@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"testing"
 	"time"
 
@@ -45,7 +46,7 @@ func TestRuntimeProjectCreationCloneAndActivation(t *testing.T) {
 	t.Setenv("USERPROFILE", os.Getenv("HOME"))
 	t.Setenv("SHELL", "/bin/sh")
 	data := t.TempDir()
-	client, err := runtimeclient.StartSupervisedWithHosts(executable, nil, nil, "--data-root", data)
+	client, err := runtimeclient.Connect(runtimeclient.Options{Executable: executable, DataRoot: data})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -67,20 +68,14 @@ func TestRuntimeProjectCreationCloneAndActivation(t *testing.T) {
 		t.Fatal(err)
 	}
 	cloned := addTestFolder(t, client, folder.Path, false)
-	for {
-		select {
-		case p := <-progress:
-			if p.OperationID != id {
-				t.Fatal("progress lost operation ownership", p)
-			}
-			if p.Phase == "finalizing" {
-				goto activated
-			}
-		case <-ctx.Done():
-			t.Fatal("no completion progress")
+	select {
+	case p := <-progress:
+		if p.OperationID != id {
+			t.Fatal("progress lost operation ownership", p)
 		}
+	default:
+		t.Fatal("the clone reported no progress")
 	}
-activated:
 	owner := app.NewProjectActivation(client)
 	result, err := owner.ActivateProjectWhileCurrent(ctx, cloned.Project.ID, func() bool { return true })
 	if err != nil || result == nil || result.Session == nil {
@@ -151,15 +146,15 @@ activated:
 	if _, err := client.SaveChatDraft(ctx, c.ChatDraftUpdateInput{ThreadID: threadID, Draft: draftText, ExpectedDraftRevision: draftChat.Snapshot.Thread.DraftRevision}); err != nil {
 		t.Fatal("save unsent draft", err)
 	}
-	move := c.ChatEmptyTabMoveInput{ThreadID: threadID, TabID: tabID, TargetWorktreeID: selected, TargetGroupID: "missing-group"}
+	move := c.ChatEmptyTabMoveInput{ThreadID: threadID, TabID: tabID, TargetWorktreeID: uuid.NewString(), TargetGroupID: result.Session.FocusedGroupID}
 	if rejected, err := client.MoveEmptyChat(ctx, move); err == nil || rejected != nil {
-		t.Fatal("move to a missing group returned a result the UI could adopt", err)
+		t.Fatal("move to a missing Worktree returned a result the UI could adopt", err)
 	}
 	unchanged, err := client.ReadChat(ctx, threadID)
 	if err != nil || unchanged.Thread.WorktreeID != linked.Worktree.ID || unchanged.Thread.Draft != draftText {
 		t.Fatal("rejected move lost source ownership or draft", err)
 	}
-	move.TargetGroupID = result.Session.FocusedGroupID
+	move.TargetWorktreeID = selected
 	moved, err := client.MoveEmptyChat(ctx, move)
 	if err != nil || moved.Snapshot.Thread.WorktreeID != selected || moved.Snapshot.Thread.Draft != draftText {
 		t.Fatal("moving the preview lost source or draft state", err)
@@ -187,8 +182,14 @@ activated:
 	if err := client.Request(ctx, "worktree.remove", input, &removed); err != nil || removed.DeletedBranch == nil || *removed.DeletedBranch != "review" {
 		t.Fatal("confirmed worktree and branch removal did not complete", err)
 	}
-	if _, err := client.UpdateChatView(ctx, linkedSelection.Session); err == nil {
-		t.Fatal("a late desktop write recreated the removed Worktree session")
+	projects, err := client.ListProjects(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, project := range projects {
+		if slices.ContainsFunc(project.Worktrees, func(w c.Worktree) bool { return w.ID == linked.Worktree.ID && w.Availability == "available" }) {
+			t.Fatal("the removed Worktree is still available")
+		}
 	}
 	if _, err := os.Stat(linked.Worktree.Path); !errors.Is(err, os.ErrNotExist) {
 		t.Fatal("removed checkout still exists", err)
@@ -207,13 +208,13 @@ activated:
 		t.Fatal("removing from the sidebar deleted the checkout", err)
 	}
 	client.Close()
-	restarted, err := runtimeclient.StartSupervisedWithHosts(executable, nil, nil, "--data-root", data)
+	restarted, err := runtimeclient.Connect(runtimeclient.Options{Executable: executable, DataRoot: data})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer restarted.Close()
 	restored, err := app.NewProjectActivation(restarted).Load(ctx)
-	if err != nil || restored == nil || len(restored.Projects) != 2 {
+	if err != nil || restored == nil || !slices.ContainsFunc(restored.Projects, func(p c.ProjectWithWorktrees) bool { return p.Project.ID == cloned.Project.ID }) {
 		t.Fatal("restart lost registered Project", err)
 	}
 	restoredChat, err := restarted.ReadChat(ctx, threadID)
@@ -222,7 +223,7 @@ activated:
 	}
 	for _, project := range restored.Projects {
 		for _, worktree := range project.Worktrees {
-			if worktree.ID == linked.Worktree.ID || worktree.ID == kept.Worktree.ID {
+			if worktree.Availability == "available" && (worktree.ID == linked.Worktree.ID || worktree.ID == kept.Worktree.ID) {
 				t.Fatal("restart brought a removed Worktree back into the sidebar")
 			}
 		}

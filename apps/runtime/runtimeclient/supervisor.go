@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"runtime"
+	"sync/atomic"
 	"time"
 
 	c "github.com/JonZhang3/hearth/internal/contracts"
@@ -29,9 +29,10 @@ type clientSupervisor struct {
 	forwarding *Client // guarded by the parent Client's mutex
 	management ResourceManagementQueue
 	cancel     context.CancelFunc
+	detach     atomic.Bool // Leave the Runtime running when the client ends.
 }
 
-// RestartRuntime shuts down only the currently supervised child and lets the
+// RestartRuntime ends only the Runtime this client uses and lets the
 // existing reconnect loop publish and resubscribe the replacement.
 func (c *Client) RestartRuntime(ctx context.Context, beforeStop func() error) (RestartResult, error) {
 	if c.supervisor == nil {
@@ -57,10 +58,6 @@ func (c *Client) restartRuntime(ctx context.Context, beforeStop func() error) (R
 	captured, err := child.CaptureRestartChild()
 	if err != nil {
 		return RestartResult{}, err
-	}
-	if runtime.GOOS == "windows" {
-		// Windows uses the same orderly EOF shutdown as Client.Close.
-		captured.Stop = child.input.Close
 	}
 	owns := func() bool {
 		c.mu.Lock()
@@ -104,7 +101,7 @@ func (c *Client) restartRuntime(ctx context.Context, beforeStop func() error) (R
 		},
 		ForceKill: func(ctx context.Context, _ int) error { return force(ctx, owns) },
 		Quitting:  quitting,
-		// The supervisor starts replacements only after child.done.
+		// The supervisor starts the replacement once the connection is gone.
 		Start: func() error { return nil },
 		Ready: func(ctx context.Context) (string, error) {
 			replacement, err := connection.requireReplacement(ctx, child)
@@ -123,13 +120,6 @@ func (c *Client) restartRuntime(ctx context.Context, beforeStop func() error) (R
 	})
 }
 
-// StartSupervisedWithHosts gives the Runtime independent private host channels.
-func StartSupervisedWithHosts(executable string, vault func(string, string) (string, error), browser c.BrowserAgentHost, args ...string) (*Client, error) {
-	return startSupervisedClient(func() (*Client, error) {
-		return start(executable, vault, browser, args...)
-	}, productionSupervisorTiming)
-}
-
 // EndOpening lets a Runtime started with --await-opening start programs.
 func (client *Client) EndOpening(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
@@ -145,7 +135,7 @@ func waitRuntimeReady(ctx context.Context, child *Client, timeout time.Duration)
 	if err := child.Request(deadline, "runtime.ready", struct{}{}, &ready); err != nil {
 		child.Close()
 		// A closed stdin can reject the write before the process exit arrives.
-		if failure := c.RuntimeStorageStartupError(child.cmd.ProcessState.ExitCode()); failure != nil {
+		if failure := c.RuntimeStorageStartupError(child.process.exitCode()); failure != nil {
 			return failure
 		}
 		if errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
@@ -213,12 +203,12 @@ func startSupervisedClient(start func() (*Client, error), timing supervisorTimin
 			select {
 			case <-client.stopped:
 				detach()
-				child.Close()
+				child.end(!client.supervisor.detach.Load())
 				return
 			case <-child.done:
 				detach()
 				connection.Disconnect(child)
-				if failure := c.RuntimeStorageStartupError(child.cmd.ProcessState.ExitCode()); failure != nil && reportFailure(failure) {
+				if failure := c.RuntimeStorageStartupError(child.process.exitCode()); failure != nil && reportFailure(failure) {
 					return
 				}
 			}

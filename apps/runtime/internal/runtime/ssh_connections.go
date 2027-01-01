@@ -99,11 +99,14 @@ func (m *SSHConnectionManager) OnRestored(receive func(string)) { m.restored = r
 // first connection.
 func (m *SSHConnectionManager) RenewHostKeysWith(renewal SSHHostKeyRenewal) { m.renewal = renewal }
 
-// AskWhile cancels every question once desktop, the stream its requests come
-// on, ends. Nobody can answer then, and the Runtime exits only after the
-// requests it accepted settle.
+// SetAttended tells whether a desktop can answer the questions of SSH.
+func (m *SSHConnectionManager) SetAttended(attended bool) { m.prompts.SetAttended(attended) }
+
+// AskWhile lets SSH ask questions until desktop, the stream its requests come
+// on, ends. Nobody can answer then, and the requests it sent would wait.
 func (m *SSHConnectionManager) AskWhile(desktop io.ReadCloser) io.ReadCloser {
-	return sshAskingInput{desktop, m.prompts.Close}
+	m.SetAttended(true)
+	return sshAskingInput{desktop, func() { m.SetAttended(false) }}
 }
 
 type sshAskingInput struct {

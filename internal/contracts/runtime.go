@@ -34,12 +34,25 @@ type Response struct {
 // MaxRPCFrameBytes admits the source 50 MiB file limit after worst-case JSON escaping.
 const MaxRPCFrameBytes = 320 * 1024 * 1024
 
+// RuntimeExitInUse ends a Runtime whose data directory another one owns.
+const RuntimeExitInUse = 69
+
 // Runtime startup exit statuses identify storage failures before RPC is available.
 const (
 	RuntimeExitStorageVersion     = 70
 	RuntimeExitStorageCorrupt     = 71
 	RuntimeExitStorageUnavailable = 72
 )
+
+// RuntimeActivity is what quitting the Runtime would stop.
+type RuntimeActivity struct {
+	Chats int `json:"chats"`
+}
+
+// RuntimeBackground tells a Runtime whether to go on without a desktop.
+type RuntimeBackground struct {
+	KeepRunning bool `json:"keepRunning"`
+}
 
 // RuntimeStorageStartupError translates storage startup status for desktop callers.
 func RuntimeStorageStartupError(status int) *RuntimeError {

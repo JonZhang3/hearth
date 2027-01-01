@@ -31,12 +31,14 @@ type pendingSSHQuestion struct {
 // and explicit operation scopes. The SSH connection manager must close a scope
 // when its connection is replaced or detached; scopes never transfer ownership.
 type SSHPromptManager struct {
-	mu      sync.Mutex
-	events  *RuntimeEventBus
-	closed  bool
-	scopes  map[*SSHAuthenticationScope]bool
-	pending []*pendingSSHQuestion
-	effects effectQueue
+	mu     sync.Mutex
+	events *RuntimeEventBus
+	closed bool
+	// unattended is true while no desktop can show a question.
+	unattended bool
+	scopes     map[*SSHAuthenticationScope]bool
+	pending    []*pendingSSHQuestion
+	effects    effectQueue
 }
 type SSHAuthenticationScope struct {
 	manager          *SSHPromptManager
@@ -73,6 +75,10 @@ func (s *SSHAuthenticationScope) Ask(question SSHQuestion) (<-chan SSHAnswerResu
 	if m.closed || !m.scopes[s] {
 		m.mu.Unlock()
 		return nil, sshPromptError("SSH_CONNECTION_STALE", "This SSH connection attempt is no longer current.")
+	}
+	if m.unattended {
+		m.mu.Unlock()
+		return nil, sshPromptError("SSH_AUTHENTICATION_CANCELED", "The SSH host asks a question. Open Hearth to answer it.")
 	}
 	if len(m.pending) >= 16 {
 		m.mu.Unlock()
@@ -198,14 +204,30 @@ func (s *SSHAuthenticationScope) Close() {
 	m.mu.Unlock()
 	m.drain()
 }
+
+// SetAttended tells whether a desktop can show questions. Those that wait when
+// the last one leaves are canceled, as nobody can answer them.
+func (m *SSHPromptManager) SetAttended(attended bool) {
+	m.mu.Lock()
+	m.unattended = !attended
+	if m.unattended {
+		m.cancelPendingLocked()
+	}
+	m.mu.Unlock()
+	m.drain()
+}
+
+func (m *SSHPromptManager) cancelPendingLocked() {
+	for _, entry := range append([]*pendingSSHQuestion(nil), m.pending...) {
+		m.finishLocked(entry, SSHAnswerResult{Err: sshPromptError("SSH_AUTHENTICATION_CANCELED", "SSH connection detached.")})
+	}
+}
+
 func (m *SSHPromptManager) Close() {
 	m.mu.Lock()
 	m.closed = true
 	clear(m.scopes)
-	pending := append([]*pendingSSHQuestion(nil), m.pending...)
-	for _, entry := range pending {
-		m.finishLocked(entry, SSHAnswerResult{Err: sshPromptError("SSH_AUTHENTICATION_CANCELED", "SSH connection detached.")})
-	}
+	m.cancelPendingLocked()
 	m.mu.Unlock()
 	m.drain()
 }

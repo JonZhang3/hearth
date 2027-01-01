@@ -43,8 +43,16 @@ if [ "$1" = configure ] && [ "$(cat /proc/sys/kernel/apparmor_restrict_unprivile
   if [ "$(readlink "$profile" || true)" = "$source" ] && [ ! -e /etc/apparmor.d/disable/hearth-cef ]; then apparmor_parser -r "$profile"; fi
 fi
 `,
+		// A Runtime that goes on in the background would outlive its program.
 		"prerm": `#!/bin/sh
 set -eu
+if [ "$1" = remove ]; then
+  for process in /proc/[0-9]*; do
+    case "$(readlink "$process/exe" || true)" in
+      /opt/hearth/hearth|/opt/hearth/hearth-runtime) kill "${process#/proc/}" 2>/dev/null || true ;;
+    esac
+  done
+fi
 profile=/etc/apparmor.d/hearth-cef
 if [ "$1" = remove ] && [ "$(readlink "$profile" || true)" = /opt/hearth/cef/hearth-cef.apparmor ]; then
   if command -v apparmor_parser >/dev/null; then apparmor_parser -R "$profile" 2>/dev/null || true; fi

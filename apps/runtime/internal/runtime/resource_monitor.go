@@ -55,14 +55,15 @@ func (o resourceProcessOwner) retainsDetachedProcess() bool {
 // ResourceMonitor samples only on demand. The Runtime owns the sweep, so a
 // canceled window request cannot cancel a sample another window is waiting for.
 type ResourceMonitor struct {
-	ctx                    context.Context
-	cancel                 context.CancelFunc
-	instance, platform     string
-	desktopPID, runtimePID int
-	read                   func(context.Context) ([]processes.Sample, error)
-	beginFootprint         func() func(processes.Sample) *float64
-	projects               func() ([]c.ProjectWithWorktrees, error)
-	roots                  func() map[int]*worktreeProcess
+	ctx                context.Context
+	cancel             context.CancelFunc
+	instance, platform string
+	desktop            *DesktopProcess
+	runtimePID         int
+	read               func(context.Context) ([]processes.Sample, error)
+	beginFootprint     func() func(processes.Sample) *float64
+	projects           func() ([]c.ProjectWithWorktrees, error)
+	roots              func() map[int]*worktreeProcess
 	// services are the commands Chats' agents started that listen. It looks
 	// for new ones when sweep is set.
 	services func(ctx context.Context, sweep bool) map[int]*worktreeProcess
@@ -84,11 +85,11 @@ type ResourceMonitor struct {
 }
 
 // NewResourceMonitor binds sampling to one local Runtime instance.
-func NewResourceMonitor(ctx context.Context, instance string, desktopPID int, storage *SQLiteStorage, resources *WorktreeResources) *ResourceMonitor {
+func NewResourceMonitor(ctx context.Context, instance string, desktop *DesktopProcess, storage *SQLiteStorage, resources *WorktreeResources) *ResourceMonitor {
 	ctx, cancel := context.WithCancel(ctx)
 	return &ResourceMonitor{
 		ctx: ctx, cancel: cancel, instance: instance, platform: goruntime.GOOS,
-		desktopPID: desktopPID, runtimePID: os.Getpid(), read: processes.Read,
+		desktop: desktop, runtimePID: os.Getpid(), read: processes.Read,
 		projects: storage.ListProjects, roots: resources.processRoots, now: time.Now,
 		childStart: processes.ChildStartMicros, beginFootprint: processes.BeginFootprintSweep,
 		chatTitle: storage.chatTitle, command: commandName,
@@ -333,6 +334,7 @@ func (m *ResourceMonitor) summarize(at time.Time, rows []processes.Sample, proje
 		}
 	}
 
+	desktopPID := m.desktop.PID()
 	byPID := make(map[int]processes.Sample, len(rows))
 	children := make(map[int][]int)
 	browserStarts := make(map[int]int64)
@@ -340,9 +342,9 @@ func (m *ResourceMonitor) summarize(at time.Time, rows []processes.Sample, proje
 		if _, duplicate := byPID[row.PID]; duplicate {
 			continue
 		}
-		if m.desktopPID > 0 && row.ParentPID == m.desktopPID && m.childStart != nil &&
+		if desktopPID > 0 && row.ParentPID == desktopPID && m.childStart != nil &&
 			strings.HasPrefix(strings.ToLower(row.Name), "hearth helper") {
-			if started := m.childStart(row.PID, m.desktopPID); started > 0 {
+			if started := m.childStart(row.PID, desktopPID); started > 0 {
 				// ps reports lstart to the second. The kernel identity also
 				// keeps the CPU baseline correct when a renderer PID is reused.
 				browserStarts[row.PID] = started
@@ -352,18 +354,18 @@ func (m *ResourceMonitor) summarize(at time.Time, rows []processes.Sample, proje
 		byPID[row.PID] = row
 		children[row.ParentPID] = append(children[row.ParentPID], row.PID)
 	}
-	runtimeRow, found := byPID[m.runtimePID]
+	_, found := byPID[m.runtimePID]
 	if !found {
 		return m.failed(renderers)
 	}
 
 	shared := resourceProcessOwner{count: true}
 	explicit := map[int]resourceProcessOwner{m.runtimePID: shared}
-	if m.desktopPID > 0 {
-		if _, ok := byPID[m.desktopPID]; !ok || runtimeRow.ParentPID != m.desktopPID {
-			return m.failed(renderers)
+	if desktopPID > 0 {
+		// A desktop that has just quit is no longer part of Hearth's usage.
+		if _, ok := byPID[desktopPID]; ok {
+			explicit[desktopPID] = shared
 		}
-		explicit[m.desktopPID] = shared
 	}
 	pinned := make(map[*worktreeProcess]resourceProcessIdentity, len(after))
 	for pid, owner := range after {
@@ -469,7 +471,7 @@ func (m *ResourceMonitor) summarize(at time.Time, rows []processes.Sample, proje
 							sharedSources[effective.source] = group
 						}
 						group.add(usage)
-					case row.PID == m.desktopPID:
+					case row.PID == desktopPID:
 						mainUsage.add(usage)
 					default:
 						otherUsage.add(usage)
@@ -588,7 +590,8 @@ func (m *ResourceMonitor) summarize(at time.Time, rows []processes.Sample, proje
 
 func (m *ResourceMonitor) portableRendererPIDs(byPID map[int]processes.Sample, children map[int][]int, renderers []c.BrowserRendererUsage) map[string]int {
 	portable := map[string]int{}
-	if m.desktopPID <= 0 || (m.platform != "linux" && m.platform != "windows") || len(renderers) == 0 {
+	desktopPID := m.desktop.PID()
+	if desktopPID <= 0 || (m.platform != "linux" && m.platform != "windows") || len(renderers) == 0 {
 		return nil
 	}
 
@@ -599,7 +602,7 @@ func (m *ResourceMonitor) portableRendererPIDs(byPID map[int]processes.Sample, c
 		hostName += ".exe"
 	}
 	var pending []int
-	for _, pid := range children[m.desktopPID] {
+	for _, pid := range children[desktopPID] {
 		if strings.EqualFold(byPID[pid].Name, hostName) {
 			pending = append(pending, children[pid]...)
 		}

@@ -1,6 +1,6 @@
 //go:build linux
 
-package platform
+package secretvault
 
 import (
 	"bytes"
@@ -41,13 +41,13 @@ func TestMcpVaultKeyringKeepsKeysAcrossSecretToolBuilds(t *testing.T) {
 	if output, err := store.CombinedOutput(); err != nil {
 		t.Fatalf("secret-tool store: %v %s", err, output)
 	}
-	key, err := mcpVaultKey("", service, false)
+	key, err := systemKey("", service, false)
 	if err != nil || !bytes.Equal(key, stored) {
 		t.Fatalf("key stored by secret-tool read as %x: %v", key, err)
 	}
 
 	created := service + " created"
-	key, err = mcpVaultKey("", created, true)
+	key, err = systemKey("", created, true)
 	if err != nil || len(key) != 32 {
 		t.Fatalf("could not create a key: %v", err)
 	}
@@ -58,7 +58,7 @@ func TestMcpVaultKeyringKeepsKeysAcrossSecretToolBuilds(t *testing.T) {
 	if found, _ := base64.StdEncoding.DecodeString(strings.TrimSpace(string(output))); !bytes.Equal(found, key) {
 		t.Fatal("secret-tool reads a different key than this build stored")
 	}
-	again, err := mcpVaultKey("", created, true)
+	again, err := systemKey("", created, true)
 	if err != nil || !bytes.Equal(again, key) {
 		t.Fatal("creating again replaced the stored key", err)
 	}
@@ -71,7 +71,7 @@ func TestMcpVaultLockedKeyringKeepsItsKey(t *testing.T) {
 		t.Skip("needs a Secret Service")
 	}
 	service := "Hearth MCP test " + t.Name()
-	key, err := mcpVaultKey("", service, true)
+	key, err := systemKey("", service, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -93,11 +93,11 @@ func TestMcpVaultLockedKeyringKeepsItsKey(t *testing.T) {
 	// Without a display no one can answer the unlock prompt.
 	ctx, cancel := context.WithTimeout(context.Background(), secretCallTimeout)
 	defer cancel()
-	got, err := mcpVaultKey("", service, true)
+	got, err := systemKey("", service, true)
 	if err == nil && !bytes.Equal(got, key) {
 		t.Fatal("a locked keyring was given a second key")
 	}
-	if errors.Is(err, errMcpKeyringAbsent) {
+	if errors.Is(err, ErrAbsent) {
 		t.Fatal("a locked keyring was reported as absent")
 	}
 	var unlocked, still []dbus.ObjectPath
@@ -115,10 +115,10 @@ func TestMcpVaultWithoutSecretServiceUsesLocalKey(t *testing.T) {
 	if secretServiceMode(t) != "absent" {
 		t.Skip("needs a session without a Secret Service")
 	}
-	if err := mcpKeyringPresent(); !errors.Is(err, errMcpKeyringAbsent) {
+	if err := systemPresent(); !errors.Is(err, ErrAbsent) {
 		t.Fatalf("missing Secret Service reported as %v", err)
 	}
-	vault := NewMcpVault(t.TempDir(), nil)
+	vault := New(t.TempDir(), nil, System())
 	if status, _ := vault("status", ""); status != "local" {
 		t.Fatalf("status is %q", status)
 	}

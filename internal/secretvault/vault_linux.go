@@ -1,6 +1,6 @@
 //go:build linux
 
-package platform
+package secretvault
 
 import (
 	"context"
@@ -41,9 +41,9 @@ type secretClient struct {
 	session dbus.ObjectPath
 }
 
-// mcpVaultKey keeps the key in the Secret Service under the attributes the
+// systemKey keeps the key in the Secret Service under the attributes the
 // earlier secret-tool build wrote, so its key is still found.
-func mcpVaultKey(_ string, service string, create bool) ([]byte, error) {
+func systemKey(_ string, service string, create bool) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), secretPromptTimeout)
 	defer cancel()
 	client, err := openSecretService(ctx)
@@ -76,7 +76,7 @@ func mcpVaultKey(_ string, service string, create bool) ([]byte, error) {
 	return key, err
 }
 
-func mcpKeyringPresent() error {
+func systemPresent() error {
 	ctx, cancel := context.WithTimeout(context.Background(), secretCallTimeout)
 	defer cancel()
 	client, err := openSecretService(ctx)
@@ -86,7 +86,7 @@ func mcpKeyringPresent() error {
 	return err
 }
 
-// openSecretService reports errMcpKeyringAbsent only when the system has no
+// openSecretService reports ErrAbsent only when the system has no
 // Secret Service: no session bus is configured, nothing listens where the
 // configured one should be, or the bus knows no service to start. A bus that
 // is there but fails to answer is unavailable rather than absent, so secrets
@@ -101,7 +101,7 @@ func openSecretService(ctx context.Context) (*secretClient, error) {
 		if sessionBusConfigured() && !gone {
 			return nil, err
 		}
-		return nil, fmt.Errorf("%w: %v", errMcpKeyringAbsent, err)
+		return nil, fmt.Errorf("%w: %v", ErrAbsent, err)
 	}
 	client := &secretClient{conn: conn}
 	var output dbus.Variant
@@ -109,7 +109,7 @@ func openSecretService(ctx context.Context) (*secretClient, error) {
 	if err != nil {
 		_ = conn.Close()
 		if secretErrorName(err) == "org.freedesktop.DBus.Error.ServiceUnknown" {
-			return nil, fmt.Errorf("%w: %v", errMcpKeyringAbsent, err)
+			return nil, fmt.Errorf("%w: %v", ErrAbsent, err)
 		}
 		return nil, err
 	}

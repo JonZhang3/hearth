@@ -427,7 +427,7 @@ func TestSupervisedRuntimeReapsUnresponsiveReplacementAndRetries(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
 	old := <-children
-	if err := old.cmd.Process.Kill(); err != nil {
+	if err := old.process.kill(); err != nil {
 		t.Fatal(err)
 	}
 	replacement, err := client.supervisor.connection.requireReplacement(ctx, old)
@@ -468,7 +468,7 @@ func TestSupervisedRuntimeRetriesTemporaryStorageFailure(t *testing.T) {
 	if err := os.WriteFile(block, nil, 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := old.cmd.Process.Kill(); err != nil {
+	if err := old.process.kill(); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := client.supervisor.connection.requireReplacement(ctx, old); err == nil {
@@ -488,7 +488,7 @@ func TestSupervisedRuntimeRetriesTemporaryStorageFailure(t *testing.T) {
 		t.Fatal("desktop did not reconnect after repairing storage")
 	}
 	var ready RestartResult
-	if err := client.Request(ctx, "runtime.ready", struct{}{}, &ready); err != nil || ready.RuntimeInstanceID == strconv.Itoa(old.cmd.Process.Pid) {
+	if err := client.Request(ctx, "runtime.ready", struct{}{}, &ready); err != nil || ready.RuntimeInstanceID == strconv.Itoa(old.process.pid) {
 		t.Fatalf("the repaired child never accepted desktop requests: %v, %v", ready, err)
 	}
 }
@@ -510,7 +510,7 @@ func TestManagedRestartRealProcessPreservesFlushedStorage(t *testing.T) {
 	if err := first.Request(ctx, "fixture.ready", struct{}{}, &oldID); err != nil {
 		t.Fatal(err)
 	}
-	if err := first.cmd.Process.Signal(os.Interrupt); err != nil {
+	if err := syscall.Kill(first.process.pid, syscall.SIGINT); err != nil {
 		t.Fatal(err)
 	}
 	application, err := first.GetApplicationSession(ctx)
