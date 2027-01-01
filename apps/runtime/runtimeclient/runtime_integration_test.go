@@ -148,7 +148,12 @@ func TestRuntimeRecoversCommittedChatAndRejectsInvalidStorage(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 
-	data := t.TempDir()
+	// The name of this test makes t.TempDir too long for a socket.
+	data, err := os.MkdirTemp("", "hearth")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(data) })
 	database := filepath.Join(data, "hearth.sqlite3")
 	storage, err := r.OpenSQLiteStorage(database)
 	if err != nil {
@@ -602,14 +607,20 @@ func buildRuntime(t *testing.T) string {
 	if os.Getenv("HEARTH_RUN_NATIVE_RUNTIME_TESTS") != "1" {
 		t.Skip("set HEARTH_RUN_NATIVE_RUNTIME_TESTS=1 for the production Runtime build/process check")
 	}
-	executable := filepath.Join(t.TempDir(), "hearth-runtime")
+	return buildProgram(t, "./apps/runtime/cmd/runtime")
+}
+
+// buildProgram builds the command in folder, which begins at the repository's root.
+func buildProgram(t *testing.T, folder string) string {
+	t.Helper()
+	executable := filepath.Join(t.TempDir(), "program")
 	if runtime.GOOS == "windows" {
 		executable += ".exe"
 	}
-	build := exec.Command("go", "build", "-o", executable, "./apps/runtime/cmd/runtime")
+	build := exec.Command("go", "build", "-o", executable, folder)
 	build.Dir = "../../.."
 	if output, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("production Runtime build: %v\n%s", err, output)
+		t.Fatalf("build of %s: %v\n%s", folder, err, output)
 	}
 	return executable
 }

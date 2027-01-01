@@ -147,7 +147,7 @@ func (d *desktop) sourceChatDetails(ctx *n.Context, worktree string, p chatDetai
 	remote := binding != nil && binding.Host.ConnectionProfileID != nil
 	var connection c.SSHConnectionState
 	if remote {
-		host, icon = *binding.Host.ConnectionProfileID, "ServerStack01Icon"
+		host, icon = *binding.Host.ConnectionProfileID, d.hostIcon(*binding.Host.ConnectionProfileID)
 		if binding.Label != nil {
 			host = *binding.Label
 		}
@@ -173,10 +173,13 @@ func (d *desktop) sourceChatDetails(ctx *n.Context, worktree string, p chatDetai
 		n.Text(ctx, host).Grow(1).MinWidth(0).SingleLine()
 		if remote {
 			color := t.Tokens.Color("muted-foreground")
-			if connection.Status == "error" {
+			switch connection.Status {
+			case "connecting":
+				color = t.Tokens.Color("warning-foreground")
+			case "error":
 				color = t.Tokens.Color("destructive")
 			}
-			n.Text(ctx, d.sshStatusLabel(connection.Status)).Shrink(0).Role(n.RoleStatus).TextColor(color)
+			n.Text(ctx, d.sshConnectionLabel(connection)).Shrink(0).Role(n.RoleStatus).TextColor(color)
 		}
 	})
 	var note i18n.UserMessage
@@ -206,7 +209,7 @@ func (d *desktop) sourceChatDetails(ctx *n.Context, worktree string, p chatDetai
 			if updating && t.Button(ctx, u.ButtonOptions{Label: tr.SshServiceManage(), Variant: u.ButtonSecondary, Size: "sm"}).
 				FontSize(t.CaptionFontSize()).Clicked() {
 				id := *binding.Host.ConnectionProfileID
-				d.selectSettingsSection("ssh", "")
+				d.selectSettingsSection("remote", "")
 				d.showSettings(ctx)
 				d.openSSHService(id, d.sshAuth.targets[id].Label)
 			}

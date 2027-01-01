@@ -204,7 +204,7 @@ func (d *desktop) chatToolRows(ctx *n.Context, view *chatView, activity c.ChatAc
 		for i, path := range paths {
 			line := toolActionLine{lead: chatToolActionLabel(tr, "view-image", status), path: path, imageActivity: activity.ID}
 			if path != "" {
-				line.name = filepath.Base(path)
+				line.name = c.HostPathName(path)
 			}
 			id := fmt.Sprintf("%s:image:%d", activity.ID, i)
 			d.chatToolActionRow(ctx, n.Column(ctx.Key(id)), view, id, line, "view-image", status, tree, last && i+1 == len(paths), nil)
@@ -381,7 +381,7 @@ func (d *desktop) chatToolRows(ctx *n.Context, view *chatView, activity c.ChatAc
 		line := toolActionLine{lead: label, tail: target}
 		if filePath != "" {
 			line.path = filePath
-			line.name = filepath.Base(filePath)
+			line.name = c.HostPathName(filePath)
 			line.tail = ""
 		}
 		d.chatToolActionRow(ctx, n.Column(ctx.Key(activity.ID)), view, activity.ID, line, action, status, tree, last, details)
@@ -521,7 +521,7 @@ func toolActionSentence(tr i18n.Translator, a chatCommandAction, status, path st
 	line := toolActionLine{lead: chatToolActionLabel(tr, a.Type, status), path: path}
 	name := toolText(a.Name, a.Path)
 	if name != "" {
-		line.name = filepath.Base(name)
+		line.name = c.HostPathName(name)
 	}
 	if a.Type == "listFiles" && (a.Path == "" || a.Path == ".") {
 		line.name = tr.ChatResponseCurrentDirectory()
@@ -976,7 +976,7 @@ func (d *desktop) runningToolHeader(a c.ChatActivity) (string, string) {
 	if paths, ok := viewedImagePaths(a, item); ok {
 		label := d.tr.ToolViewingImage()
 		if len(paths) > 0 {
-			label += " " + filepath.Base(paths[len(paths)-1])
+			label += " " + c.HostPathName(paths[len(paths)-1])
 		}
 		return label, chatToolIcon("view-image")
 	}
@@ -1222,7 +1222,7 @@ func (d *desktop) chatPathChip(ctx *n.Context, worktree, value, action string) {
 		n.Text(ctx, value).SingleLine().MinWidth(0)
 		return
 	}
-	display := filepath.Base(chatPathDisplay(target))
+	display := c.HostPathName(chatPathDisplay(target))
 	group := n.Row(ctx).ZIndex(1).MinWidth(0).Gap(2).AlignItems(n.Center)
 	directory := chatToolPathKind(action, value)
 	if action == "search" {

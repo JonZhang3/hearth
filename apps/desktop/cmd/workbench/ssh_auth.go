@@ -48,10 +48,14 @@ func (d *desktop) mountSSHAuthentication() {
 		}
 		state := *event.State
 		mygo.RunOnMain(func() {
-			if state.Status == "connected" && d.sshAuth.connections[state.ConnectionProfileID].Status != "connected" {
-				d.hostRestored(state.ConnectionProfileID)
-			}
+			connected := d.sshAuth.connections[state.ConnectionProfileID].Status == "connected"
+			restored, lost := !connected && state.Status == "connected", connected && state.Status != "connected"
 			d.sshAuth.connections[state.ConnectionProfileID] = state
+			if restored {
+				d.hostRestored(state.ConnectionProfileID)
+			} else if lost {
+				d.loadRemoteControl() // When it was last seen.
+			}
 			if d.window != nil {
 				d.window.Invalidate()
 			}
@@ -71,6 +75,7 @@ func (d *desktop) mountSSHAuthentication() {
 		}()
 	})
 	d.refreshSSHKeys()
+	d.loadRemoteControl()
 	go func() {
 		if targets, err := d.client.ListSSHTargets(context.Background()); err == nil {
 			mygo.RunOnMain(func() { d.setSSHTargets(targets) })
@@ -107,13 +112,28 @@ func (d *desktop) setSSHTargets(targets []c.SSHTarget) {
 	}
 }
 
-// hostRestored lets what failed to load from the host be read again.
+// hostIcon tells a paired computer and an SSH host apart.
+func (d *desktop) hostIcon(id string) string {
+	if d.sshAuth.targets[id].Computer != nil {
+		return "ComputerIcon"
+	}
+	return "ServerStack01Icon"
+}
+
+// hostRestored lets what failed to load from the host be read again, and saves
+// what was typed while it was out of reach.
 func (d *desktop) hostRestored(id string) {
 	if d.hostEpochs == nil {
 		d.hostEpochs = map[string]uint64{}
 	}
 	d.hostEpochs[id]++
 	d.invalidateSidebarHostHistory(id)
+	d.chat.draftLossTold = false
+	for _, view := range d.chat.views {
+		if view.draft != nil && view.draft.ViewSnapshot().Dirty && d.worktreeSSHProfile(view.worktreeID) == id {
+			d.flushChat(view)
+		}
+	}
 }
 
 // connectionEpoch changes when what failed to load from a host is worth
@@ -158,13 +178,24 @@ func (d *desktop) sshHostNotice(ctx *n.Context, worktree string) {
 	}
 }
 
-// sshHostAlert says that a host is not connected and offers to connect it.
+// sshHostAlert is sshHostCard above the content of a pane.
 func (d *desktop) sshHostAlert(ctx *n.Context, id string) {
+	n.Box(ctx.Key("ssh-host-notice")).FillWidth().Padding(8).Shrink(0).Children(func() { d.sshHostCard(ctx, id) })
+}
+
+// sshHostCard says that a host is not connected and offers to connect it.
+func (d *desktop) sshHostCard(ctx *n.Context, id string) {
 	t, tr := d.theme, d.tr
 	state, host := d.sshAuth.connections[id], d.sshAuth.targets[id].Label
 	connecting := state.Status == "connecting"
 	title := tr.SshHostLost(host)
-	if connecting {
+	d.retryRemoteHostLater(id)
+	retried := d.remoteHostRetried(id)
+	if state.Recovering {
+		title = tr.SshHostRecovering(host)
+	} else if retried {
+		title = tr.RemoteHostOfflineRetrying(host)
+	} else if connecting {
 		title = tr.SshHostReconnecting(host)
 	}
 	message, renews := d.sshHostFailure(id)
@@ -173,7 +204,7 @@ func (d *desktop) sshHostAlert(ctx *n.Context, id string) {
 	}
 	options := u.AlertOptions{
 		Icon: func() {
-			if connecting {
+			if connecting || retried {
 				t.Spinner(ctx, title).AccessHidden(true)
 				return
 			}
@@ -181,7 +212,13 @@ func (d *desktop) sshHostAlert(ctx *n.Context, id string) {
 		},
 		Content: func() { t.AlertTitle(ctx, title) },
 	}
-	if !connecting {
+	if retried {
+		options.Action = func() {
+			if t.Button(ctx, u.ButtonOptions{Label: tr.RemoteHostOfflineRetry(), Variant: u.ButtonOutline, Size: "sm", Disabled: d.hostRetries.asked[id]}).Clicked() {
+				d.reachRemoteHost(id, true)
+			}
+		}
+	} else if !connecting {
 		options.Action = func() {
 			label := tr.SshConnect()
 			if renews {
@@ -192,7 +229,7 @@ func (d *desktop) sshHostAlert(ctx *n.Context, id string) {
 			}
 		}
 	}
-	n.Box(ctx.Key("ssh-host-notice")).FillWidth().Padding(8).Shrink(0).Children(func() { t.Alert(ctx, options) })
+	t.Alert(ctx, options)
 }
 
 // sshHostFailure says why a host is not connected, naming the machine at fault.

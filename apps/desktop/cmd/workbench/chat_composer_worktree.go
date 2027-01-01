@@ -145,14 +145,15 @@ func composerLocalBranch(ref string) string {
 	return composerRefName(ref)
 }
 
-// chatWorktreePicker shows where the Chat runs, its host, Worktree and branch,
-// and changes all three in one popup until the first message is sent.
+// chatWorktreePicker shows the Worktree and branch the Chat runs in, and changes
+// them and the host in one popup until the first message is sent. The host's name
+// is left to Chat Info.
 func (d *desktop) chatWorktreePicker(ctx *n.Context, view *chatView, project c.ProjectWithWorktrees, worktree c.Worktree, editable bool, textWidth float32) {
 	tr := d.tr
 	git := worktreeInGit(project, worktree)
 	places := d.composerPlaces(project)
 	plan := view.plannedCheckout()
-	text, branch, host := composerWorktreeName(project, worktree), "", ""
+	text, branch := composerWorktreeName(project, worktree), ""
 	if git && worktree.Branch != nil {
 		branch = *worktree.Branch
 	}
@@ -182,15 +183,10 @@ func (d *desktop) chatWorktreePicker(ctx *n.Context, view *chatView, project c.P
 		}
 		icon = func() { d.theme.Spinner(ctx, text).Size(14, 14).Shrink(0) }
 	}
-	for _, place := range places {
-		if place.host != "" && place.id == composerPlaceOf(project, worktree, places) {
-			host = place.label
-		}
-	}
 	// What was picked; the popup reports only that something was.
 	target, checkout := worktree.ID, (*c.ChatCheckout)(nil)
 	d.chatContextPicker(ctx, view, editable, chatContextPickerOptions{
-		key: "worktree", label: tr.ChatChooseWorktree(), host: host, text: text, branch: branch, tooltip: tooltip, textWidth: textWidth, icon: icon,
+		key: "worktree", label: tr.ChatChooseWorktree(), text: text, branch: branch, tooltip: tooltip, textWidth: textWidth, icon: icon,
 		fitWidth: func(state *composerContextPicker) u.MorphPopoverFitWidth {
 			d.presentComposerWorktrees(&state.worktree, view, project, worktree, places)
 			return d.composerWorktreeWidth(ctx, &state.worktree)
@@ -371,7 +367,7 @@ func (d *desktop) composerBranchValue(p *composerWorktreePicker) string {
 func (d *desktop) composerPlaceIcon(ctx *n.Context, place composerPlace) {
 	icon := "ComputerIcon"
 	if place.host != "" {
-		icon = "ServerStack01Icon"
+		icon = d.hostIcon(place.host)
 	}
 	n.Icon(ctx, icons.Get(icon, false)).Size(16, 16).Shrink(0).TextColor(d.theme.Tokens.Color("icon")).AccessHidden(true)
 }
@@ -416,7 +412,7 @@ func (d *desktop) composerPlaceList(ctx *n.Context, view *chatView, state *compo
 				d.composerBoundNotice(ctx)
 				return
 			}
-			if d.popoverFooterAction(ctx, "add-host", "Add01Icon", tr.WorktreeCreateAddSsh()) && state.open {
+			if d.popoverFooterAction(ctx, "add-host", "Add01Icon", tr.RemoteControlAddComputer()) && state.open {
 				state.open = false
 				choose := view.context.choose
 				var checkout *c.ChatCheckout
@@ -655,7 +651,7 @@ func (d *desktop) composerFlyoutWidth(ctx *n.Context, p *composerWorktreePicker,
 	measure := func(text string) float32 { return d.composerTextWidth(ctx, text) }
 	width := float32(composerFlyoutMinimum)
 	if list == composerPlacePanel {
-		width = max(width, inset+icon+measure(tr.WorktreeCreateAddSsh()))
+		width = max(width, inset+icon+measure(tr.RemoteControlAddComputer()))
 		for _, place := range p.places {
 			row := inset + icon + measure(place.label) + check
 			if place.host != "" {

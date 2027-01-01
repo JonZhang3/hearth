@@ -5,9 +5,11 @@ go 1.27.3
 require (
 	github.com/alecthomas/chroma/v2 v2.27.0
 	github.com/bmatcuk/doublestar/v4 v4.9.1
+	github.com/coder/websocket v1.8.17
 	github.com/dop251/goja v0.0.0-20261107161106-d6eaa50db8bc
 	github.com/ebitengine/purego v0.11.1
 	github.com/egoist/mygo v0.7.5-0.20261106122632-2f93076a942e
+	github.com/flynn/noise v1.1.0
 	github.com/godbus/dbus/v5 v5.2.2
 	github.com/gogs/chardet v0.0.0-20211120154057-b7413eaefb8f
 	github.com/google/uuid v1.6.0
@@ -78,4 +80,4 @@ require (
 
 tool github.com/egoist/mygo/cmd/mygo
 
-replace github.com/egoist/mygo v0.7.5-0.20261106122632-2f93076a942e => github.com/JonZhang3/mygo v0.0.0-20261229070836-b1e8ca8bf2c5
+replace github.com/egoist/mygo v0.7.5-0.20261106122632-2f93076a942e => github.com/JonZhang3/mygo v0.0.0-20270101114915-13182b184839

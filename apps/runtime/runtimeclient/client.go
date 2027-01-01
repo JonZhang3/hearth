@@ -36,6 +36,7 @@ type Client struct {
 	mu           sync.Mutex
 	pending      map[string]chan reply
 	closed       error
+	disconnected chan struct{}
 	done         chan struct{}
 	closeOnce    sync.Once
 	eventWake    chan struct{}
@@ -52,12 +53,13 @@ const connectionGrace = 2 * time.Second
 
 // newClient talks to process over input and output.
 func newClient(input io.WriteCloser, output io.Reader, process *runtimeProcess) *Client {
-	c := &Client{process: process, input: input, pending: make(map[string]chan reply), done: make(chan struct{}), stopped: make(chan struct{}), writeGate: make(chan struct{}, 1)}
+	c := &Client{process: process, input: input, pending: make(map[string]chan reply), disconnected: make(chan struct{}), done: make(chan struct{}), stopped: make(chan struct{}), writeGate: make(chan struct{}, 1)}
 	c.writeGate <- struct{}{}
 	c.eventWake = make(chan struct{}, 1)
 	go c.dispatchEvents()
 	go func() {
 		err := c.read(output)
+		close(c.disconnected)
 		select {
 		case <-process.exited:
 			if failure := contracts.RuntimeStorageStartupError(process.exitCode()); err == nil && failure != nil {
@@ -324,6 +326,10 @@ func (c *Client) sendStop() error {
 	return c.write(ctx, contracts.Request{Kind: "request", ID: uuid.NewString(), Method: "runtime.stop", Params: json.RawMessage("{}")}, 0)
 }
 
+// Disconnected closes as soon as the connection ends, before Done, which waits
+// for the Runtime's exit status.
+func (c *Client) Disconnected() <-chan struct{} { return c.disconnected }
+
 // Done closes when the connection is gone for good.
 func (c *Client) Done() <-chan struct{} { return c.done }
 
@@ -331,6 +337,12 @@ func (c *Client) Done() <-chan struct{} { return c.done }
 // connected and no Chat is at work.
 func (c *Client) SetKeepRunning(ctx context.Context, keep bool) error {
 	return c.Request(ctx, "runtime.background", contracts.RuntimeBackground{KeepRunning: keep}, nil)
+}
+
+// Presented tells the Runtime that the desktop's window is there, which ends the
+// program that showed the Runtime in the background.
+func (c *Client) Presented(ctx context.Context) error {
+	return c.Request(ctx, "runtime.presented", struct{}{}, nil)
 }
 
 // Runtime tells which process serves an unsupervised client, what started it

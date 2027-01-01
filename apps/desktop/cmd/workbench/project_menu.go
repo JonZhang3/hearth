@@ -145,11 +145,12 @@ func (d *desktop) projectRow(ctx *n.Context, p c.ProjectWithWorktrees, region st
 		restoringFocus := d.projectMenu.focusProject == p.Project.ID
 		row := n.Row(ctx).FillWidth().Height(32).Radius(u.RadiusLG).AlignItems(n.Center)
 		row.Children(func() {
-			badge, status := "", ""
+			badge, host, status := "", "", ""
 			main := d.projectChatWorktree(p)
 			if main != nil {
 				if binding := worktreeBinding(p, *main); binding != nil && binding.Host.ConnectionProfileID != nil {
-					badge, status = "remote", d.sshAuth.connections[*binding.Host.ConnectionProfileID].Status
+					badge, host = "remote", *binding.Host.ConnectionProfileID
+					status = d.sshAuth.connections[host].Status
 				}
 			}
 			icon := func() {
@@ -169,7 +170,7 @@ func (d *desktop) projectRow(ctx *n.Context, p c.ProjectWithWorktrees, region st
 				nameButton.TextColor(t.Tokens.Color("foreground"))
 			}
 			if badge == "remote" {
-				nameButton.Description("SSH · " + d.sshStatusLabel(status))
+				nameButton.Description(d.remoteHostDescription(host))
 			}
 			d.sidebarDragPreview(ctx, nameButton, row, p.Project.Name, icon)
 			d.sidebarDragScroll(ctx, nameButton)

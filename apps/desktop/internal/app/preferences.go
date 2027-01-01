@@ -42,8 +42,12 @@ type Preferences struct {
 	SidebarCollapsedProjects     map[string]bool                    `json:"sidebarCollapsedProjects,omitempty"`
 	Notifications                NotificationPreferences            `json:"notifications"`
 	Power                        c.PowerPreferences                 `json:"-"`
-	// KeepRunning leaves the Runtime running when the desktop quits.
+	// KeepRunning leaves the Runtime running when the desktop quits. It also
+	// does while other devices may connect, whatever this says.
 	KeepRunning bool `json:"-"`
+	// AlwaysShowIcon shows the menu bar or tray icon also while the desktop runs.
+	// Without the desktop it always shows.
+	AlwaysShowIcon bool `json:"-"`
 	// BackgroundNoticed is true once the person was told that Hearth goes on
 	// without its window.
 	BackgroundNoticed bool `json:"-"`

@@ -1,0 +1,16 @@
+# The relay on one machine. It stores nothing.
+name: hearth-relay
+
+services:
+  relay:
+    build:
+      context: ../..
+      dockerfile: apps/relay/Dockerfile
+    environment:
+      HEARTH_RELAY_MAX_FILE_MB: ${HEARTH_RELAY_MAX_FILE_MB:-50}
+      HEARTH_RELAY_MAX_RATE_MB: ${HEARTH_RELAY_MAX_RATE_MB:-4}
+      HEARTH_RELAY_IP_HEADER: ${HEARTH_RELAY_IP_HEADER:-}
+    ports:
+      # Only this machine reaches it. Put a reverse proxy with HTTPS in front.
+      - "127.0.0.1:7482:7482"
+    restart: unless-stopped

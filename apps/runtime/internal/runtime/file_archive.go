@@ -31,6 +31,9 @@ type fileArchiveJob struct {
 	Root string `json:"root"`
 	Path string `json:"path"`
 	Send bool   `json:"send"`
+	// Bytes is the size of what the host receives, so that it can refuse too much
+	// before any of it is sent.
+	Bytes int64 `json:"bytes,omitempty"`
 }
 
 // fileArchiveReply is the line the host answers with: before the archive it
@@ -38,6 +41,8 @@ type fileArchiveJob struct {
 type fileArchiveReply struct {
 	Error string `json:"error,omitempty"`
 	Bytes int64  `json:"bytes,omitempty"`
+	// MaxBytes tells that the files are larger than this limit of the connection.
+	MaxBytes int64 `json:"maxBytes,omitempty"`
 }
 
 func (j fileArchiveJob) argument() string {
@@ -62,6 +67,12 @@ func serveFileArchive(argument string, in io.Reader, out io.Writer) error {
 	if err := json.Unmarshal(raw, &job); err != nil {
 		return err
 	}
+	return job.serve(in, out, 0)
+}
+
+// serve does the host's part. Files of more than maxBytes together are refused,
+// unless that is zero.
+func (job fileArchiveJob) serve(in io.Reader, out io.Writer, maxBytes int64) error {
 	reply := json.NewEncoder(out)
 	job.Path = normalizedFilePath(job.Path)
 	if !filepath.IsAbs(job.Root) || !safeFileRelative(job.Path) {
@@ -79,20 +90,52 @@ func serveFileArchive(argument string, in io.Reader, out io.Writer) error {
 		if err != nil {
 			return reply.Encode(fileArchiveReply{Error: err.Error()})
 		}
+		if maxBytes > 0 && size > maxBytes {
+			return reply.Encode(fileArchiveReply{MaxBytes: maxBytes})
+		}
 		if err := reply.Encode(fileArchiveReply{Bytes: size}); err != nil {
 			return err
 		}
 		return writeArchive(ctx, out, entries)
+	}
+	if maxBytes > 0 && job.Bytes > maxBytes {
+		return reply.Encode(fileArchiveReply{MaxBytes: maxBytes})
+	}
+	// What the other side said is not relied on.
+	limited := &archiveLimit{Reader: in, left: maxBytes + maxBytes/16 + 1<<20}
+	if maxBytes > 0 {
+		in = limited
 	}
 	folder, err := root.OpenRoot(filepath.FromSlash(path.Join(".", job.Path)))
 	if err == nil {
 		err = readArchive(ctx, in, folder, nil)
 		_ = folder.Close()
 	}
+	if limited.exceeded {
+		return reply.Encode(fileArchiveReply{MaxBytes: maxBytes})
+	}
 	if err != nil {
 		return reply.Encode(fileArchiveReply{Error: err.Error()})
 	}
 	return reply.Encode(fileArchiveReply{})
+}
+
+// archiveLimit ends an archive that is larger than allowed. It leaves some room
+// for the names of the files.
+type archiveLimit struct {
+	io.Reader
+	left     int64
+	exceeded bool
+}
+
+func (l *archiveLimit) Read(p []byte) (int, error) {
+	if l.left <= 0 {
+		l.exceeded = true
+		return 0, errors.New("the transfer is too large")
+	}
+	n, err := l.Reader.Read(p[:min(int64(len(p)), l.left)])
+	l.left -= int64(n)
+	return n, err
 }
 
 // archiveEntry is a file or folder to archive under a name of its own.

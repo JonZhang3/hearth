@@ -41,7 +41,8 @@ type projectSource struct {
 	// after a lost answer does not do it twice.
 	receipt string
 
-	// url and parent are what is cloned and where to. operation names the clone.
+	// url is what is cloned, and parent where a clone or a new folder goes. operation
+	// names the clone.
 	url, parent, operation string
 	cloning                bool
 	phase                  string
@@ -50,13 +51,12 @@ type projectSource struct {
 	discarded              bool
 }
 
-// name is the last part of the path. A host's path has slashes on every computer.
+// name is the last part of the path. The root of a host has none.
 func (s *projectSource) name() string {
-	if s.host != "" {
-		path := strings.TrimRight(s.path, "/")
-		return path[strings.LastIndex(path, "/")+1:]
+	if s.host != "" && s.path == "/" {
+		return ""
 	}
-	return filepath.Base(s.path)
+	return c.HostPathName(s.path)
 }
 
 // place tells where the folder is, and note what is special about it, if anything.
@@ -86,11 +86,10 @@ func (s *projectSource) unfinished() bool {
 
 // joinHostPath is the folder that parent and name lead to.
 func joinHostPath(host, parent, name string) string {
-	separator := string(filepath.Separator)
 	if host != "" {
-		separator = "/"
+		return c.JoinHostPath(parent, name)
 	}
-	return strings.TrimRight(parent, `/\`) + separator + name
+	return strings.TrimRight(parent, `/\`) + string(filepath.Separator) + name
 }
 
 // cloneSource clones the repository of a source, again after a failure. done runs once it
@@ -225,7 +224,6 @@ type projectSourceForm struct {
 	invalidValue, invalidPath string
 	failure                   i18n.UserMessage
 	folders                   sshFolderBrowser
-	profile                   sshProfileForm
 	// source is the clone for project, from its start until project has it.
 	source *projectSource
 }
@@ -248,6 +246,7 @@ func (d *desktop) openSourceForm(kind string, project *c.ProjectWithWorktrees) {
 		}
 	}
 	d.projectSource = s
+	d.loadRemoteControl()
 	d.loadSourceHosts(s)
 }
 
@@ -271,8 +270,8 @@ func (d *desktop) loadSourceHosts(s *projectSourceForm) {
 			if free := slices.IndexFunc(targets, func(target c.SSHTarget) bool { return !d.sourceHostTaken(s, target.ID) }); free >= 0 {
 				s.host = targets[free].ID
 			} else if len(targets) == 0 {
-				// The first host has to be described before anything else.
-				s.profile.edit(c.SSHTarget{SSHTargetFields: c.SSHTargetFields{Port: 22}})
+				// The first computer has to be added before anything else.
+				d.openRemoteJoin(func(saved c.SSHTarget) { d.sourceHostAdded(s, saved) })
 			}
 		})
 	}()
@@ -301,26 +300,20 @@ func projectHostBinding(project c.ProjectWithWorktrees, host string) *c.ProjectH
 	return nil
 }
 
-// sourceHostSelect chooses the computer, or describes a new SSH host.
+// sourceHostSelect chooses the computer, or adds one.
 func (d *desktop) sourceHostSelect(ctx *n.Context, s *projectSourceForm, options u.SelectChoiceOptions) n.Element {
-	const addHost = "add-host"
 	tr := d.tr
 	var choices []u.SelectOption
 	if s.kind != sourceRemote {
 		choices = append(choices, u.SelectOption{Value: localHost, Label: tr.SshLocal(), Icon: "ComputerIcon"})
 	}
-	for _, target := range s.targets {
-		choices = append(choices, u.SelectOption{Value: target.ID, Label: target.Label, Icon: "ServerStack01Icon", Disabled: d.sourceHostTaken(s, target.ID)})
-	}
-	if s.kind == sourceRemote {
-		choices = append(choices, u.SelectOption{Value: addHost, Label: tr.SshAdd(), Icon: "Add01Icon", SeparatorBefore: len(choices) > 0})
-	}
+	choices = append(choices, d.remoteHostOptions(s.targets, func(id string) bool { return d.sourceHostTaken(s, id) }, s.kind == sourceRemote)...)
 	before := s.host
 	options.Label, options.Disabled = tr.ProjectAddHost(), s.busy || s.source != nil
 	field := d.theme.SelectChoiceWithOptions(ctx, &s.host, choices, options)
-	if s.host == addHost {
+	if s.host == addComputerOption {
 		s.host = before
-		s.profile.edit(c.SSHTarget{SSHTargetFields: c.SSHTargetFields{Port: 22}})
+		d.openRemoteJoin(func(saved c.SSHTarget) { d.sourceHostAdded(s, saved) })
 		d.window.Invalidate()
 	} else if s.host != before {
 		// Folders of one computer mean nothing on another.
@@ -331,6 +324,17 @@ func (d *desktop) sourceHostSelect(ctx *n.Context, s *projectSourceForm, options
 		d.window.Invalidate()
 	}
 	return field
+}
+
+// sourceHostAdded chooses a computer that was added from the form, see
+// remoteJoinDialog.added.
+func (d *desktop) sourceHostAdded(s *projectSourceForm, saved c.SSHTarget) {
+	if d.projectSource == s && s.open {
+		if saved.ID != "" {
+			s.targets, s.host = append([]c.SSHTarget{saved}, s.targets...), saved.ID
+		}
+		d.loadSourceHosts(s)
+	}
 }
 
 func (d *desktop) projectSourceDialog(ctx *n.Context) {
@@ -351,12 +355,15 @@ func (d *desktop) projectSourceDialog(ctx *n.Context) {
 			s.folders.stop()
 			return false
 		}
-		return !s.busy && !s.profile.open
+		return !s.busy && !d.remote.join.open
 	}}
 	t.DialogContent(ctx, &s.dialog, &s.open, options, func(n.Element) {
 		t.DialogHeader(ctx).Children(func() { t.DialogTitle(ctx, title) })
 		if s.folders.open {
-			d.sshDirectoryPicker(ctx, &s.folders)
+			if chosen := d.sshDirectoryPicker(ctx, &s.folders); chosen != "" {
+				s.path = chosen
+				s.folders.stop()
+			}
 			t.DialogFooter(ctx).Children(func() {
 				if t.Button(ctx, u.ButtonOptions{Label: tr.CommonBack(), Variant: u.ButtonOutline}).Clicked() {
 					s.folders.stop()
@@ -375,7 +382,7 @@ func (d *desktop) projectSourceDialog(ctx *n.Context) {
 			if s.kind == sourceRemote {
 				t.Field(ctx, u.FieldLayoutOptions{}).Children(func() {
 					label := t.FieldLabel(ctx, tr.ProjectAddHost(), u.LabelOptions{})
-					d.sourceHostSelect(ctx, s, u.SelectChoiceOptions{Placeholder: tr.SshEmpty(), MatchTriggerWidth: true}).LabelledBy(label)
+					d.sourceHostSelect(ctx, s, u.SelectChoiceOptions{Placeholder: tr.RemoteControlNoComputers(), MatchTriggerWidth: true}).LabelledBy(label)
 				})
 			} else {
 				t.Field(ctx, u.FieldLayoutOptions{}).Children(func() {
@@ -435,12 +442,6 @@ func (d *desktop) projectSourceDialog(ctx *n.Context) {
 			}
 		})
 	})
-	d.sshProfileDialog(ctx.Key("source-host-profile"), &s.profile, func(saved c.SSHTarget) {
-		if d.projectSource == s && s.open {
-			s.targets, s.host = append([]c.SSHTarget{saved}, s.targets...), saved.ID
-			d.loadSourceHosts(s)
-		}
-	})
 	if !s.open && s.source != nil {
 		d.discardSource(s.source)
 		s.source = nil
@@ -489,7 +490,7 @@ func (d *desktop) submitSourceForm(s *projectSourceForm) {
 		if err != nil {
 			s.invalidValue = tr.ProjectAddErrorGitUrl()
 		}
-		name, source.url, source.parent = directory, value, path
+		name, source.url = directory, value
 	case sourceCreate:
 		if !c.ValidProjectName(value) {
 			s.invalidValue = tr.ProjectAddErrorProjectName()
@@ -502,7 +503,7 @@ func (d *desktop) submitSourceForm(s *projectSourceForm) {
 		return
 	}
 	if s.kind != sourceRemote {
-		source.path = joinHostPath(source.host, path, name)
+		source.parent, source.path = path, joinHostPath(source.host, path, name)
 		d.addDescribedSource(s, source)
 		return
 	}
@@ -713,10 +714,7 @@ func (s *projectSubmission) run(ctx context.Context, client *runtimeclient.Clien
 
 // addOnHost adds a folder of an SSH host to the Project with id, or as a new one without.
 func (s *projectSource) addOnHost(ctx context.Context, client *runtimeclient.Client, id string) (*c.ProjectWithWorktrees, error) {
-	create := &c.ProjectCreateInput{Name: s.name(), ParentPath: strings.TrimSuffix(s.path, "/"+s.name())}
-	if create.ParentPath == "" {
-		create.ParentPath = "/"
-	}
+	create := &c.ProjectCreateInput{Name: s.name(), ParentPath: s.parent}
 	if id != "" {
 		source := c.ProjectHostSource{Kind: "existing", Path: s.path, Folder: s.vcs == "none"}
 		if s.kind == sourceCreate {

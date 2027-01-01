@@ -411,8 +411,8 @@ func (d *desktop) worktreeCreatePlacement(ctx *n.Context, s *sidebarWorktreeCrea
 					}
 				}
 			}
-			// The last option adds an SSH host to this Project.
-			choices = append(choices, u.SelectOption{Value: worktreeCreateAddSSH, Label: tr.WorktreeCreateAddSsh(), Icon: "Add01Icon", SeparatorBefore: true})
+			// The last option adds another computer to this Project.
+			choices = append(choices, u.SelectOption{Value: worktreeCreateAddSSH, Label: tr.RemoteControlAddComputer(), Icon: "Add01Icon", SeparatorBefore: true})
 			t.SelectChoiceWithOptions(ctx, &place, choices, u.SelectChoiceOptions{
 				Label: tr.WorktreeCreateRunOn(), Disabled: s.busy, MatchTriggerWidth: true, Controlled: true,
 				OnValueChange: func(next []string) {

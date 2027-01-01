@@ -281,11 +281,18 @@ func (d *desktop) projectChatRows(ctx *n.Context, project c.ProjectWithWorktrees
 	}
 	expand, retry := tr.NavigationExpandAgents(), tr.NavigationRetryAgents()
 	canExpand := h.more() || h.footerAction == expand
-	canRetry := h.failed() || h.footerAction == retry
+	canRetry := h.footerAction == retry || slices.ContainsFunc(h.sources, d.retriesSidebarSource)
 	footer := canExpand || canRetry || h.limit > sidebarHistoryPage
 	// The final row's ghost is painted separately. Keep its layout slot
 	// until the RPC settles, then replace it with the empty state directly.
 	empty := len(rows) == 0 && !footer
+	if main := d.projectChatWorktree(project); len(rows) == 0 && !canExpand && main != nil && d.sshOutOfReach(main.ID) &&
+		(h.failed() || d.sshAuth.connections[d.worktreeSSHProfile(main.ID)].Recovering) {
+		n.Column(ctx).FillWidth().Padding(2, 0, 6, 0).Children(func() {
+			d.sidebarGroupEmpty(ctx.Key("host-out-of-reach"), tr.RemoteHostOfflineChats(), false)
+		})
+		return
+	}
 	if len(rows) == 1 && !footer {
 		if fx := d.sidebarChatActions.pending[rows[0].Key()]; fx != nil {
 			empty = fx.success
@@ -885,7 +892,7 @@ func (d *desktop) sidebarChatDetails(ctx *n.Context, state *u.HoverCardState, an
 				n.Text(ctx, provider+" · "+model).Grow(1).MinWidth(0).Wrap().Selectable()
 			})
 			branch, host := d.sidebarChatOrigin(item.WorktreeID)
-			for _, origin := range []struct{ icon, name string }{{"ServerStack01Icon", host}, {"GitBranchIcon", branch}} {
+			for _, origin := range []struct{ icon, name string }{{d.hostIcon(d.worktreeSSHProfile(item.WorktreeID)), host}, {"GitBranchIcon", branch}} {
 				if origin.name == "" {
 					continue
 				}

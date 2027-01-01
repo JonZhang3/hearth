@@ -301,9 +301,15 @@ func (d *desktop) expandSidebarHistory(project string, h *sidebarChatHistory, la
 	d.askSidebarSources(project, h, label, func(list *sidebarHistoryList) bool { return list.err == nil && h.needs(list) })
 }
 
+// retriesSidebarSource reports a failed source that the person can try again.
+// One whose host is out of reach is read by itself once the host is back.
+func (d *desktop) retriesSidebarSource(list *sidebarHistoryList) bool {
+	return list.failed() && !d.sshOutOfReach(list.source.worktree)
+}
+
 // retrySidebarHistory reads only the sources that failed.
 func (d *desktop) retrySidebarHistory(project string, h *sidebarChatHistory, label string) {
-	d.askSidebarSources(project, h, label, (*sidebarHistoryList).failed)
+	d.askSidebarSources(project, h, label, d.retriesSidebarSource)
 }
 
 func (d *desktop) askSidebarSources(project string, h *sidebarChatHistory, label string, match func(*sidebarHistoryList) bool) {

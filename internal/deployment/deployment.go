@@ -8,6 +8,9 @@ var (
 	SiteURL string
 	// APIURL is the address of the backend service, without a slash at the end.
 	APIURL string
+	// RelayURL is the address of the relay (apps/relay) for remote control, without a
+	// slash at the end. It is empty in a build without one.
+	RelayURL string
 	// PluginKey is the public key, as base64, that signs published plugins.
 	PluginKey string
 	// AppID is what the operating system knows this build by.

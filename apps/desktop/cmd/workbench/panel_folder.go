@@ -70,7 +70,7 @@ func (d *desktop) checkoutName(worktree string) string {
 			return name
 		}
 	}
-	return filepath.Base(w.Path)
+	return c.HostPathName(w.Path)
 }
 
 // panelFolders lists the folders that the presented view can show. It is empty if there is

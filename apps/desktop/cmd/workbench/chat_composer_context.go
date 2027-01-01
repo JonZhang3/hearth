@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"path/filepath"
 	"slices"
 	"time"
 
@@ -60,7 +59,7 @@ func composerWorktreeName(project c.ProjectWithWorktrees, w c.Worktree) string {
 	if project.Project.VCS == "git" && w.IsMainWorktree {
 		return "main"
 	}
-	return filepath.Base(w.Path)
+	return c.HostPathName(w.Path)
 }
 
 // drawWorktreeIcon is the Worktree glyph wherever a Worktree is named: a
@@ -133,10 +132,6 @@ func (d *desktop) chatContextChip(ctx *n.Context, o chatContextPickerOptions, ed
 		if o.textWidth > 0 {
 			names := n.Row(ctx).MinWidth(0).MaxWidth(o.textWidth).Gap(4).AlignItems(n.Center)
 			names.Children(func() {
-				if o.host != "" {
-					n.Text(ctx, o.host).Shrink(0).MaxWidthPercent(50).SingleLine()
-					n.Text(ctx, "·").Shrink(0).TextColor(d.theme.Tokens.Color("faint-foreground")).AccessHidden(true)
-				}
 				n.Text(ctx, o.text).MinWidth(0).SingleLine()
 				if o.branch != "" {
 					n.Text(ctx, "/").Shrink(0).TextColor(d.theme.Tokens.Color("faint-foreground")).AccessHidden(true)
@@ -194,7 +189,6 @@ func (d *desktop) composerChip(ctx *n.Context, key, label string, enabled, open 
 type chatContextPickerOptions struct {
 	key, label   string
 	icon         func()
-	host         string // Leads the text when the Chat runs on an SSH host.
 	text, branch string
 	textWidth    float32
 	width        float32
@@ -210,9 +204,6 @@ func (o chatContextPickerOptions) value() string {
 	value := o.text
 	if o.branch != "" {
 		value += " / " + o.branch
-	}
-	if o.host != "" {
-		value = o.host + " · " + value
 	}
 	return value
 }
@@ -338,7 +329,7 @@ func (d *desktop) chatProjectPicker(ctx *n.Context, view *chatView, project c.Pr
 		}
 		items := []u.CommandItem{}
 		for _, p := range state.projects {
-			folder := filepath.Base(p.RootPath)
+			folder := c.HostPathName(p.RootPath)
 			current := p.ID == state.projectID
 			items = append(items, u.CommandItem{ID: p.ID, Value: p.Name + " " + folder, Group: tr.NavigationProjects(), Label: p.Name, Content: func() {
 				d.projectMark(ctx, p.ID, p.IconPreference, false)

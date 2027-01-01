@@ -30,6 +30,7 @@ type sshSettingsView struct {
 	mode, id, label          string
 	message                  i18n.UserMessage
 	loaded, busy             bool
+	menus                    map[string]*u.ContextMenuState // By the computer.
 }
 
 func (d *desktop) sshSettingsAction(work func(context.Context) error) {
@@ -64,12 +65,17 @@ func (d *desktop) sshSettingsAction(work func(context.Context) error) {
 	}()
 }
 
-func (d *desktop) importSSHConfig() {
+// importSSHConfig adds the hosts that the SSH config names, and then calls done.
+func (d *desktop) importSSHConfig(done func()) {
 	d.sshSettingsAction(func(ctx context.Context) error {
 		result, err := d.client.ImportSSHConfig(ctx, nil)
-		if err == nil && len(result.Targets)+len(result.InUse) == 0 {
+		if err == nil {
 			mygo.RunOnMain(func() {
-				d.toasts.Show(u.ToastInfo, d.tr.SshImportEmpty(), u.ToastOptions{Description: d.tr.SshImportEmptyDescription()})
+				if len(result.Targets)+len(result.InUse) == 0 {
+					d.toasts.Show(u.ToastInfo, d.tr.SshImportEmpty(), u.ToastOptions{Description: d.tr.SshImportEmptyDescription()})
+				} else {
+					done()
+				}
 			})
 		}
 		if err != nil || len(result.InUse) == 0 {
@@ -86,56 +92,6 @@ func (d *desktop) importSSHConfig() {
 	})
 }
 
-func (d *desktop) sshSettingsPage(ctx *n.Context) {
-	s, tr, t := &d.settings.ssh, d.tr, d.theme
-	if !s.loaded && !s.busy {
-		d.sshSettingsAction(func(context.Context) error { return nil })
-	}
-	n.Column(ctx).FillWidth().Gap(8).Children(func() {
-		title := n.Text(ctx, tr.SettingsSectionsSsh()).Role(n.RoleHeading).Level(1).FontSize(t.UIFontSize * 2).FixedLineHeight(t.UIFontSize * 2.5).LetterSpacing(-.05 * t.UIFontSize).FontWeight(600)
-		if d.settings.reveal == "ssh-targets" {
-			title.Focus().ScrollIntoView(n.ScrollIntoViewOptions{Block: n.ScrollStart})
-			d.settings.reveal = ""
-		}
-		n.Text(ctx, tr.SshDescription()).Wrap().MaxWidth(672).TextColor(t.Tokens.Color("muted-foreground"))
-	})
-	if s.message.Text != "" && s.mode == "" {
-		d.failureNotice(ctx, "", s.message)
-	}
-	n.Column(ctx).FillWidth().Gap(10).Children(func() {
-		n.Row(ctx).FillWidth().AlignItems(n.Center).Gap(8).PaddingX(4).Children(func() {
-			n.Box(ctx).Size(12, 1).Background(t.Tokens.Color("edge-strong"))
-			n.Text(ctx, tr.SshTargets()).Grow(1).Role(n.RoleHeading).Level(2).TextColor(t.Tokens.Color("muted-foreground"))
-			if t.Button(ctx, u.ButtonOptions{Label: tr.SshImport(), Variant: u.ButtonOutline, Disabled: s.busy}).Clicked() {
-				d.importSSHConfig()
-			}
-			if t.Button(ctx, u.ButtonOptions{Label: tr.SshAdd(), Disabled: s.busy}).Clicked() {
-				s.profile.edit(c.SSHTarget{SSHTargetFields: c.SSHTargetFields{Port: 22}})
-			}
-		})
-		panel := n.Column(ctx).FillWidth().Radius(u.RadiusXL).Border(1, t.Tokens.Color("edge")).Background(t.Tokens.Color("card"))
-		panel.Children(func() {
-			if len(s.targets) == 0 && !s.busy {
-				n.Column(ctx).Padding(14, 20).Gap(4).Children(func() {
-					n.Text(ctx, tr.SshEmpty()).Role(n.RoleHeading).Level(3)
-					n.Text(ctx, tr.SshEmptyDescription()).Wrap().FontSize(t.CaptionFontSize()).FixedLineHeight(20).TextColor(t.Tokens.Color("muted-foreground"))
-				})
-			}
-			for i, target := range s.targets {
-				if i > 0 {
-					d.providerSettingsDivider(ctx.Key(target.ID + "-edge"))
-				}
-				d.sshSettingsRow(ctx.Key(target.ID), target)
-			}
-		})
-	})
-	if s.mode != "" {
-		d.sshSettingsDialog(ctx)
-	}
-	d.sshProfileDialog(ctx.Key("host-profile"), &s.profile, func(saved c.SSHTarget) {
-		s.loaded = false
-	})
-}
 func (d *desktop) sshStatusLabel(status string) string {
 	switch status {
 	case "connected":
@@ -149,103 +105,124 @@ func (d *desktop) sshStatusLabel(status string) string {
 	}
 }
 
-// Show the current operation first, then the enabled key, then the latest result.
-func sshKeyStatus(keys []c.SSHPasswordlessAuthorization) string {
-	status := ""
-	for i := len(keys) - 1; i >= 0; i-- {
-		k := keys[i]
-		if k.OperationID != nil {
-			return k.Status
-		}
-		if k.Enabled {
-			return k.Status
-		}
-		if status == "" {
-			status = k.Status
-		}
+// sshConnectionLabel is sshStatusLabel that also tells a lost connection, which
+// is being tried again, from a first one.
+func (d *desktop) sshConnectionLabel(state c.SSHConnectionState) string {
+	if state.Recovering {
+		return d.tr.SshStatusReconnecting()
 	}
-	return status
+	return d.sshStatusLabel(state.Status)
 }
-func (d *desktop) sshSettingsRow(ctx *n.Context, target c.SSHTarget) {
-	s, tr, t := &d.settings.ssh, d.tr, d.theme
-	state := d.sshAuth.connections[target.ID]
-	status := d.sshStatusLabel(state.Status)
-	action := tr.SshConnect()
-	icon := "LinkOffIcon"
-	connected := state.Status == "connected" || state.Status == "connecting"
-	switch state.Status {
-	case "connected":
-		icon = "Link01Icon"
-	case "connecting":
-		icon = "Loading03Icon"
+
+// remoteHostDescription tells a host's connection where only its icon marks it
+// as remote. Only a host reached with SSH is named so.
+func (d *desktop) remoteHostDescription(id string) string {
+	label := d.sshConnectionLabel(d.sshAuth.connections[id])
+	if d.sshAuth.targets[id].Computer != nil {
+		return label
 	}
-	if connected {
-		action = tr.SshDisconnect()
-	}
-	width, _ := ctx.Size()
-	row := n.Column(ctx).FillWidth().Gap(12).Padding(14, settingRowPadding(width))
-	if width >= 640 {
-		row.Row().AlignItems(n.Center)
-	}
-	row.Children(func() {
-		n.Column(ctx).Grow(1).MinWidth(0).Gap(4).Children(func() {
-			n.Row(ctx).Wrap().AlignItems(n.Center).Gap(8).Children(func() {
-				n.Text(ctx, target.Label).Wrap().MinWidth(0).FontWeight(400).Role(n.RoleHeading).Level(3)
-				t.Badge(ctx, u.BadgeOptions{Label: status, Variant: u.ButtonSecondary})
-				if status := sshKeyStatus(d.sshAuth.keys[target.ID]); status != "" {
-					t.Badge(ctx, u.BadgeOptions{Label: tr.SSHKeyLabel("status", status), Variant: u.ButtonSecondary})
-				}
-			})
-			n.Text(ctx, sshAddress(target)).Wrap().FontSize(t.CaptionFontSize()).FixedLineHeight(20).TextColor(t.Tokens.Color("muted-foreground"))
-			d.sshHostFailureNote(ctx.Key("failure"), target.ID)
-		})
-		n.Row(ctx).Wrap().Shrink(0).Gap(4).Justify(n.End).AlignItems(n.Center).Children(func() {
-			color := map[string]string{"connected": "success", "connecting": "warning-foreground", "error": "destructive"}[state.Status]
-			if color == "" {
-				color = "muted-foreground"
-			}
-			button := t.Button(ctx.Key(action), u.ButtonOptions{Label: action, Variant: u.ButtonGhost, Size: "icon", Disabled: s.busy, Children: func() {
-				if state.Status == "connecting" {
-					t.Spinner(ctx, status).TextColor(t.Tokens.Color(color)).AccessHidden(true)
-				} else {
-					n.Icon(ctx, icons.Get(icon, false)).Size(16, 16).TextColor(t.Tokens.Color(color)).AccessHidden(true)
-				}
-			}})
-			if t.Tooltip(ctx, button, action).Clicked() {
-				d.sshConnectionAction(target.ID, connected)
-			}
-			if d.sshHostAction(ctx, tr.SshPortForward(), "SshPortForwardIcon", u.ButtonGhost, s.busy) {
-				s.mode, s.id, s.label, s.forwardHost, s.forwardPort = "forward", target.ID, target.Label, "127.0.0.1", "3000"
-				s.forwards, s.forwardLocal, s.message = nil, "", i18n.UserMessage{}
-				s.dialog = u.DialogState{}
-				d.updateSSHForwards("", nil)
-				d.loadSSHHostPorts(target.ID)
-			}
-			if d.sshHostAction(ctx, tr.SshHostAccounts(), "BotIcon", u.ButtonGhost, s.busy) {
-				id := target.ID
-				s.providers = &sshProviderDialog{host: c.ExecutionHost{Kind: "ssh", ConnectionProfileID: &id}, fields: make(map[string]*sshBinaryField)}
-				s.mode, s.id, s.label, s.message = "providers", id, target.Label, i18n.UserMessage{}
-				s.dialog = u.DialogState{}
-				d.sshProviderRequest(s.providers, "", nil)
-			}
-			if d.sshHostAction(ctx, tr.SshServiceTitle(), "ServerStack01Icon", u.ButtonGhost, s.busy) {
-				d.openSSHService(target.ID, target.Label)
-			}
-			if d.sshHostAction(ctx, tr.SshPasswordlessManage(), "Key01Icon", u.ButtonGhost, s.busy) {
-				s.profile.edit(target)
-				s.profile.keyOnly = true
-			}
-			if d.sshHostAction(ctx, tr.SshEdit(), "Edit02Icon", u.ButtonGhost, s.busy || connected) {
-				s.profile.edit(target)
-			}
-			if d.sshHostAction(ctx, tr.SshRemove(), "Delete02Icon", u.ButtonDestructiveGhost, s.busy || connected) {
-				s.mode, s.id, s.label = "delete", target.ID, target.Label
-				s.dialog = u.DialogState{}
-				s.message = i18n.UserMessage{}
-			}
-		})
-	})
+	return "SSH · " + label
 }
+
+// remoteComputerStatus tells how a computer can be reached now, and the color of
+// that state. Of one with SSH, nothing is known until it is connected.
+func (d *desktop) remoteComputerStatus(target c.SSHTarget) (string, string) {
+	tr, connection := d.tr, d.sshAuth.connections[target.ID]
+	state := connection.Status
+	if color := map[string]string{"connected": "success", "connecting": "warning-foreground", "error": "destructive"}[state]; color != "" {
+		return d.sshConnectionLabel(connection), color
+	}
+	if target.Computer == nil {
+		return d.sshStatusLabel(state), "faint-foreground"
+	}
+	i := slices.IndexFunc(d.remote.computers, func(status c.PairedComputerStatus) bool { return status.ID == target.ID })
+	switch {
+	case i >= 0 && d.remote.computers[i].Online:
+		return tr.RemoteControlOnline(), "success"
+	case i >= 0 && d.remote.computers[i].LastSeenAt != "":
+		return tr.RemoteControlOfflineSince(d.remoteTime(d.remote.computers[i].LastSeenAt)), "faint-foreground"
+	}
+	return tr.RemoteControlOffline(), "faint-foreground"
+}
+
+// remoteComputerRow shows a computer that this one can connect to.
+func (d *desktop) remoteComputerRow(ctx *n.Context, target c.SSHTarget) {
+	s, tr := &d.settings.ssh, d.tr
+	status, color := d.remoteComputerStatus(target)
+	address := ""
+	if target.Computer == nil {
+		address = sshAddress(target)
+	}
+	state := d.sshAuth.connections[target.ID].Status
+	connected := state == "connected" || state == "connecting"
+	d.remoteRow(ctx, d.hostIcon(target.ID), target.Label, status, color, address, func() {
+		label := tr.SshConnect()
+		if connected {
+			label = tr.SshDisconnect()
+		}
+		if d.settingButton(ctx, u.ButtonOptions{Label: label, Variant: u.ButtonOutline, Size: "sm", Disabled: s.busy}).Clicked() {
+			d.sshConnectionAction(target.ID, connected)
+		}
+		d.remoteComputerMenu(ctx, target, connected)
+	}, func() { d.sshHostFailureNote(ctx.Key("failure"), target.ID) })
+}
+
+// remoteComputerMenu has what is needed rarely. Most of it needs the rights that
+// only a sign-in through SSH gives.
+func (d *desktop) remoteComputerMenu(ctx *n.Context, target c.SSHTarget, connected bool) {
+	s, t, tr := &d.settings.ssh, d.theme, d.tr
+	if s.menus == nil {
+		s.menus = map[string]*u.ContextMenuState{}
+	}
+	menu := s.menus[target.ID]
+	if menu == nil {
+		menu = &u.ContextMenuState{AlignEnd: true}
+		s.menus[target.ID] = menu
+	}
+	remove := u.ContextMenuAction{ID: "remove", Label: tr.SshRemove(), Icon: "Delete02Icon", Destructive: true}
+	actions := []u.ContextMenuAction{remove}
+	if target.Computer == nil {
+		remove.Disabled = connected
+		actions = []u.ContextMenuAction{
+			{ID: "edit", Label: tr.SshEdit(), Icon: "Edit02Icon", Disabled: connected},
+			{ID: "providers", Label: tr.SshHostAccounts(), Icon: "BotIcon"},
+			{ID: "service", Label: tr.SshServiceTitle(), Icon: "ServerStack01Icon"},
+			{ID: "forward", Label: tr.SshPortForward(), Icon: "SshPortForwardIcon"},
+			{ID: "key", Label: tr.SshPasswordlessManage(), Icon: "Key01Icon"},
+			{}, remove,
+		}
+	}
+	trigger := t.Button(ctx, u.ButtonOptions{Label: tr.CommonMoreActions(), Variant: u.ButtonGhost, Size: "icon-sm", Popup: n.PopupMenu, Expanded: menu.Open, Disabled: s.busy, Children: func() {
+		n.Icon(ctx, icons.Get("MoreHorizontalIcon", false)).Size(16, 16).AccessHidden(true)
+	}})
+	action := t.ContextMenu(ctx, menu, trigger, actions)
+	if action == "remove" && target.Computer != nil {
+		d.askRemoteRemoval(remoteRemoval{id: target.ID, name: target.Label, computer: true})
+		return
+	}
+	switch action {
+	case "edit":
+		s.profile.edit(target)
+	case "key":
+		s.profile.edit(target)
+		s.profile.keyOnly = true
+	case "service":
+		d.openSSHService(target.ID, target.Label)
+	case "remove":
+		s.mode, s.id, s.label, s.message, s.dialog = "delete", target.ID, target.Label, i18n.UserMessage{}, u.DialogState{}
+	case "forward":
+		s.mode, s.id, s.label, s.forwardHost, s.forwardPort = "forward", target.ID, target.Label, "127.0.0.1", "3000"
+		s.forwards, s.forwardLocal, s.message, s.dialog = nil, "", i18n.UserMessage{}, u.DialogState{}
+		d.updateSSHForwards("", nil)
+		d.loadSSHHostPorts(target.ID)
+	case "providers":
+		id := target.ID
+		s.providers = &sshProviderDialog{host: c.ExecutionHost{Kind: "ssh", ConnectionProfileID: &id}, fields: make(map[string]*sshBinaryField)}
+		s.mode, s.id, s.label, s.message, s.dialog = "providers", id, target.Label, i18n.UserMessage{}, u.DialogState{}
+		d.sshProviderRequest(s.providers, "", nil)
+	}
+}
+
 func (d *desktop) sshHostAction(ctx *n.Context, label, icon string, variant u.ButtonVariant, disabled bool) bool {
 	button := d.theme.Button(ctx.Key(label), u.ButtonOptions{Label: label, Variant: variant, Size: "icon", Disabled: disabled, Children: func() { n.Icon(ctx, icons.Get(icon, false)).Size(16, 16).AccessHidden(true) }})
 	return d.theme.Tooltip(ctx, button, label).Clicked()

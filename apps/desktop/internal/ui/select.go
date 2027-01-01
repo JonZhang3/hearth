@@ -17,6 +17,8 @@ type SelectOption struct {
 	// SeparatorBefore draws a divider above the option, setting an action such
 	// as "Add…" apart from the choices, as every menu with a footer action does.
 	SeparatorBefore bool
+	// Note stands at the end of the row, such as why the option is disabled.
+	Note string
 	// Render replaces the option body while retaining its action and semantics.
 	Render func(*n.Context, n.Element)
 }
@@ -405,6 +407,9 @@ func (t *Theme) selectOption(c *n.Context, item n.Element, option SelectOption, 
 					n.Text(c, option.Description).FillWidth().FontSize(t.CaptionFontSize()).TextColor(t.Tokens.Color("muted-foreground"))
 				})
 			}
+		}
+		if option.Note != "" {
+			n.Text(c, option.Note).Shrink(0).SingleLine().FontSize(t.CaptionFontSize()).TextColor(t.Tokens.Color("muted-foreground"))
 		}
 		if selected {
 			n.Icon(c, icons.Get("Tick02Icon", false)).Size(14, 14)

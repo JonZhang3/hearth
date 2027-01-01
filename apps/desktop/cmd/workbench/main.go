@@ -51,6 +51,7 @@ type desktop struct {
 	simulatorSaving             int // recordings stopped whose video the Runtime is still saving
 	simulatorSaveClose          simulatorSaveCloseState
 	quitChoice                  quitChoiceState
+	trayIcon                    trayIconState
 	launch                      launchOptions
 	providerHistoryDialog       nativeProviderHistoryDialog
 	browser                     browserWorktree
@@ -94,7 +95,8 @@ type desktop struct {
 	toaster                     u.ToasterState
 	captures                    u.CaptureTrayState
 	captureLightbox             u.ImageLightboxState
-	runtimeEpoch                uint64            // grows when the Runtime is back
+	runtimeEpoch                uint64 // grows when the Runtime is back
+	hostRetries                 remoteHostRetries
 	hostEpochs                  map[string]uint64 // each SSH host's, when it or its service is back
 	mediaSound                  u.MediaSound      // of every player
 	videoScreen                 *videoScreen
@@ -170,6 +172,7 @@ type desktop struct {
 	projectAdding       bool
 	projectAdd          *projectAddState
 	projectSource       *projectSourceForm
+	remote              remoteControlView
 	// failure is why the last Project could not be added.
 	failure  i18n.UserMessage
 	external externalApplicationState
@@ -240,9 +243,13 @@ func main() {
 				configPath = filepath.Join(filepath.Dir(exe), "..", "Resources", "dev-launch.json")
 			}
 			if raw, err := os.ReadFile(configPath); err == nil {
-				var config struct{ DataRoot string }
+				// The system starts a development build at login without arguments.
+				var config struct{ DataRoot, WorkRoot string }
 				if json.Unmarshal(raw, &config) == nil {
 					*root = config.DataRoot
+					if *workRoot == "" {
+						*workRoot = config.WorkRoot
+					}
 				}
 			}
 		}
@@ -426,6 +433,20 @@ func main() {
 		d.mountApplicationUpdates(*root)
 		d.applyPreferences()
 		d.installApplicationMenu()
+		_ = d.syncTrayIcon() // It logs its error.
+		go func() {
+			// The icon shows only after some rounds of the event loop, which
+			// the first frames of the window hold up.
+			for range 5 {
+				time.Sleep(50 * time.Millisecond)
+				mygo.RunOnMain(func() {})
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			if err := client.Presented(ctx); err != nil {
+				log.Printf("End the program in the background: %v", err)
+			}
+		}()
 		platform.WatchSwitcherKeys(d.chatSwitcherEscaped, d.chatSwitcherModifiers)
 		d.installSettingsValidationMenu()
 		d.window.OnBlur(func() {
@@ -459,6 +480,10 @@ func main() {
 			}
 			if d.settings.open && d.settings.section == "notifications" {
 				d.refreshNotificationPermission(false)
+			}
+			if d.settings.open {
+				// The user may have allowed it in the system's settings.
+				d.refreshLoginStart()
 			}
 			d.recheckPlugins()
 			d.rereadSharedLogin()
@@ -776,7 +801,7 @@ func worktreeName(w c.Worktree) string {
 	if w.Branch != nil && *w.Branch != "" {
 		return *w.Branch
 	}
-	return filepath.Base(w.Path)
+	return c.HostPathName(w.Path)
 }
 func (d *desktop) render(ctx *n.Context) {
 	ctx.SetZoom(d.interfaceZoom())
@@ -1423,6 +1448,7 @@ func (d *desktop) projectAddDialogs(ctx *n.Context) {
 	d.projectAddDialog(ctx)
 	d.projectSourceDialog(ctx)
 	d.projectRelinkDialog(ctx)
+	d.remoteControlDialogs(ctx.Key("remote-control"))
 }
 
 // applicationWorkPending protects Runtime ownership during shutdown and recovery.

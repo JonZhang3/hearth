@@ -1,0 +1,4 @@
+node_modules
+.wrangler
+# Written by wrangler types.
+worker-configuration.d.ts
