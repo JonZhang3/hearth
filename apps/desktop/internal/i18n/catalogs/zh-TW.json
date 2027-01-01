@@ -1082,7 +1082,6 @@
   "projectAdd.sourceCreateTitle": "建立新專案",
   "projectSettings.dangerZone": "危險操作",
   "projectSettings.mainWorktree": "主工作樹",
-  "projectSettings.manageScripts": "管理命令",
   "projectSettings.noScripts": "尚無命令。",
   "projectSettings.removeProjectHint": "從 Hearth 中移除此專案。聊天記錄會保留，重新加入此目錄即可恢復。",
   "projectSettings.worktreeActions": "工作樹操作",

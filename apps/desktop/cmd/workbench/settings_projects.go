@@ -365,25 +365,18 @@ func (d *desktop) projectSettingsWorktreeMenu(ctx *n.Context, s *projectSettings
 	}
 }
 
+// projectSettingsScripts lists the saved commands of a Project, each edited and deleted
+// from its own row.
 func (d *desktop) projectSettingsScripts(ctx *n.Context, project c.ProjectWithWorktrees, width float32, busy bool) {
 	t, tr := d.theme, d.tr
 	scripts := d.projectScripts(project.Project.ID)
 	actions := func() {
-		n.Row(ctx).Gap(4).Children(func() {
-			if len(scripts.items) > 0 && d.settingButton(ctx, u.ButtonOptions{Label: tr.ProjectSettingsManageScripts(), Variant: u.ButtonGhost, Disabled: busy}).Clicked() {
-				worktree := ""
-				if main := d.projectChatWorktree(project); main != nil {
-					worktree = main.ID
-				}
-				d.openProjectCommands(project, worktree)
-			}
-			if d.settingButton(ctx, u.ButtonOptions{Label: tr.ScriptsAdd(), Variant: u.ButtonGhost, Disabled: busy, Children: func() {
-				n.Icon(ctx, icons.Get("Add01Icon", false)).Size(14, 14)
-				n.Text(ctx, tr.ScriptsAdd())
-			}}).Clicked() {
-				d.openScriptEditor(project, "")
-			}
-		})
+		if d.settingButton(ctx, u.ButtonOptions{Label: tr.ScriptsAdd(), Variant: u.ButtonGhost, Disabled: busy, Children: func() {
+			n.Icon(ctx, icons.Get("Add01Icon", false)).Size(14, 14)
+			n.Text(ctx, tr.ScriptsAdd())
+		}}).Clicked() {
+			d.openScriptEditor(project, "")
+		}
 	}
 	d.settingsGroupCard(ctx, tr.ScriptsTitle(), actions, func() {
 		switch {
@@ -399,9 +392,14 @@ func (d *desktop) projectSettingsScripts(ctx *n.Context, project c.ProjectWithWo
 				t.Separator(ctx, false, true)
 			}
 			padding := settingRowPadding(width)
-			n.Column(ctx.Key("script:"+script.ID)).FillWidth().MinWidth(0).Padding(14, padding).Gap(4).Children(func() {
-				n.Text(ctx, script.Name).FillWidth().SingleLine()
-				n.Text(ctx, script.Command).FillWidth().SingleLine().Font(t.CodeFont).FontSize(t.CaptionFontSize()).TextColor(t.Tokens.Color("muted-foreground"))
+			n.Row(ctx.Key("script:"+script.ID)).FillWidth().MinWidth(0).Padding(14, padding).Gap(12).AlignItems(n.Center).Children(func() {
+				n.Column(ctx).Grow(1).MinWidth(0).Gap(4).Children(func() {
+					n.Text(ctx, script.Name).FillWidth().SingleLine()
+					n.Text(ctx, script.Command).FillWidth().SingleLine().Font(t.CodeFont).FontSize(t.CaptionFontSize()).TextColor(t.Tokens.Color("muted-foreground"))
+				})
+				// The page shows no single Worktree, so no directory counts as missing.
+				d.projectCommandDirectory(ctx, script, false)
+				d.projectCommandActions(ctx, script, func() { d.editScript(project, script, "") })
 			})
 		}
 	})
