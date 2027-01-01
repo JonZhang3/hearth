@@ -21,6 +21,9 @@ const (
 	connectionTimeout = time.Minute
 	connectionRetry   = 20 * time.Millisecond
 	hostRetry         = 200 * time.Millisecond
+	// serviceReturn is how long the system may take to start its service again
+	// before this program starts a Runtime of its own.
+	serviceReturn = 15 * time.Second
 )
 
 // Options tell how to reach the Runtime of a data directory.
@@ -40,19 +43,35 @@ type Options struct {
 // Connect uses the Runtime of the data directory for the desktop and starts one
 // if none is running. It reconnects until the client is closed or detached.
 func Connect(options Options) (*Client, error) {
+	var patience time.Duration
 	return startSupervisedClient(func() (*Client, error) {
-		return options.open(runtimesocket.RoleDesktop, true)
+		client, err := options.open(runtimesocket.RoleDesktop, true, patience)
+		if err == nil {
+			patience = 0
+			if client.service == runtimesocket.ServiceSystem {
+				patience = serviceReturn
+			}
+		}
+		return client, err
 	}, productionSupervisorTiming)
 }
 
 // Watch connects without presenting Chats, to show that the Runtime runs. It
 // starts one only if launch is set, and does not reconnect.
 func Watch(options Options, launch bool) (*Client, error) {
-	return options.open(runtimesocket.RoleStatus, launch)
+	return options.open(runtimesocket.RoleStatus, launch, 0)
+}
+
+// Command connects to the running Runtime for a short command. The connection
+// keeps nothing running and does not reconnect.
+func Command(options Options) (*Client, error) {
+	return options.open(runtimesocket.RoleCommand, false, 0)
 }
 
 // open connects to the running Runtime, or launches one and connects to that.
-func (o Options) open(role string, launch bool) (*Client, error) {
+// It gives something else patience to start one first.
+func (o Options) open(role string, launch bool, patience time.Duration) (*Client, error) {
+	begun := time.Now()
 	ctx, cancel := context.WithTimeout(context.Background(), connectionTimeout)
 	defer cancel()
 	hello := runtimesocket.Hello{
@@ -74,7 +93,9 @@ func (o Options) open(role string, launch bool) (*Client, error) {
 			}
 			client := newClient(connection, connection, process)
 			client.requestStop = func() error { return client.sendStop() }
+			client.service, client.build = welcome.Service, welcome.Build
 			if launch && welcome.Build != build && client.replaceable(ctx) {
+				client.service = ""
 				client.Close()
 				launched = nil
 				continue
@@ -91,6 +112,10 @@ func (o Options) open(role string, launch bool) (*Client, error) {
 		if launched == nil {
 			if !launch {
 				return nil, err
+			}
+			if time.Since(begun) < patience {
+				time.Sleep(hostRetry)
+				continue
 			}
 			if launched, err = o.launch(); err != nil {
 				return nil, err
@@ -141,10 +166,12 @@ func (o Options) launch() (*runtimeProcess, error) {
 }
 
 // replaceable reports whether a Runtime started from another version has
-// nothing to do, so the current version can take its place.
+// nothing to do, so the current version can take its place. A system service is
+// never replaced: the system would start it again.
 func (client *Client) replaceable(ctx context.Context) bool {
 	var activity c.RuntimeActivity
-	return client.Request(ctx, "runtime.activity", struct{}{}, &activity) == nil && activity.Chats == 0
+	return client.service != runtimesocket.ServiceSystem &&
+		client.Request(ctx, "runtime.activity", struct{}{}, &activity) == nil && activity.Chats == 0 && activity.Computers == 0
 }
 
 // serveHost opens the channels on which the Runtime asks this desktop.

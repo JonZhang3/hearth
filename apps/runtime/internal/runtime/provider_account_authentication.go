@@ -116,7 +116,7 @@ func (a *accountAuthentication) assertNoDuplicate(config c.ProviderInstanceConfi
 	return nil
 }
 
-func (a *accountAuthentication) reauthenticate(instance, id string) func() (*c.ProviderAccountState, error) {
+func (a *accountAuthentication) reauthenticate(instance, id string, remote bool) func() (*c.ProviderAccountState, error) {
 	return a.owner.logins.begin("reauthenticate\x00"+instance+"\x00"+id, instance, func(ctx context.Context) (*c.ProviderAccountState, error) {
 		config, err := a.supportedConfig(instance)
 		if err != nil {
@@ -139,7 +139,9 @@ func (a *accountAuthentication) reauthenticate(instance, id string) func() (*c.P
 		keychain := a.owner.removal.keychain
 		previous := readManagedAuthSnapshot(config.Kind, account.AuthPath, keychain)
 		result, err := func() (*c.ProviderAccountState, error) {
-			identity, err := a.login(ctx, *config, account.AuthPath, piReauthentication(account.AuthPath, account.Summary.Backends))
+			login := piReauthentication(account.AuthPath, account.Summary.Backends)
+			login.Remote = remote
+			identity, err := a.login(ctx, *config, account.AuthPath, login)
 			if err != nil {
 				return nil, err
 			}

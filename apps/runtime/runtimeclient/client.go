@@ -25,7 +25,11 @@ type Client struct {
 	process    *runtimeProcess
 	// requestStop asks the Runtime to end. It is nil if closing the
 	// connection ends it.
-	requestStop  func() error
+	requestStop func() error
+	// service names what else started the Runtime. Such a Runtime does not end
+	// with this program.
+	service      string
+	build        string
 	input        io.WriteCloser
 	writeGate    chan struct{}
 	stopped      chan struct{}
@@ -329,7 +333,39 @@ func (c *Client) SetKeepRunning(ctx context.Context, keep bool) error {
 	return c.Request(ctx, "runtime.background", contracts.RuntimeBackground{KeepRunning: keep}, nil)
 }
 
-// Close ends the Runtime and bounds teardown if it stops responding.
+// Runtime tells which process serves an unsupervised client, what started it
+// and which build it is.
+func (c *Client) Runtime() (pid int, service, build string) {
+	return c.process.pid, c.service, c.build
+}
+
+// Independent tells that a system service or another computer started the
+// Runtime, which goes on without any desktop.
+func (c *Client) Independent() bool {
+	if c.supervisor != nil {
+		c.mu.Lock()
+		child := c.supervisor.forwarding
+		c.mu.Unlock()
+		return child != nil && child.Independent()
+	}
+	return c.service != ""
+}
+
+// Stop ends the Runtime, whatever started it, and waits until it has ended.
+func (c *Client) Stop() error {
+	if err := c.sendStop(); err != nil {
+		return err
+	}
+	select {
+	case <-c.process.exited:
+		return nil
+	case <-time.After(30 * time.Second):
+		return errors.New("Hearth is still ending its work")
+	}
+}
+
+// Close ends the Runtime, unless it is independent, and bounds teardown if it
+// stops responding.
 func (c *Client) Close() { c.end(true) }
 
 // Detach disconnects and leaves the Runtime running.
@@ -346,6 +382,7 @@ func (c *Client) end(stop bool) {
 		})
 		return
 	}
+	stop = stop && c.service == ""
 	c.closeOnce.Do(func() {
 		if stop && c.requestStop != nil {
 			_ = c.requestStop()

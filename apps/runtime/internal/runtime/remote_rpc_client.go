@@ -37,6 +37,7 @@ type RemoteRPCClient struct {
 	listeners       []*remoteEventListener
 	closeListeners  []*remoteCloseListener
 	buildCompatible bool
+	installed       string // The build of Hearth that this desktop put on the host.
 	policy          func(string, json.RawMessage, bool, *c.RemoteRelayHello) error
 	delivering      bool
 	closing         bool

@@ -18,8 +18,8 @@ type relayArtifact struct {
 	File     string `json:"file"`
 	SHA256   string `json:"sha256"`
 	Size     int64  `json:"size"`
-	// Library names the file on the host, beside the relay that loads it. It is
-	// empty for the relay itself.
+	// Library names the file on the host, beside the Runtime that loads it. It is
+	// empty for the Runtime itself.
 	Library string `json:"library,omitempty"`
 }
 
@@ -54,9 +54,11 @@ func runRelay(root string, args []string) error {
 	return err
 }
 
-func relayBuildID(root string) (string, error) {
+// relayBuildID names the sources and the linker flags of a build.
+func relayBuildID(root, flags string) (string, error) {
 	hash := sha256.New()
-	for _, source := range []string{"internal", runtimeDir + "/internal", runtimeDir + "/cmd/relay", desktopDir + "/scripts/relay.go", "go.mod", "go.sum"} {
+	_, _ = io.WriteString(hash, flags+"\x00")
+	for _, source := range []string{"internal", runtimeDir + "/internal", runtimeDir + "/runtimeclient", runtimeDir + "/cmd/runtime", desktopDir + "/scripts/relay.go", "go.mod", "go.sum"} {
 		err := filepath.WalkDir(filepath.Join(root, source), func(path string, entry fs.DirEntry, err error) error {
 			if err != nil {
 				return err
@@ -85,7 +87,12 @@ func relayBuildID(root string) (string, error) {
 }
 
 func buildRelay(root, out string, targets []string) (string, relayManifest, error) {
-	id, err := relayBuildID(root)
+	target, err := readDeployment(true)
+	if err != nil {
+		return "", relayManifest{}, err
+	}
+	flags := target.ldflags()
+	id, err := relayBuildID(root, flags)
 	if err != nil {
 		return "", relayManifest{}, err
 	}
@@ -157,7 +164,7 @@ func buildRelay(root, out string, targets []string) (string, relayManifest, erro
 			}
 		}
 		platform, arch, _ := strings.Cut(target, "-")
-		file := "hearth-relay-" + target
+		file := "hearth-runtime-" + target
 		if platform == "windows" {
 			file += ".exe"
 		}
@@ -171,11 +178,11 @@ func buildRelay(root, out string, targets []string) (string, relayManifest, erro
 		err = func() error {
 			defer func() { _ = os.RemoveAll(staging) }()
 			temporary := filepath.Join(staging, file)
-			cmd := command(root, "go", "build", "-trimpath", "-ldflags", "-s -w -X main.buildID="+id, "-o", temporary, "./"+runtimeDir+"/cmd/relay")
+			cmd := command(root, "go", "build", "-trimpath", "-ldflags", "-s -w -X main.buildID="+id+" "+flags, "-o", temporary, "./"+runtimeDir+"/cmd/runtime")
 			cmd.Env = append(os.Environ(), "CGO_ENABLED=0", "GOOS="+platform, "GOARCH="+arch)
 			cmd.Stdout = os.Stderr
 			if err := cmd.Run(); err != nil {
-				return fmt.Errorf("build Relay for %s: %w", target, err)
+				return fmt.Errorf("build Runtime for %s: %w", target, err)
 			}
 			return record(target, file, "", temporary)
 		}()

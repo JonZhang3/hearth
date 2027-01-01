@@ -76,7 +76,7 @@ func TestRelayConnectsPastAShellGreeting(t *testing.T) {
 	installer := fakeRelay(t, `#!/bin/sh
 case "$1" in
 -h) ;;
---attach) [ -f "$HOME/started" ] || exit 1; cat "$HOME/hello"; cat >/dev/null ;;
+attach) [ -f "$HOME/started" ] || exit 1; cat "$HOME/hello"; cat >/dev/null ;;
 *) : >"$HOME/started" ;;
 esac
 `)
@@ -87,7 +87,7 @@ esac
 	if err != nil {
 		t.Fatal(err)
 	}
-	unfinished := filepath.Join(host.home, ".hearth", "remote", "bin", fakeRelayBuild, "hearth-relay.upload.1")
+	unfinished := filepath.Join(host.home, ".hearth", "bin", fakeRelayBuild, "hearth-runtime.upload.1")
 	if err := errors.Join(os.MkdirAll(filepath.Dir(unfinished), 0700), os.WriteFile(unfinished, relay, 0600)); err != nil {
 		t.Fatal(err)
 	}
@@ -145,7 +145,7 @@ func TestRelayLeavesANewerServiceRunning(t *testing.T) {
 	installer := fakeRelay(t, `#!/bin/sh
 case "$1" in
 -h) ;;
---attach) cat "$HOME/hello"; cat >"$HOME/asked"; : >"$HOME/ended" ;;
+attach) cat "$HOME/hello"; cat >"$HOME/asked"; : >"$HOME/ended" ;;
 *) : >"$HOME/started" ;;
 esac
 `)
@@ -329,7 +329,7 @@ esac
 		return transport
 	}
 	transport := connect()
-	installed := filepath.Join(dir, ".hearth", "remote", "bin", fakeRelayBuild, "hearth-relay")
+	installed := filepath.Join(dir, ".hearth", "bin", fakeRelayBuild, "hearth-runtime")
 	first, err := os.Stat(installed)
 	if err != nil {
 		t.Fatal("the relay was not installed", err)

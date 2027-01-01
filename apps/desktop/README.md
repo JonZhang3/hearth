@@ -25,7 +25,7 @@ identity when available, or `HEARTH_SIGN_IDENTITY` when explicitly set.
 Without either it falls back to ad-hoc signing and reports that limitation in the
 terminal. Keychain approval, when requested, must be completed by the developer.
 The development build uses Go and the checked-in generated assets. Building the embedded CEF browser requires CMake and the platform C++ toolchain on macOS (arm64/Intel), Windows x64/arm64 and Linux (x64/arm64). Linux also needs bzip2 and binutils.
-For a host-only development build or local update rehearsal, set `HEARTH_HOST_ONLY_RELAY=1` to package only the SSH Relay for the current machine. Distribution builds always include every supported Relay.
+For a host-only development build or local update rehearsal, set `HEARTH_HOST_ONLY_RELAY=1` to package only the SSH host Runtime for the current machine. Distribution builds always include every supported one.
 
 Append `--build-only` to build and verify the bundle without opening any window.
 
@@ -46,9 +46,9 @@ environment, and leaves the Provider's own configuration unchanged. Codex and
 Claude Code run `hearth-agent-session-codex.sh` and
 `hearth-agent-session-claude.sh` from Hearth's `agent-hooks/`, or
 `hearth-runtime.exe --agent-hook` on Windows. OpenCode and Pi load the Hearth
-plugin and extension from there. The desktop Runtime and SSH Relay share the Desktop v1 database
-schema. The Relay keeps its own `hearth.sqlite` and `operations.sqlite` under
-`~/.hearth/remote` on the target host. For pre-release test data from an
+plugin and extension from there. An SSH host runs the same Runtime,
+with its data in `~/.hearth` as if Hearth had been installed there. It takes over
+what earlier versions kept in `~/.hearth/remote`. For pre-release test data from an
 earlier build, set the old data directory aside or use a fresh data root.
 Managed Git worktrees use a separate root and keep
 their checkout paths.
@@ -134,8 +134,8 @@ The five ICU catalogs, local SVGs and resolved design tokens and palettes under
 Go dependencies installed. The MyGo PDF reader renders authorized file bytes
 with Cera; other web surfaces still use their platform browser engines.
 
-Desktop Chat parses Markdown directly in Go using Goldmark. Local Runtime and SSH
-Relay discover project commands with the same Go scanner.
+Desktop Chat parses Markdown directly in Go using Goldmark. The Runtime
+discovers project commands, on this computer and on SSH hosts.
 
 Maintain the Desktop editor's language mappings and syntax palettes in
 [`internal/editorappearance/catalog.json`](internal/editorappearance/catalog.json).
@@ -149,10 +149,9 @@ Go embeds these resources directly.
 Maintain bundled plugins in [`internal/plugins/`](../../internal/plugins/) of the repository root.
 Go embeds the selected plugin manifests, icons and Skill files directly.
 
-Run `go run ./apps/desktop/scripts relay --all` to build the six SSH Relay
-targets separately from the app.
-Each target comes with its terminal library, which the app uploads with the
-Relay, so a host needs no internet access. Linux hosts need glibc.
+Run `go run ./apps/desktop/scripts relay --all` to build the Runtime
+for the six kinds of SSH host separately from the app.
+Each target comes with its terminal library, which the app uploads with it, so a host needs no internet access. Linux hosts need glibc.
 
 `apps/desktop/scripts/ssh-lab/lab.sh up` starts disposable SSH hosts in Docker for checking
 SSH by hand; `drop`, `freeze`, `slow` and `rekey` cause the usual failures.

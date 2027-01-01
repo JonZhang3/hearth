@@ -97,25 +97,24 @@ func (f *FileTransfers) open(ctx context.Context, input c.FileTransferRequest, s
 	if err != nil {
 		return nil, err
 	}
-	if !client.BuildCompatible() {
-		return nil, sshPromptError("REMOTE_RELAY_UPGRADE_PENDING", "The SSH service must finish upgrading before starting this operation.")
-	}
 	transport, err := f.transport(*binding.Host.ConnectionProfileID)
 	if err != nil {
 		return nil, err
 	}
-	channel, err := transport.Exec(fileArchiveCommand(hello, fileArchiveJob{Root: worktree.Path, Path: input.RelativePath, Send: send}))
+	channel, err := transport.Exec(fileArchiveCommand(client.installed, hello.Platform, fileArchiveJob{Root: worktree.Path, Path: input.RelativePath, Send: send}))
 	if err != nil {
 		return nil, err
 	}
 	return &relayStream{SSHChannel: channel}, nil
 }
 
-func fileArchiveCommand(hello *c.RemoteRelayHello, job fileArchiveJob) string {
-	if hello.Platform == "win32" {
-		return powershellCommand(windowsRelayPrelude(hello.BuildID) + `[Console]::Out.Write('` + relayStreamStart + `');[Console]::Out.Flush();& $bin ` + FileArchiveMode + ` ` + job.argument() + `;exit $LASTEXITCODE`)
+// fileArchiveCommand runs the build that this desktop has put on the host,
+// whichever one serves it.
+func fileArchiveCommand(build, platform string, job fileArchiveJob) string {
+	if platform == "win32" {
+		return powershellCommand(windowsRelayPrelude(build) + `[Console]::Out.Write('` + relayStreamStart + `');[Console]::Out.Flush();& $bin ` + FileArchiveMode + ` ` + job.argument() + `;exit $LASTEXITCODE`)
 	}
-	return "/bin/sh -c " + posixQuote(posixRelayPrelude(hello.BuildID)+`umask "$mask"; printf '`+relayStreamStart+`'; exec "$bin" `+FileArchiveMode+` `+job.argument())
+	return "/bin/sh -c " + posixQuote(posixRelayPrelude(build)+`umask "$mask"; printf '`+relayStreamStart+`'; exec "$bin" `+FileArchiveMode+` `+job.argument())
 }
 
 func readArchiveReply(from *bufio.Reader) (fileArchiveReply, error) {

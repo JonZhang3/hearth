@@ -17,11 +17,12 @@ type relayControl struct {
 	platform  string
 }
 
-// posixRelayProcesses lists this user's services. A service runs without
-// arguments; attachments and Terminals run the same file with some.
-const posixRelayProcesses = `root="$HOME/.hearth/remote"; services() { if [ -r /proc/self/cmdline ]; then grep -lF "$root/bin/" /proc/[0-9]*/cmdline 2>/dev/null | while IFS= read -r f; do case "$(tr '\000' '\n' <"$f" 2>/dev/null)" in "$root"/bin/*/hearth-relay) f=${f%/cmdline}; echo "${f#/proc/}";; esac; done; else ps -axww -o pid=,args= | while read -r pid args; do case "$args" in "$root"/bin/*/hearth-relay) echo "$pid";; esac; done; fi; }; `
+// posixRelayProcesses lists the Runtimes that desktops started on the host over
+// SSH, and services of the hearth-relay before them, which ran without
+// arguments. Attachments and Terminals run the same files with other arguments.
+const posixRelayProcesses = `root="$HOME/.hearth"; service() { case "$1 " in "$root"/bin/*/"hearth-runtime serve "*|"$root"/remote/bin/*/"hearth-relay ") :;; *) false;; esac; }; services() { if [ -r /proc/self/cmdline ]; then grep -lF "$root/" /proc/[0-9]*/cmdline 2>/dev/null | while IFS= read -r f; do args=$(tr '\000' ' ' <"$f" 2>/dev/null); if service "${args% }"; then f=${f%/cmdline}; echo "${f#/proc/}"; fi; done; else ps -axww -o pid=,args= | while read -r pid args; do if service "$args"; then echo "$pid"; fi; done; fi; }; `
 
-const windowsRelayProcesses = `$root=Join-Path $HOME '.hearth/remote';$bin=(Join-Path $root 'bin').Replace('/','\');function services{@(Get-CimInstance Win32_Process -Filter "Name='hearth-relay.exe'"|Where-Object{$_.ExecutablePath -and $_.ExecutablePath.StartsWith($bin,[StringComparison]::OrdinalIgnoreCase) -and $_.CommandLine -match '--data-root'})};`
+const windowsRelayProcesses = `$root=(Join-Path $HOME '.hearth').Replace('/','\');$bin=Join-Path $root 'bin';function services{@(Get-CimInstance Win32_Process -Filter "Name='hearth-runtime.exe' OR Name='hearth-relay.exe'"|Where-Object{$_.ExecutablePath -and (($_.ExecutablePath.StartsWith($bin,[StringComparison]::OrdinalIgnoreCase) -and $_.CommandLine -match ' serve ') -or ($_.ExecutablePath.StartsWith((Join-Path $root 'remote\bin'),[StringComparison]::OrdinalIgnoreCase) -and $_.CommandLine -match '--data-root'))})};`
 
 const (
 	relayRunning = "HEARTH_RELAY_RUNNING"
@@ -48,8 +49,8 @@ func (r relayControl) running(ctx context.Context) (bool, error) {
 // log returns the end of what the current service wrote.
 func (r relayControl) log(ctx context.Context) (string, error) {
 	output, err := r.run(ctx, 10*time.Second,
-		`printf '%s' '`+relayStreamStart+`'; tail -n 100 "$root/service.log" 2>/dev/null; exit 0`,
-		`[Console]::Out.Write('`+relayStreamStart+`');Get-Content -Tail 100 (Join-Path $root 'service.log') -ErrorAction SilentlyContinue`)
+		`printf '%s' '`+relayStreamStart+`'; tail -n 100 "$root/logs/runtime.log" 2>/dev/null; exit 0`,
+		`[Console]::Out.Write('`+relayStreamStart+`');Get-Content -Tail 100 (Join-Path $root 'logs\runtime.log') -ErrorAction SilentlyContinue`)
 	_, text, _ := strings.Cut(string(output), relayStreamStart)
 	return sshUTF16Tail(strings.TrimSpace(strings.ToValidUTF8(text, "\uFFFD")), 16*1024), err
 }
@@ -74,8 +75,8 @@ func (r relayControl) stop(ctx context.Context) error {
 // still runs, such as the one serving this connection, but lets it be moved.
 func (r relayControl) uninstall(ctx context.Context) error {
 	output, err := r.run(ctx, 40*time.Second,
-		`rm -rf "$root/bin" && rm -f "$root/service.log" "$root/endpoint.json" && echo `+relayStopped,
-		`if(Test-Path $bin){foreach($f in Get-ChildItem -Recurse -File $bin){try{Remove-Item -Force $f.FullName}catch{Move-Item -Force $f.FullName (Join-Path ([IO.Path]::GetTempPath()) ([Guid]::NewGuid().ToString()))}};Remove-Item -Recurse -Force $bin};foreach($f in 'service.log','service.stdout.log','endpoint.json'){$p=Join-Path $root $f;if(Test-Path $p){Remove-Item -Force $p}};'`+relayStopped+`'`)
+		`rm -rf "$root/bin" "$root/remote/bin" && echo `+relayStopped,
+		`foreach($b in $bin,(Join-Path $root 'remote\bin')){if(Test-Path $b){foreach($f in Get-ChildItem -Recurse -File $b){try{Remove-Item -Force $f.FullName}catch{Move-Item -Force $f.FullName (Join-Path ([IO.Path]::GetTempPath()) ([Guid]::NewGuid().ToString()))}};Remove-Item -Recurse -Force $b}};'`+relayStopped+`'`)
 	if lastRemoteLines(output, 1)[0] == relayStopped {
 		return nil
 	}
@@ -118,13 +119,17 @@ func (h *RemoteHosts) serviceStatus(ctx context.Context, id string) (*c.SSHServi
 		status.Log, _ = control.log(ctx)
 		return status, nil
 	}
-	status.Outdated = !client.BuildCompatible()
+	status.Managed = relaySupports(client, RemoteStandaloneCapability)
+	status.Outdated = !status.Managed && !client.BuildCompatible()
 	if relaySupports(client, "relay-lifecycle") {
 		value, err := client.Request(ctx, "sshRelay.status", json.RawMessage(`{}`), RemoteRPCOptions{})
 		if err != nil {
 			return nil, err
 		}
 		status.Blockers = value.(*c.RemoteRelayStatus).Blockers
+	}
+	if status.Managed {
+		return status, nil // The log here is that of a service from another computer.
 	}
 	transport, err := h.connections.RequireTransport(id)
 	if err != nil {
@@ -190,6 +195,14 @@ func (h *RemoteHosts) serviceControl(ctx context.Context, id string) (relayContr
 
 const sshServiceBusy = "SSH_SERVICE_BUSY"
 
+// checkManaged refuses to change a Runtime that belongs to the host.
+func checkManaged(client *RemoteRPCClient) error {
+	if client != nil && relaySupports(client, RemoteStandaloneCapability) {
+		return sshPromptError("REMOTE_SERVICE_MANAGED", "Hearth on the SSH host was started there and can only be changed there.")
+	}
+	return nil
+}
+
 // endIdleService ends a service that runs nothing. The host decides, so work
 // that anyone started since the person looked is not lost.
 func endIdleService(ctx context.Context, client *RemoteRPCClient) error {
@@ -225,6 +238,9 @@ func (h *RemoteHosts) restartService(ctx context.Context, id string, endsWork bo
 	if isSSHCode(err, "REMOTE_SERVICE_NEWER") {
 		return err
 	}
+	if err := checkManaged(client); err != nil {
+		return err
+	}
 	if !endsWork {
 		if err != nil {
 			return err
@@ -257,8 +273,11 @@ func (h *RemoteHosts) stopService(id string, uninstall, endsWork bool) error {
 	if _, err := h.connections.Connect(h.ctx, id); err != nil {
 		return err
 	}
+	client, err := h.Relay(h.ctx, id)
+	if err := checkManaged(client); err != nil {
+		return err
+	}
 	if !endsWork {
-		client, err := h.Relay(h.ctx, id)
 		if err != nil {
 			return err
 		}

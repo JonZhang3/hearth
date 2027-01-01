@@ -63,9 +63,8 @@ func relayTestWrite(t *testing.T, peer net.Conn, value any) {
 	}
 }
 
-// An unauthenticated local process must not mutate host metadata; authenticated
 // SSH reconnects must replay accepted mutations without creating duplicate Projects.
-func TestRemoteServiceAuthenticationAndReplay(t *testing.T) {
+func TestRemoteAccessReplaysAcceptedRequests(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
 	if err := os.Chmod(root, 0700); err != nil {
@@ -73,11 +72,6 @@ func TestRemoteServiceAuthenticationAndReplay(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	unlock, err := LockRemoteService(ctx, root)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer unlock()
 	storage, err := OpenSQLiteStorage(filepath.Join(root, "host.sqlite"))
 	if err != nil {
 		t.Fatal(err)
@@ -106,42 +100,14 @@ func TestRemoteServiceAuthenticationAndReplay(t *testing.T) {
 		t.Fatal(err)
 	}
 	server.EnableLifecycle(func() ([]string, error) { return []string{}, nil })
-	service, err := StartRemoteService(root, server)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { finish(); _ = service.Close() }()
-	intruder, err := net.DialTimeout("tcp4", service.endpoint.Address, time.Second)
-	if err != nil {
-		t.Fatal(err)
-	}
-	raw, _ := EncodeRemoteFrame(map[string]string{"kind": "relay.attach", "token": "wrong-token"})
-	if _, err := intruder.Write(raw); err != nil {
-		t.Fatal(err)
-	}
-	_ = intruder.SetReadDeadline(time.Now().Add(time.Second))
-	buffer := make([]byte, 1)
-	if _, err := intruder.Read(buffer); err == nil {
-		t.Fatal("invalid token gained an RPC channel")
-	}
-	_ = intruder.Close()
-	projects, err := storage.ListProjects()
-	if err != nil || len(projects) != 0 {
-		t.Fatal("unauthenticated attachment changed host metadata")
-	}
-	taken, stopWaiting := context.WithCancel(ctx)
-	stopWaiting()
-	if _, err := LockRemoteService(taken, root); err == nil {
-		t.Fatal("second service opened the running service's data")
-	}
+	access := NewRemoteAccess(root, server)
+	defer func() { finish(); access.Close() }()
 	params, _ := json.Marshal(c.ProjectAddInput{Path: projectRoot, Mode: "folder"})
 	id := "reconnect-operation"
 	attach := func() *RemoteRPCClient {
 		t.Helper()
-		channel, err := AttachRemoteService(ctx, root, "")
-		if err != nil {
-			t.Fatal(err)
-		}
+		local, channel := net.Pipe()
+		go func() { _ = access.Serve(local, "") }()
 		client := NewRemoteRPCClient(channel, RelayRPCCodec{}, time.Second)
 		t.Cleanup(client.Close)
 		if _, err := client.Ready(ctx); err != nil {
@@ -175,7 +141,7 @@ func TestRemoteServiceAuthenticationAndReplay(t *testing.T) {
 		t.Fatal(err)
 	}
 	added := value.(*c.ProjectAddResult)
-	projects, err = storage.ListProjects()
+	projects, err := storage.ListProjects()
 	if err != nil || len(projects) != 1 || projects[0].Project.ID != added.Project.Project.ID {
 		t.Fatal("accepted operation duplicated its Project", projects, err)
 	}
@@ -1846,7 +1812,7 @@ func TestHostKeepsTheRunningAndPreviousServices(t *testing.T) {
 	if err := os.Mkdir(foreign, 0700); err != nil {
 		t.Fatal(err)
 	}
-	pruneRelayBuilds(bin, running)
+	PruneRelayBuilds(bin, running)
 	for _, name := range []string{running, previous, "notes"} {
 		if !fileExists(filepath.Join(bin, name)) {
 			t.Fatalf("removed %s, which is still in use", name)
@@ -1865,8 +1831,8 @@ func TestHostServiceCreatesFilesWithTheUsersPermissions(t *testing.T) {
 		t.Skip("the host is a POSIX shell")
 	}
 	home, build := t.TempDir(), strings.Repeat("a", 64)
-	root := filepath.Join(home, ".hearth", "remote")
-	service := filepath.Join(root, "bin", build, "hearth-relay")
+	root := filepath.Join(home, ".hearth")
+	service := filepath.Join(root, "bin", build, "hearth-runtime")
 	if err := os.MkdirAll(filepath.Dir(service), 0755); err != nil {
 		t.Fatal(err)
 	}
@@ -1884,7 +1850,7 @@ func TestHostServiceCreatesFilesWithTheUsersPermissions(t *testing.T) {
 			t.Fatal("the service did not start")
 		}
 	}
-	for path, want := range map[string]os.FileMode{made: 0664, root: 0700, filepath.Join(root, "service.log"): 0600} {
+	for path, want := range map[string]os.FileMode{made: 0664, root: 0700, filepath.Join(root, "logs", "runtime.log"): 0600} {
 		info, err := os.Stat(path)
 		if err != nil {
 			t.Fatal(err)

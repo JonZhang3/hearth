@@ -7,6 +7,10 @@ import (
 	c "github.com/JonZhang3/hearth/internal/contracts"
 )
 
+// RemoteStandaloneCapability marks a Runtime that runs by itself or for the
+// desktop of its computer. Another computer uses it as it is and never replaces it.
+const RemoteStandaloneCapability = "standalone"
+
 // RemoteAgentTerminalCapability marks a Relay that starts an agent in a
 // Terminal, using the host's own Provider and account.
 const RemoteAgentTerminalCapability = "agent-terminal"

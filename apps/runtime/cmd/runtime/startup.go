@@ -34,8 +34,14 @@ func runRuntime(ctx context.Context, options runtimeOptions) (err error) {
 		return runtimeStorageFailure(err)
 	}
 	defer closeStorage()
+	if err := storage.AdoptLegacyRelay(ctx); err != nil {
+		if options.service == runtimesocket.ServiceSSH {
+			return err // The other computer looks for the Projects that are missing.
+		}
+		log.Printf("The data of the earlier SSH service was not taken over yet: %v", err)
+	}
 	desktop := &r.DesktopProcess{}
-	clients, err := newClients(options.root, options.appVersion, desktop)
+	clients, err := newClients(options, desktop)
 	if err != nil {
 		return err
 	}
@@ -455,6 +461,13 @@ func runRuntime(ctx context.Context, options runtimeOptions) (err error) {
 		sessions:    sessions,
 	}
 	requests.clients = clients
+	requests.providers = hostProviders
+	remote, closeRemote, err := openRemoteAccess(options.root, home, options.service, &requests, files)
+	if err != nil {
+		return runtimeStorageFailure(err)
+	}
+	defer func() { err = errors.Join(err, closeRemote()) }()
+	clients.remote = remote
 	clients.live = navigation.LiveChats
 	clients.attached = func(environment map[string]string) {
 		runtimesocket.ApplyEnvironment(environment)

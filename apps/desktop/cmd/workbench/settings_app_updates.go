@@ -106,6 +106,7 @@ func (d *desktop) mountApplicationUpdates(root string) {
 		d.sshAuth.stop()
 		tr := d.tr
 		background := d.quitRequest != nil && d.quitRequest.background
+		shown := background && !d.client.Independent()
 		go func() {
 			if background {
 				d.client.Detach()
@@ -128,7 +129,7 @@ func (d *desktop) mountApplicationUpdates(root string) {
 				switch {
 				case d.updates.requested || err != nil:
 					mygo.App.Relaunch()
-				case background:
+				case shown:
 					mygo.App.Relaunch(d.launch.arguments(true)...)
 				default:
 					mygo.App.Quit()

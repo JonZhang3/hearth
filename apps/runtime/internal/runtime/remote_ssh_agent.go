@@ -9,7 +9,7 @@ import (
 
 const sshAgentVariable = "SSH_AUTH_SOCK"
 
-// forwardedSSHAgent gives the service's Terminals, Agents and Git the SSH agent
+// forwardedSSHAgent gives the Runtime's Terminals, Agents and Git the SSH agent
 // of an attached desktop. Each connection brings another socket, while the
 // programs outlive connections, so they get one address that leads to the latest.
 type forwardedSSHAgent struct {
@@ -21,9 +21,8 @@ type forwardedSSHAgent struct {
 	plain  int // Attached desktops that offer no agent.
 }
 
-func newForwardedSSHAgent(root string) *forwardedSSHAgent {
-	agent := &forwardedSSHAgent{path: filepath.Join(root, "agent.sock")}
-	agent.own, agent.hasOwn = os.LookupEnv(sshAgentVariable)
+func newForwardedSSHAgent(directory string) *forwardedSSHAgent {
+	agent := &forwardedSSHAgent{path: filepath.Join(directory, "agent.sock")}
 	_ = os.Remove(agent.path)
 	return agent
 }
@@ -33,6 +32,10 @@ func newForwardedSSHAgent(root string) *forwardedSSHAgent {
 func (a *forwardedSSHAgent) attach(socket string) (detach func()) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	// A desktop on this computer may have brought another one since.
+	if own, exists := os.LookupEnv(sshAgentVariable); !exists || own != a.path {
+		a.own, a.hasOwn = own, exists
+	}
 	info, err := os.Stat(socket)
 	offer := &socket
 	if filepath.IsAbs(socket) && err == nil && info.Mode()&os.ModeSocket != 0 {

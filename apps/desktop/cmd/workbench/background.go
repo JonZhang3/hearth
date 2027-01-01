@@ -60,6 +60,9 @@ func runBackground(launch launchOptions, atLogin bool) {
 		return
 	}
 	defer client.Detach()
+	if client.Independent() {
+		return // It needs no program that shows it.
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	if err := client.SetKeepRunning(ctx, atLogin || preferences.Current.KeepRunning); err != nil {
 		log.Printf("Keep the Runtime running: %v", err)
@@ -210,6 +213,10 @@ func (d *desktop) decideBackgroundBeforeClose() bool {
 	request, state := d.quitRequest, &d.quitChoice
 	switch {
 	case request.decided:
+		return true
+	case d.client != nil && d.client.Independent():
+		// It goes on by itself, whatever the setting says.
+		request.decided, request.background = true, true
 		return true
 	case request.sessionEnding || d.updates.requested || d.client == nil:
 		// The system stops everything, or an update replaces the Runtime.

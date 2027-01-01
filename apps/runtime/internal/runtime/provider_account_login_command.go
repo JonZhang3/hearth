@@ -61,6 +61,8 @@ type accountLoginCommand struct {
 type accountLoginRequest struct {
 	Backend string
 	APIKey  bool
+	// Remote signs in without a browser on this computer.
+	Remote bool
 }
 
 func (l *accountLoginCommand) login(ctx context.Context, config c.ProviderInstanceConfig, path string, request accountLoginRequest) (providerAccountIdentity, error) {
@@ -78,9 +80,8 @@ func (l *accountLoginCommand) login(ctx context.Context, config c.ProviderInstan
 		entries = append(entries, name+"="+value)
 	}
 	sort.Strings(entries)
-	remote := l.owner.remote
 	if config.Kind == "pi" {
-		return l.loginPi(ctx, config, path, entries, request, remote)
+		return l.loginPi(ctx, config, path, entries, request)
 	}
 	options := providers.AccountCommandOptions{Context: ctx, Cwd: l.owner.executions.cwd, Env: entries, Timeout: 10 * time.Minute, Interactive: true, ExitGrace: 5 * time.Second}
 	options.OnOutput, options.OnInput = l.owner.logins.interaction(config.InstanceID, true)
@@ -91,7 +92,7 @@ func (l *accountLoginCommand) login(ctx context.Context, config c.ProviderInstan
 			return accountCredentialChanged(initial, readAccountCredentialFile(filepath.Join(path, "auth.json"))), nil
 		}
 		args := []string{"login"}
-		if remote {
+		if request.Remote {
 			args = append(args, "--device-auth")
 		}
 		if _, err := l.run(config.BinaryPath, args, options); err != nil {
@@ -105,7 +106,7 @@ func (l *accountLoginCommand) login(ctx context.Context, config c.ProviderInstan
 	}
 	if config.Kind == "grok" {
 		args := []string{"login"}
-		if remote {
+		if request.Remote {
 			args = append(args, "--device-auth")
 		}
 		if _, err := l.run(config.BinaryPath, args, options); err != nil {
@@ -135,14 +136,14 @@ func (l *accountLoginCommand) login(ctx context.Context, config c.ProviderInstan
 // loginPi signs a Pi account in to one model provider. Pi asks its questions
 // only in a terminal, so the sign-in runs in one the person answers through
 // the sign-in dialog.
-func (l *accountLoginCommand) loginPi(ctx context.Context, config c.ProviderInstanceConfig, path string, env []string, request accountLoginRequest, remote bool) (providerAccountIdentity, error) {
+func (l *accountLoginCommand) loginPi(ctx context.Context, config c.ProviderInstanceConfig, path string, env []string, request accountLoginRequest) (providerAccountIdentity, error) {
 	if !c.ValidProviderAccountBackend(request.Backend) {
 		return providerAccountIdentity{}, errors.New("Choose the model provider to sign in to.")
 	}
 	args := []string{config.BinaryPath, "auth", "login", request.Backend}
 	if request.APIKey {
 		args = append(args, "--api-key")
-	} else if remote {
+	} else if request.Remote {
 		args = append(args, "--no-browser")
 	}
 	output, input := l.owner.logins.interaction(config.InstanceID, request.APIKey)

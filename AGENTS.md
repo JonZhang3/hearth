@@ -27,7 +27,7 @@ Hearth desktop coding workspace built with Go and MyGo.
 | Path | Purpose |
 | ---- | ------- |
 | `apps/desktop` | MyGo desktop, Desktop UI, and packaging |
-| `apps/runtime` | [Runtime](apps/runtime/README.md), SSH Relay, their helper programs, and the client that the desktop uses |
+| `apps/runtime` | [Runtime](apps/runtime/README.md), which also runs on hosts without a desktop, its helper programs, and the client that the desktop uses |
 | `apps/server` | Backend service: plugin list and details, PostgreSQL, and its [deployment](apps/server/README.md) |
 | `apps/web` | Official website: TanStack Start (React) on Cloudflare Workers, with its [commands and rules](apps/web/README.md) |
 | `internal/contracts` | Transport-neutral Go messages, DTOs, and validation |
@@ -45,7 +45,7 @@ Hearth desktop coding workspace built with Go and MyGo.
 - Serve Hearth's own tools to every agent, in a Chat or a Terminal, from the one port of `agentToolServer`: open a session per agent and close it when the agent ends. Never put a secret in a process's arguments, which other users can read. Pass it in a private file under `agent-launch` in the data directory, or in the environment.
 - Never write an address, key or ID of the official deployment into code or `.env.example`, which only describes the variables. The official values are variables of the GitHub environment `release` and in the ignored `.env` of the machines that deploy. The packaging scripts build it into the desktop, the website and the Cloudflare deployment read it when they build. Released apps keep the values they were built with, so the official ones must not change. [Desktop values](internal/deployment/deployment.go)
 - Keep the server free of any hosting platform: it takes environment variables and PostgreSQL. Code for one platform, such as `apps/server/cloudflare`, only starts it and passes requests on.
-- Use typed, transport-neutral contracts across the process boundary. Keep the local Runtime and the SSH Relay entry points distinct. Outside `apps/runtime`, reach the Runtime only through `apps/runtime/runtimeclient`.
+- Use typed, transport-neutral contracts across the process boundary. Another computer reaches the same Runtime through SSH, on a channel of its own, and may use only the methods listed in [`remote.go`](apps/runtime/cmd/runtime/remote.go). A Runtime that the system or the user started belongs to them: a desktop and another computer use it, but never stop or replace it. Outside `apps/runtime`, reach the Runtime only through `apps/runtime/runtimeclient`.
 - Keep Desktop product UI and design tokens in `apps/desktop`. Move code into shared packages when it has a shared owner and real callers.
 
 ## MyGo
@@ -123,5 +123,6 @@ Preserve essential labels, accessibility, input constraints, error messages, and
 | Desktop lifecycle and windows | `apps/desktop/cmd/workbench/main.go` |
 | Runtime startup and request routing | `apps/runtime/cmd/runtime` |
 | Starting, finding and calling the Runtime | `apps/runtime/runtimeclient` |
-| SSH Relay | `apps/runtime/cmd/relay` |
+| Requests from another computer | `apps/runtime/cmd/runtime/remote.go` |
+| `hearth` commands and the Linux service | `apps/runtime/cmd/runtime/user_commands.go`, `service_linux.go` |
 | Development packaging | `apps/desktop/scripts/dev.go` |

@@ -7620,6 +7620,9 @@ func (t Translator) SshRelayMessagesREMOTERELAYUPGRADEPENDING() string {
 func (t Translator) SshRelayMessagesREMOTERELAYUPGRADEREQUIRED() string {
 	return catalog.Format(t.Locale, "ssh.relayMessages.REMOTE_RELAY_UPGRADE_REQUIRED", map[string]any{})
 }
+func (t Translator) SshRelayMessagesREMOTESERVICEMANAGED() string {
+	return catalog.Format(t.Locale, "ssh.relayMessages.REMOTE_SERVICE_MANAGED", map[string]any{})
+}
 func (t Translator) SshRelayMessagesREMOTESERVICENEWER() string {
 	return catalog.Format(t.Locale, "ssh.relayMessages.REMOTE_SERVICE_NEWER", map[string]any{})
 }
@@ -7689,6 +7692,9 @@ func (t Translator) SshServiceLog() string {
 }
 func (t Translator) SshServiceManage() string {
 	return catalog.Format(t.Locale, "ssh.service.manage", map[string]any{})
+}
+func (t Translator) SshServiceManaged() string {
+	return catalog.Format(t.Locale, "ssh.service.managed", map[string]any{})
 }
 func (t Translator) SshServiceOutdated() string {
 	return catalog.Format(t.Locale, "ssh.service.outdated", map[string]any{})

@@ -953,7 +953,7 @@ func TestAccountReauthenticationPreservesIdentityAndRollback(t *testing.T) {
 		if failure == "cancelled" {
 			loginErr = context.Canceled
 		}
-		if _, err := auth.reauthenticate(config.InstanceID, ids[0])(); err == nil {
+		if _, err := auth.reauthenticate(config.InstanceID, ids[0], false)(); err == nil {
 			t.Fatal("failed authentication succeeded", failure)
 		}
 		contents, err := os.ReadFile(filepath.Join(paths[0], "auth.json"))
@@ -968,7 +968,7 @@ func TestAccountReauthenticationPreservesIdentityAndRollback(t *testing.T) {
 	loginErr = nil
 	ownWorkspace := "workspace-0"
 	identity.WorkspaceID = &ownWorkspace
-	state, err := auth.reauthenticate(config.InstanceID, ids[0])()
+	state, err := auth.reauthenticate(config.InstanceID, ids[0], false)()
 	if err != nil || state.ActiveAccountID == nil || *state.ActiveAccountID != ids[0] {
 		t.Fatal("successful login lost selection", err)
 	}
@@ -985,7 +985,7 @@ func TestAccountReauthenticationPreservesIdentityAndRollback(t *testing.T) {
 	}
 	identity.Email = "persisted-before-snapshot@example.com"
 	credential = "must roll back after snapshot failure"
-	if _, err := auth.reauthenticate(config.InstanceID, ids[0])(); err == nil {
+	if _, err := auth.reauthenticate(config.InstanceID, ids[0], false)(); err == nil {
 		t.Fatal("snapshot failure suppressed")
 	}
 	account, err = storage.GetProviderAccount(ids[0])
@@ -1120,7 +1120,6 @@ func TestAccountLoginCommandScopesCredentialsAndPersistsIdentity(t *testing.T) {
 			owner, err := NewProviderAccountRuntime(storage, filepath.Join(root, "managed"), root, root, func() map[string]string {
 				return map[string]string{"HOME": root, "OPENAI_API_KEY": "must-not-inherit", "ANTHROPIC_API_KEY": "must-not-inherit"}
 			}, ProviderAccountRuntimeEffects{
-				Remote:         true,
 				CloseTerminals: func(string, string) error { return nil }, DisposeAdapter: func(string, string) error { return nil }, RefreshProvider: func(string) error { return nil }, RefreshAccountUsage: func(string, *string) error { return nil }, RefreshInstanceUsage: func(string) error { return nil }, RefreshAllAccountUsage: func(string) error { return nil }, Warn: func(string, error) {},
 			})
 			if err != nil {
@@ -1195,7 +1194,7 @@ func TestAccountLoginCommandScopesCredentialsAndPersistsIdentity(t *testing.T) {
 				return "", nil
 			}
 			owner.authentication.login = command.login
-			state, err := owner.authentication.add(config.InstanceID, accountLoginRequest{})()
+			state, err := owner.authentication.add(config.InstanceID, accountLoginRequest{Remote: true})()
 			if err != nil || len(state.Accounts) != 1 {
 				t.Fatal("login did not persist account", err)
 			}
@@ -1248,7 +1247,7 @@ fi
 			}
 			nativeCommand := &accountLoginCommand{owner: owner, run: providers.RunAccountCommand}
 			owner.authentication.login = nativeCommand.login
-			state, err = owner.authentication.add(config.InstanceID, accountLoginRequest{})()
+			state, err = owner.authentication.add(config.InstanceID, accountLoginRequest{Remote: true})()
 			if err != nil || len(state.Accounts) != 2 {
 				t.Fatal("real CLI process did not persist new account", err)
 			}
@@ -2061,7 +2060,7 @@ func TestPiKeySignInRunsOnAnSSHHost(t *testing.T) {
 			args = launched
 			return errors.New("ended")
 		}}
-		_, _ = command.loginPi(t.Context(), c.ProviderInstanceConfig{InstanceID: "pi", BinaryPath: "pi"}, t.TempDir(), nil, accountLoginRequest{Backend: "anthropic", APIKey: key}, true)
+		_, _ = command.loginPi(t.Context(), c.ProviderInstanceConfig{InstanceID: "pi", BinaryPath: "pi"}, t.TempDir(), nil, accountLoginRequest{Backend: "anthropic", APIKey: key, Remote: true})
 		if len(args) == 0 || slices.Contains(args, "--no-browser") == key || slices.Contains(args, "--api-key") != key {
 			t.Fatalf("an SSH host runs %q", args)
 		}
@@ -2325,7 +2324,7 @@ func TestAntigravityAccountsShareTheComputersSignIn(t *testing.T) {
 	}
 	request := func(method string, params any) (*c.ProviderAccountState, error) {
 		raw, _ := json.Marshal(params)
-		result, err := owner.Handle(c.Request{Method: method, Params: raw})
+		result, err := owner.Handle(c.Request{Method: method, Params: raw}, false)
 		if login, ok := result.(*c.ProviderAccountLoginResult); ok && login != nil {
 			return login.State, err
 		}

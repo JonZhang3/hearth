@@ -52,7 +52,7 @@ func TestRuntimeOwnsHostPolicyProtocol(t *testing.T) {
 	t.Setenv("CODEX_HOME", filepath.Join(home, ".codex"))
 	t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(home, ".claude"))
 	t.Setenv("PATH", t.TempDir())
-	client, err := Options{Executable: executable, DataRoot: data}.open(runtimesocket.RoleDesktop, true)
+	client, err := Options{Executable: executable, DataRoot: data}.open(runtimesocket.RoleDesktop, true, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -547,6 +547,52 @@ func TestRuntimeOutlivesDesktop(t *testing.T) {
 	second.Close()
 	if _, err = Watch(options, false); !runtimesocket.NotRunning(err) {
 		t.Fatalf("the Runtime runs after it was closed: %v", err)
+	}
+}
+
+// A Runtime that something else started goes on without the desktop. One that
+// another computer started makes way for the version of the desktop, but a
+// system service does not.
+func TestIndependentRuntimeOutlivesItsDesktop(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("stops the Runtime with a signal")
+	}
+	executable := buildRuntime(t)
+	for _, arguments := range [][]string{{"serve"}, {"serve", "--ssh"}} {
+		home := t.TempDir()
+		serve := exec.Command(executable, arguments...)
+		serve.Env = append(os.Environ(), "HOME="+home)
+		if err := serve.Start(); err != nil {
+			t.Fatal(err)
+		}
+		ended := make(chan struct{})
+		go func() { _ = serve.Wait(); close(ended) }()
+		t.Cleanup(func() { _ = serve.Process.Kill(); <-ended })
+
+		options := Options{Executable: executable, DataRoot: filepath.Join(home, ".hearth")}
+		var client *Client
+		for deadline := time.Now().Add(20 * time.Second); client == nil; time.Sleep(20 * time.Millisecond) {
+			var err error
+			if client, err = Watch(options, false); err != nil && (!runtimesocket.NotRunning(err) || time.Now().After(deadline)) {
+				t.Fatal(err)
+			}
+		}
+		client.Close()
+		select {
+		case <-ended:
+			t.Fatal("ended with a program that used it", arguments)
+		case <-time.After(time.Second):
+		}
+
+		options.Version = "other"
+		client, err := Connect(options)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if replaced := !client.Independent(); replaced != (len(arguments) == 2) {
+			t.Fatal("replaced:", replaced, arguments)
+		}
+		client.Close()
 	}
 }
 

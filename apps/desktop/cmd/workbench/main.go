@@ -220,6 +220,7 @@ func runtimeStartupNotice(tr i18n.Translator, err error) (title, message string)
 }
 
 func main() {
+	runRuntimeCommand(os.Args[1:])
 	name := "Hearth"
 	if developmentBuild == "1" {
 		name = "Hearth Dev"
