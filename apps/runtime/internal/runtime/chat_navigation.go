@@ -310,9 +310,12 @@ func (service *ChatService) projectAgentSummary(id string) (c.ChatSummary, bool,
 		return c.ChatSummary{}, false, err
 	}
 	canArchive := (t.MessageCount > 0 || t.Rewinds > 0) && t.ActiveTurnID == nil && t.Status != "running" && activity != "connecting" && !permission && !input
-	summary := c.ChatSummary{Kind: "chat", ChatID: metadata.chat, ProjectID: metadata.project, ExecutionLive: &live, WorktreeID: t.WorktreeID, Title: t.Title, ProviderKind: metadata.kind, ModelID: t.ModelID, ProviderInstanceID: t.ProviderInstanceID, Activity: activity, CreatedAt: t.CreatedAt, UpdatedAt: t.UpdatedAt, LastResponseAt: metadata.response, CompletionID: completion, CanArchive: &canArchive, SortAt: metadata.sortAt, TabID: tabID, ThreadID: id, Sequence: &snapshot.SnapshotSequence}
+	summary := c.ChatSummary{Kind: "chat", ChatID: metadata.chat, ProjectID: metadata.project, ExecutionLive: &live, WorktreeID: t.WorktreeID, Title: t.Title, ProviderKind: metadata.kind, ModelID: t.ModelID, ProviderInstanceID: t.ProviderInstanceID, Activity: activity, CreatedAt: t.CreatedAt, UpdatedAt: t.UpdatedAt, LastResponseAt: metadata.response, CompletionID: completion, CanArchive: &canArchive, SortAt: metadata.sortAt, TabID: tabID, ThreadID: id, Sequence: &snapshot.SnapshotSequence, Archived: t.ArchivedAt != nil}
 	if t.CreatedBy == "agent" {
 		summary.ParentThreadID = t.ParentThreadID
+	}
+	if t.Status == "running" {
+		summary.Steps = chatStepProgress(snapshot)
 	}
 	// An unsent Chat joins navigation with its first message, like Codex, and
 	// stays there when that message is taken back.
@@ -322,6 +325,33 @@ func (service *ChatService) projectAgentSummary(id string) (c.ChatSummary, bool,
 	placed := tabID != nil || t.PlacedElsewhere && !metadata.listed && t.CreatedBy != "agent" && len(t.Branch) == 0
 	active := !t.IsSideChat() && t.ArchivedAt == nil && (t.MessageCount > 0 || t.Rewinds > 0 || activity != "idle") && (placed || slices.Contains([]string{"connecting", "working", "waiting-input", "waiting-permission", "plan-ready"}, activity))
 	return summary, active, nil
+}
+
+// chatStepProgress counts the steps of the to-do list of the running Turn. It is
+// nil without one. Steps that the agent dropped do not count.
+func chatStepProgress(snapshot *c.ChatThreadSnapshot) *c.ChatStepProgress {
+	turn := snapshot.Thread.ActiveTurnID
+	for _, a := range slices.Backward(snapshot.Activities) {
+		if a.Kind != "plan" || len(a.Steps) == 0 || turn != nil && a.TurnID != *turn && a.LogicalTurnID != *turn {
+			continue
+		}
+		var steps []c.ChatTaskStep
+		_ = json.Unmarshal(a.Steps, &steps)
+		progress := &c.ChatStepProgress{}
+		for _, step := range steps {
+			if step.Status != "cancelled" {
+				progress.Total++
+			}
+			if step.Status == "completed" {
+				progress.Done++
+			}
+		}
+		if progress.Total == 0 {
+			return nil
+		}
+		return progress
+	}
+	return nil
 }
 
 // chatNavigationMetadata is what a Chat summary reads beside its Thread.

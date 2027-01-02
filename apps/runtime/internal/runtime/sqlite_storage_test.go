@@ -8239,3 +8239,58 @@ func TestChatReferencesOfferOnlyChatsThatCanBeOpened(t *testing.T) {
 		}
 	}
 }
+
+// The list tells how far a running Chat is with its to-do list, and no longer
+// once the Turn has ended.
+func TestChatSummaryCountsSteps(t *testing.T) {
+	t.Parallel()
+	db, _, service := sqliteChatFixture(t, "ws")
+	turn := "turn"
+	seedSQLiteThread(t, db, "ws", "chat", map[string]any{"status": "running", "messageCount": 1, "activeTurnId": turn, "latestTurn": c.ChatLatestTurn{TurnID: turn, State: "running"}})
+	progress := func() *c.ChatStepProgress {
+		t.Helper()
+		summary, _, err := service.projectAgentSummary("chat")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := summary.Validate(); err != nil {
+			t.Fatal(err)
+		}
+		return summary.Steps
+	}
+	write := func(turn string, statuses ...string) {
+		t.Helper()
+		steps := []c.ChatTaskStep{}
+		for _, status := range statuses {
+			steps = append(steps, c.ChatTaskStep{ID: fmt.Sprint(len(steps)), Title: "Step", Status: status})
+		}
+		raw, _ := json.Marshal(steps)
+		if err := db.mutateChat("chat", func(_ *c.ChatThread, w *chatWrite) error {
+			w.Activities = append(w.Activities, c.ChatActivity{ID: "plan-" + turn, ThreadID: "chat", TurnID: turn, LogicalTurnID: turn, Kind: "plan", Status: "done", Steps: raw, CreatedAt: chatNow(), UpdatedAt: chatNow()})
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("earlier", "completed")
+	if got := progress(); got != nil {
+		t.Errorf("counted the steps of an earlier Turn: %+v", *got)
+	}
+	write(turn, "completed", "in-progress", "pending", "cancelled")
+	if got := progress(); got == nil || *got != (c.ChatStepProgress{Done: 1, Total: 3}) {
+		t.Errorf("progress %+v, want 1 of 3", got)
+	}
+	if err := db.mutateChat("chat", func(thread *c.ChatThread, _ *chatWrite) error {
+		archived := chatNow()
+		thread.Status, thread.ActiveTurnID, thread.ArchivedAt = "idle", nil, &archived
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got := progress(); got != nil {
+		t.Errorf("progress after the Turn: %+v", *got)
+	}
+	if summary, active, err := service.projectAgentSummary("chat"); err != nil || active || !summary.Archived {
+		t.Errorf("the archived Chat: %+v, active %v, %v", summary, active, err)
+	}
+}

@@ -115,12 +115,12 @@ func TestPairedPhoneOnlyReachesChats(t *testing.T) {
 	if _, err := client.Request(t.Context(), "project.directory.list", json.RawMessage(`{"path":"/"}`), RemoteRPCOptions{}); errorCode(err) != "REMOTE_CONTROL_NOT_ALLOWED" {
 		t.Errorf("listed a folder: %v", err)
 	}
-	for _, method := range []string{"chat.turn.start", "chat.approval.respond", c.ChatRemoteAdoptMethod} {
+	for _, method := range []string{"chat.turn.start", "chat.approval.respond", c.ChatRemoteAdoptMethod, "worktree.create"} {
 		if !pairedPhoneMethod(method) {
 			t.Errorf("%s is refused", method)
 		}
 	}
-	for _, method := range []string{"terminal.create", "files.read", "git.commit", "script.run.start", "project.add", "worktree.create", "provider.accounts.list", c.SSHHostPortsMethod} {
+	for _, method := range []string{"terminal.create", "files.read", "git.commit", "script.run.start", "project.add", "worktree.update", "provider.accounts.list", c.SSHHostPortsMethod} {
 		if pairedPhoneMethod(method) {
 			t.Errorf("%s is allowed", method)
 		}
