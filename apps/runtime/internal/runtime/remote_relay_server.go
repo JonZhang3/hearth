@@ -187,44 +187,52 @@ func (s *RemoteRelayServer) serve(channel io.ReadWriteCloser, peer remotePeer) e
 	pump := func() {
 		eventMu.Lock()
 		defer eventMu.Unlock()
-		if !subscribed || len(outstanding) >= 32 {
-			return
-		}
-		events, err := s.log.read(sent, 32-len(outstanding))
-		if err != nil {
-			_ = channel.Close()
-			return
-		}
-		for _, event := range events {
-			if event.Sequence > sent+1 {
-				if err := send(map[string]any{"kind": "relay.gap", "sequence": event.Sequence - 1}); err != nil {
-					_ = channel.Close()
-					return
-				}
-			}
-			if update := event.Event.ChatUpdated; update != nil && update.BaseSequence != nil && !chatDelta {
-				if s.chatSnapshot == nil {
-					_ = channel.Close()
-					return
-				}
-				snapshot, err := s.chatSnapshot(update.ThreadID)
-				if err != nil {
-					// The Chat may have been removed since this replay entry.
-					if err := send(c.RemoteRelayControl{Kind: "relay.gap", Sequence: float64(event.Sequence)}); err != nil {
-						_ = channel.Close()
-						return
-					}
-					sent = event.Sequence
-					continue
-				}
-				event.Event = snapshot
-			}
-			if err := send(event); err != nil {
+		// An event that is skipped brings no acknowledgement to continue after, so
+		// this goes on until the channel is full or has everything.
+		for subscribed && len(outstanding) < 32 {
+			events, err := s.log.read(sent, 32-len(outstanding))
+			if err != nil {
 				_ = channel.Close()
 				return
 			}
-			sent = event.Sequence
-			outstanding[sent] = true
+			if len(events) == 0 {
+				return
+			}
+			for _, event := range events {
+				if event.Sequence > sent+1 {
+					if err := send(map[string]any{"kind": "relay.gap", "sequence": event.Sequence - 1}); err != nil {
+						_ = channel.Close()
+						return
+					}
+				}
+				if !peer.gets(event.Event) {
+					sent = event.Sequence
+					continue
+				}
+				if update := event.Event.ChatUpdated; update != nil && update.BaseSequence != nil && !chatDelta {
+					if s.chatSnapshot == nil {
+						_ = channel.Close()
+						return
+					}
+					snapshot, err := s.chatSnapshot(update.ThreadID)
+					if err != nil {
+						// The Chat may have been removed since this replay entry.
+						if err := send(c.RemoteRelayControl{Kind: "relay.gap", Sequence: float64(event.Sequence)}); err != nil {
+							_ = channel.Close()
+							return
+						}
+						sent = event.Sequence
+						continue
+					}
+					event.Event = snapshot
+				}
+				if err := send(event); err != nil {
+					_ = channel.Close()
+					return
+				}
+				sent = event.Sequence
+				outstanding[sent] = true
+			}
 		}
 	}
 	identity := new(int)

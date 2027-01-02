@@ -78,7 +78,10 @@ func OpenHostProviders(probeContext context.Context, storage *SQLiteStorage, eve
 
 // ListOnDemand probes stale adapters only while a client is reading this host.
 // The Relay has no desktop activity lease to justify a periodic probe timer.
+// The probes run side by side. A phone gets what is known at once, as
+// HostProvidersChanged tells it what they find. Others wait for them.
 func (h *HostProviders) ListOnDemand(ctx context.Context) ([]c.ProviderSettingsEntry, error) {
+	var probes []ProviderProbeAwaiter
 	for _, entry := range h.Registry.BackgroundAdapters() {
 		if snapshot := h.Registry.Snapshot(entry.Adapter.InstanceID); snapshot != nil {
 			checked, err := time.Parse(time.RFC3339Nano, snapshot.CheckedAt)
@@ -86,8 +89,13 @@ func (h *HostProviders) ListOnDemand(ctx context.Context) ([]c.ProviderSettingsE
 				continue
 			}
 		}
-		if _, err := h.Registry.ProbeTasks().Probe(ctx, entry.Adapter); err != nil {
-			return nil, err
+		probes = append(probes, h.Registry.ProbeTasks().Begin(entry.Adapter))
+	}
+	if !fromPhone(ctx) {
+		for _, wait := range probes {
+			if _, err := wait(ctx); err != nil {
+				return nil, err
+			}
 		}
 	}
 	return h.Registry.ListNativeSettings()

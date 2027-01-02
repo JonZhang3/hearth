@@ -9,6 +9,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"reflect"
 	goruntime "runtime"
 
 	r "github.com/JonZhang3/hearth/apps/runtime/internal/runtime"
@@ -31,6 +32,8 @@ type remoteAccess struct {
 	files   *r.FileService
 	service string
 	server  *r.RemoteRelayServer
+	// providers holds what each agent was like when phones were last told.
+	providers map[string]c.ProviderSnapshot
 }
 
 // openRemoteAccess serves other computers from the same data and events as the
@@ -40,7 +43,7 @@ func openRemoteAccess(root, home, service string, rpc *runtimeRequests, files *r
 	if err != nil {
 		return nil, nil, err
 	}
-	access := &remoteAccess{rpc: rpc, files: files, service: service}
+	access := &remoteAccess{rpc: rpc, files: files, service: service, providers: map[string]c.ProviderSnapshot{}}
 	access.server, err = r.NewRemoteRelayServer(remoteHello(home, service), receipts, access.handle)
 	if err != nil {
 		_ = receipts.Close()
@@ -93,11 +96,26 @@ func remoteHello(home, service string) c.RemoteRelayHello {
 // it uses itself stay here.
 func (a *remoteAccess) forward(envelope c.RuntimeEventEnvelope) {
 	event := envelope.Event
+	if changed := event.ProviderChanged; changed != nil && event.Origin == "" {
+		a.providerChanged(changed.Payload.Snapshot)
+		return
+	}
 	if event.Origin != "" || event.ChatUpdated == nil && event.ChatAgentUpdated == nil && event.ChatNavigation == nil &&
 		event.FilesChanged == nil && event.GitChanged == nil && event.ScriptRun == nil {
 		return
 	}
 	a.publish(event)
+}
+
+// providerChanged tells phones to read the agents again, unless a check only
+// confirmed what was known. The event bus calls it for one event at a time.
+func (a *remoteAccess) providerChanged(snapshot c.ProviderSnapshot) {
+	snapshot.CheckedAt = ""
+	if known, ok := a.providers[snapshot.InstanceID]; ok && reflect.DeepEqual(known, snapshot) {
+		return
+	}
+	a.providers[snapshot.InstanceID] = snapshot
+	a.publish(c.RuntimeEvent{Type: c.HostProvidersChanged})
 }
 
 func (a *remoteAccess) publish(event c.RuntimeEvent) {
