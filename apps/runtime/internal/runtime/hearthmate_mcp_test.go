@@ -17,6 +17,7 @@ import (
 	"time"
 
 	c "github.com/JonZhang3/hearth/internal/contracts"
+	"github.com/google/uuid"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -54,7 +55,17 @@ func newHearthmateMcpFixture(t *testing.T, home string) *hearthmateMcpFixture {
 		}
 		return strings.TrimPrefix(value, "sealed:"), nil
 	})
-	f.SetAuthChanged(func(state c.McpAuthorizationResult) { f.events = append(f.events, state) })
+	events, err := NewRuntimeEventBus(uuid.NewString())
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.SetAuthChanged(func(state c.McpAuthorizationResult) {
+		// The desktop never gets an event that the bus refuses.
+		if _, err := events.Publish(c.RuntimeEvent{Type: "provider.mcp.changed", McpChanged: &state}); err != nil {
+			t.Errorf("%+v: %v", state, err)
+		}
+		f.events = append(f.events, state)
+	})
 	return f
 }
 

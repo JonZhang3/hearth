@@ -472,7 +472,9 @@ func (s *McpSettings) hearthmateMcp(mate string, unreadable bool) c.HearthmateMc
 			server.State, server.Detail = state, detail
 		}
 		if !record.Invalid {
-			server.Config = &record.Config
+			config := record.Config
+			config.Env, config.Headers = record.withoutMissing("env", config.Env), record.withoutMissing("headers", config.Headers)
+			server.Config = &config
 			if record.Config.Type == "http" {
 				server.AuthState = s.mcpState(record)
 			}
@@ -480,6 +482,18 @@ func (s *McpSettings) hearthmateMcp(mate string, unreadable bool) c.HearthmateMc
 		view.Servers = append(view.Servers, server)
 	}
 	return view
+}
+
+// withoutMissing leaves the secrets empty that this computer does not have, for the user
+// to enter them.
+func (record mcpManagedRecord) withoutMissing(group string, values map[string]string) map[string]string {
+	values = maps.Clone(values)
+	for key, value := range values {
+		if _, ok := record.Secrets[hearthmateMcpSecretKey(group, key)]; value == c.HearthmateMcpSecret && !ok {
+			values[key] = ""
+		}
+	}
+	return values
 }
 
 // writeHearthmate changes the file of a role and reads it again. The file keeps its

@@ -16,7 +16,7 @@ func (d *desktop) applyChatMcpAuthorization(state c.McpAuthorizationResult) bool
 	required := d.chat.mcpAuthRequired
 	scope := chatMcpScope{threadID: state.ThreadID, providerID: state.ProviderInstanceID}
 	if scope == (chatMcpScope{}) {
-		if state.State != "authorized" && state.State != "configured" && state.State != "removed" {
+		if state.State != "authorized" && state.State != "configured" && state.State != "removed" && state.State != c.HearthmateMcpReady {
 			return false
 		}
 		changed := false
@@ -37,7 +37,8 @@ func (d *desktop) applyChatMcpAuthorization(state c.McpAuthorizationResult) bool
 		}
 		return changed
 	}
-	if state.State != "required" && state.State != "permission" || required[scope][state.ManagedID] == state {
+	wanted := state.State == "required" || state.State == "permission" || state.HearthmateID != "" && state.State != c.HearthmateMcpReady
+	if !wanted || required[scope][state.ManagedID] == state {
 		return false
 	}
 	if required == nil {
@@ -51,15 +52,44 @@ func (d *desktop) applyChatMcpAuthorization(state c.McpAuthorizationResult) bool
 	return true
 }
 
-func (d *desktop) chatMcpAuthNotices(ctx *n.Context, thread c.ChatThread) {
-	services := d.chat.mcpAuthRequired[chatMcpScope{threadID: thread.ID}]
-	if thread.ProviderInstanceID != nil {
-		if shared := d.chat.mcpAuthRequired[chatMcpScope{providerID: *thread.ProviderInstanceID}]; len(shared) > 0 {
-			threadServices := services
-			services = maps.Clone(shared)
-			maps.Copy(services, threadServices)
+// chatMcpServices are the servers that a Chat needs the user for, by ID: its own, and
+// those of the roles that work for it, whose Chats the user may never open. mates has
+// the name of the role for each of those that only a role has.
+func (d *desktop) chatMcpServices(snapshot *c.ChatThreadSnapshot) (services map[string]c.McpAuthorizationResult, mates map[string]string) {
+	services, mates = map[string]c.McpAuthorizationResult{}, map[string]string{}
+	collect := func(threadID string, providerID *string, profile *c.AgentProfile, child bool) {
+		scopes := []chatMcpScope{{threadID: threadID}}
+		if providerID != nil {
+			scopes = append(scopes, chatMcpScope{providerID: *providerID})
+		}
+		for _, scope := range scopes {
+			for id, state := range d.chat.mcpAuthRequired[scope] {
+				if _, known := services[id]; known || child && state.HearthmateID == "" {
+					continue
+				}
+				if state.HearthmateID != "" {
+					// Chats of one agent may share its servers, but not those of a role.
+					if profile == nil || scope.threadID == "" && profile.ID != state.HearthmateID {
+						continue
+					}
+					mates[id] = profile.Name
+				}
+				services[id] = state
+			}
 		}
 	}
+	collect(snapshot.Thread.ID, snapshot.Thread.ProviderInstanceID, snapshot.Thread.Profile, false)
+	for _, agent := range snapshot.Agents {
+		if agent.ThreadID != nil {
+			collect(*agent.ThreadID, agent.ProviderInstanceID, agent.Profile, true)
+		}
+	}
+	return services, mates
+}
+
+func (d *desktop) chatMcpAuthNotices(ctx *n.Context, snapshot *c.ChatThreadSnapshot) {
+	thread := snapshot.Thread
+	services, mates := d.chatMcpServices(snapshot)
 	dismissed := d.chat.mcpAuthDismissed[thread.ID]
 	visible := slices.DeleteFunc(slices.Sorted(maps.Keys(services)), func(id string) bool { return dismissed[id] })
 	if len(visible) == 0 {
@@ -73,6 +103,13 @@ func (d *desktop) chatMcpAuthNotices(ctx *n.Context, thread c.ChatThread) {
 			if services[id].State == "permission" {
 				text, action = tr.SettingsPluginsPermissionNeeded(name), tr.SettingsPluginsGrant()
 			}
+			mate := services[id].HearthmateID
+			if mate != "" && services[id].State != "required" {
+				text, action = tr.SettingsProvidersAgentModelsMcpMissing(mates[id], name), tr.SettingsProvidersAgentModelsMcpCheck()
+				if services[id].State == c.HearthmateMcpApproval {
+					text = tr.SettingsProvidersAgentModelsMcpNeedsReview(mates[id], name)
+				}
+			}
 			t.Alert(row, u.AlertOptions{
 				Variant: u.AlertWarning,
 				Glass:   true,
@@ -85,6 +122,11 @@ func (d *desktop) chatMcpAuthNotices(ctx *n.Context, thread c.ChatThread) {
 						if t.Button(row.Key("connect"), u.ButtonOptions{Label: action, Variant: u.ButtonOutline, Size: "sm"}).Clicked() {
 							if plugin := services[id].PluginID; plugin != "" {
 								d.reconnectPlugin(row, plugin, id)
+							} else if mate != "" {
+								d.openHearthmateMcp(row, mate)
+								if services[id].State == "required" {
+									d.connectHearthmateMcp(id, name)
+								}
 							} else {
 								d.connectChatMcp(row, id, name)
 							}

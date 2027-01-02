@@ -484,6 +484,7 @@ func main() {
 			}
 			if d.settings.open {
 				d.loadHearthmateSkills() // The user may have changed the files.
+				d.loadHearthmateMcp()
 			}
 			if d.settings.open {
 				// The user may have allowed it in the system's settings.

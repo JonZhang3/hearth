@@ -51,10 +51,12 @@ func (o serviceOrigin) known() bool { return o.tab != "" || o.thread != "" || o.
 
 func readServiceOrigin(environment []string) serviceOrigin {
 	var origin serviceOrigin
-	kind := ""
+	kind, claude, helper := "", false, false
 	for _, entry := range environment {
 		name, value, _ := strings.Cut(entry, "=")
 		switch name {
+		case "CLAUDE_PROJECT_DIR":
+			helper = value != ""
 		case terminalTabVariable:
 			origin.tab = value
 		case chatThreadVariable:
@@ -62,10 +64,13 @@ func readServiceOrigin(environment []string) serviceOrigin {
 		case "CODEX_THREAD_ID", "OPENCODE_SESSION_ID":
 			origin.session, origin.marked = value, origin.marked || value != ""
 		case "CLAUDECODE":
-			origin.marked = origin.marked || value != ""
+			claude = value != ""
 		}
 	}
-	// Claude marks what its shell tool runs; other Providers may not.
+	// Claude marks all its children, and gives this directory to its MCP servers and
+	// hooks, but not to what its shell tool runs.
+	origin.marked = origin.marked || claude && !helper
+	// Other Providers may not mark what their shell tools run.
 	origin.tool = origin.marked || kind != "" && kind != "claude"
 	return origin
 }

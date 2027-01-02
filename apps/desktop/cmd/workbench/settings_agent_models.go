@@ -44,6 +44,9 @@ type agentModelsSettings struct {
 	removeDialog u.DialogState
 
 	skills *hearthmateSkillsView // Of the open page, or nil.
+	mcp    *hearthmateMcpView    // Likewise.
+	// opening is the ID of a role whose page opens once the list is there.
+	opening string
 }
 
 // agentModelSetting is one row: what its fields hold, which may not be saved yet.
@@ -190,7 +193,10 @@ func (d *desktop) openAgentModel(row *agentModelSetting) {
 func (d *desktop) closeAgentModel() {
 	s := &d.settings.providers.agentModels
 	d.commitAgentModels()
-	s.selected, s.avatarOpen, s.removing, s.skills = "", false, false, nil
+	if s.mcp != nil {
+		d.leaveMcpPage() // It has the form of the MCP page.
+	}
+	s.selected, s.avatarOpen, s.removing, s.skills, s.mcp, s.opening = "", false, false, nil, nil, ""
 	s.rows = slices.DeleteFunc(s.rows, func(row *agentModelSetting) bool { return row.blank })
 	for _, row := range s.rows {
 		row.Name = row.savedName
@@ -244,6 +250,12 @@ func (d *desktop) agentModelsSettingsPage(ctx *n.Context, width float32) {
 		}
 		_, saving := s.unsavedProviderSetting("agentModels")
 		s.agentModels.show(list, saving)
+		if id := s.agentModels.opening; id != "" {
+			s.agentModels.opening = ""
+			if i := slices.IndexFunc(s.agentModels.rows, func(row *agentModelSetting) bool { return row.ID == id }); i >= 0 {
+				s.agentModels.selected = s.agentModels.rows[i].key
+			}
+		}
 	}
 	if row := s.agentModels.row(); row != nil {
 		d.agentModelPage(ctx.Key("role:"+row.key), row)
@@ -441,6 +453,7 @@ func (d *desktop) agentModelPage(ctx *n.Context, row *agentModelSetting) {
 			save(t.Textarea(ctx.Key("instructions"), &row.Instructions, u.FieldOptions{Label: tr.SettingsProvidersAgentModelsInstructions(), Placeholder: tr.SettingsProvidersAgentModelsInstructionsPlaceholder()}).MinHeight(170).MaxLength(c.AgentModelInstructionsLimit))
 		})
 		d.hearthmateSkills(ctx, row)
+		d.hearthmateMcp(ctx, row)
 	})
 	d.agentModelRemoval(ctx, row)
 	d.avatarCropDialog(ctx)
