@@ -2822,7 +2822,7 @@ func TestOpenCodeStreamCompletesWithOversizedHistory(t *testing.T) {
 	s := &ChatService{storage: db, events: bus, resources: NewWorktreeResources()}
 	const session = "ses_large_history"
 	sent := make(chan string, 1)
-	var reads atomic.Int32
+	var reads, compared atomic.Int32
 	server := httptest.NewServer(openCode1Fixture(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/session":
@@ -2884,6 +2884,10 @@ func TestOpenCodeStreamCompletesWithOversizedHistory(t *testing.T) {
 			<-r.Context().Done()
 		default:
 			if id, ok := strings.CutPrefix(r.URL.Path, "/session/"+session+"/message/"); ok {
+				if compared.Add(1) == 1 { // The comparison can come after the reply.
+					_ = json.NewEncoder(w).Encode(map[string]any{"info": map[string]any{"id": id, "sessionID": session, "role": "user"}})
+					return
+				}
 				_ = json.NewEncoder(w).Encode(map[string]any{"info": map[string]any{"id": id, "sessionID": session, "role": "user", "summary": map[string]any{"diffs": []map[string]any{{"file": "pulled.txt", "patch": "@@ -0,0 +1 @@\n+ok", "additions": 1, "deletions": 0}, {"file": "edit.txt", "patch": "@@ -1 +1 @@\n-old\n+new\n", "additions": 1, "deletions": 1}}}}})
 				return
 			}

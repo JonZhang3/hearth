@@ -1040,16 +1040,8 @@ func (p *chatProviderTurn) runOpenCode(parent context.Context) (turnErr error) {
 					return failure
 				}
 				if len(p.openCodeDirect) == 0 && openCodeAssistantFinished(message) {
-					// The user message owns the comparison; its update can race the
-					// final assistant event. Never load the session-wide one.
-					probe, stop := context.WithTimeout(ctx, 2*time.Second)
-					var row struct{ Info map[string]any }
-					_, readErr := request(probe, http.MethodGet, "/session/"+session+"/message/"+outboundID, nil, &row)
-					stop()
-					if readErr == nil && row.Info["sessionID"] == session && row.Info["id"] == outboundID && row.Info["role"] == "user" {
-						if err := p.openCodeReplaced(row.Info); err != nil {
-							return err
-						}
+					if err := p.awaitOpenCodeReplaced(ctx, request, session, outboundID); err != nil {
+						return err
 					}
 					return p.complete("completed")
 				}
@@ -1721,6 +1713,32 @@ func (p *chatProviderTurn) openCodeReplaced(message map[string]any) error {
 		patches = append(patches, p.openCodePromptPatches[id]...)
 	}
 	return p.emit("provider.replacedFiles", map[string]any{"replaced": patches}, "")
+}
+
+// awaitOpenCodeReplaced reads what the replaced files held at the end of a turn. OpenCode
+// compares a finished step beside its loop, so the reply can end before the comparison is
+// on the message. A file whose content does not follow from it stays unknown.
+func (p *chatProviderTurn) awaitOpenCodeReplaced(ctx context.Context, request openCodeRequest, session, message string) error {
+	probe, stop := context.WithTimeout(ctx, 2*time.Second)
+	defer stop()
+	for p.execution.replacesUnknown() {
+		var row struct{ Info map[string]any }
+		_, err := request(probe, http.MethodGet, "/session/"+session+"/message/"+message, nil, &row)
+		if err == nil && row.Info["sessionID"] == session && row.Info["id"] == message && row.Info["role"] == "user" {
+			if err := p.openCodeReplaced(row.Info); err != nil {
+				return err
+			}
+		}
+		if !p.execution.replacesUnknown() {
+			break
+		}
+		select {
+		case <-probe.Done():
+			return nil
+		case <-time.After(50 * time.Millisecond):
+		}
+	}
+	return nil
 }
 
 // openCodePatches reads what OpenCode 1 compared for a message. ok is false if it did not.
