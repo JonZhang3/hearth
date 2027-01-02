@@ -2191,7 +2191,7 @@ done
 		return ok
 	}
 
-	host.markLoaded("thread", func() {}, rollout, browserToolSource{}, "", "", "")
+	host.markLoaded("thread", func() {}, rollout, browserToolSource{}, hearthmateRevision(host.skills, host.mcp, ""), "", "")
 	write(rollout, "{\"hearth\":\"turn\"}\n")
 	host.settle("thread")
 	if !loaded() {
@@ -2212,7 +2212,7 @@ done
 	if loaded() {
 		t.Fatal("the next Turn would continue from history another client has moved past")
 	}
-	host.markLoaded("thread", func() {}, rollout, browserToolSource{}, "", "", "")
+	host.markLoaded("thread", func() {}, rollout, browserToolSource{}, hearthmateRevision(host.skills, host.mcp, ""), "", "")
 	// Codex trusting another Chat's new Worktree changes no thread's settings.
 	write(settings, "[projects.\"/elsewhere\"]\ntrust_level = \"trusted\"\n")
 	if !loaded() {
