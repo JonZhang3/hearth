@@ -47,12 +47,16 @@ type ChatSummary struct {
 	ThreadID           string  `json:"threadId,omitempty"`
 	// ParentThreadID is set for the Chat of a child agent. It is reported while
 	// it runs, so the computer stays awake for it, but has no row of its own.
-	ParentThreadID    *string `json:"parentThreadId,omitempty"`
-	Sequence          *int64  `json:"sequence,omitempty"`
-	ProviderSessionID *string `json:"providerSessionId,omitempty"`
-	PaneID            string  `json:"paneId,omitempty"`
-	SessionID         *string `json:"sessionId,omitempty"`
-	StatusSequence    *int64  `json:"statusSequence,omitempty"`
+	ParentThreadID *string `json:"parentThreadId,omitempty"`
+	// Archived marks a Chat that left the list for the archive.
+	Archived bool `json:"archived,omitempty"`
+	// Steps is how far the agent is with its to-do list, while it works on one.
+	Steps             *ChatStepProgress `json:"steps,omitempty"`
+	Sequence          *int64            `json:"sequence,omitempty"`
+	ProviderSessionID *string           `json:"providerSessionId,omitempty"`
+	PaneID            string            `json:"paneId,omitempty"`
+	SessionID         *string           `json:"sessionId,omitempty"`
+	StatusSequence    *int64            `json:"statusSequence,omitempty"`
 	// AgentMessage is what a Terminal's agent says for its Activity: its
 	// answer once done, or what it asks while it waits.
 	AgentMessage string `json:"agentMessage,omitempty"`
@@ -60,6 +64,12 @@ type ChatSummary struct {
 	// own state. The fields above show the one that needs the user most;
 	// notifications follow each pane.
 	AgentPanes []TerminalAgentPane `json:"agentPanes,omitempty"`
+}
+
+// ChatStepProgress counts the steps of an agent's to-do list.
+type ChatStepProgress struct {
+	Done  int `json:"done"`
+	Total int `json:"total"`
 }
 
 // TerminalAgentPane is the state of the agent in one pane of a Terminal.
@@ -116,6 +126,9 @@ func (s ChatSummary) Validate() error {
 	case "chat":
 		if s.ThreadID == "" || s.Sequence == nil || *s.Sequence < 0 {
 			return errors.New("invalid Chat summary")
+		}
+		if s.Steps != nil && (s.Steps.Done < 0 || s.Steps.Total < 1 || s.Steps.Done > s.Steps.Total) {
+			return errors.New("invalid Chat progress")
 		}
 		if _, err := time.Parse(time.RFC3339Nano, s.SortAt); err != nil {
 			return err
