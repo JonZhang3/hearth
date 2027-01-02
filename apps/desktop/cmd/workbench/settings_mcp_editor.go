@@ -544,7 +544,7 @@ func (d *desktop) mcpEditorList(ctx *n.Context, e *mcpSettingsEditor, fields *[]
 				} else {
 					t.Input(row, &f.value, value).Grow(1).Width(0)
 				}
-				if d.mcpButton(row, tr.SettingsMcpRemove(), "Delete02Icon", u.ButtonGhost, e.saving, true).Clicked() {
+				if d.mcpButton(row, tr.SettingsProvidersAgentModelsMcpRemove(), "Delete02Icon", u.ButtonGhost, e.saving, true).Clicked() {
 					remove = f.id
 				}
 			})
