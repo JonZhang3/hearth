@@ -2619,6 +2619,7 @@
   "fileErrors.missing": "The file or folder could not be found. It may have been moved or deleted.",
   "errors.generic": "The operation could not be completed. Please try again.",
   "fileErrors.permissionDenied": "Access was denied. Check the file or folder permissions, then try again.",
+  "fileErrors.unsupportedKind": "Only files and folders can be opened.",
   "providerErrors.disabled": "This agent is disabled. Enable it in Settings, then try again.",
   "providerErrors.missing": "This agent is no longer available. Choose another agent in Settings.",
   "providerErrors.outdated": "This agent is too old for Hearth. Update it in Settings, then try again.",

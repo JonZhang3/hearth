@@ -723,6 +723,27 @@ func TestChatExternalFileGrantRequiresUnchangedFile(t *testing.T) {
 		}
 		in.Ticket = result.(c.ExternalChatFileCandidate).Ticket
 	}
+	// A folder is only named, never granted, and a bundle is not launched.
+	for name, kind := range map[string]string{"run.FAva4V": "directory", "Tool.app": "reveal"} {
+		folder := in
+		folder.Path = filepath.Join(dir, name)
+		if err := os.Mkdir(folder.Path, 0700); err != nil {
+			t.Fatal(err)
+		}
+		params, err := json.Marshal(folder)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, method := range []string{"inspect", "prepare"} {
+			result, err := service.HandleExternalChatFile(c.Request{Method: "files.external." + method, Params: params})
+			if err != nil || result != (c.ExternalChatFileCandidate{Path: folder.Path, Kind: kind}) {
+				t.Fatal(method, name, result, err)
+			}
+		}
+		if _, err := service.HandleExternalChatFile(c.Request{Method: "files.external.confirm", Params: params}); err == nil {
+			t.Fatal("a folder was granted as a file")
+		}
+	}
 	prepare()
 	if err := os.Rename(path, path+".old"); err != nil {
 		t.Fatal(err)

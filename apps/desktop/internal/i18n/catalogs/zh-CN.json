@@ -2619,6 +2619,7 @@
   "fileErrors.missing": "找不到文件或文件夹，它可能已被移动或删除。",
   "errors.generic": "操作未能完成，请重试。",
   "fileErrors.permissionDenied": "没有访问权限，请检查文件或文件夹的权限后重试。",
+  "fileErrors.unsupportedKind": "只能打开文件和文件夹。",
   "providerErrors.disabled": "此智能体已停用，请在设置中启用后重试。",
   "providerErrors.missing": "此智能体已不可用，请在设置中选择其他智能体。",
   "providerErrors.outdated": "此智能体版本过旧，请在设置中更新后重试。",

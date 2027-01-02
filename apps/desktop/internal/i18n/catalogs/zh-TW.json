@@ -2619,6 +2619,7 @@
   "fileErrors.missing": "找不到檔案或資料夾，它可能已被移動或刪除。",
   "errors.generic": "操作未能完成，請重試。",
   "fileErrors.permissionDenied": "沒有存取權限，請檢查檔案或資料夾的權限後重試。",
+  "fileErrors.unsupportedKind": "只能開啟檔案和資料夾。",
   "providerErrors.disabled": "此智能體已停用，請在設定中啟用後重試。",
   "providerErrors.missing": "此智能體已無法使用，請在設定中選擇其他智能體。",
   "providerErrors.outdated": "此智能體版本過舊，請在設定中更新後重試。",

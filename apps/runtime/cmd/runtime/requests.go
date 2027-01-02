@@ -94,7 +94,7 @@ func (rpc *runtimeRequests) handle(ctx context.Context, request c.Request) (any,
 	if c.IsSourceControlMethod(request.Method) {
 		return rpc.sourceControl.HandleHost(ctx, request, rpc.remoteHosts.Relay)
 	}
-	if request.Method == "files.external.prepare" || request.Method == "files.external.confirm" || request.Method == "files.external.cancel" {
+	if strings.HasPrefix(request.Method, "files.external.") {
 		return rpc.terminals.HandleExternalChatFile(request)
 	}
 	if strings.HasPrefix(request.Method, "fileTransfer.") {

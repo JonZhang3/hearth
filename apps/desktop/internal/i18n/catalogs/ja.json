@@ -2619,6 +2619,7 @@
   "fileErrors.missing": "ファイルまたはフォルダーが見つかりません。移動または削除された可能性があります。",
   "errors.generic": "操作を完了できませんでした。もう一度お試しください。",
   "fileErrors.permissionDenied": "アクセス権がありません。ファイルやフォルダーの権限を確認してから、もう一度お試しください。",
+  "fileErrors.unsupportedKind": "開けるのはファイルとフォルダーのみです。",
   "providerErrors.disabled": "このエージェントは無効になっています。設定で有効にしてから、もう一度お試しください。",
   "providerErrors.missing": "このエージェントは利用できません。設定で別のエージェントを選択してください。",
   "providerErrors.outdated": "このエージェントのバージョンは古すぎます。設定で更新してから、もう一度お試しください。",

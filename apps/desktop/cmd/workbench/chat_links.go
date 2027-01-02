@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -169,6 +170,16 @@ func resolveChatPath(value, root string, destination bool) (chatPathTarget, bool
 		}
 	}
 	return target, true
+}
+
+// chatInlineIsURL reports whether inline code as a whole is a web address, by the
+// characters RFC 3986 allows in one. Brackets belong to an IPv6 host only.
+func chatInlineIsURL(value string) bool {
+	if value == blankBrowserPage || !validBrowserURL(value) || strings.ContainsAny(value, " \t\r\n<>{}|\\^`\"") {
+		return false
+	}
+	address, err := url.Parse(value)
+	return err == nil && address.User == nil && !strings.ContainsAny(address.Path, "[]")
 }
 
 func chatInlineLooksLikePath(value, root string) bool {
@@ -395,16 +406,17 @@ type chatDirectoryInfo struct {
 	busy    bool
 }
 
-// A single parent lookup identifies directory tags for paths without a
-// trailing slash. Results are scoped to the owning Worktree.
+// chatPathKind tells a folder from a file, also without a trailing slash: by one
+// listing of the parent in a Worktree, and by the path itself elsewhere on this
+// computer. Results are scoped to the owning Worktree.
 func (d *desktop) chatPathKind(ctx *n.Context, e n.Element, worktree string, target chatPathTarget) string {
 	if beside, relative := d.panelFolderPath(target); beside != "" {
 		worktree, target.relative, target.inside = beside, relative, true
 	}
-	if !target.inside || target.relative == "" {
-		if target.inside {
-			return "directory"
-		}
+	if target.inside && target.relative == "" {
+		return "directory"
+	}
+	if !target.inside && !d.chatWorktreeIsLocal(worktree) {
 		return ""
 	}
 	bounds := e.Bounds()
@@ -416,9 +428,13 @@ func (d *desktop) chatPathKind(ctx *n.Context, e n.Element, worktree string, tar
 	if bounds.Y >= height || bounds.Y+bounds.H <= 0 {
 		return ""
 	}
-	parent := path.Dir(target.relative)
-	if parent == "." {
-		parent = ""
+	// A path elsewhere is absolute, so it is never the same key as a parent.
+	name, parent := target.full, target.full
+	if target.inside {
+		name, parent = target.relative, path.Dir(target.relative)
+		if parent == "." {
+			parent = ""
+		}
 	}
 	key := [2]string{worktree, parent}
 	cache := d.chat.linkDirectories
@@ -449,12 +465,22 @@ func (d *desktop) chatPathKind(ctx *n.Context, e n.Element, worktree string, tar
 		go func() {
 			timeout, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 			defer cancel()
-			entries, err := d.client.ListDirectory(timeout, worktree, parent)
 			var kinds map[string]string
-			if err == nil {
-				kinds = make(map[string]string, len(entries))
-				for _, item := range entries {
-					kinds[item.RelativePath] = item.Kind
+			if target.inside {
+				if entries, err := d.client.ListDirectory(timeout, worktree, parent); err == nil {
+					kinds = make(map[string]string, len(entries))
+					for _, item := range entries {
+						kinds[item.RelativePath] = item.Kind
+					}
+				}
+			} else {
+				var found c.ExternalChatFileCandidate
+				input := c.ExternalChatFileRequest{WorktreeID: worktree, Path: target.full}
+				if err := d.client.Request(timeout, "files.external.inspect", input, &found); err == nil {
+					if found.Kind == "reveal" {
+						found.Kind = "directory"
+					}
+					kinds = map[string]string{name: found.Kind}
 				}
 			}
 			mygo.RunOnMain(func() {
@@ -464,7 +490,7 @@ func (d *desktop) chatPathKind(ctx *n.Context, e n.Element, worktree string, tar
 		}()
 	}
 	if entry.kinds != nil {
-		if kind, ok := entry.kinds[target.relative]; ok {
+		if kind, ok := entry.kinds[name]; ok {
 			return kind
 		}
 		return "missing"
@@ -481,9 +507,9 @@ func (d *desktop) chatInlineFileLabel(ctx *n.Context, e n.Element, worktree, lab
 	directory = directory || kind == "directory"
 	unavailable := kind == "missing"
 	if directory && !target.inside {
-		// Of the folders elsewhere, only those of the Project open in Hearth.
+		// A folder elsewhere opens in the file manager, which reaches only this computer.
 		beside, _ := d.panelFolderPath(target)
-		unavailable = unavailable || beside == ""
+		unavailable = unavailable || beside == "" && !d.chatWorktreeIsLocal(worktree)
 	}
 	d.styleChatInlineLink(ctx, e, chatLinkLocation(target))
 	if mono && unavailable {
@@ -515,6 +541,10 @@ func (d *desktop) chatPathInteraction(ctx *n.Context, e n.Element, worktree stri
 		}
 		local := d.chatWorktreeIsLocal(worktree)
 		items := d.terminalLinkActions(c.TerminalLink{Kind: kind, WorktreeID: worktree, Path: target.full, Line: target.line}, local)
+		if beside, _ := d.panelFolderPath(target); directory && !target.inside && beside == "" {
+			// Hearth has no view of its own for a folder outside the Project.
+			items = slices.DeleteFunc(items, func(item u.ContextMenuAction) bool { return item.ID == "openLink" })
+		}
 		for i := range items {
 			reachable := local || target.inside && items[i].ID != "openSystem"
 			items[i].Disabled = items[i].Disabled || unavailable || !reachable
@@ -590,6 +620,22 @@ func (d *desktop) chatInlineLinkContent(ctx *n.Context, link n.Element, label st
 	})
 }
 
+// openExternalFolder shows a folder outside the Worktree in the file manager.
+func (d *desktop) openExternalFolder(folder c.ExternalChatFileCandidate, action string) {
+	switch {
+	case action == "saveAs" || action == "openHistoryPreview":
+		// These act on the content of a file.
+		d.toasts.Show(u.ToastError, d.tr.ChatFileLinkNotFound(), u.ToastOptions{})
+		d.window.Invalidate()
+	case folder.Kind == "reveal":
+		mygo.Shell.ShowItemInFolder(folder.Path)
+	default:
+		if err := mygo.Shell.OpenPath(folder.Path); err != nil {
+			d.toastError(d.tr.ErrorTitlesOpenFile(), err, "userErrors.files")
+		}
+	}
+}
+
 func (d *desktop) openExternalChatFile(worktree string, target chatPathTarget, action string, sidebar bool) {
 	originVisible := d.beginChatPathOpen(worktree, action == "" || action == "openLink" || action == "openBrowser")
 	if originVisible == nil {
@@ -608,6 +654,14 @@ func (d *desktop) openExternalChatFile(worktree string, target chatPathTarget, a
 			mygo.RunOnMain(func() {
 				if visible() {
 					d.toastError(d.tr.ErrorTitlesOpenFile(), err, "userErrors.files")
+				}
+			})
+			return
+		}
+		if candidate.Kind != "file" {
+			mygo.RunOnMain(func() {
+				if visible() {
+					d.openExternalFolder(candidate, action)
 				}
 			})
 			return

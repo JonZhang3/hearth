@@ -2662,6 +2662,9 @@ func (t Translator) FileErrorsMissing() string {
 func (t Translator) FileErrorsPermissionDenied() string {
 	return catalog.Format(t.Locale, "fileErrors.permissionDenied", map[string]any{})
 }
+func (t Translator) FileErrorsUnsupportedKind() string {
+	return catalog.Format(t.Locale, "fileErrors.unsupportedKind", map[string]any{})
+}
 func (t Translator) FileExplorerCollapseAll() string {
 	return catalog.Format(t.Locale, "fileExplorer.collapseAll", map[string]any{})
 }

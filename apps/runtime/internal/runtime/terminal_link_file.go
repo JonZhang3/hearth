@@ -167,6 +167,11 @@ func (s *TerminalService) HandleExternalChatFile(request c.Request) (any, error)
 		s.mu.Unlock()
 		return nil, nil
 	}
+	// Hearth inspects a path to show its link, before the user chose it. Looking up
+	// a network path would contact its server and could send the user's sign-in there.
+	if request.Method == "files.external.inspect" && !terminalLocalPath(in.Path) {
+		return nil, errors.New("A network path is not inspected")
+	}
 	path, err := filepath.EvalSymlinks(in.Path)
 	if err != nil {
 		return nil, err
@@ -175,8 +180,21 @@ func (s *TerminalService) HandleExternalChatFile(request c.Request) (any, error)
 	if err != nil {
 		return nil, err
 	}
-	if !info.Mode().IsRegular() {
-		return nil, errors.New("External reference is not a regular file")
+	kind := "file"
+	if info.IsDir() {
+		kind = "directory"
+		if systemTargetNeedsReveal(path, info) {
+			kind = "reveal"
+		}
+	} else if !info.Mode().IsRegular() {
+		return nil, &c.RuntimeError{Code: "FILE_KIND_UNSUPPORTED", Message: "The path is neither a file nor a folder"}
+	}
+	// Hearth reads nothing in a folder, so it needs no grant.
+	if request.Method == "files.external.inspect" || request.Method == "files.external.prepare" && kind != "file" {
+		return c.ExternalChatFileCandidate{Path: path, Kind: kind}, nil
+	}
+	if kind != "file" {
+		return nil, errors.New("External file changed while awaiting authorization")
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -196,7 +214,7 @@ func (s *TerminalService) HandleExternalChatFile(request c.Request) (any, error)
 		}
 		id := uuid.NewString()
 		s.chatFileTickets[id] = chatFileTicket{worktree: in.WorktreeID, requested: in.Path, file: terminalFile{path: path, info: info, chat: true}, expires: now.Add(5 * time.Minute)}
-		return c.ExternalChatFileCandidate{Path: path, Ticket: id}, nil
+		return c.ExternalChatFileCandidate{Path: path, Kind: kind, Ticket: id}, nil
 	case "files.external.confirm":
 		entry, ok := s.chatFileTickets[in.Ticket]
 		delete(s.chatFileTickets, in.Ticket)
