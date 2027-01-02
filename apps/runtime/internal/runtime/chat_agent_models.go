@@ -262,7 +262,7 @@ func (view ProviderSelectionView) profileSelection(settings *c.ProviderApplicati
 	if err != nil {
 		return none, nil, fmt.Errorf("The role %q can't work now. Tell the user why, and don't give its work to another agent unless they agree: %w", role.Name, err)
 	}
-	return selection, &c.AgentProfile{Name: role.Name, Avatar: role.Avatar, Instructions: role.Instructions}, nil
+	return selection, &c.AgentProfile{ID: role.ID, Name: role.Name, Avatar: role.Avatar, Instructions: role.Instructions}, nil
 }
 
 // requestAgent creates the child an agent asked for with create_agent. It asks

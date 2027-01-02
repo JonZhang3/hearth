@@ -3,6 +3,7 @@ package contracts
 import (
 	"encoding/json"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -26,8 +27,9 @@ type ProviderApplicationSettings struct {
 	CommitMessagePrompt string          `json:"commitMessagePrompt"`
 	DisabledPluginIDs   *[]string       `json:"disabledPluginIds,omitempty"`
 	DisabledSkillIDs    []string        `json:"disabledSkillIds"`
-	// ConfigError says why config.toml cannot be used; the settings shown are
-	// the last ones it held validly. It is never saved.
+	// ConfigError says why config.toml cannot be used, where the settings shown
+	// are the last ones it held validly, or which folders of roles cannot be read.
+	// It is never saved.
 	ConfigError string `json:"configError,omitempty"`
 }
 
@@ -38,6 +40,9 @@ type ProviderApplicationSettings struct {
 // for it by that name. Code calls it a profile, since a role is also what the
 // author of a Chat message is.
 type AgentModel struct {
+	// ID names the folder a role is kept in and stays the same when the role gets
+	// another name. An entry that never had a name has none.
+	ID     string         `json:"id,omitempty"`
 	Model  ModelSelection `json:"model"`
 	UseFor string         `json:"useFor"`
 	Name   string         `json:"name,omitempty"`
@@ -56,9 +61,12 @@ const (
 	AgentModelInstructionsLimit = 8000
 )
 
-// AgentProfile is a role as a Chat keeps it: a later change to the role, or its
-// removal, leaves the Chats that worked as it unchanged.
+// AgentProfile is a role as a Chat keeps it. A later change to the role, or its
+// removal, leaves the name and the instructions unchanged. The picture is the one
+// it had when the Chat began: show the one of its AgentAvatarOwner instead.
 type AgentProfile struct {
+	// ID is that of the role, empty in Chats from before roles had one.
+	ID           string `json:"id,omitempty"`
 	Name         string `json:"name"`
 	Avatar       string `json:"avatar,omitempty"`
 	Instructions string `json:"instructions,omitempty"`
@@ -80,6 +88,10 @@ const (
 	AgentAvatarSaveMethod = "agentAvatar.save"
 	// AgentAvatarReadMethod returns the PNG of an uploaded picture.
 	AgentAvatarReadMethod = "agentAvatar.read"
+	// AgentAvatarListMethod returns an AgentAvatarOwner for every role there was.
+	AgentAvatarListMethod = "agentAvatar.list"
+	// HearthmatesChanged is the event after any role changed, came or went.
+	HearthmatesChanged = "hearthmates.changed"
 	// AgentAvatarSize is the width and height of a role's picture.
 	AgentAvatarSize = 256
 )
@@ -88,6 +100,27 @@ const (
 type AgentAvatar struct {
 	ID   string `json:"id,omitempty"`
 	Data []byte `json:"data,omitempty"`
+}
+
+// AgentAvatarOwner tells which picture a role has now or, once it is gone, had
+// last. Chats show that one.
+type AgentAvatarOwner struct {
+	ID string `json:"id"`
+	// Name is what the role was called when it got its ID. It finds the role of a
+	// Chat from before that, which knows only the name.
+	Name   string `json:"name,omitempty"`
+	Avatar string `json:"avatar,omitempty"`
+}
+
+// CurrentAgentAvatar is the picture to show for a role in a Chat: that of its
+// owner, or the one the Chat kept if the role is unknown.
+func CurrentAgentAvatar(owners []AgentAvatarOwner, id, name, kept string) string {
+	for _, owner := range owners {
+		if id != "" && owner.ID == id || id == "" && name != "" && strings.EqualFold(owner.Name, name) {
+			return owner.Avatar
+		}
+	}
+	return kept
 }
 
 var (
@@ -99,12 +132,20 @@ var (
 // Its hash is that of the file, so a picture never changes under its ID.
 func UploadedAgentAvatar(id string) bool { return uploadedAgentAvatar.MatchString(id) }
 
-func parseAgentModel(data []byte) (AgentModel, error) {
+// ValidAgentModelID reports whether the ID can name a role's folder. A folder that
+// the user copied has a name of its own, so any plain name will do.
+func ValidAgentModelID(id string) bool {
+	return id != "" && len(id) <= 200 && id[0] != '.' && !strings.ContainsAny(id, "/\\:\x00")
+}
+
+// ParseAgentModel checks one entry of AgentModels.
+func ParseAgentModel(data []byte) (AgentModel, error) {
 	o := readSchemaObject(data)
-	for _, key := range []string{"name", "avatar", "instructions"} {
+	for _, key := range []string{"id", "name", "avatar", "instructions"} {
 		o.defaultValue(key, `""`)
 	}
 	value := AgentModel{
+		ID:           o.text("id", 0, 200),
 		UseFor:       o.text("useFor", 0, AgentModelUseForLimit),
 		Name:         strings.TrimSpace(o.text("name", 0, AgentModelNameLimit)),
 		Avatar:       o.text("avatar", 0, 80),
@@ -112,6 +153,9 @@ func parseAgentModel(data []byte) (AgentModel, error) {
 	}
 	if value.Avatar != "" && !agentAvatarID.MatchString(value.Avatar) {
 		o.fail("avatar", "expected the ID of a picture")
+	}
+	if value.ID != "" && !ValidAgentModelID(value.ID) {
+		o.fail("id", "expected the name of a folder")
 	}
 	model, err := ParseModelSelection(o.fields["model"])
 	o.accept("model", err)
@@ -177,12 +221,19 @@ func ParseProviderApplicationSettings(data []byte) (*ProviderApplicationSettings
 		o.fields["agentModels"] = json.RawMessage("[]")
 	}
 	for i, raw := range o.array("agentModels", 0, AgentModelLimit) {
-		model, err := parseAgentModel(raw)
+		model, err := ParseAgentModel(raw)
 		o.acceptIndex("agentModels", i, err)
 		if value.FindAgentProfile(model.Name) != nil {
 			o.fail("agentModels", "two entries have the name "+model.Name)
 		}
+		if model.ID != "" && slices.ContainsFunc(value.AgentModels, func(other AgentModel) bool { return other.ID == model.ID }) {
+			o.fail("agentModels", "two entries have the ID "+model.ID)
+		}
 		value.AgentModels = append(value.AgentModels, model)
+	}
+	if _, exists := o.fields["configError"]; exists {
+		// The desktop reads the settings with this too, and shows the error.
+		value.ConfigError = o.text("configError", 0, -1)
 	}
 	if _, exists := o.fields["disabledPluginIds"]; exists {
 		ids := o.stringArray("disabledPluginIds", -1, 0, -1)

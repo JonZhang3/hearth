@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -203,6 +204,10 @@ func (s *SQLiteStorage) openProviderFiles() {
 	home, _ := os.UserHomeDir()
 	root := filepath.Dir(s.path)
 	s.providers = newProviderSettingsStore(filepath.Join(root, "config.toml"), home)
+	if err := s.providers.migrateHearthmates(); err != nil {
+		// They keep working from config.toml, and the next start tries again.
+		log.Printf("Hearthmates stay in config.toml: %v", err)
+	}
 	s.providerCache = newProviderSnapshotCacheFiles(filepath.Join(root, "caches", "providers"))
 }
 

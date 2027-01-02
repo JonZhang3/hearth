@@ -206,6 +206,7 @@ func (d *desktop) mountChat() {
 	d.chat.stop = d.subscribeWorkbenchEventBatches(isChatWindowEvent, d.applyChatEventBatch)
 	d.loadPluginApprovals()
 	d.loadPluginMarks()
+	d.loadAgentAvatarOwners()
 }
 
 // acceptChatUpdate applies the committed Thread state before the view reloads.

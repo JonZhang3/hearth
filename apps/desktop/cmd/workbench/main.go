@@ -151,6 +151,7 @@ type desktop struct {
 	projectIcons         map[string]*desktopProjectIcon
 	// agentAvatarImages holds the uploaded pictures of roles, nil until loaded.
 	agentAvatarImages   map[string]n.ImageSource
+	agentAvatarOwners   agentAvatarOwners
 	projectRefreshing   bool
 	projectCommandsView projectCommandsView
 	window              *mygo.Window

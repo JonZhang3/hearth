@@ -167,7 +167,7 @@ func (d *desktop) planOptions(view *chatView, request c.ChatPlanRequest) []planC
 		choices = append(choices, planChoice{id: "continue", label: tr.PlanUiLetContinue(unfinished.Agent), run: func() {
 			reference := c.NewAgentReference(uuid.NewString(), *agent.ProviderInstanceID, "", "", unfinished.Agent)
 			if agent.Profile != nil {
-				reference.Profile, reference.Avatar = agent.Profile.Name, agent.Profile.Avatar
+				reference.ProfileID, reference.Profile, reference.Avatar = agent.Profile.ID, agent.Profile.Name, d.profileAvatar(agent.Profile)
 			}
 			d.handOffPlan(view, request.ID, tr.PlanUiContinueMessage(unfinished.Agent), reference, true)
 		}})

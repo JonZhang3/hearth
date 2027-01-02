@@ -66,7 +66,7 @@ func (d *desktop) subscribeWorkbenchEventBatches(accept func(c.RuntimeEventEnvel
 func isChatWindowEvent(envelope c.RuntimeEventEnvelope) bool {
 	event := envelope.Event
 	switch event.Type {
-	case "projects.changed", "provider.skills.changed", "plugins.changed", "plugins.approvals.changed", "provider.changed", c.RemoteControlChanged:
+	case "projects.changed", "provider.skills.changed", "plugins.changed", "plugins.approvals.changed", "provider.changed", c.HearthmatesChanged, c.RemoteControlChanged:
 		return true
 	}
 	return event.ChatUpdated != nil || event.ChatAgentUpdated != nil || event.McpChanged != nil || event.ChatResyncHost != ""
@@ -104,6 +104,12 @@ func (d *desktop) applyChatWindowEvent(event c.RuntimeEvent) bool {
 		return false
 	case c.RemoteControlChanged:
 		d.loadRemoteControl()
+		return false
+	case c.HearthmatesChanged:
+		d.loadAgentAvatarOwners()
+		if d.settings.providers.settings != nil {
+			d.loadProviderSettings()
+		}
 		return false
 	case "plugins.approvals.changed":
 		d.loadPluginApprovals()

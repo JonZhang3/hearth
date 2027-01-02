@@ -19,6 +19,52 @@ import (
 	"golang.org/x/image/draw"
 )
 
+// agentAvatarOwners is the picture that each role has now or had last.
+type agentAvatarOwners struct {
+	list    []c.AgentAvatarOwner
+	loading bool
+	// stale asks for another read after the one that is loading.
+	stale bool
+}
+
+// loadAgentAvatarOwners reads which picture belongs to which role.
+func (d *desktop) loadAgentAvatarOwners() {
+	s := &d.agentAvatarOwners
+	if d.client == nil {
+		return
+	}
+	if s.loading {
+		s.stale = true
+		return
+	}
+	s.loading, s.stale = true, false
+	go func() {
+		var owners []c.AgentAvatarOwner
+		err := d.client.Request(context.Background(), c.AgentAvatarListMethod, map[string]any{}, &owners)
+		mygo.RunOnMain(func() {
+			s.loading = false
+			if err == nil {
+				s.list = owners
+			}
+			if s.stale {
+				d.loadAgentAvatarOwners()
+			}
+			d.invalidateWindows()
+		})
+	}()
+}
+
+// profileAvatar is the ID of the picture to show for the role of an Agent.
+func (d *desktop) profileAvatar(profile *c.AgentProfile) string {
+	return c.CurrentAgentAvatar(d.agentAvatarOwners.list, profile.ID, profile.Name, profile.Avatar)
+}
+
+// referenceAvatar is the ID of the picture to show for a role that a message names,
+// or empty if it names a plain agent.
+func (d *desktop) referenceAvatar(reference *c.ChatFileContext) string {
+	return c.CurrentAgentAvatar(d.agentAvatarOwners.list, reference.ProfileID, reference.Profile, reference.Avatar)
+}
+
 // agentPicture is the picture of a role, or nil while an uploaded one loads and
 // when it is gone.
 func (d *desktop) agentPicture(id string) n.ImageSource {

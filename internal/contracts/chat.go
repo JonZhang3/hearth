@@ -99,7 +99,8 @@ type ChatThread struct {
 	SuggestionsOff bool `json:"suggestionsOff,omitempty"`
 	// SideIndex numbers a side chat among its parent's side chats, from 1.
 	SideIndex int `json:"sideIndex,omitempty"`
-	// Profile is the role a child works as, as it was when the child began.
+	// Profile is the role a child works as, as it was when the child began, except
+	// for its picture; see AgentProfile.
 	Profile *AgentProfile `json:"profile,omitempty"`
 	// SideMode is the ChatSideMode* capability of a side chat's session.
 	SideMode string `json:"sideMode,omitempty"`
@@ -806,14 +807,14 @@ func NewAgentReference(id, instance, model, effort, label string) ChatFileContex
 // role alone: the settings say which model the role works with once it starts.
 func NewProfileReference(id string, role AgentModel) ChatFileContext {
 	reference := NewAgentReference(id, role.Model.InstanceID, "", "", role.Name)
-	reference.Profile, reference.Avatar = role.Name, role.Avatar
+	reference.ProfileID, reference.Profile, reference.Avatar = role.ID, role.Name, role.Avatar
 	return reference
 }
 
 // ValidAgentReference reports whether the entry can name an agent to another one.
 func (reference ChatFileContext) ValidAgentReference() bool {
 	return reference.Kind == ChatContextAgent && reference.ProviderInstanceID != "" && len(reference.ProviderInstanceID) <= 256 &&
-		len(reference.ModelID) <= 256 && len(reference.ReasoningEffort) <= 64 && len([]rune(reference.Profile)) <= AgentModelNameLimit && len(reference.Avatar) <= 80 && reference.Label != "" && len([]rune(reference.Label)) <= 512
+		len(reference.ModelID) <= 256 && len(reference.ReasoningEffort) <= 64 && len([]rune(reference.Profile)) <= AgentModelNameLimit && len(reference.ProfileID) <= 200 && len(reference.Avatar) <= 80 && reference.Label != "" && len([]rune(reference.Label)) <= 512
 }
 
 // Named reports whether the entry stands for something this computer has by its
@@ -861,6 +862,7 @@ type ChatFileContext struct {
 	ModelID            string                 `json:"modelId,omitempty"`            // Empty for the agent's default model.
 	ReasoningEffort    string                 `json:"reasoningEffort,omitempty"`    // Empty for the default effort of the agent's model.
 	Profile            string                 `json:"profile,omitempty"`            // The role asked for by its name, empty for a plain agent.
+	ProfileID          string                 `json:"profileId,omitempty"`          // The role's ID, which finds its current picture.
 	Avatar             string                 `json:"avatar,omitempty"`             // The role's picture when it was picked.
 	BrowserAnnotation  *ChatBrowserAnnotation `json:"browserAnnotation,omitempty"`
 }

@@ -19,6 +19,10 @@ import (
 // Refresh rereads the file, and a write first rereads it and then replaces
 // those bytes only if nothing else changed them meanwhile.
 //
+// Roles are the exception: each has a folder of its own beside the file, see
+// hearthmateFolders. The settings list them together with the entries of the file
+// that have no name.
+//
 // While the file is invalid the store keeps serving its last valid reading
 // and refuses writes, so the UI cannot overwrite a file the user is editing.
 type ProviderSettingsStore struct {
@@ -37,6 +41,15 @@ type ProviderSettingsStore struct {
 	exportRetry   func() error
 	exportTried   []byte
 	exportRunning bool
+	// mates are the folders of the roles, listed as last read, and matesStamp is
+	// what the folders looked like then. fileModels are the entries of AgentModels
+	// that the file itself holds.
+	folders    hearthmateFolders
+	mates      []hearthmate
+	matesStamp string
+	fileModels []c.AgentModel
+	// matesChanged is called after any role changed, outside the store's lock.
+	matesChanged func()
 	// changed receives each external edit, after the store's lock is released.
 	changed func(previous, next providerSettingsState)
 }
@@ -44,6 +57,7 @@ type ProviderSettingsStore struct {
 func newProviderSettingsStore(path, home string) *ProviderSettingsStore {
 	s := &ProviderSettingsStore{path: path, home: home, state: defaultProviderSettingsState()}
 	if path != "" {
+		s.folders = newHearthmateFolders(filepath.Dir(path))
 		_, _ = s.Refresh()
 	}
 	return s
@@ -56,17 +70,26 @@ func (s *ProviderSettingsStore) SetChanged(changed func(previous, next providerS
 	s.changed = changed
 }
 
+// SetHearthmatesChanged registers who hears that a role changed, came or went,
+// whoever did it.
+func (s *ProviderSettingsStore) SetHearthmatesChanged(changed func()) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.matesChanged = changed
+}
+
 // Refresh rereads the file. It reports whether the valid settings changed and
 // returns the error that makes the current file unusable, if any.
 func (s *ProviderSettingsStore) Refresh() (bool, error) {
 	s.mu.Lock()
 	previous, next, changed, err := s.refreshLocked()
-	notify := s.changed
+	notify, matesNotify := s.changed, s.matesNotification(previous)
 	var retry func() error
 	if err == nil && s.exportRetry != nil && !s.exportRunning && !bytes.Equal(s.raw, s.exportTried) {
 		retry, s.exportTried, s.exportRunning = s.exportRetry, s.raw, true
 	}
 	s.mu.Unlock()
+	matesNotify()
 	if changed && notify != nil {
 		notify(previous, next)
 	}
@@ -99,7 +122,7 @@ func (s *ProviderSettingsStore) refreshLocked() (previous, next providerSettings
 		s.err = s.invalid(err)
 		return previous, previous, false, s.err
 	}
-	if s.loaded && (raw == nil) == (s.raw == nil) && bytes.Equal(raw, s.raw) {
+	if s.loaded && (raw == nil) == (s.raw == nil) && bytes.Equal(raw, s.raw) && s.matesStamp == s.folders.stamp() {
 		return previous, previous, false, s.err
 	}
 	s.raw, s.loaded = raw, true
@@ -109,6 +132,7 @@ func (s *ProviderSettingsStore) refreshLocked() (previous, next providerSettings
 		return previous, previous, false, s.err
 	}
 	s.err = nil
+	state = s.withHearthmates(state)
 	s.state = state
 	return previous, state, !providerSettingsStatesEqual(previous, state), nil
 }
@@ -191,10 +215,13 @@ func (s *ProviderSettingsStore) update(edit func(raw []byte, state providerSetti
 				return providerSettingsState{}, providerConfigWriteError(err)
 			}
 		}
+		next = s.withHearthmates(next)
 		s.raw, s.state = data, next
 		return next, nil
 	}()
+	matesNotify := s.matesNotification(previous)
 	s.mu.Unlock()
+	matesNotify()
 	if changed && notify != nil {
 		notify(previous, external)
 	}
@@ -234,17 +261,39 @@ func (s *ProviderSettingsStore) DeleteInstance(id string) (bool, error) {
 
 func (s *ProviderSettingsStore) SaveSettings(value c.ProviderApplicationSettings) (*c.ProviderApplicationSettings, error) {
 	next, err := s.update(func(raw []byte, state providerSettingsState) ([]byte, error) {
-		edits, err := providerSettingsEdits(state.settings, value)
-		if err != nil {
-			return nil, err
-		}
-		return applyProviderSettingsEdits(raw, edits)
+		return s.editSettings(raw, state, value)
 	})
 	if err != nil {
 		return nil, err
 	}
 	settings := cloneProviderApplicationSettings(next.settings)
 	return &settings, nil
+}
+
+// editSettings saves the roles among the settings in their folders and returns the
+// file with the rest. The folders come first: if the file can't be written, a role
+// is in both places rather than in none.
+func (s *ProviderSettingsStore) editSettings(raw []byte, state providerSettingsState, next c.ProviderApplicationSettings) ([]byte, error) {
+	previous := state.settings
+	if s.path != "" {
+		encoded, err := json.Marshal(next)
+		if err == nil {
+			_, err = c.ParseProviderApplicationSettings(encoded)
+		}
+		if err != nil {
+			return nil, err
+		}
+		roles, rest := s.splitHearthmates(next.AgentModels)
+		if err := s.folders.save(s.mates, roles); err != nil {
+			return nil, err
+		}
+		previous.AgentModels, next.AgentModels = s.fileModels, rest
+	}
+	edits, err := providerSettingsEdits(previous, next)
+	if err != nil {
+		return nil, err
+	}
+	return applyProviderSettingsEdits(raw, edits)
 }
 
 // PatchSettings applies a validated patch to the settings the file holds now.
@@ -256,11 +305,7 @@ func (s *ProviderSettingsStore) PatchSettings(patch c.ProviderApplicationSetting
 		if err != nil {
 			return nil, err
 		}
-		edits, err := providerSettingsEdits(state.settings, *patched)
-		if err != nil {
-			return nil, err
-		}
-		return applyProviderSettingsEdits(raw, edits)
+		return s.editSettings(raw, state, *patched)
 	})
 	if err != nil {
 		return nil, nil, err
