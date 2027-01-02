@@ -103,21 +103,19 @@ func NewChatService(storage *SQLiteStorage, sessions *ChatViewStore, events *Run
 	resources.mu.Lock()
 	resources.releaseChats = func(ids []string) {
 		service.providerProcesses.discard(func(p *pooledProcess) bool { return slices.Contains(ids, p.worktreeID) })
-		service.unloadCodexThreads(ids)
+		threads, err := storage.codexThreadsIn(chatSQL(chatThreadWorktreeID, "t"), ids)
+		if err != nil {
+			log.Printf("Listing the Codex threads of %v: %v", ids, err)
+			return
+		}
+		service.unloadCodexThreads(threads)
 	}
 	resources.mu.Unlock()
 	return service
 }
 
-// unloadCodexThreads lets the shared app-servers go of the idle threads of the
-// Chats in Worktrees, which are loaded for the folder they were in.
-func (service *ChatService) unloadCodexThreads(worktrees []string) {
-	raw, _ := json.Marshal(worktrees)
-	threads, err := service.storage.codexThreadsIn(string(raw))
-	if err != nil {
-		log.Printf("Listing the Codex threads of %v: %v", worktrees, err)
-		return
-	}
+// unloadCodexThreads lets the shared app-servers go of those threads that are idle.
+func (service *ChatService) unloadCodexThreads(threads []string) {
 	service.codexHosts.mu.Lock()
 	hosts := slices.Collect(maps.Values(service.codexHosts.hosts))
 	service.codexHosts.mu.Unlock()
@@ -133,18 +131,50 @@ func (service *ChatService) unloadCodexThreads(worktrees []string) {
 	}
 }
 
-// codexThreadsIn lists the Codex threads the Chats of Worktrees go on with. The
-// Worktrees come as a JSON array.
-func (s *SQLiteStorage) codexThreadsIn(worktrees string) ([]string, error) {
+// codexThreadsIn lists the Codex threads that Chats go on with. column is the SQL of
+// what ids name: the Chats t themselves or their Worktrees.
+func (s *SQLiteStorage) codexThreadsIn(column string, ids []string) ([]string, error) {
+	raw, _ := json.Marshal(ids)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	rows, err := s.conn.QueryContext(context.Background(), `SELECT json_extract(s.snapshot_json,'$.resumeCursor.threadId') FROM provider_sessions s JOIN chat_threads t ON t.thread_id=s.thread_id
 		WHERE json_extract(s.snapshot_json,'$.provider')='codex' AND json_extract(s.snapshot_json,'$.resumeCursor.threadId') IS NOT NULL
-		AND `+chatSQL(chatThreadWorktreeID, "t")+` IN (SELECT value FROM json_each(?))`, worktrees)
+		AND `+column+` IN (SELECT value FROM json_each(?))`, string(raw))
 	if err != nil {
 		return nil, err
 	}
 	return scanStrings(rows)
+}
+
+// chatFamily lists a Chat with the agents and side chats that work for it, at any depth.
+func (s *SQLiteStorage) chatFamily(thread string) ([]string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	rows, err := s.conn.QueryContext(context.Background(), `WITH RECURSIVE family(id) AS (SELECT ?
+		UNION SELECT t.thread_id FROM chat_threads t JOIN family f ON json_extract(t.snapshot_json,'$.parentThreadId')=f.id
+		WHERE json_extract(t.snapshot_json,'$.createdBy') IN ('agent',?)) SELECT id FROM family`, thread, c.ChatCreatedBySide)
+	if err != nil {
+		return nil, err
+	}
+	return scanStrings(rows)
+}
+
+// releaseFamily prepares to end what the idle Chats of a family keep running, such as
+// their MCP servers. Call the returned function once the first of them is archived or
+// removed: a removal also ends the records that tell who belongs to it.
+func (service *ChatService) releaseFamily(thread string) func() {
+	family, err := service.storage.chatFamily(thread)
+	var threads []string
+	if err == nil {
+		threads, err = service.storage.codexThreadsIn("t.thread_id", family)
+	}
+	if err != nil {
+		log.Printf("Listing the Chats that work for %s: %v", thread, err)
+	}
+	return func() {
+		service.providerProcesses.discard(func(p *pooledProcess) bool { return slices.Contains(family, p.threadID) })
+		service.unloadCodexThreads(threads)
+	}
 }
 
 // AttachSkills connects the desktop's shared Skill catalog before serving RPC.
