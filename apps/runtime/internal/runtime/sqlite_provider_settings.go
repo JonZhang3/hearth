@@ -1,11 +1,15 @@
 package runtime
 
-import c "github.com/JonZhang3/hearth/internal/contracts"
+import (
+	"strings"
+
+	c "github.com/JonZhang3/hearth/internal/contracts"
+)
 
 func (s *SQLiteStorage) GetProviderApplicationSettings() (*c.ProviderApplicationSettings, error) {
 	settings := s.providers.Settings()
 	if err := s.providers.Error(); err != nil {
-		settings.ConfigError = err.Error()
+		settings.ConfigError = strings.TrimSpace(err.Error() + "\n" + settings.ConfigError)
 	}
 	return &settings, nil
 }

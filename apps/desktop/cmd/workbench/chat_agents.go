@@ -325,7 +325,7 @@ type agentFace struct{ picture, kind string }
 func (d *desktop) agentWho(view *chatView, a c.ChatAgent) (face agentFace, name, model string) {
 	face.kind, name, model = d.agentProvider(view, a)
 	if a.Profile != nil {
-		face.picture, name = a.Profile.Avatar, a.Profile.Name
+		face.picture, name = d.profileAvatar(a.Profile), a.Profile.Name
 	}
 	return face, name, model
 }

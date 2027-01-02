@@ -48,7 +48,7 @@
 | `chatTitleModel` | Provider 没给标题时，用来生成 Chat 标题的模型；不设置时沿用当前 Chat 的模型 | Chat |
 | `promptSuggestions` | 一轮对话结束后，在空的输入框里显示建议的下一句。默认打开，对所有 Provider 生效 | Chat |
 | `promptSuggestionModel` | 给自身不提供建议的 Provider 生成建议的模型；不设置时沿用当前 Chat 的模型。只对本机的 Chat 生效，SSH 主机上的 Chat 使用该主机自己的设置 | Chat |
-| `agentModels` | 设置里的“伙伴”：名称、头像、适合做什么、用哪个模型，以及工作要求。对话里的智能体遇到适合的工作时，用 `create_agent` 交给对应的伙伴；用户也可以用 `@` 或直接说名字来指定。工作要求只发给伙伴自己。没有名称的条目只说明哪个模型适合做什么。最多 20 条；名称不超过 40 个字符，不区分大小写且不能重复；适合做什么不超过 500 个字符，工作要求不超过 8000 个；默认为空。头像是预设的名字，或上传图片的编号，图片存在数据目录的 `agent-avatars` 里 | Chat |
+| `agentModels` | 设置里的“伙伴”：名称、头像、适合做什么、用哪个模型，以及工作要求。对话里的智能体遇到适合的工作时，用 `create_agent` 交给对应的伙伴；用户也可以用 `@` 或直接说名字来指定。工作要求只发给伙伴自己。没有名称的条目只说明哪个模型适合做什么。最多 20 条；名称不超过 40 个字符，不区分大小写且不能重复；适合做什么不超过 500 个字符，工作要求不超过 8000 个；默认为空。有名称的条目各有一个文件夹，见下文“伙伴的文件夹”，`config.toml` 的 `agent_models` 只保存没有名称的条目 | Chat |
 | `commitMessageModel`、`commitMessagePrompt` | 在源代码管理里生成提交信息时用的模型和提示词 | Git |
 | `disabledSkillIds` | 被关掉的技能。存的是哈希值，手改时无法辨认 | 技能 |
 | `disabledPluginIds` | 被关掉的插件 | 插件 |
@@ -62,7 +62,6 @@ title_model = { provider = "claude", model = "claude-haiku-5-5" }
 prompt_suggestions = true
 prompt_suggestion_model = { provider = "codex", model = "gpt-6.2-sol", options = { reasoningEffort = "low" } }
 agent_models = [
-  { name = "审查员", avatar = "stone", provider = "codex", model = "gpt-6.3-astra", options = { reasoningEffort = "high" }, use_for = "代码审查、排查复杂问题", instructions = "只提问题，不改代码。" },
   { provider = "claude", model = "claude-haiku-5-5", use_for = "编写测试、简单文案" },
 ]
 
@@ -140,6 +139,23 @@ enabled = false
 - 字段名用 snake_case。模型选项（`options`）的键原样保留，因为它们直接传给 Provider。
 - 没设置的可选字段、等于默认值的字段都不写出来。
 - Provider 在界面上的排列顺序跟随文件中的书写顺序。
+
+**伙伴的文件夹**
+
+每个有名称的伙伴在数据目录里有自己的文件夹，不写进 `config.toml`：
+
+```text
+hearthmates/<编号>/
+  profile.toml       name、use_for、model、avatar（预设头像）、order（在列表里的位置）
+  instructions.md    工作要求，没有时不存在
+  avatar.png         上传的头像，256×256，使用预设头像时不存在
+```
+
+- 编号就是文件夹的名字，改名称不会改变它。复制出来的文件夹是另一个伙伴，要换一个名称才能使用。
+- 文件可以手动修改，读取时机和 `config.toml` 相同。某个文件夹读不了时，只有这个伙伴不能用，原因显示在设置页，其他伙伴照常使用和保存。
+- 旧版本写在 `agent_models` 里的伙伴在启动时移入文件夹。移动前把原文件另存为 `config.before-hearthmates.toml`，最后才从 `config.toml` 里删除；中途失败时，下次启动再做一次。
+- 删除伙伴时，文件夹移到系统废纸篓；做不到时移到 `hearthmates/.deleted`。
+- `agent-avatars/owners.json` 记录每个伙伴现在的头像，已删除的伙伴保留最后一个。聊天按编号从这里取头像；旧聊天里只有名称，按伙伴获得编号时的名称查找。
 
 ### 3.3 读取
 

@@ -140,7 +140,7 @@ func TestAgentsTabKeepsItsKind(t *testing.T) {
 // a model that is gone: what was typed stays and is saved again, while a list that
 // changed in the settings file replaces it.
 func TestRefusedRoleStaysAsEdited(t *testing.T) {
-	saved := []c.AgentModel{{Name: "Reviewer", Avatar: "stone", Model: c.ModelSelection{InstanceID: "codex", Model: "a"}}}
+	saved := []c.AgentModel{{ID: "reviewer", Name: "Reviewer", Avatar: "stone", Model: c.ModelSelection{InstanceID: "codex", Model: "a"}}}
 	var s agentModelsSettings
 	s.show(saved, false)
 	s.rows[0].Instructions = "Only report problems"
@@ -167,5 +167,18 @@ func TestRefusedRoleStaysAsEdited(t *testing.T) {
 	s.show([]c.AgentModel{{Name: "Editor", Model: saved[0].Model}}, false)
 	if len(s.rows) != 1 || s.rows[0].Name != "Editor" {
 		t.Fatalf("the settings file changed: %+v", s.rows[0])
+	}
+	// A new role gets its ID before it is saved, and the open page follows that ID
+	// when the folders list the roles in another order.
+	model := saved[0].Model
+	s.add(c.AgentModel{Name: "Ada", Model: model})
+	created := s.list()
+	if len(created) != 2 || created[1].ID == "" || s.list()[1].ID != created[1].ID {
+		t.Fatalf("the ID of a new role: %+v", created)
+	}
+	key := s.rows[1].key
+	s.show([]c.AgentModel{created[1], {ID: "other", Name: "Eve", Model: model}, created[0]}, false)
+	if s.rows[0].key != key || s.rows[1].key == key || s.rows[1].key == s.rows[2].key {
+		t.Fatalf("rows after the order changed: %q, was %q", []string{s.rows[0].key, s.rows[1].key, s.rows[2].key}, key)
 	}
 }

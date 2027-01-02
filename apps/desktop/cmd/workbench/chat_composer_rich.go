@@ -212,7 +212,7 @@ func (d *desktop) referenceMark(reference *c.ChatFileContext, text n.Color) (n.I
 	case c.ChatContextPlugin:
 		return d.pluginGlyph(reference.PluginID, text)
 	case c.ChatContextAgent:
-		if picture := d.agentPicture(reference.Avatar); picture != nil {
+		if picture := d.agentPicture(d.referenceAvatar(reference)); picture != nil {
 			return portraitMark{picture}, n.Transparent
 		}
 		if kind := d.providerInstanceKind(reference.ProviderInstanceID); kind != "" {

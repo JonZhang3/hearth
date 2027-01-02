@@ -47,7 +47,7 @@ func visibleProfile(profile *c.AgentProfile) *c.AgentProfile {
 	if profile == nil {
 		return nil
 	}
-	return &c.AgentProfile{Name: profile.Name, Avatar: profile.Avatar}
+	return &c.AgentProfile{ID: profile.ID, Name: profile.Name, Avatar: profile.Avatar}
 }
 
 // agentDoingLocked returns the latest tool call of a child at work, or nil. It

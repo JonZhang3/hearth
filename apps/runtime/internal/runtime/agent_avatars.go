@@ -9,6 +9,8 @@ import (
 	"image/png"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 
 	c "github.com/JonZhang3/hearth/internal/contracts"
 )
@@ -16,9 +18,9 @@ import (
 // agentAvatarBytes is more than a PNG of the picture's size can need.
 const agentAvatarBytes = 1 << 20
 
-// AgentAvatars keeps the pictures that the user uploaded for roles. A picture
-// stays after its role took another one or was removed, because the Chats that
-// worked as the role still show it.
+// AgentAvatars keeps the pictures that the user uploaded for roles, and which
+// picture each role has or had last. A role's own folder holds its picture too,
+// but goes with the role, while the Chats that worked as it still show it.
 type AgentAvatars struct{ directory string }
 
 // NewAgentAvatars keeps the pictures under the data directory.
@@ -33,6 +35,8 @@ func (a AgentAvatars) Handle(request c.Request) (any, error) {
 		return nil, err
 	}
 	switch request.Method {
+	case c.AgentAvatarListMethod:
+		return a.owners()
 	case c.AgentAvatarSaveMethod:
 		return a.save(input.Data)
 	case c.AgentAvatarReadMethod:
@@ -53,6 +57,9 @@ func (a AgentAvatars) save(data []byte) (*c.AgentAvatar, error) {
 		return nil, errors.New("The avatar has the wrong size")
 	}
 	id := fmt.Sprintf("upload-%x", sha256.Sum256(data))
+	if _, err := os.Stat(a.path(id)); err == nil {
+		return &c.AgentAvatar{ID: id}, nil
+	}
 	return &c.AgentAvatar{ID: id}, writeFileAtomically(a.path(id), data)
 }
 
@@ -67,5 +74,53 @@ func (a AgentAvatars) read(id string) (*c.AgentAvatar, error) {
 	}
 	return &c.AgentAvatar{ID: id, Data: data}, nil
 }
+
+// owners lists every role there was with its last picture.
+func (a AgentAvatars) owners() ([]c.AgentAvatarOwner, error) {
+	owners := []c.AgentAvatarOwner{}
+	raw, err := os.ReadFile(a.ownersPath())
+	if errors.Is(err, os.ErrNotExist) {
+		return owners, nil
+	}
+	if err == nil {
+		err = json.Unmarshal(raw, &owners)
+	}
+	return owners, err
+}
+
+// own records the pictures that the roles have now. names are those of roles that
+// just got their ID, by which earlier Chats know them.
+func (a AgentAvatars) own(roles []c.AgentModel, names []string) error {
+	owners, err := a.owners()
+	if err != nil {
+		return err
+	}
+	previous := slices.Clone(owners)
+	for _, role := range roles {
+		if role.ID == "" {
+			continue
+		}
+		i := slices.IndexFunc(owners, func(owner c.AgentAvatarOwner) bool { return owner.ID == role.ID })
+		if i < 0 {
+			i, owners = len(owners), append(owners, c.AgentAvatarOwner{ID: role.ID})
+		}
+		owners[i].Avatar = role.Avatar
+		for _, name := range names {
+			if strings.EqualFold(role.Name, name) && !slices.ContainsFunc(owners, func(owner c.AgentAvatarOwner) bool { return strings.EqualFold(owner.Name, name) }) {
+				owners[i].Name = name
+			}
+		}
+	}
+	if slices.Equal(previous, owners) {
+		return nil
+	}
+	raw, err := json.MarshalIndent(owners, "", "  ")
+	if err != nil {
+		return err
+	}
+	return writeFileAtomically(a.ownersPath(), raw)
+}
+
+func (a AgentAvatars) ownersPath() string { return filepath.Join(a.directory, "owners.json") }
 
 func (a AgentAvatars) path(id string) string { return filepath.Join(a.directory, id+".png") }

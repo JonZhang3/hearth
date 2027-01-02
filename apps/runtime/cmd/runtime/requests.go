@@ -453,7 +453,7 @@ func (rpc *runtimeRequests) handle(ctx context.Context, request c.Request) (any,
 			return nil, err
 		}
 		return rpc.projects.ReadProjectIcon(ctx, input.ProjectID)
-	case c.AgentAvatarSaveMethod, c.AgentAvatarReadMethod:
+	case c.AgentAvatarSaveMethod, c.AgentAvatarReadMethod, c.AgentAvatarListMethod:
 		return rpc.avatars.Handle(request)
 	case "project.update":
 		input, err := c.ParseProjectUpdateInput(request.Params)

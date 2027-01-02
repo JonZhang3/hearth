@@ -3774,7 +3774,14 @@ func TestSQLiteProviderSettingsPreserveChoices(t *testing.T) {
 	}
 	reopened := sqliteReopen(t, s, path)
 	got, err := reopened.GetProviderApplicationSettings()
-	if err != nil || !reflect.DeepEqual(got, value) {
+	// A role gets an ID and comes before the entries without a name.
+	role := value.AgentModels[2]
+	role.Instructions = strings.TrimSpace(role.Instructions)
+	if err == nil && len(got.AgentModels) == 3 {
+		role.ID = got.AgentModels[0].ID
+	}
+	value.AgentModels = []c.AgentModel{role, value.AgentModels[0], value.AgentModels[1]}
+	if err != nil || role.ID == "" || !reflect.DeepEqual(got, value) {
 		t.Fatal("settings changed after reopening", got, err)
 	}
 	invalid := *got
@@ -3784,7 +3791,7 @@ func TestSQLiteProviderSettingsPreserveChoices(t *testing.T) {
 	}
 	// A name stands for one role: with two, work could go to the wrong one.
 	invalid = *got
-	invalid.AgentModels = append(slices.Clone(got.AgentModels), got.AgentModels[2])
+	invalid.AgentModels = append(slices.Clone(got.AgentModels), c.AgentModel{Model: got.AgentModels[0].Model, Name: got.AgentModels[0].Name})
 	if _, err = reopened.SaveProviderApplicationSettings(invalid); err == nil {
 		t.Fatal("two roles took the same name")
 	}

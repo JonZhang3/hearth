@@ -309,7 +309,7 @@ func EditValue(raw []byte, table []string, key string, value any) ([]byte, error
 			return nil, errors.New(name + " is inside an inline table")
 		case len(path) > len(target) && slices.Equal(path[:len(target)], target):
 			return nil, errors.New(name + " is written with dotted keys")
-		case len(scope) == 0 && len(path) > len(table) && slices.Equal(path[:len(table)], table):
+		case len(table) > 0 && len(scope) == 0 && len(path) > len(table) && slices.Equal(path[:len(table)], table):
 			// [table] cannot follow dotted keys that already defined it.
 			return nil, errors.New(strings.Join(table, ".") + " is written with dotted keys")
 		}
@@ -355,7 +355,9 @@ func EditValue(raw []byte, table []string, key string, value any) ([]byte, error
 		output.Write(raw[end:])
 	case value == nil:
 		return raw, nil
-	case header:
+	case header || len(table) == 0:
+		// Without a table the key goes after the last one that is in none.
+		insert = max(insert, 0)
 		output.Write(raw[:insert])
 		if insert > 0 && raw[insert-1] != '\n' {
 			output.WriteByte('\n')

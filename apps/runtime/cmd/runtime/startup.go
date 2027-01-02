@@ -174,6 +174,7 @@ func runRuntime(ctx context.Context, options runtimeOptions) (err error) {
 		return err
 	}
 	publishChange := func(kind string) { _, _ = events.Publish(c.RuntimeEvent{Type: kind}) }
+	storage.ProviderSettings().SetHearthmatesChanged(func() { publishChange(c.HearthmatesChanged) })
 	pluginPolicy := r.NewPluginPolicyState(pluginCatalog.PluginIDs(), func() []string {
 		settings, err := storage.GetProviderApplicationSettings()
 		if err != nil || settings.DisabledPluginIDs == nil {

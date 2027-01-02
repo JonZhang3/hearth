@@ -2,6 +2,8 @@ package main
 
 import (
 	"encoding/json"
+	"log"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -11,7 +13,9 @@ import (
 	u "github.com/JonZhang3/hearth/apps/desktop/internal/ui"
 	c "github.com/JonZhang3/hearth/internal/contracts"
 	"github.com/JonZhang3/hearth/internal/core"
+	"github.com/egoist/mygo"
 	n "github.com/egoist/mygo/ui"
+	"github.com/google/uuid"
 )
 
 // agentModelsPage is the settings page of the roles, agentModelsRow the ID the
@@ -85,10 +89,10 @@ func (s *agentModelsSettings) freeAvatar() string {
 	return assets.AgentAvatars[len(s.rows)%len(assets.AgentAvatars)]
 }
 
-// list returns the rows that can be saved. A name that another row has is left
-// at what it was.
+// list returns the rows that can be saved, roles before entries without a name, as
+// the Runtime does. A name that another row has is left at what it was.
 func (s *agentModelsSettings) list() []c.AgentModel {
-	list := []c.AgentModel{}
+	list, unnamed := []c.AgentModel{}, []c.AgentModel{}
 	for _, row := range s.rows {
 		if !s.nameTaken(row) {
 			row.savedName = strings.TrimSpace(row.Name)
@@ -101,11 +105,21 @@ func (s *agentModelsSettings) list() []c.AgentModel {
 		if entry.Name != "" || entry.UseFor != "" || entry.Instructions != "" {
 			row.blank = false
 		}
-		if entry.Model.Model != "" && !row.blank {
+		if entry.Model.Model == "" || row.blank {
+			continue
+		}
+		if entry.Name != "" && entry.ID == "" {
+			// The ID is made here, so the row stays the same role while it is saved.
+			row.ID = uuid.NewString()
+			entry.ID = row.ID
+		}
+		if entry.ID == "" {
+			unnamed = append(unnamed, entry)
+		} else {
 			list = append(list, entry)
 		}
 	}
-	return list
+	return append(list, unnamed...)
 }
 
 // show takes over a list that changed elsewhere, such as in the settings file. A
@@ -136,8 +150,13 @@ func (s *agentModelsSettings) show(list []c.AgentModel, saving bool) {
 	s.rows, s.shown = nil, string(raw)
 	for i, model := range list {
 		row := s.add(model)
-		if i < len(saved) {
-			row.key = saved[i].key
+		// Entries without an ID are told apart only by their place.
+		same := slices.IndexFunc(saved, func(other *agentModelSetting) bool { return model.ID != "" && other.ID == model.ID })
+		if same < 0 && i < len(saved) && (model.ID == "" || saved[i].ID == "") {
+			same = i
+		}
+		if same >= 0 && !slices.ContainsFunc(s.rows[:i], func(other *agentModelSetting) bool { return other.key == saved[same].key }) {
+			row.key = saved[same].key
 		}
 	}
 	s.rows = append(s.rows, blank...)
@@ -424,6 +443,24 @@ func (d *desktop) agentModelPage(ctx *n.Context, row *agentModelSetting) {
 	d.avatarCropDialog(ctx)
 }
 
+// removeAgentModel removes a row. The folder of a role goes to the trash, from
+// where the user can put it back. If that fails, the Runtime keeps it aside.
+func (d *desktop) removeAgentModel(row *agentModelSetting) {
+	s := &d.settings.providers.agentModels
+	s.rows = slices.DeleteFunc(s.rows, func(other *agentModelSetting) bool { return other == row })
+	if row.ID == "" {
+		d.closeAgentModel()
+		return
+	}
+	s.selected, s.avatarOpen, s.removing = "", false, false
+	d.runCloseWork(func() {
+		if err := mygo.Shell.TrashItem(filepath.Join(d.dataRoot, "hearthmates", row.ID)); err != nil {
+			log.Printf("Move a Hearthmate to the trash: %v", err)
+		}
+		mygo.RunOnMain(d.commitAgentModels)
+	})
+}
+
 // agentModelRemoval asks before a role and what was written for it go.
 func (d *desktop) agentModelRemoval(ctx *n.Context, row *agentModelSetting) {
 	s, t, tr := &d.settings.providers.agentModels, d.theme, d.tr
@@ -440,8 +477,7 @@ func (d *desktop) agentModelRemoval(ctx *n.Context, row *agentModelSetting) {
 		t.AlertDialogFooter(ctx, options).Children(func() {
 			t.AlertDialogCancel(ctx, &s.removing, options, u.ButtonOptions{Label: tr.CommonCancel()})
 			if t.AlertDialogAction(ctx, &s.removing, options, u.ButtonOptions{Label: tr.SettingsProvidersAgentModelsRemove(), Variant: u.ButtonDestructive}, false).Clicked() {
-				s.rows = slices.DeleteFunc(s.rows, func(other *agentModelSetting) bool { return other == row })
-				d.closeAgentModel()
+				d.removeAgentModel(row)
 				ctx.Invalidate()
 			}
 		})

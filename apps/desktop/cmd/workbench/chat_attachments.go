@@ -375,8 +375,8 @@ func (d *desktop) chatAttachmentContext(ctx *n.Context, view *chatView, item c.C
 				n.Icon(ctx, mark).Size(16, 16).Shrink(0).TextColor(brand)
 			case item.Kind == c.ChatContextAgent:
 				kind := d.providerInstanceKind(item.ProviderInstanceID)
-				if item.Avatar != "" {
-					d.agentPortrait(ctx, item.Avatar, kind, 18)
+				if avatar := d.referenceAvatar(&item); avatar != "" {
+					d.agentPortrait(ctx, avatar, kind, 18)
 				} else {
 					d.agentMark(ctx, kind, 16)
 				}
