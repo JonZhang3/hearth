@@ -4,7 +4,9 @@ import (
 	"cmp"
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -167,12 +169,44 @@ func (service *ChatService) modelContext(thread c.ChatThread) (string, error) {
 	return strings.Join(append(lines, "</agent_models>"), "\n"), nil
 }
 
-// contextIdentity tells one context from another.
+// versionedSkill finds the Skills in a context that have a version.
+var versionedSkill = regexp.MustCompile(`<skill name="([^"]*)"(?: path="[^"]*")? version="([^"]*)">`)
+
+// contextIdentity tells one context from another. After a space it holds the versions
+// of the Skills in it, by name, so that a later context can say which have changed.
 func contextIdentity(context string) string {
 	if context == "" {
 		return noContext
 	}
-	return uuid.NewSHA1(uuid.NameSpaceOID, []byte(context)).String()
+	identity := uuid.NewSHA1(uuid.NameSpaceOID, []byte(context)).String()
+	versions := map[string]string{}
+	for _, skill := range versionedSkill.FindAllStringSubmatch(context, -1) {
+		versions[skill[1]] = skill[2]
+	}
+	if len(versions) > 0 {
+		identity += " " + mcpJSON(versions)
+	}
+	return identity
+}
+
+// changedSkills names the Skills whose versions in two identities differ. An agent that
+// only gets a new list easily overlooks that it knows an older version.
+func changedSkills(known, current string) []string {
+	versions := func(identity string) map[string]string {
+		_, list, _ := strings.Cut(identity, " ")
+		result := map[string]string{}
+		_ = json.Unmarshal([]byte(list), &result) // There may be none.
+		return result
+	}
+	before := versions(known)
+	var names []string
+	for name, version := range versions(current) {
+		if old := before[name]; old != "" && old != version {
+			names = append(names, name)
+		}
+	}
+	slices.Sort(names)
+	return names
 }
 
 // contextNews is what the session of a Provider instance in a Chat must be told now, if
@@ -182,8 +216,15 @@ func contextIdentity(context string) string {
 // also takes back that record, and so does a compaction, which may drop the text.
 func (service *ChatService) contextNews(ctx context.Context, thread, instance, context string) (string, error) {
 	known, err := service.storage.knownContext(ctx, thread, instance)
-	if err != nil || known == contextIdentity(context) {
+	current := contextIdentity(context)
+	if err != nil || known == current {
 		return "", err
+	}
+	if names := changedSkills(known, current); len(names) > 0 {
+		// The names are as they stand in the context.
+		note := "<changed_skills>\n<instructions>The user has changed these skills since your last message: " + strings.Join(names, ", ") +
+			". What you read of them before is out of date. Before you use one again, read its SKILL.md and every file that it refers to again.</instructions>\n</changed_skills>\n"
+		context = strings.TrimSuffix(context, contextClose) + note + contextClose
 	}
 	return cmp.Or(context, contextGone), nil
 }

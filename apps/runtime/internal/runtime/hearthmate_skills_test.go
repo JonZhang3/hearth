@@ -363,8 +363,12 @@ func TestHearthmateSkillsInContext(t *testing.T) {
 	}
 	for kind, text := range before {
 		// The others take new instructions only with a new process, and go by none of it.
-		if changed := told(kind, thread) != text; changed != slices.Contains(keepsInstructions, kind) {
-			t.Errorf("%s learns of a change: %v", kind, changed)
+		now, keeps := told(kind, thread), slices.Contains(keepsInstructions, kind)
+		if (now != text) != keeps {
+			t.Errorf("%s learns of a change: %v", kind, !keeps)
+		}
+		if changed := changedSkills(contextIdentity(text), contextIdentity(now)); keeps != slices.Equal(changed, []string{"mate-open"}) {
+			t.Errorf("%s is told that %q changed", kind, changed)
 		}
 	}
 }
