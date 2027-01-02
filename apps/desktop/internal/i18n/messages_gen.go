@@ -2176,9 +2176,6 @@ func (t Translator) DiffViewerOpenTurnDiff() string {
 func (t Translator) DiffViewerPartialOptions() string {
 	return catalog.Format(t.Locale, "diffViewer.partialOptions", map[string]any{})
 }
-func (t Translator) DiffViewerPartialTurn() string {
-	return catalog.Format(t.Locale, "diffViewer.partialTurn", map[string]any{})
-}
 func (t Translator) DiffViewerRefresh() string {
 	return catalog.Format(t.Locale, "diffViewer.refresh", map[string]any{})
 }
@@ -2217,9 +2214,6 @@ func (t Translator) DiffViewerTurn() string {
 }
 func (t Translator) DiffViewerTurnFiles(count int) string {
 	return catalog.Format(t.Locale, "diffViewer.turnFiles", map[string]any{"count": count})
-}
-func (t Translator) DiffViewerUnavailable() string {
-	return catalog.Format(t.Locale, "diffViewer.unavailable", map[string]any{})
 }
 func (t Translator) DiffViewerUncommitted() string {
 	return catalog.Format(t.Locale, "diffViewer.uncommitted", map[string]any{})

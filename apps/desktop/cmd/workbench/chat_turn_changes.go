@@ -43,11 +43,11 @@ type chatTurnChangesState struct {
 	groups []chatChangeGroup
 	rows   []chatChangeRow
 	// folders are the collapsed ones, by the key of their row.
-	folders           map[string]bool
-	expanded, partial bool
-	total             c.SourceControlLineStats
-	list              n.ListState
-	retryAfter        time.Time
+	folders    map[string]bool
+	expanded   bool
+	total      c.SourceControlLineStats
+	list       n.ListState
+	retryAfter time.Time
 }
 
 func (s *chatTurnChangesState) project() {
@@ -102,7 +102,7 @@ func (d *desktop) chatTurnChanges(ctx *n.Context, view *chatView, turn, revision
 			err := d.client.Request(call, "git.turnChanges", c.SourceControlRequest{WorktreeID: thread.WorktreeID, ThreadID: thread.ID, TurnIDs: []string{turn}}, &summaries)
 			var groups []chatChangeGroup
 			var total c.SourceControlLineStats
-			if err == nil && len(summaries) == 1 && summaries[0].TurnID == turn {
+			if err == nil && len(summaries) == 1 && summaries[0].TurnID == turn && summaries[0].State == "ready" {
 				groups, total = chatChangeGroups(summaries[0].Files)
 			}
 			mygo.RunOnMain(func() {
@@ -115,7 +115,6 @@ func (d *desktop) chatTurnChanges(ctx *n.Context, view *chatView, turn, revision
 				}
 
 				next.groups, next.total = groups, total
-				next.partial = len(summaries) == 1 && summaries[0].State != "ready"
 				next.project()
 				d.window.Invalidate()
 			})
@@ -138,7 +137,7 @@ func (d *desktop) chatTurnChanges(ctx *n.Context, view *chatView, turn, revision
 // chatChangeHasDiff reports whether the content of a changed file is stored. Only the latest
 // turn that changed files keeps it.
 func chatChangeHasDiff(file *c.SourceControlChange) bool {
-	return file.Status != "missing" && file.Status != c.SourceControlDiffExpired
+	return file.Status != c.SourceControlDiffExpired
 }
 
 // chatChangeGroups sorts the changed files of a turn by repository, with the line counts of
@@ -249,9 +248,6 @@ func (d *desktop) renderChatTurnChanges(ctx *n.Context, state *chatTurnChangesSt
 					n.Text(ctx, tr.DiffViewerTurnFiles(files)).SingleLine().MinWidth(0).FontWeight(500).FontFeatures("tnum")
 					d.chatChangeStats(ctx, state.total)
 				})
-				if state.partial {
-					n.Text(ctx, tr.DiffViewerPartialTurn()).SingleLine().MinWidth(0).FontSize(t.CaptionFontSize()).TextColor(t.Tokens.Color("muted-foreground"))
-				}
 			})
 			view.reading.Mark(header, false)
 			if state.expanded && folders > 0 {
@@ -328,7 +324,7 @@ func (d *desktop) renderChatTurnChanges(ctx *n.Context, state *chatTurnChangesSt
 }
 
 func (d *desktop) chatChangeFileRow(rc *n.Context, state *chatTurnChangesState, view *chatView, row chatChangeRow, compact bool, open func(string, string, bool)) {
-	t, tr := d.theme, d.tr
+	t := d.theme
 	directories := state.directories(row)
 	indent := float32(8 + max(0, row.depth-1)*14)
 	if compact {
@@ -358,15 +354,6 @@ func (d *desktop) chatChangeFileRow(rc *n.Context, state *chatTurnChangesState, 
 		t.TooltipIfTruncated(rc, name, name, row.path)
 		stats := directories[row.path]
 		if file := row.file; file != nil {
-			if file.Status == "missing" {
-				if compact {
-					icon := n.Icon(rc, icons.Get("UnavailableIcon", false)).Size(14, 14).Shrink(0).Label(tr.DiffViewerUnavailable()).TextColor(t.Tokens.Color("icon"))
-					t.Tooltip(rc, icon, tr.DiffViewerUnavailable())
-				} else {
-					n.Text(rc, tr.DiffViewerUnavailable()).SingleLine().FontSize(t.CaptionFontSize()).TextColor(t.Tokens.Color("muted-foreground"))
-				}
-				return
-			}
 			if file.Additions != nil {
 				stats.Additions = *file.Additions
 			}

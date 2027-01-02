@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -338,14 +339,29 @@ func (s *SQLiteStorage) writeHistoryProjectionsLocked(ctx context.Context, bindi
 			return err
 		}
 	}
-	// Only the latest turn that changed files keeps their content.
-	latest := ""
-	for _, a := range history.activities {
-		if a.IsTurnDiff() {
-			latest = a.TurnID
+	changes := maps.Clone(history.turnDiffs)
+	if changes == nil {
+		changes = map[string][]c.SourceControlDiff{}
+	}
+	for turn, edited := range history.editedFiles {
+		for path, file := range edited {
+			changes[turn] = append(changes[turn], file.diff(turnPlace{path: path})...)
 		}
 	}
-	saveTurnFiles := func(turn string, files []c.SourceControlDiff) error {
+	// Only the latest turn whose changes are shown keeps their content.
+	latest := ""
+	for i := range history.activities {
+		a := &history.activities[i]
+		if !a.IsTurnDiff() {
+			continue
+		}
+		if len(changes[a.TurnID]) == 0 || slices.ContainsFunc(changes[a.TurnID], func(file c.SourceControlDiff) bool { return !turnFileExact(file) }) {
+			a.Payload["fileCount"] = 0
+			continue
+		}
+		latest = a.TurnID
+	}
+	for turn, files := range changes {
 		if turn != latest {
 			files = withoutDiffContent(files)
 		}
@@ -353,19 +369,7 @@ func (s *SQLiteStorage) writeHistoryProjectionsLocked(ctx context.Context, bindi
 		if err != nil {
 			return err
 		}
-		return s.replaceTurnEvidenceLocked(binding.threadID, turn, evidence)
-	}
-	for turn, edited := range history.editedFiles {
-		files := make([]c.SourceControlDiff, 0, len(edited))
-		for path, file := range edited {
-			files = append(files, file.diff(turnPlace{path: path})...)
-		}
-		if err = saveTurnFiles(turn, files); err != nil {
-			return err
-		}
-	}
-	for turn, files := range history.turnDiffs {
-		if err = saveTurnFiles(turn, files); err != nil {
+		if err = s.replaceTurnEvidenceLocked(binding.threadID, turn, evidence); err != nil {
 			return err
 		}
 	}

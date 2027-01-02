@@ -742,9 +742,9 @@ func TestOpenCode2TurnShowsRequestsOfItsOwnWork(t *testing.T) {
 	})
 }
 
-// A turn's changes are the user's record of what the agent did. The server compares from
-// the first message after the session was last idle, so a turn may only show that
-// comparison as its own if it began there.
+// A turn's changes are the user's record of what the agent did, so they hold the files it
+// edited and never what else changed in the folder. What an overwritten file held is known
+// only from the server's comparison, which counts for the turn only if it began with it.
 func TestOpenCode2TurnShowsOnlyItsOwnChanges(t *testing.T) {
 	t.Parallel()
 	if os.Getenv("HEARTH_RUN_NATIVE_RUNTIME_TESTS") != "1" {
@@ -752,22 +752,32 @@ func TestOpenCode2TurnShowsOnlyItsOwnChanges(t *testing.T) {
 	}
 	for name, scenario := range map[string]struct {
 		before string // The transcript before the turn, newest first.
-		shown  int
+		answer string // Of the tool that writes the file, if it ran.
+		patch  string // How the written file changed, as the server compares it.
+		shown  int    // The files of the card.
 	}{
-		"first message":              {"", 1},
-		"after an idle session":      {`,{"id":"msg_switch","type":"model-switched"},{"id":"msg_idle","type":"idle"},{"id":"msg_old","type":"user"}`, 1},
-		"session from 1.x":           {`,{"id":"msg_reply","type":"assistant"},{"id":"msg_old","type":"user"}`, 0},
-		"run of another client":      {`,{"id":"msg_other","type":"user"},{"id":"msg_idle","type":"idle"}`, 0},
-		"session from 1.x, switched": {`,{"id":"msg_switch","type":"model-switched"},{"id":"msg_old","type":"user"}`, 0},
+		"no edit":                    {``, "", "", 0},
+		"first message":              {``, "Wrote file successfully: a.txt", "-old\\n+new", 1},
+		"after an idle session":      {`,{"id":"msg_switch","type":"model-switched"},{"id":"msg_idle","type":"idle"},{"id":"msg_old","type":"user"}`, "Wrote file successfully: a.txt", "-old\\n+new", 1},
+		"session from 1.x":           {`,{"id":"msg_switch","type":"model-switched"},{"id":"msg_reply","type":"assistant"},{"id":"msg_old","type":"user"}`, "Wrote file successfully: a.txt", "-old\\n+new", 0},
+		"session from 1.x, new file": {`,{"id":"msg_old","type":"user"}`, "Created file successfully: a.txt", "-old\\n+new", 1},
+		"run of another client":      {`,{"id":"msg_other","type":"user"},{"id":"msg_idle","type":"idle"}`, "Wrote file successfully: a.txt", "-old\\n+new", 0},
+		"changed again by another":   {``, "Wrote file successfully: a.txt", "-old\\n+other", 0},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			f := newOpenCode2Fixture(t)
-			f.set("/api/session/ses_fixture/diff", `[{"file":"pulled.txt","patch":"@@ -0,0 +1 @@\n+pulled\n","additions":1,"deletions":0,"status":"added"}]`)
+			f.set("/api/session/ses_fixture/diff", fmt.Sprintf(`[{"file":"pulled.txt","patch":"@@ -0,0 +1 @@\n+pulled\n","additions":1,"deletions":0},{"file":"a.txt","patch":"@@ -1 +1 @@\n%s\n","additions":1,"deletions":1}]`, scenario.patch))
 			f.prompted = func(id string) bool {
 				f.set("/api/session/ses_fixture/message", fmt.Sprintf(`[{"id":"msg_end","type":"idle","outcome":"succeeded"},{"id":%q,"type":"user"}%s]`, id, scenario.before))
 				f.event("session.execution.started", `{"sessionID":"ses_fixture"}`)
 				f.event("session.inbox.delivered", fmt.Sprintf(`{"sessionID":"ses_fixture","inboxID":%q}`, id))
+				if scenario.answer != "" {
+					f.event("session.tool.input.started", `{"sessionID":"ses_fixture","assistantMessageID":"msg_a","id":"call_a","name":"write"}`)
+					f.event("session.tool.called", `{"sessionID":"ses_fixture","assistantMessageID":"msg_a","id":"call_a","input":{"path":"a.txt","content":"new\n"}}`)
+					f.event("session.tool.success", fmt.Sprintf(`{"sessionID":"ses_fixture","assistantMessageID":"msg_a","id":"call_a","content":[{"type":"text","text":%q}]}`, scenario.answer))
+				}
+				f.event("session.step.ended", `{"sessionID":"ses_fixture","files":["a.txt","pulled.txt"]}`)
 				f.event("session.execution.succeeded", `{"sessionID":"ses_fixture"}`)
 				return true
 			}
@@ -782,14 +792,18 @@ func TestOpenCode2TurnShowsOnlyItsOwnChanges(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			shown := 0
+			shown := 0.0
 			for _, activity := range snapshot.Activities {
 				if activity.IsTurnDiff() {
-					shown++
+					shown, _ = activity.Payload["fileCount"].(float64)
 				}
 			}
-			if !f.called("GET /api/session/ses_fixture/diff") || shown != scenario.shown {
-				t.Fatalf("%d cards of changes, want %d", shown, scenario.shown)
+			if int(shown) != scenario.shown {
+				t.Fatalf("%v files are shown, want %d", shown, scenario.shown)
+			}
+			files, _, err := p.service.storage.readStoredTurnEvidence(ctx, "ws", c.GitDiffSource{ThreadID: "chat", TurnID: new("turn")}, true)
+			if err != nil || slices.ContainsFunc(files, func(file c.SourceControlDiff) bool { return file.Path != "a.txt" }) {
+				t.Fatalf("the turn holds the files of others: %+v, %v", files, err)
 			}
 		})
 	}
@@ -2859,7 +2873,7 @@ func TestOpenCodeStreamCompletesWithOversizedHistory(t *testing.T) {
 				_, _ = fmt.Fprintf(w, "data: %s\n\n", raw)
 			}
 			part := map[string]any{"sessionID": session, "messageID": "marker", "id": "compact", "type": "compaction", "auto": true}
-			event("message.part.updated", map[string]any{"part": map[string]any{"sessionID": session, "messageID": "assistant", "id": "edit", "type": "tool", "tool": "edit", "state": map[string]any{"status": "completed", "input": map[string]string{"filePath": "edit.txt"}}}})
+			event("message.part.updated", map[string]any{"part": map[string]any{"sessionID": session, "messageID": "assistant", "id": "edit", "type": "tool", "tool": "write", "state": map[string]any{"status": "completed", "input": map[string]string{"filePath": "edit.txt", "content": "new\n"}, "metadata": map[string]bool{"exists": true}}}})
 			event("message.part.updated", map[string]any{"part": part})
 			event("message.part.updated", map[string]any{"part": part})
 			event("message.updated", map[string]any{"info": map[string]any{"sessionID": session, "id": "summary", "role": "assistant", "parentID": "marker", "summary": true, "finish": "stop", "time": map[string]int{"completed": 1}}})
@@ -2870,7 +2884,7 @@ func TestOpenCodeStreamCompletesWithOversizedHistory(t *testing.T) {
 			<-r.Context().Done()
 		default:
 			if id, ok := strings.CutPrefix(r.URL.Path, "/session/"+session+"/message/"); ok {
-				_ = json.NewEncoder(w).Encode(map[string]any{"info": map[string]any{"id": id, "sessionID": session, "role": "user", "summary": map[string]any{"diffs": []map[string]any{{"file": "net.txt", "patch": "@@ -0,0 +1 @@\n+ok", "additions": 1, "deletions": 0}}}}})
+				_ = json.NewEncoder(w).Encode(map[string]any{"info": map[string]any{"id": id, "sessionID": session, "role": "user", "summary": map[string]any{"diffs": []map[string]any{{"file": "pulled.txt", "patch": "@@ -0,0 +1 @@\n+ok", "additions": 1, "deletions": 0}, {"file": "edit.txt", "patch": "@@ -1 +1 @@\n-old\n+new\n", "additions": 1, "deletions": 1}}}}})
 				return
 			}
 			http.NotFound(w, r)
@@ -2898,9 +2912,11 @@ func TestOpenCodeStreamCompletesWithOversizedHistory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// OpenCode compares the whole folder. That tells what the written file held before, but
+	// not that the agent changed the other one.
 	files, _, err := db.readStoredTurnEvidence(ctx, "ws", c.GitDiffSource{ThreadID: "chat", TurnID: new("turn")}, true)
-	if err != nil || len(files) != 1 || files[0].Path != "net.txt" || files[0].Additions == nil || *files[0].Additions != 1 {
-		t.Fatalf("final turn diff did not replace tool edits: %#v %v", files, err)
+	if err != nil || len(files) != 1 || files[0].Path != "edit.txt" || !turnFileExact(files[0]) || *files[0].Additions != 1 || *files[0].Deletions != 1 {
+		t.Fatalf("wrong changes: %#v %v", files, err)
 	}
 	assertStoredCallOrder(t, snap, "turn", []string{"A", "B", "C", "D"}, []string{"failed", "done", "done", "done"})
 	assertAutoCompactions(t, snap, 1)

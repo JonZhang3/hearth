@@ -173,6 +173,52 @@ func (e *chatExecution) recordEdits(edits []fileEdit) (evidence []storedTurnEvid
 	return e.turnEvidence(), true, nil
 }
 
+// turnPatch is how a file changed while the agent answered one message, whoever changed it.
+type turnPatch struct {
+	Path  string `json:"path"`
+	Patch string `json:"patch"`
+}
+
+// replacesUnknown tells whether the agent replaced a whole file without telling what it held.
+func (e *chatExecution) replacesUnknown() bool {
+	for _, file := range e.turnEdited {
+		if file.replacesUnknown() {
+			return true
+		}
+	}
+	return false
+}
+
+// recordReplaced finds what the files held that the agent replaced as a whole. The patches
+// of a file are in order and lead from the start of the turn to the text that the agent
+// left, or they are not used. Other files in them are not the agent's.
+func (e *chatExecution) recordReplaced(patches []turnPatch) (evidence []storedTurnEvidence, changed bool, err error) {
+	for place, file := range e.turnEdited {
+		if !file.replacesUnknown() {
+			continue
+		}
+		var edits []textEdit
+		for _, patch := range patches {
+			if e.place(patch.Path) == place {
+				edits = append(edits, patchTextEdits(patch.Patch)...)
+			}
+		}
+		if len(edits) == 0 {
+			continue
+		}
+		before, ok := undoTextEdits(*file.after, edits)
+		if !ok {
+			continue
+		}
+		file.before = &before
+		if file.evidence, err = prepareTurnEvidence(file.diff(place)); err != nil {
+			return nil, false, err
+		}
+		changed = true
+	}
+	return e.turnEvidence(), changed, nil
+}
+
 // turnEvidence is all that the turn changed: its net diff, and the edits of files that the
 // net diff does not have.
 func (e *chatExecution) turnEvidence() []storedTurnEvidence {
@@ -193,6 +239,8 @@ func (e *chatExecution) recordNetDiff(thread *c.ChatThread, write *chatWrite, ev
 	e.writeTurnFiles(thread, write, e.turnEvidence(), now)
 }
 
+// writeTurnFiles stores what the turn changed. Its count is that of the files to show:
+// none while the change of any file is not known exactly.
 func (e *chatExecution) writeTurnFiles(thread *c.ChatThread, write *chatWrite, evidence []storedTurnEvidence, now string) {
 	key := "turn-diff:" + e.logicalTurn
 	a := e.activities[key]
@@ -205,7 +253,10 @@ func (e *chatExecution) writeTurnFiles(thread *c.ChatThread, write *chatWrite, e
 		e.activities[key] = a
 	}
 	a.UpdatedAt = now
-	a.Payload = map[string]any{"fileCount": len(evidence)}
+	a.Payload = map[string]any{"fileCount": 0}
+	if exactTurnEvidence(evidence) {
+		a.Payload["fileCount"] = len(evidence)
+	}
 	if len(evidence) > 0 {
 		first := evidence[0].path
 		for _, item := range evidence[1:] {

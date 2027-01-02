@@ -215,13 +215,9 @@ func (s *SourceControlService) readTurnSummaries(ctx context.Context, in c.Sourc
 		if found {
 			summary.State = "ready"
 			summary.Files = files
-			for i := range files {
-				if !slices.Contains([]string{"text", "patch", c.SourceControlDiffExpired}, files[i].State) {
-					summary.State = "partial"
-				}
-				if files[i].State == "binary" {
-					files[i].State = "missing"
-				}
+			// Chats from before may hold turns that are known only in part.
+			if slices.ContainsFunc(files, func(file c.SourceControlDiff) bool { return !turnFileExact(file) }) {
+				summary.State, summary.Files = "partial", []c.SourceControlDiff{}
 			}
 		}
 		summaries = append(summaries, summary)

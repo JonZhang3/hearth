@@ -670,9 +670,11 @@ func TestOnlyTheLatestTurnKeepsItsDiffs(t *testing.T) {
 		return []c.SourceControlDiff{
 			{Path: "a.txt", State: "text", Modified: turn, Additions: new(3), Deletions: new(1)},
 			{Path: "b.txt", State: "patch", Patch: turn, PreviousPath: "old.txt", Additions: new(2), Deletions: new(0)},
-			{Path: "unknown.txt", State: "missing"},
 		}
 	}
+	// The change of one file is not known, so the turn shows none and ends no Diff. Its
+	// files stay known for the agent that goes on with the Chat.
+	unknown := []c.SourceControlDiff{{Path: "a.txt", State: "text", Modified: "x", Additions: new(1), Deletions: new(0)}, {Path: "unknown.txt", State: "missing"}}
 	const imported = "6a2f4d0e-6f0b-4c39-9a53-0f6f7c1c2b11"
 	for _, thread := range []string{"live", imported} {
 		seedSQLiteThread(t, store, "worktree", thread, nil)
@@ -685,6 +687,9 @@ func TestOnlyTheLatestTurnKeepsItsDiffs(t *testing.T) {
 				history.activity("tool", "turn-diff:"+turn, turn, chatNow(), "done", map[string]any{})
 				history.activities[len(history.activities)-1].EventType = c.ChatTurnDiffUpdated
 			}
+			history.turnDiffs["unknown"] = unknown
+			history.activity("tool", "turn-diff:unknown", "unknown", chatNow(), "done", map[string]any{"fileCount": 2})
+			history.activities[len(history.activities)-1].EventType = c.ChatTurnDiffUpdated
 			// Reading the session again must not change the result.
 			for range 2 {
 				if err := store.transaction(func() error {
@@ -695,9 +700,11 @@ func TestOnlyTheLatestTurnKeepsItsDiffs(t *testing.T) {
 			}
 		} else {
 			// A turn without changes comes last and must not end the Diffs before it.
-			for _, turn := range []string{"first", "second", "third", "unchanged"} {
+			for _, turn := range []string{"first", "second", "third", "unchanged", "unknown"} {
 				var files []c.SourceControlDiff
-				if turn != "unchanged" {
+				if turn == "unknown" {
+					files = unknown
+				} else if turn != "unchanged" {
 					files = diffs(turn)
 				}
 				evidence, err := prepareTurnEvidence(files)
@@ -715,7 +722,7 @@ func TestOnlyTheLatestTurnKeepsItsDiffs(t *testing.T) {
 		for _, turn := range []string{"first", "second", "third"} {
 			src := c.GitDiffSource{ThreadID: thread, TurnID: &turn}
 			files, _, err := store.readStoredTurnEvidence(ctx, "worktree", src, true)
-			if err != nil || len(files) != 3 || *files[0].Additions != 3 || *files[0].Deletions != 1 || files[1].PreviousPath != "old.txt" || files[2].State != "missing" {
+			if err != nil || len(files) != 2 || *files[0].Additions != 3 || *files[0].Deletions != 1 || files[1].PreviousPath != "old.txt" {
 				t.Fatalf("%s: the summary of the %s turn is incomplete: %+v, %v", thread, turn, files, err)
 			}
 			src.Path = "a.txt"
@@ -727,12 +734,18 @@ func TestOnlyTheLatestTurnKeepsItsDiffs(t *testing.T) {
 				t.Fatalf("%s: the %s turn holds %+v", thread, turn, opened)
 			}
 		}
+		service := &SourceControlService{files: &FileService{storage: store}}
+		summaries, err := service.readTurnSummaries(ctx, c.SourceControlRequest{WorktreeID: "worktree", ThreadID: thread, TurnIDs: []string{"third", "unknown"}})
+		if err != nil || summaries[0].State != "ready" || len(summaries[0].Files) != 2 || summaries[1].State == "ready" || len(summaries[1].Files) != 0 {
+			t.Fatalf("%s: wrong turns are shown: %+v, %v", thread, summaries, err)
+		}
 	}
 	if turn, err := store.latestChangedTurn(ctx, imported); err != nil || turn != "third" {
 		t.Fatalf("the latest turn that changed files is %q, %v", turn, err)
 	}
-	// Both Chats share the contents of the third turn, the unknown file and the expired files.
-	if count := sqliteCount(t, store, "SELECT count(*) FROM chat_turn_evidence_blobs"); count != 4 {
+	// Both Chats share the contents of the third turn, the unknown file and the expired
+	// files. Only the live Chat's last turn keeps its known file, as a later one drops it.
+	if count := sqliteCount(t, store, "SELECT count(*) FROM chat_turn_evidence_blobs"); count != 5 {
 		t.Fatalf("%d bodies are stored", count)
 	}
 }
@@ -976,6 +989,7 @@ func TestTurnShowsTheNetChangeOfReportedEdits(t *testing.T) {
 	openCode := func(input, metadata string) []fileEdit {
 		return openCodeEditedParts(map[string]any{"tool": "edit", "state": map[string]any{"status": "completed", "input": decode(input), "metadata": decode(metadata)}})
 	}
+	created := openCodeEditedParts(map[string]any{"tool": "write", "state": map[string]any{"status": "completed", "input": decode(`{"path":"a","content":"new\n"}`), "output": "Created file successfully: a"}})
 	// step is an edit and what the file holds when it is reported.
 	type step struct {
 		edits []fileEdit
@@ -1082,6 +1096,10 @@ func TestTurnShowsTheNetChangeOfReportedEdits(t *testing.T) {
 		"Pi writes what the file already held": {
 			steps: []step{{pi(`{"path":"a","content":"same\n"}`, `{}`, new("same\r\n")), "same\n"}},
 			state: "none",
+		},
+		"OpenCode 2 creates a file": {
+			steps:   []step{{created, "new\n"}},
+			changed: "new\n",
 		},
 		"Pi writes over a file and edits it": {
 			steps: []step{
