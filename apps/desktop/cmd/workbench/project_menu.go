@@ -273,7 +273,8 @@ func (d *desktop) renderProjectCreateMenu(ctx *n.Context, trigger n.Element, p c
 			}})
 		}
 		if len(providers) > 0 {
-			actions = append(append(actions, u.ContextMenuAction{}), providers...)
+			// These open the agent in a Terminal, unlike the Chat above.
+			actions = append(append(actions, u.ContextMenuAction{}, u.ContextMenuAction{Label: tr.TerminalName(), Heading: true}), providers...)
 		}
 		return append(actions, u.ContextMenuAction{}, u.ContextMenuAction{ID: "history", Label: tr.ProviderHistoryOpenMenu(), Icon: "Chat01Icon", Disabled: !local})
 	})
