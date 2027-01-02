@@ -577,11 +577,11 @@ func (t Translator) ChatAgentsArchiveDescription(name string) string {
 func (t Translator) ChatAgentsArchiveRunningDescription(name string) string {
 	return catalog.Format(t.Locale, "chat.agents.archiveRunningDescription", map[string]any{"name": name})
 }
-func (t Translator) ChatAgentsArchiveRunningTitle() string {
-	return catalog.Format(t.Locale, "chat.agents.archiveRunningTitle", map[string]any{})
+func (t Translator) ChatAgentsArchiveRunningTitle(kind string) string {
+	return catalog.Format(t.Locale, "chat.agents.archiveRunningTitle", map[string]any{"kind": kind})
 }
-func (t Translator) ChatAgentsArchiveTitle() string {
-	return catalog.Format(t.Locale, "chat.agents.archiveTitle", map[string]any{})
+func (t Translator) ChatAgentsArchiveTitle(kind string) string {
+	return catalog.Format(t.Locale, "chat.agents.archiveTitle", map[string]any{"kind": kind})
 }
 func (t Translator) ChatAgentsArchiveWorktree() string {
 	return catalog.Format(t.Locale, "chat.agents.archiveWorktree", map[string]any{})
@@ -610,8 +610,8 @@ func (t Translator) ChatAgentsDetach() string {
 func (t Translator) ChatAgentsDetachDescription(name string) string {
 	return catalog.Format(t.Locale, "chat.agents.detachDescription", map[string]any{"name": name})
 }
-func (t Translator) ChatAgentsDetachTitle() string {
-	return catalog.Format(t.Locale, "chat.agents.detachTitle", map[string]any{})
+func (t Translator) ChatAgentsDetachTitle(kind string) string {
+	return catalog.Format(t.Locale, "chat.agents.detachTitle", map[string]any{"kind": kind})
 }
 func (t Translator) ChatAgentsGroupCanceled(count int) string {
 	return catalog.Format(t.Locale, "chat.agents.group.canceled", map[string]any{"count": count})
@@ -1212,6 +1212,12 @@ func (t Translator) ChatThinking() string {
 }
 func (t Translator) ChatWaitingForAgents(count int) string {
 	return catalog.Format(t.Locale, "chat.waitingForAgents", map[string]any{"count": count})
+}
+func (t Translator) ChatWaitingForBoth(hearthmates int, agents int) string {
+	return catalog.Format(t.Locale, "chat.waitingForBoth", map[string]any{"hearthmates": hearthmates, "agents": agents})
+}
+func (t Translator) ChatWaitingForHearthmates(count int) string {
+	return catalog.Format(t.Locale, "chat.waitingForHearthmates", map[string]any{"count": count})
 }
 func (t Translator) ChatWorked() string {
 	return catalog.Format(t.Locale, "chat.worked", map[string]any{})

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/JonZhang3/hearth/apps/desktop/internal/assets"
+	"github.com/JonZhang3/hearth/apps/desktop/internal/i18n"
 	"github.com/JonZhang3/hearth/apps/desktop/internal/icons"
 	u "github.com/JonZhang3/hearth/apps/desktop/internal/ui"
 	c "github.com/JonZhang3/hearth/internal/contracts"
@@ -644,13 +645,17 @@ func (d *desktop) agentMenu(ctx *n.Context, a c.ChatAgent, shown bool, after fun
 		return shown
 	}
 	running := a.Status == "running" || a.Status == "pending" || a.Status == "waiting"
-	options := u.AlertDialogOptions{Title: tr.ChatAgentsDetachTitle(), Description: tr.ChatAgentsDetachDescription(a.Title)}
+	kind := "agent"
+	if a.Profile != nil {
+		kind = "hearthmate"
+	}
+	options := u.AlertDialogOptions{Title: tr.ChatAgentsDetachTitle(kind), Description: tr.ChatAgentsDetachDescription(a.Title)}
 	label, variant := tr.ChatAgentsDetach(), u.ButtonDefault
 	if confirm.action == "archive" {
 		label, variant = tr.ChatAgentsArchive(), u.ButtonDestructive
-		options.Title, options.Description = tr.ChatAgentsArchiveTitle(), tr.ChatAgentsArchiveDescription(a.Title)
+		options.Title, options.Description = tr.ChatAgentsArchiveTitle(kind), tr.ChatAgentsArchiveDescription(a.Title)
 		if running {
-			options.Title, options.Description = tr.ChatAgentsArchiveRunningTitle(), tr.ChatAgentsArchiveRunningDescription(a.Title)
+			options.Title, options.Description = tr.ChatAgentsArchiveRunningTitle(kind), tr.ChatAgentsArchiveRunningDescription(a.Title)
 		}
 		if session := d.data.Session; session != nil && d.agentBranch(session.WorktreeID, a) != "" {
 			options.Description += "\n\n" + tr.ChatAgentsArchiveWorktree()
@@ -1310,16 +1315,27 @@ func agentPicturesUnseen(messages []c.ChatMessage, summary c.ChatActivity) bool 
 	return shown < made
 }
 
-// activeAgents counts the Agents a Chat waits for itself, not those of its
-// Agents.
-func activeAgents(agents []c.ChatAgent) int {
-	count := 0
+// waitingLabel tells whom a Chat waits for itself, not its Agents' Agents. Hearthmates
+// are called what the user calls them.
+func waitingLabel(tr i18n.Translator, agents []c.ChatAgent) string {
+	hearthmates, others := 0, 0
 	for _, a := range agents {
-		if a.ParentAgentID == nil && (a.Status == "pending" || a.Status == "running" || a.Status == "waiting") {
-			count++
+		if a.ParentAgentID != nil || a.Status != "pending" && a.Status != "running" && a.Status != "waiting" {
+			continue
+		}
+		if a.Profile != nil {
+			hearthmates++
+		} else {
+			others++
 		}
 	}
-	return count
+	switch {
+	case hearthmates == 0:
+		return tr.ChatWaitingForAgents(others)
+	case others == 0:
+		return tr.ChatWaitingForHearthmates(hearthmates)
+	}
+	return tr.ChatWaitingForBoth(hearthmates, others)
 }
 
 // agentAttention is what a Chat's Agents need the user for.

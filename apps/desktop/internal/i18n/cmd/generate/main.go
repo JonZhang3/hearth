@@ -80,7 +80,7 @@ func main() {
 		var params, values []string
 		for _, arg := range args {
 			typ := "string"
-			if arg.Name == "count" {
+			if arg.Name == "count" || arg.Kind == "plural" {
 				typ = "int"
 			}
 			params = append(params, arg.Name+" "+typ)

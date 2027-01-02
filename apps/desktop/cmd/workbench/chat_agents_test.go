@@ -79,6 +79,28 @@ func TestAgentRowKeepsCommandsOut(t *testing.T) {
 	}
 }
 
+// A Chat that waits for Hearthmates calls them that, and counts neither those who are
+// done nor its Agents' own Agents.
+func TestWaitingNamesHearthmates(t *testing.T) {
+	parent := "parent"
+	agent := c.ChatAgent{Status: "running"}
+	mate := c.ChatAgent{Status: "waiting", Profile: &c.AgentProfile{Name: "Blue"}}
+	done, nested := mate, agent
+	done.Status, nested.ParentAgentID = "completed", &parent
+	for want, agents := range map[string][]c.ChatAgent{
+		"等待 2 个伙伴":         {mate, mate, done, nested},
+		"等待 1 个智能体":        {agent, done},
+		"等待 1 个伙伴和 2 个智能体": {mate, agent, agent},
+	} {
+		if got := waitingLabel(i18n.Translator{Locale: "zh-CN"}, agents); got != want {
+			t.Errorf("got %q, want %q", got, want)
+		}
+	}
+	if got := (i18n.Translator{Locale: "en"}).ChatWaitingForBoth(1, 2); got != "Waiting for 1 Hearthmate and 2 agents" {
+		t.Error(got)
+	}
+}
+
 // A child's transcript shows a command that waits for approval or still runs as
 // such, and never as one whose outcome is unknown.
 func TestAgentTranscriptShowsLiveCommands(t *testing.T) {
