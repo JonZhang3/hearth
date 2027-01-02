@@ -145,7 +145,7 @@ func (service *ChatService) claudeLaunchFingerprint(config c.ProviderInstanceCon
 		filepath.Join(dir, "settings.json"), filepath.Join(dir, ".credentials.json"),
 		filepath.Join(cwd, ".mcp.json"),
 		filepath.Join(cwd, ".claude", "settings.json"),
-		filepath.Join(cwd, ".claude", "settings.local.json")) + ":" + service.skills.launchRevision(config.Hearthmate) + ":" + service.foldersRevision(worktree, cwd)
+		filepath.Join(cwd, ".claude", "settings.local.json")) + ":" + hearthmateRevision(service.skills, service.mcp, config.Hearthmate) + ":" + service.foldersRevision(worktree, cwd)
 }
 
 func (service *ChatService) prewarmClaude(thread c.ChatThread, target *chatLaunchTarget) {

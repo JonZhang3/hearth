@@ -20,6 +20,8 @@ type mcpEditorField struct {
 	id         int
 	key, value string
 	revealed   bool
+	// saved is the key whose value the secure storage has. An empty value keeps it.
+	saved string
 }
 
 type mcpSettingsEditor struct {
@@ -40,6 +42,11 @@ type mcpSettingsEditor struct {
 	retryConfig                                                                   *c.McpConfig
 	retryName                                                                     string
 	confirmDialog                                                                 u.DialogState
+
+	// mate is the page of the role that the server is for, or nil for the MCP page.
+	// previous is the server being changed there.
+	mate     *hearthmateMcpView
+	previous c.HearthmateMcpServer
 }
 
 func (d *desktop) beginMcpEditor(ctx *n.Context) *mcpSettingsEditor {
@@ -122,7 +129,11 @@ func (e *mcpSettingsEditor) restoreFields(fields map[string]string) []mcpEditorF
 	slices.Sort(keys)
 	var result []mcpEditorField
 	for _, key := range keys {
-		result = append(result, e.newField(key, fields[key]))
+		field := e.newField(key, fields[key])
+		if field.value == c.HearthmateMcpSecret {
+			field.value, field.saved = "", key
+		}
+		result = append(result, field)
 	}
 	return result
 }
@@ -181,7 +192,9 @@ func (d *desktop) mcpEditorDialog(ctx *n.Context) {
 			} else {
 				t.DialogScrollBody(ctx.Key("mcp-form"), u.DialogScrollBodyOptions{}).Children(func() {
 					n.Column(ctx).FillWidth().Gap(16).PaddingX(20).Children(func() {
-						d.mcpEditorProviders(ctx, e)
+						if e.mate == nil {
+							d.mcpEditorProviders(ctx, e)
+						}
 						if readOnly {
 							n.Text(ctx, tr.SettingsMcpReadOnly()).Role(n.RoleStatus)
 							t.FieldDescription(ctx, e.edit.ReadOnlyDetails)
@@ -224,7 +237,7 @@ func (d *desktop) mcpEditorDialog(ctx *n.Context) {
 					return
 				}
 				label := tr.SettingsMcpAdd()
-				if e.edit != nil {
+				if e.editing {
 					label = tr.SettingsMcpSave()
 				}
 				if e.pending != "" || e.retryConfig != nil {
@@ -233,8 +246,12 @@ func (d *desktop) mcpEditorDialog(ctx *n.Context) {
 				if e.saving {
 					label = tr.SettingsMcpSaving()
 				}
-				if t.Button(ctx, u.ButtonOptions{Label: label, Disabled: e.saving || e.edit == nil && len(e.selected) == 0}).Clicked() {
-					d.submitMcpEditor(false)
+				if t.Button(ctx, u.ButtonOptions{Label: label, Disabled: e.saving || e.mate == nil && e.edit == nil && len(e.selected) == 0}).Clicked() {
+					if e.mate != nil {
+						d.saveHearthmateMcp()
+					} else {
+						d.submitMcpEditor(false)
+					}
 				}
 			})
 		})
@@ -345,7 +362,7 @@ func (d *desktop) mcpEditorFields(ctx *n.Context, e *mcpSettingsEditor) {
 			_, config, _ := e.configuration()
 			if config.Type == "http" && strings.TrimSpace(config.URL) != "" {
 				d.mcpEditorManagement(ctx.Key("management"), e)
-				if e.management == "hearth" && len(config.Headers) != 0 {
+				if e.management == "hearth" && e.mate == nil && len(config.Headers) != 0 {
 					t.FieldDescription(ctx, tr.SettingsMcpPlaintextHeaders())
 				}
 			}
@@ -354,6 +371,9 @@ func (d *desktop) mcpEditorFields(ctx *n.Context, e *mcpSettingsEditor) {
 }
 
 func (d *desktop) mcpEditorManagement(ctx *n.Context, e *mcpSettingsEditor) {
+	if e.mate != nil {
+		return // Hearth always manages these.
+	}
 	t, tr := d.theme, d.tr
 	if e.edit == nil {
 		t.Field(ctx, u.FieldLayoutOptions{}).Children(func() {
@@ -449,8 +469,10 @@ func (d *desktop) mcpSupportsVariableNames(e *mcpSettingsEditor, managed bool) b
 }
 
 func (d *desktop) mcpEditorWorkingDirectory(ctx *n.Context, e *mcpSettingsEditor) {
-	var supported bool
-	if e.edit != nil {
+	supported := e.mate != nil
+	if supported {
+		// Hearth's own command sets it for every agent.
+	} else if e.edit != nil {
 		supported = slices.ContainsFunc(e.edit.Members, func(member c.McpEditMember) bool { return member.SupportsCwd })
 	} else {
 		supported = slices.ContainsFunc(d.settings.mcp.providers, func(provider c.ProviderSettingsEntry) bool {
@@ -482,7 +504,7 @@ func (d *desktop) mcpEditorHTTPFields(ctx *n.Context, e *mcpSettingsEditor) {
 		d.mcpLabeledInput(ctx.Key("bearer"), tr.SettingsMcpBearerTokenEnvVar(), tr.SettingsMcpVariableName(), &e.bearer, e.saving)
 	}
 	d.mcpEditorList(ctx.Key("headers"), e, &e.headers, tr.SettingsMcpHeaders(), tr.SettingsMcpAddEntry(), true)
-	if e.management == "hearth" && len(e.headers) != 0 {
+	if e.management == "hearth" && e.mate == nil && len(e.headers) != 0 {
 		d.theme.FieldDescription(ctx, tr.SettingsMcpPlaintextHeaders())
 	}
 	if len(e.envHeaders) != 0 || variables {
@@ -515,11 +537,14 @@ func (d *desktop) mcpEditorList(ctx *n.Context, e *mcpSettingsEditor, fields *[]
 					value.Label, value.Placeholder = tr.SettingsMcpVariableName(), tr.SettingsMcpVariableName()
 				}
 				if masked {
+					if f.saved != "" && f.saved == f.key {
+						value.Placeholder = tr.SettingsProvidersAgentModelsMcpSaved()
+					}
 					d.mcpSecretValue(row, f, value, e.open)
 				} else {
 					t.Input(row, &f.value, value).Grow(1).Width(0)
 				}
-				if d.mcpButton(row, tr.SettingsMcpRemove(), "Delete02Icon", u.ButtonGhost, e.saving, true).Clicked() {
+				if d.mcpButton(row, tr.SettingsProvidersAgentModelsMcpRemove(), "Delete02Icon", u.ButtonGhost, e.saving, true).Clicked() {
 					remove = f.id
 				}
 			})
@@ -564,7 +589,9 @@ func (e *mcpSettingsEditor) formConfig() (c.McpConfig, bool) {
 			if _, found := result[k]; k == "" || found {
 				return nil, false
 			}
-			result[k] = f.value
+			if result[k] = f.value; f.value == "" && f.saved == k {
+				result[k] = c.HearthmateMcpSecret
+			}
 		}
 		return result, true
 	}

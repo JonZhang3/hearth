@@ -5822,6 +5822,78 @@ func (t Translator) SettingsProvidersAgentModelsInstructions() string {
 func (t Translator) SettingsProvidersAgentModelsInstructionsPlaceholder() string {
 	return catalog.Format(t.Locale, "settings.providers.agentModelsInstructionsPlaceholder", map[string]any{})
 }
+func (t Translator) SettingsProvidersAgentModelsMcpAdd() string {
+	return catalog.Format(t.Locale, "settings.providers.agentModelsMcpAdd", map[string]any{})
+}
+func (t Translator) SettingsProvidersAgentModelsMcpAllow() string {
+	return catalog.Format(t.Locale, "settings.providers.agentModelsMcpAllow", map[string]any{})
+}
+func (t Translator) SettingsProvidersAgentModelsMcpAllowCommand() string {
+	return catalog.Format(t.Locale, "settings.providers.agentModelsMcpAllowCommand", map[string]any{})
+}
+func (t Translator) SettingsProvidersAgentModelsMcpAllowSend() string {
+	return catalog.Format(t.Locale, "settings.providers.agentModelsMcpAllowSend", map[string]any{})
+}
+func (t Translator) SettingsProvidersAgentModelsMcpAllowTitle(name string) string {
+	return catalog.Format(t.Locale, "settings.providers.agentModelsMcpAllowTitle", map[string]any{"name": name})
+}
+func (t Translator) SettingsProvidersAgentModelsMcpCheck() string {
+	return catalog.Format(t.Locale, "settings.providers.agentModelsMcpCheck", map[string]any{})
+}
+func (t Translator) SettingsProvidersAgentModelsMcpCopy() string {
+	return catalog.Format(t.Locale, "settings.providers.agentModelsMcpCopy", map[string]any{})
+}
+func (t Translator) SettingsProvidersAgentModelsMcpCopyHint() string {
+	return catalog.Format(t.Locale, "settings.providers.agentModelsMcpCopyHint", map[string]any{})
+}
+func (t Translator) SettingsProvidersAgentModelsMcpCopyNone() string {
+	return catalog.Format(t.Locale, "settings.providers.agentModelsMcpCopyNone", map[string]any{})
+}
+func (t Translator) SettingsProvidersAgentModelsMcpEmpty() string {
+	return catalog.Format(t.Locale, "settings.providers.agentModelsMcpEmpty", map[string]any{})
+}
+func (t Translator) SettingsProvidersAgentModelsMcpExists() string {
+	return catalog.Format(t.Locale, "settings.providers.agentModelsMcpExists", map[string]any{})
+}
+func (t Translator) SettingsProvidersAgentModelsMcpInvalid() string {
+	return catalog.Format(t.Locale, "settings.providers.agentModelsMcpInvalid", map[string]any{})
+}
+func (t Translator) SettingsProvidersAgentModelsMcpMissing(hearthmate string, name string) string {
+	return catalog.Format(t.Locale, "settings.providers.agentModelsMcpMissing", map[string]any{"hearthmate": hearthmate, "name": name})
+}
+func (t Translator) SettingsProvidersAgentModelsMcpMissingCommand(name string) string {
+	return catalog.Format(t.Locale, "settings.providers.agentModelsMcpMissingCommand", map[string]any{"name": name})
+}
+func (t Translator) SettingsProvidersAgentModelsMcpMissingSecret(name string) string {
+	return catalog.Format(t.Locale, "settings.providers.agentModelsMcpMissingSecret", map[string]any{"name": name})
+}
+func (t Translator) SettingsProvidersAgentModelsMcpMissingVariable(name string) string {
+	return catalog.Format(t.Locale, "settings.providers.agentModelsMcpMissingVariable", map[string]any{"name": name})
+}
+func (t Translator) SettingsProvidersAgentModelsMcpNeedsReview(hearthmate string, name string) string {
+	return catalog.Format(t.Locale, "settings.providers.agentModelsMcpNeedsReview", map[string]any{"hearthmate": hearthmate, "name": name})
+}
+func (t Translator) SettingsProvidersAgentModelsMcpRemove() string {
+	return catalog.Format(t.Locale, "settings.providers.agentModelsMcpRemove", map[string]any{})
+}
+func (t Translator) SettingsProvidersAgentModelsMcpRemoveDescription() string {
+	return catalog.Format(t.Locale, "settings.providers.agentModelsMcpRemoveDescription", map[string]any{})
+}
+func (t Translator) SettingsProvidersAgentModelsMcpRemoveTitle(name string) string {
+	return catalog.Format(t.Locale, "settings.providers.agentModelsMcpRemoveTitle", map[string]any{"name": name})
+}
+func (t Translator) SettingsProvidersAgentModelsMcpRevealFailed() string {
+	return catalog.Format(t.Locale, "settings.providers.agentModelsMcpRevealFailed", map[string]any{})
+}
+func (t Translator) SettingsProvidersAgentModelsMcpReview() string {
+	return catalog.Format(t.Locale, "settings.providers.agentModelsMcpReview", map[string]any{})
+}
+func (t Translator) SettingsProvidersAgentModelsMcpSaved() string {
+	return catalog.Format(t.Locale, "settings.providers.agentModelsMcpSaved", map[string]any{})
+}
+func (t Translator) SettingsProvidersAgentModelsMcpUnreadable() string {
+	return catalog.Format(t.Locale, "settings.providers.agentModelsMcpUnreadable", map[string]any{})
+}
 func (t Translator) SettingsProvidersAgentModelsModel() string {
 	return catalog.Format(t.Locale, "settings.providers.agentModelsModel", map[string]any{})
 }

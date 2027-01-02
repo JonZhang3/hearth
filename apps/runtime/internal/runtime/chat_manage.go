@@ -40,8 +40,10 @@ func (s *ChatService) manage(ctx context.Context, input c.ChatManageInput, archi
 	if input.Action == "rename" && (title == "" || len(utf16.Encode([]rune(title))) > 160) {
 		return nil, errors.New("invalid Chat title")
 	}
+	var release func()
 	if input.Action == "archive" || input.Action == "remove" {
 		s.releaseIdleProvider(input.ThreadID)
+		release = s.releaseFamily(input.ThreadID)
 	}
 	s.mu.Lock()
 	if !mirror && (input.Action == "archive" || input.Action == "restore") {
@@ -311,6 +313,12 @@ func (s *ChatService) manage(ctx context.Context, input c.ChatManageInput, archi
 	if mirror && result.Thread.ArchivedAt == nil && len(removed) == 0 {
 		return result, nil
 	}
+	if release != nil {
+		go func() {
+			release()
+			s.discardSideChatSessions(discardedSides)
+		}()
+	}
 	if input.Action == "remove" {
 		for _, id := range removed {
 			if data, openErr := os.OpenRoot(filepath.Dir(s.storage.path)); openErr == nil {
@@ -322,9 +330,6 @@ func (s *ChatService) manage(ctx context.Context, input c.ChatManageInput, archi
 			if s.navigationRemove != nil {
 				s.navigationRemove(result.Thread.WorktreeID, id)
 			}
-		}
-		if len(discardedSides) > 0 {
-			go s.discardSideChatSessions(discardedSides)
 		}
 		if err := s.releaseChatFolder(result.Thread.WorktreeID); err != nil {
 			log.Printf("Retire Chat folder: %v", err)

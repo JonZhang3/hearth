@@ -66,6 +66,8 @@ type mcpProxyBinding struct {
 
 type mcpSessionBinding struct {
 	name, preferred, alias, address, secret string
+	// command starts a server that the agent runs itself. It has no address.
+	command []string
 }
 
 func newMcpProxy(owner *McpSettings) (*mcpProxy, error) {
@@ -96,6 +98,10 @@ func (p *mcpProxy) add(session, provider string, scope mcpLaunchScope, records [
 	}
 	bindings := map[string]mcpSessionBinding{}
 	for _, record := range records {
+		if record.Config.Type == "stdio" { // The agent starts it itself.
+			bindings[record.ID] = mcpSessionBinding{name: record.providerName(), preferred: record.alias()}
+			continue
+		}
 		id, secret := rand.Text(), rand.Text()
 		ctx, cancel := context.WithCancel(context.Background())
 		enabled, _ := record.provider(provider)
@@ -177,6 +183,13 @@ func (p *mcpProxy) deleteUpstream(binding *mcpProxyBinding, sessions map[string]
 
 func mcpUpstreamHeaders(req *http.Request, binding *mcpProxyBinding) error {
 	config := binding.record.Config
+	if binding.record.Hearthmate != "" {
+		resolved, state, name := binding.record.resolved(binding.env)
+		if state != "" {
+			return &c.RuntimeError{Code: "MCP_ENV_MISSING", Message: "Missing value " + name}
+		}
+		config = resolved
+	}
 	for name, value := range config.Headers {
 		req.Header.Set(name, value)
 	}
@@ -670,7 +683,7 @@ func (s *McpSettings) notifyChatMcpAuthorization(binding *mcpProxyBinding, curre
 	if binding.scope == (mcpLaunchScope{}) || s.authChanged == nil {
 		return
 	}
-	state := c.McpAuthorizationResult{ThreadID: binding.scope.threadID, ManagedID: current.ID, Name: current.Name, State: "required", PluginID: current.Plugin}
+	state := c.McpAuthorizationResult{ThreadID: binding.scope.threadID, ManagedID: current.ID, Name: current.Name, State: "required", PluginID: current.Plugin, HearthmateID: current.Hearthmate}
 	if binding.scope.sharedProvider {
 		state.ProviderInstanceID = binding.provider
 	}

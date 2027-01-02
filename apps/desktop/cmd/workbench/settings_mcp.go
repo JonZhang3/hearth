@@ -44,6 +44,44 @@ type mcpProviderResult struct {
 	err       error
 }
 
+// subscribeMcp follows the state of the servers, from the first page that shows any.
+func (d *desktop) subscribeMcp() {
+	s := &d.settings.mcp
+	if s.subscribed || d.client == nil {
+		return
+	}
+	s.subscribed = true
+	s.authStates = map[string]string{}
+	s.authPending = map[string]bool{}
+	d.client.Subscribe(func(event c.RuntimeEventEnvelope) {
+		switch event.Event.Type {
+		case "provider.mcp.changed", "provider.changed":
+			mygo.RunOnMain(func() {
+				if state := event.Event.McpChanged; state != nil {
+					if state.ThreadID != "" || state.ProviderInstanceID != "" || state.State == c.HearthmateMcpReady {
+						return
+					}
+					if state.State == "removed" {
+						delete(s.authStates, state.ManagedID)
+						if s.oauthPrompt.id == state.ManagedID {
+							s.oauthPrompt = mcpOAuthPrompt{}
+						}
+					} else {
+						s.authStates[state.ManagedID] = state.State
+					}
+					d.window.Invalidate()
+					return
+				}
+				s.dirty = true
+				if d.settings.open && d.settings.section == "mcp" {
+					d.loadSettingsMcp(false)
+				}
+				d.loadHearthmateMcp()
+			})
+		}
+	})
+}
+
 func (d *desktop) loadSettingsMcp(force bool) {
 	s := &d.settings.mcp
 	if len(s.toggling) != 0 {
@@ -53,37 +91,7 @@ func (d *desktop) loadSettingsMcp(force bool) {
 	if d.client == nil || s.loading || (s.initialized && !force && !s.dirty) {
 		return
 	}
-	if !s.subscribed {
-		s.subscribed = true
-		s.authStates = map[string]string{}
-		s.authPending = map[string]bool{}
-		d.client.Subscribe(func(event c.RuntimeEventEnvelope) {
-			switch event.Event.Type {
-			case "provider.mcp.changed", "provider.changed":
-				mygo.RunOnMain(func() {
-					if state := event.Event.McpChanged; state != nil {
-						if state.ThreadID != "" || state.ProviderInstanceID != "" {
-							return
-						}
-						if state.State == "removed" {
-							delete(s.authStates, state.ManagedID)
-							if s.oauthPrompt.id == state.ManagedID {
-								s.oauthPrompt = mcpOAuthPrompt{}
-							}
-						} else {
-							s.authStates[state.ManagedID] = state.State
-						}
-						d.window.Invalidate()
-						return
-					}
-					s.dirty = true
-					if d.settings.open && d.settings.section == "mcp" {
-						d.loadSettingsMcp(false)
-					}
-				})
-			}
-		})
-	}
+	d.subscribeMcp()
 	s.loading, s.dirty, s.err = true, false, nil
 	revision := s.inventoryRevision
 	go func() {

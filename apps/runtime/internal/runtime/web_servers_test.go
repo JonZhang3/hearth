@@ -408,7 +408,7 @@ func TestChatServicesBelongToTheChatThatStartedThem(t *testing.T) {
 	unknown := start()
 	task := start(chatThreadVariable+"=claude:mine", "CLAUDECODE=1", "HEARTH_TEST_TASK=tree")
 	otherTask := start(chatThreadVariable+"=claude:other", "CLAUDECODE=1", "HEARTH_TEST_TASK=tree")
-	helper := start(chatThreadVariable+"=claude:mine", "HEARTH_TEST_TASK=leaf")
+	helper := start(chatThreadVariable+"=claude:mine", "CLAUDECODE=1", "CLAUDE_PROJECT_DIR="+root, "HEARTH_TEST_TASK=leaf")
 
 	// OpenCode and Codex serve several Chats from one process and name the
 	// session instead.

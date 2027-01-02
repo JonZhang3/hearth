@@ -46,6 +46,10 @@ type McpSettings struct {
 	// connections are those of the service plugins that readManaged has not
 	// loaded yet.
 	connections []mcpManagedRecord
+	// hearthmates is what the files of the roles held when they were last read, by role.
+	hearthmates map[string]hearthmateMcpText
+	// reported holds the state of each server of a role that a Chat was told it lacks.
+	reported map[string]string
 	// askTool lets the user decide about one call of a plugin's tool.
 	askTool func(context.Context, mcpToolCall) bool
 	// usedTool hears of each call of a plugin's tool that goes to the service.
@@ -77,7 +81,8 @@ type mcpSettingsInput struct {
 
 func NewMcpSettings(registry *ProviderRegistryState, storage *SQLiteStorage, home string, environment func() map[string]string, changed func()) *McpSettings {
 	return &McpSettings{registry: registry, storage: storage, home: home, environment: environment, changed: changed,
-		editors: map[string]mcpEditor{}, configPath: filepath.Join(filepath.Dir(storage.path), "config.toml"), managed: map[string]mcpManagedRecord{}, authJobs: map[string]mcpAuthJob{}, authStates: map[string]string{}, unrecorded: map[mcpMemberKey]mcpAssociation{}}
+		editors: map[string]mcpEditor{}, configPath: filepath.Join(filepath.Dir(storage.path), "config.toml"), managed: map[string]mcpManagedRecord{}, authJobs: map[string]mcpAuthJob{}, authStates: map[string]string{}, unrecorded: map[mcpMemberKey]mcpAssociation{},
+		hearthmates: map[string]hearthmateMcpText{}, reported: map[string]string{}}
 }
 
 func (s *McpSettings) defaultWorkingDirectory() string {
@@ -537,7 +542,7 @@ func (s *McpSettings) launchRevisions(instanceID string) []string {
 	var result []string
 	for _, id := range slices.Sorted(maps.Keys(s.managed)) {
 		record := s.managed[id]
-		if enabled, ok := record.provider(instanceID); ok {
+		if enabled, ok := record.provider(instanceID); ok && record.Hearthmate == "" {
 			entry := hearthMcpEntry(record)
 			entry.Providers = map[string]bool{instanceID: enabled}
 			raw, _ := json.Marshal(entry)

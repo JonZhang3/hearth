@@ -47,6 +47,15 @@ type mcpManagedRecord struct {
 	Own     []c.ServiceDuplicate
 	// Tools are those of the plugin, with what the user allows.
 	Tools servicePluginTools
+	// Hearthmate is the role the server belongs to, see hearthmate_mcp.go. Only
+	// launches for the role get it.
+	Hearthmate string
+	hearthmateMcpRecord
+}
+
+// optional tells that an agent starts without the server if it can't have it.
+func (record mcpManagedRecord) optional() bool {
+	return record.Plugin != "" || record.Hearthmate != ""
 }
 
 // needsPermission reports whether a call needed more than the user granted when
@@ -57,6 +66,9 @@ func (record mcpManagedRecord) needsPermission() bool {
 
 // provider reports whether a Provider has the server, and has it turned on.
 func (record mcpManagedRecord) provider(id string) (enabled, ok bool) {
+	if record.Hearthmate != "" {
+		return true, true // Its role decides, whatever Provider it works with.
+	}
 	if record.Plugin != "" {
 		return record.OAuth != nil, record.OAuth != nil
 	}
@@ -98,7 +110,7 @@ func (s *McpSettings) emitMcpState(record mcpManagedRecord) {
 		s.changed()
 		return
 	}
-	s.authChanged(c.McpAuthorizationResult{ManagedID: record.ID, Name: record.Name, State: s.mcpState(record)})
+	s.authChanged(c.McpAuthorizationResult{ManagedID: record.ID, Name: record.Name, State: s.mcpState(record), HearthmateID: record.Hearthmate})
 }
 
 func (s *McpSettings) Close() {
@@ -191,7 +203,7 @@ func (s *McpSettings) migrateManagedClients(ctx context.Context, raw []byte, rec
 func (s *McpSettings) applyManagedConfig(ctx context.Context, raw []byte, records map[string]mcpManagedRecord) error {
 	var authorizationChanges []mcpManagedRecord
 	for id, record := range s.managed {
-		if record.Plugin != "" {
+		if record.optional() {
 			records[id] = record // It is not the configuration's to remove.
 		}
 	}
@@ -255,9 +267,18 @@ type mcpManagedAuth struct {
 	Verified   bool              `json:"verified,omitempty"`
 	OAuth      *mcpOAuthSession  `json:"oauth,omitempty"`
 	Client     *c.McpOAuthClient `json:"client,omitempty"`
+	// Secrets and Approved are for a server of a role.
+	Secrets  map[string]string `json:"secrets,omitempty"`
+	Approved string            `json:"approved,omitempty"`
 }
 
 func mcpAuthIdentity(record mcpManagedRecord) string {
+	if record.Hearthmate != "" {
+		// Its secrets must not go to another address that somebody writes into the
+		// file. Other changes need the user's approval where they matter.
+		raw, _ := json.Marshal([]string{record.ID, record.Config.Type, record.Config.URL})
+		return hearthMcpDigest(raw)
+	}
 	raw, _ := json.Marshal([]any{record.ID, record.Config, nil})
 	return hearthMcpDigest(raw)
 }
@@ -299,6 +320,7 @@ func (s *McpSettings) loadManagedAuth(ctx context.Context, record *mcpManagedRec
 	}
 	record.OAuthClient = state.Client
 	record.OAuth, record.Verified, record.AuthGeneration = state.OAuth, state.Verified, state.Generation
+	record.Secrets, record.Approved = state.Secrets, state.Approved
 	return nil
 }
 
@@ -323,7 +345,8 @@ func (s *McpSettings) persistManagedAuth(ctx context.Context, record mcpManagedR
 	if s.vault == nil {
 		return mcpError("MCP_SECURE_STORAGE_UNAVAILABLE")
 	}
-	state := mcpManagedAuth{Identity: mcpAuthIdentity(record), Generation: record.AuthGeneration, Verified: record.Verified, OAuth: record.OAuth, Client: record.OAuthClient}
+	state := mcpManagedAuth{Identity: mcpAuthIdentity(record), Generation: record.AuthGeneration, Verified: record.Verified, OAuth: record.OAuth, Client: record.OAuthClient,
+		Secrets: record.Secrets, Approved: record.Approved}
 	raw, err := json.Marshal(state)
 	if err != nil {
 		return err
@@ -470,7 +493,7 @@ func (s *McpSettings) addManaged(ctx context.Context, native mcpNativeConfig, in
 		return empty, mcpError("MCP_EDIT_CONFLICT")
 	}
 	if !exists {
-		if len(s.managed) >= 128 {
+		if s.configuredCount() >= 128 {
 			return empty, mcpError("MCP_LIMIT_EXCEEDED")
 		}
 		record = mcpManagedRecord{ID: id, Name: in.Name, Config: config, Providers: map[string]bool{}}
@@ -485,6 +508,17 @@ func (s *McpSettings) addManaged(ctx context.Context, native mcpNativeConfig, in
 	}
 	s.changed()
 	return s.managedInventory(ctx, native), nil
+}
+
+// configuredCount is the number of servers in config.toml.
+func (s *McpSettings) configuredCount() int {
+	count := 0
+	for _, record := range s.managed {
+		if !record.optional() {
+			count++
+		}
+	}
+	return count
 }
 
 // A service keeps its key when its display name changes. Use a suffix only
@@ -572,7 +606,7 @@ func (s *McpSettings) adoptManaged(ctx context.Context, in mcpSettingsInput) (an
 	if snapshot.Config == nil || snapshot.Config.Type != "http" || snapshot.ManagedID != "" {
 		return nil, mcpError("MCP_FIELDS_UNSUPPORTED")
 	}
-	if len(s.managed) >= 128 {
+	if s.configuredCount() >= 128 {
 		return nil, mcpError("MCP_LIMIT_EXCEEDED")
 	}
 	id := s.newManagedMcpID(snapshot.Name)

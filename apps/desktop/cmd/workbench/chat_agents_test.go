@@ -204,3 +204,24 @@ func TestRefusedRoleStaysAsEdited(t *testing.T) {
 		t.Fatalf("rows after the order changed: %q, was %q", []string{s.rows[0].key, s.rows[1].key, s.rows[2].key}, key)
 	}
 }
+
+// The user reads the Chat that a role works for, so what the role lacks shows there, and
+// in no Chat that has nothing to do with it.
+func TestChatShowsTheMcpItsHearthmateLacks(t *testing.T) {
+	d, child, provider := &desktop{}, "child", "opencode"
+	d.applyChatMcpAuthorization(c.McpAuthorizationResult{ManagedID: "own", ThreadID: child, Name: "ping", State: c.HearthmateMcpApproval, HearthmateID: "mate"})
+	d.applyChatMcpAuthorization(c.McpAuthorizationResult{ManagedID: "shared", ProviderInstanceID: provider, Name: "web", State: c.HearthmateMcpFailed, HearthmateID: "mate"})
+	d.applyChatMcpAuthorization(c.McpAuthorizationResult{ManagedID: "user", ThreadID: child, Name: "mine", State: "required"})
+	parent := &c.ChatThreadSnapshot{Thread: c.ChatThread{ID: "parent", ProviderInstanceID: &provider},
+		Agents: []c.ChatAgent{{ID: child, ThreadID: &child, ProviderInstanceID: &provider, Profile: &c.AgentProfile{ID: "mate", Name: "Translator"}}}}
+	if services, mates := d.chatMcpServices(parent); len(services) != 2 || mates["own"] != "Translator" || mates["shared"] != "Translator" {
+		t.Fatalf("the Chat it works for shows %v %v", services, mates)
+	}
+	if services, _ := d.chatMcpServices(&c.ChatThreadSnapshot{Thread: c.ChatThread{ID: "other", ProviderInstanceID: &provider}}); len(services) != 0 {
+		t.Fatalf("another Chat shows %v", services)
+	}
+	d.applyChatMcpAuthorization(c.McpAuthorizationResult{ManagedID: "own", State: c.HearthmateMcpReady})
+	if services, _ := d.chatMcpServices(parent); len(services) != 1 {
+		t.Fatalf("after the user allowed it: %v", services)
+	}
+}

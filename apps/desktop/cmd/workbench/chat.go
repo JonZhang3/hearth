@@ -1396,7 +1396,7 @@ func (d *desktop) chatContent(ctx *n.Context, tab *c.ChatTab) {
 				if view.sessionAccess == "account_missing" {
 					d.chatMissingAccountNotice(ctx.Key("session-access"), view)
 				}
-				d.chatMcpAuthNotices(ctx.Key("mcp-auth"), view.snapshot.Thread)
+				d.chatMcpAuthNotices(ctx.Key("mcp-auth"), view.snapshot)
 				if view.hostLost {
 					n.Box(ctx.Key("host-lost")).FillWidth().Padding(0, 0, 8, 0).Children(func() {
 						d.sshHostCard(ctx, d.worktreeSSHProfile(view.worktreeID))

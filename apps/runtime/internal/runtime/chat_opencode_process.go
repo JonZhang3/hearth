@@ -238,11 +238,15 @@ func (s *ChatService) acquireOpenCodeWorktree(ctx context.Context, cfg c.Provide
 			return openCodeConnection{}, nil, err
 		}
 		key.skills, key.hearthmate = denied.key(), denied.hearthmate
+		servers := s.mcp.hearthmateRevision(cfg.Hearthmate)
+		if servers != "" {
+			key.hearthmate = cfg.Hearthmate
+		}
 		auth, err := os.ReadFile(filepath.Join(key.storage, "auth.json"))
 		if err != nil && !os.IsNotExist(err) {
 			return openCodeConnection{}, nil, err
 		}
-		fp := s.providerLaunchFingerprint(launch, home, identityEnv) + ":" + openCodeAuthIdentity(auth)
+		fp := s.providerLaunchFingerprint(launch, home, identityEnv) + ":" + openCodeAuthIdentity(auth) + ":" + servers
 		for _, path := range configFiles {
 			fp += ":" + openCodeSettingsStamp(path)
 		}
@@ -317,7 +321,7 @@ func (s *ChatService) acquireOpenCodeWorktree(ctx context.Context, cfg c.Provide
 			return openCodeConnection{}, nil, ctx.Err()
 		}
 		conn := h.connect(cwd)
-		conn.withoutPlugins = h.launch.withoutPlugins
+		conn.withoutPlugins = h.launch.withoutPlugins && s.mcp.hasPlugins()
 		drop, err := pool.projectLease(ctx, key, h, cfg, cwd, env, conn)
 		if err != nil {
 			release()

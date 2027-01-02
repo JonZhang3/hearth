@@ -31,6 +31,7 @@ func (service *ChatService) createCodexSideChat(ctx context.Context, parent c.Ch
 	// The fork keeps its parent's agent tools but gets its own MCP bindings,
 	// released with it rather than with the parent.
 	settings := host.readThreadSettings(ctx, cwd)
+	launched := hearthmateRevision(host.skills, host.mcp, launch.config.Hearthmate)
 	mcp, err := service.prepareCodexThreadMCP(ctx, launch, cwd, c.ChatThread{ID: id, CreatedBy: c.ChatCreatedBySide, ParentThreadID: &parent.ID}, settings)
 	if err != nil {
 		return nil, err
@@ -41,7 +42,7 @@ func (service *ChatService) createCodexSideChat(ctx context.Context, parent c.Ch
 		mcp.cleanup()
 		return nil, err
 	}
-	host.markLoaded(forked.Thread.ID, mcp.cleanup, forked.Thread.Path, mcp.browserSource, mcp.skills, launch.config.Hearthmate, settings.standardTier())
+	host.markLoaded(forked.Thread.ID, mcp.cleanup, forked.Thread.Path, mcp.browserSource, launched, launch.config.Hearthmate, settings.standardTier())
 	host.settle(source.Thread.ID)
 	if err = mcp.verifyCodexThread(ctx, client, forked.Thread.ID, true); err != nil {
 		host.discard(forked.Thread.ID)

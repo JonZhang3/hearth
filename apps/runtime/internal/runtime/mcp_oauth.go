@@ -87,7 +87,7 @@ func mcpOAuthClientNeeded(state string) bool {
 
 func (s *McpSettings) authorizeManaged(ctx context.Context, in mcpSettingsInput) (c.McpAuthorizationResult, error) {
 	result := c.McpAuthorizationResult{ManagedID: in.ManagedID}
-	if !mcpNamePattern.MatchString(in.ManagedID) {
+	if in.ManagedID == "" {
 		return result, mcpError("MCP_FORM_INVALID")
 	}
 	loadErr := s.readManaged(ctx)
@@ -97,6 +97,11 @@ func (s *McpSettings) authorizeManaged(ctx context.Context, in mcpSettingsInput)
 	}
 	if !ok || record.Plugin != "" { // The page of a plugin signs in to it.
 		return result, mcpError("MCP_EDIT_EXPIRED")
+	}
+	if record.Hearthmate != "" {
+		if state, _ := s.hindrance(record, s.environment()); state != "" {
+			return result, mcpError("MCP_EDIT_EXPIRED") // The page shows what is missing.
+		}
 	}
 	switch in.Action {
 	case "start":

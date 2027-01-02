@@ -255,7 +255,11 @@ func (s *ChatService) prepareNamedAgentLaunch(ctx context.Context, cfg c.Provide
 	if side && cfg.Kind == "claude" {
 		launch.arguments = nil // Only the isolated reader MCP server may be loaded.
 	} else if cfg.Kind != "opencode" || cfg.ServerURL != nil {
-		launch, err = s.mcp.prepareLaunchScoped(ctx, cfg, cwd, env, args, nil, mcpLaunchScope{threadID: thread.ID}, source)
+		config := cfg
+		if side {
+			config.Hearthmate = "" // It only asks about its parent, so it gets no servers of the role.
+		}
+		launch, err = s.mcp.prepareLaunchScoped(ctx, config, cwd, env, args, nil, mcpLaunchScope{threadID: thread.ID}, source)
 		if err != nil {
 			return launch, err
 		}

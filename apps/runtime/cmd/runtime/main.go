@@ -69,6 +69,9 @@ func run() error {
 		r.RunAgentHook(os.Args[2])
 		return nil
 	}
+	if len(os.Args) == 3 && os.Args[1] == r.HearthmateMcpMode {
+		return r.RunHearthmateMcp(os.Args[2])
+	}
 	if len(os.Args) >= 2 && os.Args[1] == r.BrowserBridgeMode {
 		return r.RunBrowserBridge(os.Args[2:])
 	}

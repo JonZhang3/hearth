@@ -774,6 +774,17 @@ func TestMain(m *testing.M) {
 		}
 		os.Exit(0)
 	}
+	if len(os.Args) == 3 && os.Args[1] == HearthmateMcpMode {
+		if err := RunHearthmateMcp(os.Args[2]); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}
+	if file := os.Getenv("HEARTH_TEST_MCP"); file != "" {
+		runTestMcpServer(file)
+		os.Exit(0)
+	}
 	if len(os.Args) == 3 && os.Args[1] == TerminalAgentMode {
 		if err := RunTerminalAgent(os.Args[2]); err != nil {
 			fmt.Fprintln(os.Stderr, err)

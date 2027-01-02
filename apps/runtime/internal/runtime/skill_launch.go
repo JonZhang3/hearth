@@ -55,7 +55,6 @@ func (s *SkillCatalog) applyDisabled(ctx context.Context, cfg c.ProviderInstance
 	if s == nil {
 		return nil
 	}
-	launch.skills = s.launchRevision(cfg.Hearthmate)
 	own := s.hearthmateSkills(ctx, cfg.Hearthmate)
 	switch cfg.Kind {
 	case "codex":

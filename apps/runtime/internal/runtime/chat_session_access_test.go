@@ -2067,6 +2067,67 @@ sleep 30
 	}
 }
 
+// quietProcess is an idle Provider process that only tells when it was closed.
+type quietProcess struct{ closed atomic.Bool }
+
+func (p *quietProcess) PID() int                                 { return 0 }
+func (p *quietProcess) alive() bool                              { return !p.closed.Load() }
+func (p *quietProcess) close()                                   { p.closed.Store(true) }
+func (p *quietProcess) idle(stop <-chan struct{}, _ func()) bool { <-stop; return false }
+func (p *quietProcess) working() bool                            { return false }
+
+// The agents a Chat called keep their processes, with their MCP servers, for their
+// next task. Nobody gives them one once that Chat is archived or removed.
+func TestAgentsOfAnArchivedOrRemovedChatStopRunning(t *testing.T) {
+	t.Parallel()
+	for _, action := range []string{"archive", "remove"} {
+		storage := sqliteWorktreeFixture(t, "owner")
+		service := sqliteChatService(t, storage, sqliteChatViews(t, storage))
+		t.Cleanup(service.shutdownCodexHosts)
+		seedSQLiteThread(t, storage, "owner", "main", map[string]any{"messageCount": 1})
+		seedSQLiteThread(t, storage, "owner", "agent", map[string]any{"parentThreadId": "main", "createdBy": "agent"})
+		seedSQLiteThread(t, storage, "owner", "its-agent", map[string]any{"parentThreadId": "agent", "createdBy": "agent"})
+		seedSQLiteThread(t, storage, "owner", "other", map[string]any{"messageCount": 1})
+
+		root := t.TempDir()
+		binary := fakeProgram(t, filepath.Join(root, "codex"), `#!/bin/sh
+while IFS= read -r line; do
+	case "$line" in
+		*'"id":'*)
+			id=${line#*'"id":'}
+			printf '{"id":%s,"result":{}}\n' "${id%%,*}";;
+	esac
+done
+`)
+		config := c.ProviderInstanceConfig{InstanceID: "codex", Kind: "codex", Enabled: true, BinaryPath: binary}
+		host, err := service.acquireCodexHost(t.Context(), codexHostLaunch{config: config, usageConfig: config, env: map[string]string{"CODEX_HOME": root, "PATH": os.Getenv("PATH")}, home: root})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(host.release)
+		var agentThread, otherThread atomic.Bool
+		for chat, released := range map[string]*atomic.Bool{"its-agent": &agentThread, "other": &otherThread} {
+			sqliteExec(t, storage, `INSERT INTO provider_sessions(thread_id,snapshot_json,updated_at) VALUES(?,?,?)`, chat, `{"provider":"codex","resumeCursor":{"provider":"codex","threadId":"native-`+chat+`"}}`, chatNow())
+			host.markLoaded("native-"+chat, func() { released.Store(true) }, "", browserToolSource{}, "", "", "")
+		}
+		agent, other := &quietProcess{}, &quietProcess{}
+		service.providerProcesses.checkin(&pooledProcess{threadID: "agent", process: agent}, time.Hour)
+		service.providerProcesses.checkin(&pooledProcess{threadID: "other", process: other}, time.Hour)
+
+		if _, err := service.Manage(t.Context(), c.ChatManageInput{ThreadID: "main", Action: action}); err != nil {
+			t.Fatal(err)
+		}
+		for deadline := time.Now().Add(10 * time.Second); !agent.closed.Load() || !agentThread.Load(); time.Sleep(10 * time.Millisecond) {
+			if time.Now().After(deadline) {
+				t.Fatalf("%s: the process ended: %v, the Codex thread was unloaded: %v", action, agent.closed.Load(), agentThread.Load())
+			}
+		}
+		if other.closed.Load() || otherThread.Load() {
+			t.Fatalf("%s ended what an unrelated Chat keeps", action)
+		}
+	}
+}
+
 // An app-server serving many Chats unloads the threads they stopped using.
 // Unloading one while its Turn runs would cut that Turn off, and keeping its
 // MCP bindings after it is gone would leave Hearth's proxy open to nobody's
@@ -2191,7 +2252,7 @@ done
 		return ok
 	}
 
-	host.markLoaded("thread", func() {}, rollout, browserToolSource{}, "", "", "")
+	host.markLoaded("thread", func() {}, rollout, browserToolSource{}, hearthmateRevision(host.skills, host.mcp, ""), "", "")
 	write(rollout, "{\"hearth\":\"turn\"}\n")
 	host.settle("thread")
 	if !loaded() {
@@ -2212,7 +2273,7 @@ done
 	if loaded() {
 		t.Fatal("the next Turn would continue from history another client has moved past")
 	}
-	host.markLoaded("thread", func() {}, rollout, browserToolSource{}, "", "", "")
+	host.markLoaded("thread", func() {}, rollout, browserToolSource{}, hearthmateRevision(host.skills, host.mcp, ""), "", "")
 	// Codex trusting another Chat's new Worktree changes no thread's settings.
 	write(settings, "[projects.\"/elsewhere\"]\ntrust_level = \"trusted\"\n")
 	if !loaded() {
