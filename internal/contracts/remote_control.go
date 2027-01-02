@@ -22,6 +22,10 @@ const (
 // RemoteControlChanged tells that RemoteControlState is another one.
 const RemoteControlChanged = "remoteControl.changed"
 
+// HostProvidersChanged tells a paired phone that provider.list answers something
+// else now. Only phones get it, other computers wait for the answer instead.
+const HostProvidersChanged = "provider.list.changed"
+
 // RemoteControlState is what the settings of remote control show.
 type RemoteControlState struct {
 	// Enabled lets the paired devices control this computer.

@@ -78,19 +78,30 @@ type remotePeer struct {
 	maxFileBytes int64
 }
 
-type remoteDeviceKey struct{}
+type remotePeerKey struct{}
 
 func (p remotePeer) context(ctx context.Context) context.Context {
 	if p.device == "" {
 		return ctx
 	}
-	return context.WithValue(ctx, remoteDeviceKey{}, p.device)
+	return context.WithValue(ctx, remotePeerKey{}, p)
 }
 
 // remoteDevice returns the paired computer that a request came from, if any.
 func remoteDevice(ctx context.Context) string {
-	device, _ := ctx.Value(remoteDeviceKey{}).(string)
-	return device
+	peer, _ := ctx.Value(remotePeerKey{}).(remotePeer)
+	return peer.device
+}
+
+// fromPhone reports a request of a paired phone.
+func fromPhone(ctx context.Context) bool {
+	peer, _ := ctx.Value(remotePeerKey{}).(remotePeer)
+	return peer.phone
+}
+
+// gets reports whether an event is meant for this device.
+func (p remotePeer) gets(event c.RuntimeEvent) bool {
+	return p.phone || event.Type != c.HostProvidersChanged
 }
 
 // refuse returns why a request may not run.
