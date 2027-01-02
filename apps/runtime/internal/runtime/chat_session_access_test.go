@@ -742,6 +742,59 @@ func TestOpenCode2TurnShowsRequestsOfItsOwnWork(t *testing.T) {
 	})
 }
 
+// A turn's changes are the user's record of what the agent did. The server compares from
+// the first message after the session was last idle, so a turn may only show that
+// comparison as its own if it began there.
+func TestOpenCode2TurnShowsOnlyItsOwnChanges(t *testing.T) {
+	t.Parallel()
+	if os.Getenv("HEARTH_RUN_NATIVE_RUNTIME_TESTS") != "1" {
+		t.Skip("opt-in loopback Provider protocol check")
+	}
+	for name, scenario := range map[string]struct {
+		before string // The transcript before the turn, newest first.
+		shown  int
+	}{
+		"first message":              {"", 1},
+		"after an idle session":      {`,{"id":"msg_switch","type":"model-switched"},{"id":"msg_idle","type":"idle"},{"id":"msg_old","type":"user"}`, 1},
+		"session from 1.x":           {`,{"id":"msg_reply","type":"assistant"},{"id":"msg_old","type":"user"}`, 0},
+		"run of another client":      {`,{"id":"msg_other","type":"user"},{"id":"msg_idle","type":"idle"}`, 0},
+		"session from 1.x, switched": {`,{"id":"msg_switch","type":"model-switched"},{"id":"msg_old","type":"user"}`, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newOpenCode2Fixture(t)
+			f.set("/api/session/ses_fixture/diff", `[{"file":"pulled.txt","patch":"@@ -0,0 +1 @@\n+pulled\n","additions":1,"deletions":0,"status":"added"}]`)
+			f.prompted = func(id string) bool {
+				f.set("/api/session/ses_fixture/message", fmt.Sprintf(`[{"id":"msg_end","type":"idle","outcome":"succeeded"},{"id":%q,"type":"user"}%s]`, id, scenario.before))
+				f.event("session.execution.started", `{"sessionID":"ses_fixture"}`)
+				f.event("session.inbox.delivered", fmt.Sprintf(`{"sessionID":"ses_fixture","inboxID":%q}`, id))
+				f.event("session.execution.succeeded", `{"sessionID":"ses_fixture"}`)
+				return true
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
+			defer cancel()
+			p := openCode2TurnFixture(t, f)
+			p.execution.turnRoot = p.worktree
+			if err := p.runOpenCode(ctx); !errors.Is(err, errChatTurnComplete) {
+				t.Fatal(err)
+			}
+			snapshot, err := p.service.storage.ReadChatSnapshot("chat", 10, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			shown := 0
+			for _, activity := range snapshot.Activities {
+				if activity.IsTurnDiff() {
+					shown++
+				}
+			}
+			if !f.called("GET /api/session/ses_fixture/diff") || shown != scenario.shown {
+				t.Fatalf("%d cards of changes, want %d", shown, scenario.shown)
+			}
+		})
+	}
+}
+
 // A version that could not be read says nothing about the server or the CLI.
 // Taking it for an old one refuses a working installation, or starts 2.x with
 // what only 1.x understands.

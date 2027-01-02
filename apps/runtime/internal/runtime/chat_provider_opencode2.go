@@ -921,7 +921,8 @@ func (t *openCode2Turn) settle(ctx context.Context, outcome string, failure any)
 	return true, t.p.complete("completed")
 }
 
-// diff shows what the turn changed on disk, all of its messages included.
+// diff shows what the turn changed on disk, all of its messages included, if the server
+// compares only this turn.
 func (t *openCode2Turn) diff(ctx context.Context) error {
 	if t.outbound == "" {
 		return nil
@@ -932,8 +933,30 @@ func (t *openCode2Turn) diff(ctx context.Context) error {
 	if err != nil || len(rows) == 0 {
 		return nil // The edits are known from the tools without it.
 	}
+	if own, err := t.opensRange(ctx); err != nil || !own {
+		return nil // Changes from before the turn would show as its own.
+	}
 	files, _ := openCodeNetFiles(map[string]any{"summary": map[string]any{"diffs": rows}})
 	return t.p.emit("provider.turnDiff", map[string]any{"files": files}, "")
+}
+
+// opensRange tells whether the server's comparison begins with this turn. It begins with
+// the first message after the session was last idle. That can be an older one: a session
+// from 1.x has no idle entries, and another client may have begun the run.
+func (t *openCode2Turn) opensRange(ctx context.Context) (bool, error) {
+	reached := false
+	rows, before, err := openCode2MessagesUntil(ctx, t.conn.request, t.session, func(row openCode2Message) bool {
+		if row["id"] == t.outbound {
+			reached = true
+			return false
+		}
+		return reached && (row["type"] == "user" || row["type"] == "idle")
+	})
+	if err != nil || !reached {
+		return false, err
+	}
+	// Without such an entry, this is the session's first message.
+	return !before || rows[0]["type"] == "idle", nil
 }
 
 func (t *openCode2Turn) retry(status map[string]any) error {

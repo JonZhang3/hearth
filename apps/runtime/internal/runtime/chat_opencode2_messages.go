@@ -20,6 +20,12 @@ type openCode2Message = map[string]any
 // from stops the read at that message, which is then the first one returned.
 // found tells whether the transcript has it.
 func openCode2Messages(ctx context.Context, request openCodeRequest, session, from string) (rows []openCode2Message, found bool, err error) {
+	return openCode2MessagesUntil(ctx, request, session, func(row openCode2Message) bool { return from != "" && row["id"] == from })
+}
+
+// openCode2MessagesUntil reads a transcript from its end back to the message where stop,
+// which gets each once, tells to end. The rows are oldest first.
+func openCode2MessagesUntil(ctx context.Context, request openCodeRequest, session string, stop func(openCode2Message) bool) (rows []openCode2Message, found bool, err error) {
 	if !validOpenCodeID(session) {
 		return nil, false, errors.New("Invalid OpenCode session identity")
 	}
@@ -35,7 +41,7 @@ func openCode2Messages(ctx context.Context, request openCodeRequest, session, fr
 		}
 		for _, row := range page.Data {
 			rows = append(rows, row)
-			if from != "" && row["id"] == from {
+			if stop(row) {
 				slices.Reverse(rows)
 				return rows, true, nil
 			}
