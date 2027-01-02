@@ -91,14 +91,14 @@ func testPairedComputers(t *testing.T, config string, interrupt func(ctx context
 		}
 	}
 
-	if _, err := studio.StartPairing(ctx); err == nil {
+	if _, err := studio.StartPairing(ctx, false); err == nil {
 		t.Fatal("paired although remote control is off")
 	}
 	enabled := true
 	if _, err := studio.UpdateRemoteControl(ctx, c.RemoteControlUpdate{Enabled: &enabled}); err != nil {
 		t.Fatal(err)
 	}
-	state, err := studio.StartPairing(ctx)
+	state, err := studio.StartPairing(ctx, false)
 	if err != nil || state.Pairing == nil {
 		t.Fatal(state.Pairing, err)
 	}

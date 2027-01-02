@@ -50,6 +50,24 @@ var logoTree = func() svgNode {
 	}
 	return n
 }()
+
+// Flame returns the outline of the still logo as SVG paths, and the box they are
+// drawn in: its left and top edge, width and height.
+func Flame() (box [4]float64, paths []string) {
+	for i, field := range strings.Fields(logoTree.attr("viewBox")) {
+		box[i], _ = strconv.ParseFloat(field, 64) // The file is our own.
+	}
+	for _, group := range logoTree.Children {
+		if group.attr("class") != "flm-static" {
+			continue
+		}
+		for _, path := range group.Children {
+			paths = append(paths, path.attr("d"))
+		}
+	}
+	return box, paths
+}
+
 var svgNumbers = regexp.MustCompile(`[-+]?(?:\d*\.\d+|\d+\.?\d*)(?:[eE][-+]?\d+)?`)
 
 type motionValues struct {

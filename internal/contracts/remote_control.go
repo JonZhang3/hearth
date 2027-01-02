@@ -43,24 +43,39 @@ type RemoteControlState struct {
 
 // RemoteControlDevice may control this computer.
 type RemoteControlDevice struct {
-	ID         string `json:"id"`
-	Name       string `json:"name"`
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	// Kind is what the device said it is when it was paired, see devicelink.Greeting.
+	Kind       string `json:"kind,omitempty"`
 	PairedAt   string `json:"pairedAt"`
 	LastSeenAt string `json:"lastSeenAt,omitempty"`
 	Connected  bool   `json:"connected"`
 }
 
-// RemoteControlPairing first shows Code, and once a device used it, who that is
-// and the number to compare.
+// RemoteControlPairing first shows Code or QR, and once a device used it, who that
+// is and the number to compare.
 type RemoteControlPairing struct {
-	Code      string `json:"code"`
+	// Code is for a person to type, and empty with QR.
+	Code string `json:"code"`
+	// QR is the text of a QR code for a phone. The phone knows from it that this is
+	// the right computer, so nobody has to compare Number then. It only names the
+	// device in RemoteControlAnswer.
+	QR        string `json:"qr,omitempty"`
 	ExpiresAt string `json:"expiresAt"`
 	// Address is for a device that does not find this computer by itself.
 	Address string `json:"address,omitempty"`
 	Device  string `json:"device,omitempty"`
-	Number  string `json:"number,omitempty"`
+	// Kind is what the device said it is, see devicelink.Greeting.
+	Kind   string `json:"kind,omitempty"`
+	Number string `json:"number,omitempty"`
 	// Ended tells that the code is used up or has expired without a device.
 	Ended bool `json:"ended,omitempty"`
+}
+
+// RemoteControlStartPairing asks for a QR code if Scan is set, and otherwise for a
+// code to type.
+type RemoteControlStartPairing struct {
+	Scan bool `json:"scan,omitempty"`
 }
 
 // RemoteControlJoining is the other side of RemoteControlPairing.

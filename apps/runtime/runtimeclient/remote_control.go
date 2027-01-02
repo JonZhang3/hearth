@@ -20,10 +20,11 @@ func (client *Client) UpdateRemoteControl(ctx context.Context, update c.RemoteCo
 	return state, err
 }
 
-// StartPairing makes a pairing code, which the returned state holds.
-func (client *Client) StartPairing(ctx context.Context) (c.RemoteControlState, error) {
+// StartPairing makes a pairing code, which the returned state holds: a QR code for
+// a phone if scan is set, and otherwise one to type.
+func (client *Client) StartPairing(ctx context.Context, scan bool) (c.RemoteControlState, error) {
 	var state c.RemoteControlState
-	err := client.Request(ctx, c.RemoteControlPairMethod, struct{}{}, &state)
+	err := client.Request(ctx, c.RemoteControlPairMethod, c.RemoteControlStartPairing{Scan: scan}, &state)
 	return state, err
 }
 

@@ -138,7 +138,11 @@ func (m *remoteControl) handle(ctx context.Context, request c.Request) (any, err
 		}
 		return m.service.State(), nil
 	case c.RemoteControlPairMethod:
-		if err := m.service.StartPairing(ctx); err != nil {
+		var input c.RemoteControlStartPairing
+		if err := decode(&input); err != nil {
+			return nil, err
+		}
+		if err := m.service.StartPairing(ctx, input.Scan); err != nil {
 			return nil, err
 		}
 		return m.service.State(), nil

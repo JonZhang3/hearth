@@ -3986,6 +3986,9 @@ func (t Translator) QuitTitle() string {
 func (t Translator) RemoteControlAccept() string {
 	return catalog.Format(t.Locale, "remoteControl.accept", map[string]any{})
 }
+func (t Translator) RemoteControlAcceptPhone() string {
+	return catalog.Format(t.Locale, "remoteControl.acceptPhone", map[string]any{})
+}
 func (t Translator) RemoteControlAddComputer() string {
 	return catalog.Format(t.Locale, "remoteControl.addComputer", map[string]any{})
 }
@@ -4016,8 +4019,17 @@ func (t Translator) RemoteControlAllowTitle(name string) string {
 func (t Translator) RemoteControlAllowWarning() string {
 	return catalog.Format(t.Locale, "remoteControl.allowWarning", map[string]any{})
 }
+func (t Translator) RemoteControlCannotScan() string {
+	return catalog.Format(t.Locale, "remoteControl.cannotScan", map[string]any{})
+}
+func (t Translator) RemoteControlCheckPhone() string {
+	return catalog.Format(t.Locale, "remoteControl.checkPhone", map[string]any{})
+}
 func (t Translator) RemoteControlCodeLabel() string {
 	return catalog.Format(t.Locale, "remoteControl.codeLabel", map[string]any{})
+}
+func (t Translator) RemoteControlComputer() string {
+	return catalog.Format(t.Locale, "remoteControl.computer", map[string]any{})
 }
 func (t Translator) RemoteControlComputers() string {
 	return catalog.Format(t.Locale, "remoteControl.computers", map[string]any{})
@@ -4030,6 +4042,9 @@ func (t Translator) RemoteControlDevices() string {
 }
 func (t Translator) RemoteControlDone() string {
 	return catalog.Format(t.Locale, "remoteControl.done", map[string]any{})
+}
+func (t Translator) RemoteControlEnterOnPhone(time string) string {
+	return catalog.Format(t.Locale, "remoteControl.enterOnPhone", map[string]any{"time": time})
 }
 func (t Translator) RemoteControlEnterThere(time string) string {
 	return catalog.Format(t.Locale, "remoteControl.enterThere", map[string]any{"time": time})
@@ -4082,8 +4097,14 @@ func (t Translator) RemoteControlOnline() string {
 func (t Translator) RemoteControlPair() string {
 	return catalog.Format(t.Locale, "remoteControl.pair", map[string]any{})
 }
+func (t Translator) RemoteControlPhone() string {
+	return catalog.Format(t.Locale, "remoteControl.phone", map[string]any{})
+}
 func (t Translator) RemoteControlProjectsOn(name string) string {
 	return catalog.Format(t.Locale, "remoteControl.projectsOn", map[string]any{"name": name})
+}
+func (t Translator) RemoteControlQrExpired() string {
+	return catalog.Format(t.Locale, "remoteControl.qrExpired", map[string]any{})
 }
 func (t Translator) RemoteControlRefuse() string {
 	return catalog.Format(t.Locale, "remoteControl.refuse", map[string]any{})
@@ -4099,6 +4120,12 @@ func (t Translator) RemoteControlRemoveTitle(name string) string {
 }
 func (t Translator) RemoteControlSameNumber() string {
 	return catalog.Format(t.Locale, "remoteControl.sameNumber", map[string]any{})
+}
+func (t Translator) RemoteControlScan() string {
+	return catalog.Format(t.Locale, "remoteControl.scan", map[string]any{})
+}
+func (t Translator) RemoteControlScanInstead() string {
+	return catalog.Format(t.Locale, "remoteControl.scanInstead", map[string]any{})
 }
 func (t Translator) RemoteControlUnreachable() string {
 	return catalog.Format(t.Locale, "remoteControl.unreachable", map[string]any{})
