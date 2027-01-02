@@ -962,6 +962,9 @@ func (service *ChatService) runTurn(ctx context.Context, execution *chatExecutio
 				case stopped:
 					go func() { execution.awaitStop(); subscription.Drain() }()
 				case !working:
+					if status == "completed" {
+						service.reportCodexAgents(execution, end.ended)
+					}
 					return service.projectCodex(execution, opened.Thread.ID, event)
 				case status != "completed":
 					// A Turn that failed must not go on working unseen.
@@ -985,6 +988,7 @@ func (service *ChatService) runTurn(ctx context.Context, execution *chatExecutio
 			if !end.answer {
 				return nil // The stop still ends what they ran in the background.
 			}
+			service.reportCodexAgents(execution, end.ended)
 			return service.projectCodex(execution, opened.Thread.ID, *end.take())
 		})
 		if held := end.take(); err == nil && held != nil && !failed.Load() && (!execution.stopped() || !errors.Is(session.Err(), codex.ErrTurnNotStopped)) {

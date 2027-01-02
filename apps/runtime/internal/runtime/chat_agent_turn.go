@@ -332,7 +332,7 @@ func (s *SQLiteStorage) settleAgentRecordLocked(parent, command string, child *c
 // agentResult is what a parent reads of a task its child finished.
 type agentResult struct {
 	Kind    string `json:"kind"`
-	AgentID string `json:"agentId"`
+	AgentID string `json:"agentId,omitempty"` // Empty for the Provider's own sub-agents.
 	Agent   string `json:"agent"`
 	Outcome string `json:"outcome"`
 	// Reason says why the child failed.
@@ -462,6 +462,10 @@ func (r *agentResult) trim(limit int) {
 		return
 	}
 	r.Report = firstBytes(r.Report, limit)
+	if r.AgentID == "" {
+		r.Rest = "The report goes on. Ask this agent for the rest if you need it."
+		return
+	}
 	r.Rest = "The report goes on. Read all of it with read_thread, passing agentId as threadId."
 }
 
