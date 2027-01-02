@@ -40,6 +40,9 @@ type ProviderInstanceConfig struct {
 	// AccountSwitching is how the instance moves between its accounts:
 	// manual, the default, or automatic when an account reaches its limit.
 	AccountSwitching string `json:"accountSwitching,omitempty"`
+	// Hearthmate is the ID of the role a launch is for, which gets the Skills of
+	// that role. Only the Runtime sets it, in its copy for one Chat.
+	Hearthmate string `json:"-"`
 }
 
 // Account switching modes of an instance.

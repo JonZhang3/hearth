@@ -23,7 +23,8 @@ import (
 // openCodeHostKey identifies a shared server. Which Skills it denies is fixed
 // at launch and can differ between Worktrees, so a different list needs a
 // server of its own. Turns on the previous one finish there undisturbed.
-type openCodeHostKey struct{ instance, storage, credentials, skills string }
+// A role with Skills of its own has its own servers too.
+type openCodeHostKey struct{ instance, storage, credentials, skills, hearthmate string }
 type openCodeHosts struct {
 	mu     sync.Mutex
 	hosts  map[openCodeHostKey]*openCodeHost
@@ -35,7 +36,7 @@ type openCodeHost struct {
 	cancel      context.CancelFunc
 	ready, done chan struct{}
 	fingerprint string
-	skills      string // The disabledRevision it started under.
+	skills      string // The launchRevision it started under.
 	projects    map[string]*openCodeProject
 	users       int
 	wasRevoked  bool
@@ -231,12 +232,12 @@ func (s *ChatService) acquireOpenCodeWorktree(ctx context.Context, cfg c.Provide
 	pool := &s.openCodeHosts
 	for {
 		binary := openCodeBinaryStamp(cfg.BinaryPath, home, env)
-		revision := s.skills.disabledRevision()
+		revision := s.skills.launchRevision(cfg.Hearthmate)
 		denied, err := s.skills.openCodeDenied(ctx, cfg, cwd, env)
 		if err != nil {
 			return openCodeConnection{}, nil, err
 		}
-		key.skills = denied.key()
+		key.skills, key.hearthmate = denied.key(), denied.hearthmate
 		auth, err := os.ReadFile(filepath.Join(key.storage, "auth.json"))
 		if err != nil && !os.IsNotExist(err) {
 			return openCodeConnection{}, nil, err

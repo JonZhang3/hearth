@@ -22,7 +22,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/JonZhang3/hearth/apps/runtime/internal/providers/codex"
 	c "github.com/JonZhang3/hearth/internal/contracts"
+	"github.com/google/uuid"
 	"github.com/klauspost/compress/zstd"
 )
 
@@ -1443,6 +1445,78 @@ func TestInstalledProvidersHideDisabledSkills(t *testing.T) {
 			}
 			if kind == "opencode" && strings.Contains(run(env), "parked") {
 				t.Fatal("the model was offered a removed Skill")
+			}
+
+			// A role's own Skills come along, in place of others of the same name.
+			folder, _ := hearthmateSkillRequests(t, service, service.skills.storage, home)
+			for path, text := range map[string]string{
+				filepath.Join(home, ".agents", "skills", "kept-skill"): "name: kept-skill\ndescription: for everyone",
+				filepath.Join(folder, "kept-skill"):                    "name: kept-skill\ndescription: for the mate",
+				filepath.Join(folder, "周报"):                            "name: 周报\ndescription: weekly",
+			} {
+				if err := os.MkdirAll(path, 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(path, "SKILL.md"), []byte("---\n"+text+"\n---\n"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			mate := mcpLaunch{cleanup: func() {}, openCode2: openCode2}
+			if err := service.skills.applyDisabled(t.Context(), c.ProviderInstanceConfig{Kind: kind, InstanceID: kind, BinaryPath: binary, Hearthmate: "mate"}, cwd, env, &mate); err != nil {
+				t.Fatal(err)
+			}
+			defer mate.cleanup()
+			own, others := "for the mate", "for everyone"
+			if kind == "codex" {
+				// It leaves out the descriptions for a model it does not know.
+				own, others = "hearthmates/mate/skills", "/.agents/skills`"
+				// Only a thread of the app-server brings them, beside others without.
+				settings := "model_provider=\"fixture\"\n[features]\nenable_request_compression=false\n[model_providers.fixture]\nname=\"fixture\"\nbase_url=" + mcpJSON(model.URL+"/v1") + "\nwire_api=\"responses\"\nrequest_max_retries=0\nstream_max_retries=0\n"
+				if err := os.WriteFile(filepath.Join(home, ".codex", "config.toml"), []byte(settings), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				service.resources = NewWorktreeResources()
+				t.Cleanup(service.shutdownCodexHosts)
+				chat := func(hearthmate string) string {
+					config := c.ProviderInstanceConfig{Kind: kind, InstanceID: kind, BinaryPath: binary, Hearthmate: hearthmate}
+					launch := codexHostLaunch{config: config, usageConfig: config, env: env, home: home}
+					host, err := service.acquireCodexHost(t.Context(), launch)
+					if err != nil {
+						t.Fatal(err)
+					}
+					defer host.release()
+					opened, err := service.openCodexThread(t.Context(), host, launch, c.ChatThread{ID: uuid.NewString()}, codex.ThreadOptions{CWD: cwd, RuntimeMode: "codex-default"})
+					if err != nil {
+						t.Fatal(err)
+					}
+					mu.Lock()
+					sent.Reset()
+					mu.Unlock()
+					if _, err := host.host.Client().StartTurn(t.Context(), codex.TurnOptions{ThreadID: opened.Thread.ID, RuntimeMode: "codex-default", Input: []codex.TurnInput{{Type: "text", Text: "hi"}}}); err != nil {
+						t.Fatal(err)
+					}
+					for deadline := time.Now().Add(30 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
+						mu.Lock()
+						text := sent.String()
+						mu.Unlock()
+						if strings.Contains(text, "kept-skill") {
+							return text
+						}
+					}
+					t.Fatal("Codex did not offer its Skills")
+					return ""
+				}
+				offered = chat("mate")
+				if other := chat(""); strings.Contains(other, own) || !strings.Contains(other, others) {
+					t.Error("another Chat was offered the role's Skills")
+				}
+			} else {
+				offered = run(env, mate.arguments...)
+			}
+			for text, want := range map[string]bool{own: true, "周报": true, others: false, "plugin-skill": true} {
+				if strings.Contains(offered, text) != want {
+					t.Errorf("the role was offered %q: %v", text, !want)
+				}
 			}
 		})
 	}

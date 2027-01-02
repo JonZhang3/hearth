@@ -48,7 +48,7 @@ type mcpLaunch struct {
 	role          string // What roleInstructions gives for the Chat.
 	context       string // What agentContext gives for the Chat.
 	browserSource browserToolSource
-	skills        string // The disabledRevision it applies.
+	skills        string // The launchRevision it applies.
 	openCode2     bool   // The CLI to launch is OpenCode 2.
 	managed       []string
 	// services are those of the plugins whose tools it gets, and replaced the

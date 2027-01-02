@@ -149,12 +149,16 @@ hearthmates/<编号>/
   profile.toml       name、use_for、model、avatar（预设头像）、order（在列表里的位置）
   instructions.md    工作要求，没有时不存在
   avatar.png         上传的头像，256×256，使用预设头像时不存在
+  skills/<名称>/      只有这个伙伴使用的 Skill，格式和其他 Skills 一样，内有 SKILL.md
+  .skill-lock.json   从 Git 仓库添加的 Skills 的来源，格式和 ~/.agents/.skill-lock.json 一样，用来检查更新
+  .claude-code/      Hearth 为 Claude Code 生成，随时可以删除
 ```
 
 - 编号就是文件夹的名字，改名称不会改变它。复制出来的文件夹是另一个伙伴，要换一个名称才能使用。
 - 文件可以手动修改，读取时机和 `config.toml` 相同。某个文件夹读不了时，只有这个伙伴不能用，原因显示在设置页，其他伙伴照常使用和保存。
 - 旧版本写在 `agent_models` 里的伙伴在启动时移入文件夹。移动前把原文件另存为 `config.before-hearthmates.toml`，最后才从 `config.toml` 里删除；中途失败时，下次启动再做一次。
 - 删除伙伴时，文件夹移到系统废纸篓；做不到时移到 `hearthmates/.deleted`。
+- 伙伴的 Skills 只在启动它的智能体时传入，不写进智能体自己的目录；全局的 Skills、插件仍然可用，同名时用伙伴自己的。修改从下一条消息起生效。从链接或文件夹添加时只复制文件，不运行其中的任何命令。侧边聊天、伙伴再创建的聊天和 SSH 主机不使用它们，远程设备不能修改它们。
 - `agent-avatars/owners.json` 记录每个伙伴现在的头像，已删除的伙伴保留最后一个。聊天按编号从这里取头像；旧聊天里只有名称，按伙伴获得编号时的名称查找。
 
 ### 3.3 读取

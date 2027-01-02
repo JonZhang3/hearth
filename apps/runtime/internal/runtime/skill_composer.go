@@ -22,8 +22,21 @@ func (s *SkillCatalog) composerSkills(parent context.Context, cfg c.ProviderInst
 	defer cancel()
 	found, err := discoverSkillsInEnvironment(ctx, cfg, s.home, cwd, s.environment(), env, true, true)
 	found = append(found, s.services.composerSkills(ctx, cfg.Kind, found)...)
-	if cfg.Kind == "pi" {
+	// The role's own come first, in place of others with the same name.
+	own := s.hearthmateSkills(ctx, cfg.Hearthmate)
+	replaced := func(item discoveredSkill) bool { return !item.command && ownsSkill(own, item.name) }
+	found = slices.DeleteFunc(found, replaced)
+	switch cfg.Kind {
+	case "pi":
+		for _, skill := range own {
+			skill.native, skill.invocation = true, "skill:"+skill.name
+			found = append(found, skill)
+		}
 		return found, err
+	case "claude", "opencode":
+		// They list the role's themselves.
+	default:
+		found = append(slices.Clone(own), found...)
 	}
 	authoritative := map[string]bool{}
 	for _, item := range found {
@@ -33,7 +46,7 @@ func (s *SkillCatalog) composerSkills(parent context.Context, cfg c.ProviderInst
 	}
 	fallback := scanSkillRoot(ctx, skillRoot{filepath.Join(cwd, ".agents", "skills"), "project", ""})
 	fallback = append(fallback, scanSkillRoot(ctx, skillRoot{filepath.Join(s.home, ".agents", "skills"), "personal", ""})...)
-	fallback = slices.DeleteFunc(fallback, func(item discoveredSkill) bool { return authoritative[skillPath(item.path)] })
+	fallback = slices.DeleteFunc(fallback, func(item discoveredSkill) bool { return authoritative[skillPath(item.path)] || replaced(item) })
 	if len(fallback) > 0 {
 		err = nil
 	}
@@ -67,11 +80,13 @@ func (s *SkillCatalog) composerResources(ctx context.Context, request c.Request,
 	}
 	cfg := configs[i]
 	var requested **string
+	hearthmate := ""
 	if input.ThreadID != "" {
 		snap, err := s.storage.ReadChatSnapshot(input.ThreadID, 1, nil)
 		if err != nil {
 			return nil, err
 		}
+		hearthmate = s.hearthmateOf(snap.Thread)
 		if snap.Thread.WorktreeID != worktree.ID || snap.Thread.ProviderInstanceID == nil || *snap.Thread.ProviderInstanceID != cfg.InstanceID {
 			return nil, errors.New("Composer resource owner changed")
 		}
@@ -95,10 +110,15 @@ func (s *SkillCatalog) composerResources(ctx context.Context, request c.Request,
 	if err != nil {
 		return nil, err
 	}
+	cfg.Hearthmate = hearthmate
 	return s.composerResourcesFor(ctx, cfg, worktree.Path, env, nil)
 }
 
-type composerSkillSource struct{ template, path string }
+type composerSkillSource struct {
+	template, path string
+	// own is set for a Skill of the role that the Chat works as.
+	own bool
+}
 
 func (s *SkillCatalog) composerResourcesFor(ctx context.Context, cfg c.ProviderInstanceConfig, cwd string, env map[string]string, sources map[string]composerSkillSource) ([]c.ChatResource, error) {
 	resources := []c.ChatResource{}
@@ -166,7 +186,7 @@ func (s *SkillCatalog) composerResourcesFor(ctx context.Context, cfg c.ProviderI
 		if skill.native {
 			resource.Execution, resource.Invocation = "native", skill.invocation
 			if cfg.Kind == "pi" && sources != nil {
-				sources[skill.invocation] = composerSkillSource{path: path}
+				sources[skill.invocation] = composerSkillSource{path: path, own: skill.own}
 			}
 		}
 		resources = append(resources, resource)
@@ -312,7 +332,8 @@ func (s *SkillCatalog) resolveComposerInvocation(ctx context.Context, cfg c.Prov
 	if err != nil {
 		return "", "", err
 	}
-	if command == "" && len(native) == 1 && native[0] == leading && expanded == prompt {
+	// Pi may have another Skill by the name of one of the role's.
+	if command == "" && len(native) == 1 && native[0] == leading && expanded == prompt && !sources[leading].own {
 		command = leading
 	}
 	if command != "" {

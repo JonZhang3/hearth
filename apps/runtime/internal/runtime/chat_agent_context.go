@@ -31,7 +31,7 @@ const (
 	// noContext is the identity of a context that has nothing in it.
 	noContext = "none"
 	// contextGone takes back an earlier context when nothing is left of it.
-	contextGone = contextOpen + "\n<instructions>Nothing from the Hearth app applies any more: no list of project folders or agent models, and no main chat.</instructions>\n" + contextClose
+	contextGone = contextOpen + "\n<instructions>Nothing from the Hearth app applies any more: no list of project folders, agent models or skills, and no main chat.</instructions>\n" + contextClose
 )
 
 // keepsInstructions names the kinds of Providers whose sessions keep the system
@@ -69,26 +69,31 @@ func roleInstructions(thread c.ChatThread) string {
 		thread.Profile.Instructions + "\n</hearth_mate>"
 }
 
-// agentContext is what the agent of a Chat, of a Provider of this kind, is told about
-// the Project's folders, the models for certain work and the Chat that gives it its tasks,
-// or in a side chat about the main one. It is empty if there is nothing to tell.
-func (service *ChatService) agentContext(kind string, thread c.ChatThread, cwd string) (string, error) {
+// agentContext is what the agent of a Chat, launched with config and env, is told about
+// the Project's folders, the models for certain work, the Chat that gives it its tasks and
+// the Skills it can't load by itself, or in a side chat about the main one. It is empty if
+// there is nothing to tell.
+func (service *ChatService) agentContext(ctx context.Context, config c.ProviderInstanceConfig, env map[string]string, thread c.ChatThread, cwd string) (string, error) {
 	if thread.IsSideChat() {
 		return sideContext(thread, true), nil
 	}
 	if thread.ProviderInstanceID == nil {
 		return "", nil
 	}
-	folders, err := service.folderContext(kind, thread, cwd)
+	folders, err := service.folderContext(config.Kind, thread, cwd)
 	if err != nil {
 		return "", err
 	}
 	models, err := service.modelContext(thread)
-	main := mainChatContext(thread)
-	if err != nil || folders == "" && models == "" && main == "" {
+	if err != nil {
 		return "", err
 	}
-	return joinInstructions(contextOpen+"\n<instructions>From the Hearth app and the user's settings. This replaces any earlier hearth_context.</instructions>", folders, models, main, contextClose), nil
+	skills, err := service.skillContext(ctx, config, env, thread, cwd)
+	main := mainChatContext(thread)
+	if err != nil || folders == "" && models == "" && skills == "" && main == "" {
+		return "", err
+	}
+	return joinInstructions(contextOpen+"\n<instructions>From the Hearth app and the user's settings. This replaces any earlier hearth_context.</instructions>", folders, models, skills, main, contextClose), nil
 }
 
 // mainChatContext tells a child where its tasks come from. It is empty for any other Chat,

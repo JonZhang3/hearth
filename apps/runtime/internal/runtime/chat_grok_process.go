@@ -291,7 +291,7 @@ func (service *ChatService) grokLaunchFingerprint(config c.ProviderInstanceConfi
 	for _, dir := range openCodeProjectDirs(cwd) {
 		files = append(files, filepath.Join(dir, ".grok", "config.toml"), filepath.Join(dir, ".mcp.json"))
 	}
-	return service.providerLaunchFingerprint(config, cwd, env, files...) + ":" + service.skills.disabledRevision()
+	return service.providerLaunchFingerprint(config, cwd, env, files...) + ":" + service.skills.launchRevision(config.Hearthmate)
 }
 
 // grokArguments start Grok's agent. The user's own arguments are options of it. It

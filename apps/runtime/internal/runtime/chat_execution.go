@@ -156,6 +156,9 @@ type chatNativeSession struct {
 	// Diverged marks a past session that holds messages the Chat has taken back,
 	// so the Chat can't go on with it.
 	Diverged bool `json:"diverged,omitempty"`
+	// SkillsFolder is the folder with a role's Skills that a Codex thread began
+	// with. Codex keeps it with the thread and can't add one later.
+	SkillsFolder string `json:"skillsFolder,omitempty"`
 	// Moved is set when the Worktree's folder moved and the Provider still has
 	// the session at the old place, until bringMovedSession brings it along.
 	Moved        bool   `json:"moved,omitempty"`
@@ -588,6 +591,7 @@ func (service *ChatService) chatLaunchEnvironment(thread c.ChatThread, config c.
 		env["PI_CODING_AGENT_DIR"] = providerPiAgentDir(config, home, cwd)
 	}
 	setPiAccountSessions(env, overrides, cwd)
+	config.Hearthmate = service.skills.hearthmateOf(thread)
 
 	return config, env, home, nil
 }
@@ -854,7 +858,7 @@ func (service *ChatService) runTurn(ctx context.Context, execution *chatExecutio
 		finish(err)
 		return
 	}
-	learned, err := service.agentContext(config.Kind, thread, worktree.Path)
+	learned, err := service.agentContext(ctx, *config, env, thread, worktree.Path)
 	news := ""
 	if err == nil && resume != "" {
 		news, err = service.contextNews(ctx, thread.ID, config.InstanceID, learned)
@@ -870,6 +874,9 @@ func (service *ChatService) runTurn(ctx context.Context, execution *chatExecutio
 		native = &chatNativeSession{ThreadID: thread.ID, ProviderInstanceID: config.InstanceID, Provider: "codex", ProviderAccountID: thread.ProviderAccountID, CWD: worktree.Path, RuntimeMode: thread.RuntimeMode, CreatedAt: chatNow()}
 	}
 	native.HandoffPending = !handoff.empty() || native.HandoffAdded
+	if resume == "" {
+		native.SkillsFolder = opened.SkillsFolder
+	}
 	native.NativeSessionID = opened.Thread.ID
 	native.Status = "ready"
 	native.ModelSelection = selection

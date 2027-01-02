@@ -85,7 +85,7 @@ func (service *ChatService) antigravityLaunchFingerprint(config c.ProviderInstan
 		active, _ := service.accounts.ActiveAccountID(config.InstanceID)
 		account = rotationKey(active)
 	}
-	return service.providerLaunchFingerprint(config, cwd, env, files...) + ":" + service.skills.disabledRevision() + ":" + account + ":" + service.foldersRevision(worktree, cwd)
+	return service.providerLaunchFingerprint(config, cwd, env, files...) + ":" + service.skills.launchRevision(config.Hearthmate) + ":" + account + ":" + service.foldersRevision(worktree, cwd)
 }
 
 // startAntigravityProcess launches Antigravity and opens a session, if given one.

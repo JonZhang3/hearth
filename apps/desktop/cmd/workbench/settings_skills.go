@@ -1074,27 +1074,7 @@ func (d *desktop) openSkillPath(id string, reveal bool) {
 		var target struct{ AbsolutePath string }
 		err := d.client.Request(context.Background(), "provider.skills.resolveNativeTarget", map[string]string{"skillId": id}, &target)
 		if err == nil {
-			path := target.AbsolutePath
-			switch runtime.GOOS {
-			case "darwin":
-				args := []string{path}
-				if reveal {
-					args = []string{"-R", path}
-				}
-				err = exec.Command("/usr/bin/open", args...).Run()
-			case "windows":
-				if reveal {
-					err = exec.Command("explorer.exe", "/select,"+path).Run()
-				} else {
-					err = exec.Command("explorer.exe", path).Run()
-				}
-			default:
-				if reveal {
-					err = exec.Command("xdg-open", filepath.Dir(path)).Run()
-				} else {
-					err = exec.Command("xdg-open", path).Run()
-				}
-			}
+			err = openNativePath(target.AbsolutePath, reveal)
 			if err != nil {
 				label := openError
 				if reveal {
@@ -1110,4 +1090,25 @@ func (d *desktop) openSkillPath(id string, reveal bool) {
 			}
 		})
 	}()
+}
+
+// openNativePath opens a file or folder in the system's application for it, or shows
+// it in the file manager.
+func openNativePath(path string, reveal bool) error {
+	switch runtime.GOOS {
+	case "darwin":
+		if reveal {
+			return exec.Command("/usr/bin/open", "-R", path).Run()
+		}
+		return exec.Command("/usr/bin/open", path).Run()
+	case "windows":
+		if reveal {
+			path = "/select," + path
+		}
+		return exec.Command("explorer.exe", path).Run()
+	}
+	if reveal {
+		path = filepath.Dir(path)
+	}
+	return exec.Command("xdg-open", path).Run()
 }

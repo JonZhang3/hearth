@@ -170,7 +170,11 @@ func (s *ChatService) prepareNamedAgentLaunch(ctx context.Context, cfg c.Provide
 	}
 	offersBrowser := s.offersBrowser(thread)
 	launch.role = roleInstructions(thread)
-	if launch.context, err = s.agentContext(cfg.Kind, thread, cwd); err != nil {
+	if !side {
+		// The context has them, which an earlier session is told of when they change.
+		launch.rules = nil
+	}
+	if launch.context, err = s.agentContext(ctx, cfg, env, thread, cwd); err != nil {
 		launch.cleanup()
 		return launch, err
 	}
