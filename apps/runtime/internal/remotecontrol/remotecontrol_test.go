@@ -269,6 +269,8 @@ func TestPairControlAndRemove(t *testing.T) {
 }
 
 func TestPairingCodeWorksOnce(t *testing.T) {
+	// A Hearth that runs on this computer could answer otherwise.
+	ownSearches(t)
 	relay := relayForTest(t)
 	files := t.TempDir()
 	laptop, studio := openComputer(t, relay, filepath.Join(files, "laptop.json"), "Laptop"), openComputer(t, relay, filepath.Join(files, "studio.json"), "Studio")
