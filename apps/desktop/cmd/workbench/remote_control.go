@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"log"
 	"runtime"
 	"slices"
 	"strconv"
@@ -12,8 +13,10 @@ import (
 
 	"github.com/JonZhang3/hearth/apps/desktop/internal/i18n"
 	"github.com/JonZhang3/hearth/apps/desktop/internal/icons"
+	"github.com/JonZhang3/hearth/apps/desktop/internal/qrcode"
 	u "github.com/JonZhang3/hearth/apps/desktop/internal/ui"
 	c "github.com/JonZhang3/hearth/internal/contracts"
+	"github.com/JonZhang3/hearth/shared/devicelink"
 	"github.com/egoist/mygo"
 	intl "github.com/egoist/mygo/i18n"
 	n "github.com/egoist/mygo/ui"
@@ -34,6 +37,13 @@ type remoteControlView struct {
 type remotePairingDialog struct {
 	open, busy bool
 	dialog     u.DialogState
+	// device is what connects: pairPhone, also if empty, or pairComputer.
+	device string
+	// typing shows a phone that cannot scan a code to type.
+	typing bool
+	// picture is the QR code of pictured, drawn once.
+	picture  *n.SVG
+	pictured string
 	// shown is the last pairing, which stays visible while the dialog leaves.
 	shown   *c.RemoteControlPairing
 	failure i18n.UserMessage
@@ -57,6 +67,12 @@ type remoteJoinDialog struct {
 	// config. Without it, the dialog offers to add a Project.
 	added func(c.SSHTarget)
 }
+
+// The devices that the dialog offers, in this order. A phone scans a QR code.
+const (
+	pairPhone    = "phone"
+	pairComputer = "computer"
+)
 
 // The ways to add a computer, in the order in which the dialog offers them.
 const (
@@ -226,7 +242,7 @@ func (d *desktop) remoteControlPage(ctx *n.Context, width float32) {
 			} else if device.LastSeenAt != "" {
 				status = tr.RemoteControlLastConnected(d.remoteTime(device.LastSeenAt))
 			}
-			d.remoteRow(ctx.Key(device.ID), "ComputerIcon", device.Name, status, color, "", func() {
+			d.remoteRow(ctx.Key(device.ID), remoteDeviceIcon(device.Kind), device.Name, status, color, "", func() {
 				if d.settingButton(ctx, u.ButtonOptions{Label: tr.SshRemove(), Variant: u.ButtonOutline, Size: "sm", Disabled: s.removalBusy}).Clicked() {
 					d.askRemoteRemoval(remoteRemoval{id: device.ID, name: device.Name})
 				}
@@ -417,10 +433,10 @@ func (d *desktop) startRemotePairing() {
 		return
 	}
 	if !p.open {
-		*p = remotePairingDialog{open: true}
+		*p = remotePairingDialog{open: true, device: pairPhone}
 	}
 	p.busy, p.failure, p.shown = true, i18n.UserMessage{}, nil
-	enabled := d.remote.state.Enabled
+	enabled, scan := d.remote.state.Enabled, p.device == pairPhone && !p.typing
 	go func() {
 		var state c.RemoteControlState
 		var err error
@@ -429,7 +445,7 @@ func (d *desktop) startRemotePairing() {
 			_, err = d.client.UpdateRemoteControl(context.Background(), c.RemoteControlUpdate{Enabled: &allow})
 		}
 		if err == nil {
-			state, err = d.client.StartPairing(context.Background())
+			state, err = d.client.StartPairing(context.Background(), scan)
 		}
 		mygo.RunOnMain(func() {
 			p.busy = false
@@ -518,18 +534,29 @@ func (d *desktop) remoteControlDialogs(ctx *n.Context) {
 	d.remoteJoinDialog(ctx.Key("join"))
 }
 
-// remoteDialogBody keeps one size through all steps of a pairing.
-const remoteDialogBody, remoteDialogWidth float32 = 190, 440
+const (
+	// remoteDialogBody and, with the QR code, remotePairingBody keep one size
+	// through all steps of a pairing.
+	remoteDialogBody, remotePairingBody float32 = 190, 350
+	remoteDialogWidth                   float32 = 440
+	// remoteQRSize makes the modules large enough to scan from half a meter.
+	remoteQRSize float32 = 250
+	// remoteQRMargin is white ground around it, which shows in a dark theme.
+	remoteQRMargin float32 = 6
+)
 
-// remoteStep draws a step of a pairing: its title, the content in the middle, and
-// buttons that share the width.
-func (d *desktop) remoteStep(ctx *n.Context, title, description string, content, buttons func()) {
+// expiredOnWhite is the red of the light theme, as the ground is white in every one.
+var expiredOnWhite = n.RGB(0xb9, 0x1c, 0x1c)
+
+// remoteStep draws a step of a pairing: its title, the content in the middle at a
+// fixed height, and buttons that share the width.
+func (d *desktop) remoteStep(ctx *n.Context, title, description string, height float32, content, buttons func()) {
 	t := d.theme
 	n.Column(ctx).FillWidth().Gap(8).Padding(8, 0, 0, 0).AlignItems(n.Center).Children(func() {
 		t.DialogTitle(ctx, title).Wrap().TextAlign(n.Center)
 		t.DialogDescription(ctx, description).Wrap().TextAlign(n.Center).MinHeight(t.UIFontSize * 1.5)
 	})
-	n.Column(ctx).FillWidth().Height(remoteDialogBody).Gap(16).AlignItems(n.Center).Justify(n.Center).Children(content)
+	n.Column(ctx).FillWidth().Height(height).Gap(16).AlignItems(n.Center).Justify(n.Center).Children(content)
 	n.Row(ctx).FillWidth().Gap(8).Children(buttons)
 }
 
@@ -537,6 +564,7 @@ func (d *desktop) remoteStepButton(ctx *n.Context, options u.ButtonOptions) bool
 	return d.theme.Button(ctx.Key(options.Label), options).Grow(1).Width(0).Clicked()
 }
 
+// remotePairingDialog shows a code, and asks about the device that used it.
 func (d *desktop) remotePairingDialog(ctx *n.Context) {
 	p, t, tr := &d.remote.pairing, d.theme, d.tr
 	asking := p.shown != nil && p.shown.Number != ""
@@ -545,75 +573,162 @@ func (d *desktop) remotePairingDialog(ctx *n.Context) {
 		title, description = tr.RemoteControlAllowTitle(p.shown.Device), tr.RemoteControlAllowWarning()
 	}
 	was := p.open
-	t.DialogContent(ctx, &p.dialog, &p.open, u.DialogOptions{Title: title, Description: description, Width: remoteDialogWidth, HideCloseButton: true, AllowDismiss: func(reason u.DialogDismissReason) bool {
+	t.DialogContent(ctx, &p.dialog, &p.open, u.DialogOptions{Title: title, Description: description, Width: remoteDialogWidth, HideCloseButton: true, Scrollable: true, AllowDismiss: func(reason u.DialogDismissReason) bool {
 		// A click beside the dialog is no answer.
 		return reason != u.DialogOutside
 	}}, func(n.Element) {
 		if asking {
-			d.remoteStep(ctx.Key("asking"), title, description, func() {
-				d.remoteComputers(ctx, p.shown.Device, d.remote.state.Name, false, false)
-				d.remoteNumber(ctx, p.shown.Number)
-				if p.failure.Text != "" {
-					d.failureNotice(ctx, "", p.failure)
-				}
-			}, func() {
-				if d.remoteStepButton(ctx, u.ButtonOptions{Label: tr.RemoteControlRefuse(), Variant: u.ButtonOutline, Disabled: p.busy}) {
-					d.answerRemotePairing(false)
-				}
-				if d.remoteStepButton(ctx, u.ButtonOptions{Label: tr.RemoteControlAccept(), Disabled: p.busy}) {
-					d.answerRemotePairing(true)
-				}
-			})
-			return
+			d.remotePairingQuestion(ctx.Key("asking"), title, description)
+		} else {
+			d.remotePairingCode(ctx.Key("code"), title)
 		}
-		remains := time.Duration(0)
-		if p.shown != nil && !p.shown.Ended {
-			if at, err := time.Parse(time.RFC3339Nano, p.shown.ExpiresAt); err == nil {
-				remains = max(0, at.Sub(ctx.Now())).Round(time.Second)
-			}
-			ctx.After(time.Second)
-		}
-		d.remoteStep(ctx.Key("code"), title, "", func() {
-			switch {
-			case p.busy:
-				t.Spinner(ctx, tr.RemoteControlJoining())
-			case p.shown == nil:
-				d.failureNotice(ctx, "", p.failure)
-			default:
-				row := d.remoteCodeBoxes(ctx, p.shown.Code, -1, true)
-				row.Role(n.RoleStatus).Label(tr.RemoteControlCodeLabel() + " " + strings.Join(strings.Split(p.shown.Code, ""), " "))
-				muted := t.Tokens.Color("muted-foreground")
-				if remains == 0 {
-					row.Opacity(.4)
-					n.Text(ctx, tr.RemoteControlExpired()).TextColor(t.Tokens.Color("destructive")).Role(n.RoleAlert)
-					return
-				}
-				n.Text(ctx, tr.RemoteControlEnterThere(remoteCountdown(remains))).Wrap().TextAlign(n.Center).FontFeatures("tnum").TextColor(muted)
-				if p.shown.Address != "" {
-					n.Text(ctx, tr.RemoteControlAddressHint(p.shown.Address)).Wrap().TextAlign(n.Center).FontSize(t.CaptionFontSize()).TextColor(muted)
-				}
-			}
-		}, func() {
-			if d.remoteStepButton(ctx, u.ButtonOptions{Label: tr.CommonCancel(), Variant: u.ButtonOutline}) {
-				p.open = false
-			}
-			if !p.busy && remains == 0 {
-				if d.remoteStepButton(ctx, u.ButtonOptions{Label: tr.RemoteControlNewCode()}) {
-					d.startRemotePairing()
-				}
-				return
-			}
-			if d.remoteStepButton(ctx, u.ButtonOptions{Label: tr.EditorCopy(), Variant: u.ButtonOutline, Disabled: p.busy, InlineStart: true, Children: func() {
-				n.Icon(ctx, icons.Get("Copy01Icon", false)).Size(16, 16).AccessHidden(true)
-				n.Text(ctx, tr.EditorCopy())
-			}}) {
-				mygo.Clipboard.WriteText(remoteCodeText(p.shown.Code))
-			}
-		})
 	})
 	if was && !p.open {
 		d.cancelRemotePairing()
 	}
+}
+
+// remotePairingQuestion asks whether the device may control this computer.
+func (d *desktop) remotePairingQuestion(ctx *n.Context, title, description string) {
+	p, t, tr := &d.remote.pairing, d.theme, d.tr
+	scanned := p.shown.QR != ""
+	d.remoteStep(ctx, title, description, remotePairingBody, func() {
+		d.remoteComputers(ctx, p.shown.Device, d.remote.state.Name, false, false, remoteDeviceIcon(p.shown.Kind))
+		if scanned {
+			// The phone knows this computer from the code. Only one device gets that
+			// far, so what it shows tells whether it is the user's own.
+			n.Text(ctx, tr.RemoteControlCheckPhone()).Wrap().TextAlign(n.Center).TextColor(t.Tokens.Color("muted-foreground"))
+		} else {
+			d.remoteNumber(ctx, p.shown.Number)
+		}
+		if p.failure.Text != "" {
+			d.failureNotice(ctx, "", p.failure)
+		}
+	}, func() {
+		accept := tr.RemoteControlAccept()
+		if scanned {
+			accept = tr.RemoteControlAcceptPhone()
+		}
+		if d.remoteStepButton(ctx, u.ButtonOptions{Label: tr.RemoteControlRefuse(), Variant: u.ButtonOutline, Disabled: p.busy}) {
+			d.answerRemotePairing(false)
+		}
+		if d.remoteStepButton(ctx, u.ButtonOptions{Label: accept, Disabled: p.busy}) {
+			d.answerRemotePairing(true)
+		}
+	})
+}
+
+// remotePairingCode shows the QR code for a phone or the code to type.
+func (d *desktop) remotePairingCode(ctx *n.Context, title string) {
+	p, t, tr := &d.remote.pairing, d.theme, d.tr
+	remains := time.Duration(0)
+	if p.shown != nil && !p.shown.Ended {
+		if at, err := time.Parse(time.RFC3339Nano, p.shown.ExpiresAt); err == nil {
+			remains = max(0, at.Sub(ctx.Now())).Round(time.Second)
+		}
+		ctx.After(time.Second)
+	}
+	n.Column(ctx.Key("header")).FillWidth().Gap(16).Padding(8, 0, 0, 0).AlignItems(n.Center).Children(func() {
+		t.DialogTitle(ctx, title)
+		device := p.device
+		t.Tabs(ctx.Key("device"), &p.device, []u.TabItem{
+			{Value: pairPhone, Label: tr.RemoteControlPhone()},
+			{Value: pairComputer, Label: tr.RemoteControlComputer()},
+		}, u.TabsOptions{Label: title, Disabled: p.busy})
+		if p.device != device {
+			p.typing = false
+			d.startRemotePairing()
+		}
+	})
+	muted := t.Tokens.Color("muted-foreground")
+	n.Column(ctx.Key("body")).FillWidth().Height(remotePairingBody).Gap(12).AlignItems(n.Center).Justify(n.Center).Children(func() {
+		switch {
+		case p.busy:
+			t.Spinner(ctx, tr.RemoteControlJoining())
+			return
+		case p.shown == nil:
+			d.failureNotice(ctx, "", p.failure)
+			return
+		case p.shown.QR != "":
+			d.remoteQR(ctx, remains == 0)
+		default:
+			row := d.remoteCodeBoxes(ctx, p.shown.Code, -1, true)
+			row.Role(n.RoleStatus).Label(tr.RemoteControlCodeLabel() + " " + strings.Join(strings.Split(p.shown.Code, ""), " "))
+			if remains == 0 {
+				row.Opacity(.4)
+				n.Text(ctx, tr.RemoteControlExpired()).TextColor(t.Tokens.Color("destructive")).Role(n.RoleAlert)
+			}
+		}
+		if remains == 0 {
+			return
+		}
+		switch {
+		case p.shown.QR != "":
+			n.Row(ctx).Children(func() {
+				n.Text(ctx, tr.RemoteControlScan()).Wrap().TextAlign(n.Center)
+				n.Text(ctx, " · "+remoteCountdown(remains)).FontFeatures("tnum").TextColor(muted)
+			})
+		case p.device == pairPhone:
+			n.Text(ctx, tr.RemoteControlEnterOnPhone(remoteCountdown(remains))).Wrap().TextAlign(n.Center).FontFeatures("tnum").TextColor(muted)
+		default:
+			n.Text(ctx, tr.RemoteControlEnterThere(remoteCountdown(remains))).Wrap().TextAlign(n.Center).FontFeatures("tnum").TextColor(muted)
+		}
+		if p.shown.Address != "" {
+			n.Text(ctx, tr.RemoteControlAddressHint(p.shown.Address)).Wrap().TextAlign(n.Center).FontSize(t.CaptionFontSize()).TextColor(muted)
+		}
+		if p.device == pairPhone {
+			other := tr.RemoteControlCannotScan()
+			if p.typing {
+				other = tr.RemoteControlScanInstead()
+			}
+			if t.Button(ctx.Key("other"), u.ButtonOptions{Label: other, Variant: u.ButtonLink, Size: "sm"}).Clicked() {
+				p.typing = !p.typing
+				d.startRemotePairing()
+			}
+		}
+	})
+	n.Row(ctx.Key("buttons")).FillWidth().Gap(8).Children(func() {
+		if d.remoteStepButton(ctx, u.ButtonOptions{Label: tr.CommonCancel(), Variant: u.ButtonOutline}) {
+			p.open = false
+		}
+		switch {
+		case !p.busy && remains == 0:
+			if d.remoteStepButton(ctx, u.ButtonOptions{Label: tr.RemoteControlNewCode()}) {
+				d.startRemotePairing()
+			}
+		case p.device == pairPhone && !p.typing:
+			// Nobody copies a picture that another device has to see.
+		case d.remoteStepButton(ctx, u.ButtonOptions{Label: tr.EditorCopy(), Variant: u.ButtonOutline, Disabled: p.busy, InlineStart: true, Children: func() {
+			n.Icon(ctx, icons.Get("Copy01Icon", false)).Size(16, 16).AccessHidden(true)
+			n.Text(ctx, tr.EditorCopy())
+		}}):
+			mygo.Clipboard.WriteText(remoteCodeText(p.shown.Code))
+		}
+	})
+}
+
+// remoteQR draws the QR code on white, which readers need, also in a dark theme.
+func (d *desktop) remoteQR(ctx *n.Context, expired bool) {
+	p, tr := &d.remote.pairing, d.tr
+	if p.pictured != p.shown.QR {
+		picture, err := qrcode.Draw(p.shown.QR)
+		if err != nil {
+			log.Printf("Remote control: draw the QR code: %v", err)
+		}
+		p.picture, p.pictured = picture, p.shown.QR
+	}
+	n.Box(ctx).Size(remoteQRSize, remoteQRSize).Radius(remoteQRSize / 2).Background(n.RGB(255, 255, 255)).Role(n.RoleImage).Label(tr.RemoteControlScan()).Children(func() {
+		if p.picture == nil {
+			return
+		}
+		picture := n.Image(ctx, p.picture).Absolute().Left(remoteQRMargin).Top(remoteQRMargin).Size(remoteQRSize-2*remoteQRMargin, remoteQRSize-2*remoteQRMargin).AccessHidden(true)
+		if expired {
+			picture.Opacity(.1)
+			n.Row(ctx).Fill().Absolute().Left(0).Top(0).AlignItems(n.Center).Justify(n.Center).Children(func() {
+				n.Text(ctx, tr.RemoteControlQrExpired()).FontWeight(500).TextColor(expiredOnWhite).Role(n.RoleAlert)
+			})
+		}
+	})
 }
 
 func remoteCountdown(remains time.Duration) string {
@@ -685,24 +800,32 @@ func (d *desktop) remoteNumber(ctx *n.Context, number string) {
 	n.Text(ctx, text).Lang("en").FontSize(d.theme.UIFontSize * 2.3).FixedLineHeight(d.theme.UIFontSize * 2.9).FontWeight(600).LetterSpacing(2).FontFeatures("tnum").Role(n.RoleStatus)
 }
 
+// remoteDeviceIcon is that of a device with a kind, see devicelink.Greeting.
+func remoteDeviceIcon(kind string) string {
+	if kind == devicelink.KindPhone {
+		return "SmartPhone01Icon"
+	}
+	return "ComputerIcon"
+}
+
 // remoteComputers draws the two computers of a pairing, the one that controls
-// first. local tells that this is the first one.
-func (d *desktop) remoteComputers(ctx *n.Context, controller, controlled string, local, connected bool) {
+// first, with its icon. local tells that this is the first one.
+func (d *desktop) remoteComputers(ctx *n.Context, controller, controlled string, local, connected bool, controllerIcon string) {
 	t := d.theme
-	computer := func(name string, here bool) {
+	computer := func(name, icon string, here bool) {
 		n.Column(ctx).Width(140).Gap(8).AlignItems(n.Center).Children(func() {
 			fill, color := t.Tokens.Color("foreground").Alpha(.07), t.Tokens.Color("foreground")
 			if here {
 				fill, color = t.Tokens.Color("primary").Alpha(.1), t.Tokens.Color("primary")
 			}
 			n.Row(ctx).Size(52, 52).Radius(14).Background(fill).Justify(n.Center).AlignItems(n.Center).Children(func() {
-				n.Icon(ctx, icons.Get("ComputerIcon", false)).Size(24, 24).TextColor(color).AccessHidden(true)
+				n.Icon(ctx, icons.Get(icon, false)).Size(24, 24).TextColor(color).AccessHidden(true)
 			})
 			n.Text(ctx, name).MaxWidth(140).SingleLine()
 		})
 	}
 	n.Row(ctx).AlignItems(n.Start).Children(func() {
-		computer(controller, local)
+		computer(controller, controllerIcon, local)
 		// The line ends beside the icons, in the middle of their height.
 		n.Row(ctx).Width(72).Height(52).AlignItems(n.Center).Justify(n.Center).Draw(func(p *n.Painter, r n.Rect) {
 			y := r.Y + r.H/2
@@ -723,7 +846,7 @@ func (d *desktop) remoteComputers(ctx *n.Context, controller, controlled string,
 				})
 			}
 		})
-		computer(controlled, !local)
+		computer(controlled, "ComputerIcon", !local)
 	})
 }
 
@@ -764,8 +887,8 @@ func (d *desktop) remoteJoinDialog(ctx *n.Context) {
 		}
 		switch {
 		case j.joined != nil:
-			d.remoteStep(ctx.Key("joined"), title, description, func() {
-				d.remoteComputers(ctx, d.remote.state.Name, j.joined.Label, true, true)
+			d.remoteStep(ctx.Key("joined"), title, description, remoteDialogBody, func() {
+				d.remoteComputers(ctx, d.remote.state.Name, j.joined.Label, true, true, "ComputerIcon")
 			}, func() {
 				if j.added != nil {
 					if d.remoteStepButton(ctx, u.ButtonOptions{Label: tr.RemoteControlDone()}) {
@@ -790,12 +913,12 @@ func (d *desktop) remoteJoinDialog(ctx *n.Context) {
 				}
 			})
 		case waiting != nil:
-			d.remoteStep(ctx.Key("waiting"), title, description, func() {
-				d.remoteComputers(ctx, d.remote.state.Name, waiting.Computer, true, false)
+			d.remoteStep(ctx.Key("waiting"), title, description, remoteDialogBody, func() {
+				d.remoteComputers(ctx, d.remote.state.Name, waiting.Computer, true, false, "ComputerIcon")
 				d.remoteNumber(ctx, waiting.Number)
 			}, cancel)
 		case j.notFound:
-			d.remoteStep(ctx.Key("not-found"), title, description, func() { d.remoteAddressField(ctx) }, func() {
+			d.remoteStep(ctx.Key("not-found"), title, description, remoteDialogBody, func() { d.remoteAddressField(ctx) }, func() {
 				if d.remoteStepButton(ctx, u.ButtonOptions{Label: tr.CommonBack(), Variant: u.ButtonOutline, Disabled: j.busy}) {
 					j.notFound, j.code, j.failure = false, "", i18n.UserMessage{}
 				}

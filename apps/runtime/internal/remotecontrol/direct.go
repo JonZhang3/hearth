@@ -159,7 +159,7 @@ func (s *Service) opensRoom(room string) bool {
 		s.mu.Unlock()
 		return false
 	}
-	if subtle.ConstantTimeCompare([]byte(room), []byte(devicelink.Room(current.state.Code))) == 1 {
+	if subtle.ConstantTimeCompare([]byte(room), []byte(devicelink.Room(current.code))) == 1 {
 		s.mu.Unlock()
 		return true
 	}

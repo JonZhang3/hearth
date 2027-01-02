@@ -85,6 +85,8 @@ type Service struct {
 // pairing lets another device control this computer.
 type pairing struct {
 	state  c.RemoteControlPairing
+	code   string // What the device has to know: the typed code, or the secret of a QR code.
+	scan   bool   // It is shown as a QR code.
 	expire *time.Timer
 	room   chan error // The relay's answer about the room.
 	device chan bool  // The user's answer about the device.
@@ -137,12 +139,14 @@ func (s *Service) State() c.RemoteControlState {
 	}
 	for _, device := range s.saved.Devices {
 		state.Devices = append(state.Devices, c.RemoteControlDevice{
-			ID: device.Key, Name: device.Name, PairedAt: device.PairedAt, LastSeenAt: device.LastSeenAt, Connected: len(s.connections[device.Key]) > 0,
+			ID: device.Key, Name: device.Name, Kind: device.Kind, PairedAt: device.PairedAt, LastSeenAt: device.LastSeenAt, Connected: len(s.connections[device.Key]) > 0,
 		})
 	}
 	if s.pairing != nil {
 		value := s.pairing.state
-		if addresses := ownAddresses(s.port); len(addresses) > 0 {
+		if s.pairing.scan {
+			value.QR = s.invitationLocked()
+		} else if addresses := ownAddresses(s.port); len(addresses) > 0 {
 			value.Address = shownAddress(addresses[0])
 		}
 		state.Pairing = &value
@@ -152,6 +156,20 @@ func (s *Service) State() c.RemoteControlState {
 		state.Joining = &value
 	}
 	return state
+}
+
+// invitationLocked is the text of the QR code that is shown. It names the relay
+// only while this computer is connected to it, as no device gets in there otherwise.
+func (s *Service) invitationLocked() string {
+	invitation := devicelink.Invitation{Secret: s.pairing.code, Fingerprint: s.identity.Public().Fingerprint(), Addresses: ownAddresses(s.port)}
+	if s.relay != nil {
+		invitation.Relay = s.options.Relay()
+	}
+	text, err := invitation.Text()
+	if err != nil {
+		log.Printf("Remote control: %v", err) // The secret and the key are our own.
+	}
+	return text
 }
 
 // Update changes the switch or the name.
@@ -318,7 +336,7 @@ func (s *Service) wait(ctx context.Context) error {
 			s.workers.Go(func() { s.take(ctx, address, message, ready.MaxFileBytes) })
 		case relaylink.KindRoom:
 			s.mu.Lock()
-			if s.pairing != nil && devicelink.Room(s.pairing.state.Code) == message.Room {
+			if s.pairing != nil && devicelink.Room(s.pairing.code) == message.Room {
 				var refused error
 				if message.Error != "" {
 					refused = errors.New(message.Error)

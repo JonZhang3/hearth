@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	c "github.com/JonZhang3/hearth/internal/contracts"
+	"github.com/JonZhang3/hearth/shared/devicelink"
 	"github.com/JonZhang3/hearth/shared/nearby"
 	"github.com/JonZhang3/hearth/shared/relaylink"
 )
@@ -69,7 +70,7 @@ func TestPairInTheSameNetwork(t *testing.T) {
 	laptop, studio := openComputerAt(t, "", 0, filepath.Join(files, "laptop.json"), "Laptop"), waiting(t, "", freePort(t), studioFile, "Studio")
 	// A third computer in the network is no obstacle, even if it shows a code too.
 	other := waiting(t, "", freePort(t), filepath.Join(files, "other.json"), "Other")
-	if err := other.StartPairing(t.Context()); err != nil {
+	if err := other.StartPairing(t.Context(), false); err != nil {
 		t.Fatal(err)
 	}
 	joined := pairComputers(t, laptop, studio)
@@ -131,7 +132,7 @@ func TestTypedAddress(t *testing.T) {
 	studio := waiting(t, "", port, filepath.Join(files, "studio.json"), "Studio")
 	searchPort = freePort(t) // Nobody listens there.
 	laptop := openComputerAt(t, "", 0, filepath.Join(files, "laptop.json"), "Laptop")
-	if err := studio.StartPairing(t.Context()); err != nil {
+	if err := studio.StartPairing(t.Context(), false); err != nil {
 		t.Fatal(err)
 	}
 	shown := studio.State().Pairing.Code
@@ -172,7 +173,7 @@ func TestWrongCodesEndThePairing(t *testing.T) {
 	ownSearches(t)
 	port := freePort(t)
 	studio := waiting(t, "", port, filepath.Join(t.TempDir(), "studio.json"), "Studio")
-	if err := studio.StartPairing(t.Context()); err != nil {
+	if err := studio.StartPairing(t.Context(), false); err != nil {
 		t.Fatal(err)
 	}
 	for range maxWrongCodes {
@@ -242,5 +243,66 @@ func TestPagesCannotConnect(t *testing.T) {
 func TestShownAddress(t *testing.T) {
 	if got := shownAddress("192.168.1.8:7483"); got != "192.168.1.8" {
 		t.Error(got)
+	}
+}
+
+// A QR code leads to the computer by itself, proves which one it is and still
+// needs the user's yes. Only the code that is shown works.
+func TestScannedCode(t *testing.T) {
+	ownSearches(t)
+	port := freePort(t)
+	studio := waiting(t, "", port, filepath.Join(t.TempDir(), "studio.json"), "Studio")
+	if err := studio.StartPairing(t.Context(), false); err != nil {
+		t.Fatal(err)
+	}
+	typed := studio.State().Pairing.Code
+	if err := studio.StartPairing(t.Context(), true); err != nil {
+		t.Fatal(err)
+	}
+	shown := studio.State().Pairing
+	invitation, err := devicelink.ParseInvitation(shown.QR)
+	if err != nil || shown.Code != "" || invitation.Relay != "" {
+		t.Fatalf("shown %+v, read %+v: %v", shown, invitation, err)
+	}
+	// The machine of a test may have no address in a private network.
+	own := ownAddresses(uint16(port))
+	if own = own[:min(len(own), 3)]; !slices.Equal(own, invitation.Addresses) {
+		t.Fatalf("it leads to %v instead of %v", invitation.Addresses, own)
+	}
+	address := "127.0.0.1:" + strconv.Itoa(port)
+	if _, err := nearby.Dial(t.Context(), address, relaylink.PairPath+devicelink.Room(typed)); err == nil {
+		t.Fatal("the earlier code still works")
+	}
+	link, err := nearby.Dial(t.Context(), address, relaylink.PairPath+devicelink.Room(invitation.Secret))
+	if err != nil {
+		t.Fatal(err)
+	}
+	phone, err := devicelink.NewIdentity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pairing, err := devicelink.Pair(messages{link}, phone, invitation.Secret, devicelink.Greeting{Name: "Phone", Kind: devicelink.KindPhone}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pairing.Key.Fingerprint() != invitation.Fingerprint {
+		t.Fatal("the QR code names another computer")
+	}
+	asked := studio.until(t, "the phone", func(state c.RemoteControlState) bool { return state.Pairing != nil && state.Pairing.Number != "" })
+	if asked.Pairing.Device != "Phone" || asked.Pairing.QR == "" || len(asked.Devices) != 0 {
+		t.Fatalf("before the user answered: %+v", asked)
+	}
+	// Whoever else saw the QR code comes too late.
+	if _, err := nearby.Dial(t.Context(), address, relaylink.PairPath+devicelink.Room(invitation.Secret)); err == nil {
+		t.Fatal("the code works twice")
+	}
+	if err := studio.Answer(c.RemoteControlAnswer{Allow: true, Number: asked.Pairing.Number}); err != nil {
+		t.Fatal(err)
+	}
+	if _, allowed, err := pairing.Wait(); err != nil || !allowed {
+		t.Fatalf("allowed %v: %v", allowed, err)
+	}
+	if devices := studio.State().Devices; len(devices) != 1 || devices[0].Name != "Phone" {
+		t.Fatalf("devices: %+v", devices)
 	}
 }

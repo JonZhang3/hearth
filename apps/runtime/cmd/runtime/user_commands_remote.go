@@ -119,7 +119,7 @@ func pairCommand(arguments []string) error {
 				return err
 			}
 		}
-		if state, err = client.StartPairing(ctx); err != nil {
+		if state, err = client.StartPairing(ctx, false); err != nil {
 			return err
 		}
 		if state.Pairing == nil {

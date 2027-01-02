@@ -229,3 +229,46 @@ func TestParseCodeRefusesOtherText(t *testing.T) {
 		}
 	}
 }
+
+// A phone finds the computer with nothing but the scanned text.
+func TestInvitation(t *testing.T) {
+	studio := newTestIdentity(t)
+	want := Invitation{Secret: NewSecret(), Fingerprint: studio.Public().Fingerprint(), Addresses: []string{"192.168.1.8:7483", "10.0.0.2:50123"}, Relay: "https://relay.example.com"}
+	for _, relay := range []string{"", want.Relay, want.Relay + "/"} { // Of even and odd length.
+		want.Relay = relay
+		text, err := want.Text()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, err := ParseInvitation(text); err != nil || !reflect.DeepEqual(got, want) {
+			t.Fatalf("%+v became %+v: %v", want, got, err)
+		}
+		if strings.Trim(text, base45Letters) != "" {
+			t.Fatalf("%q takes more space than needed", text)
+		}
+	}
+	// What does not fit is left out, and the rest stays readable.
+	more := want
+	more.Addresses = []string{"[fd00::1]:7483", "10.0.0.1:1", "10.0.0.2:2", "10.0.0.3:3", "10.0.0.4:4"}
+	text, err := more.Text()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := ParseInvitation(text); err != nil || !reflect.DeepEqual(got.Addresses, more.Addresses[1:4]) || got.Relay != more.Relay {
+		t.Fatalf("got %+v: %v", got, err)
+	}
+	// Any cut or foreign code is refused and never panics.
+	for end := range len(text) - len("https://relay.example.com/")*3/2 - 3 {
+		if got, err := ParseInvitation(text[:end]); err == nil {
+			t.Fatalf("%d letters were read as %+v", end, got)
+		}
+	}
+	for _, foreign := range []string{"https://example.com", "HEARTH:", "HEARTH:abc", "HEARTH:::::", "K7QM4TXP"} {
+		if _, err := ParseInvitation(foreign); !errors.Is(err, ErrNotInvitation) {
+			t.Errorf("%q gave %v", foreign, err)
+		}
+	}
+	if _, err := ParseInvitation(invitationPrefix + base45([]byte{invitationVersion + 1, 1, 2})); !errors.Is(err, ErrNewerInvitation) {
+		t.Errorf("a newer code gave %v", err)
+	}
+}

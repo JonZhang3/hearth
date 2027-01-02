@@ -16,16 +16,23 @@ import (
 )
 
 // StartPairing makes a code with which one device can ask to control this
-// computer. It replaces an earlier code.
-func (s *Service) StartPairing(ctx context.Context) error {
+// computer: a QR code if scan is set, and otherwise one to type. It replaces an
+// earlier code, so that only the one that is shown works.
+func (s *Service) StartPairing(ctx context.Context, scan bool) error {
 	s.mu.Lock()
 	if !s.saved.Enabled || s.stop == nil {
 		s.mu.Unlock()
 		return failure("REMOTE_CONTROL_OFF", "Allow other devices to control this computer first.")
 	}
 	current := &pairing{
-		state: c.RemoteControlPairing{Code: devicelink.NewCode(), ExpiresAt: time.Now().Add(codeLimit).UTC().Format(timeFormat)},
-		room:  make(chan error, 1), device: make(chan bool, 1),
+		scan: scan, state: c.RemoteControlPairing{ExpiresAt: time.Now().Add(codeLimit).UTC().Format(timeFormat)},
+		room: make(chan error, 1), device: make(chan bool, 1),
+	}
+	if scan {
+		current.code = devicelink.NewSecret()
+	} else {
+		current.code = devicelink.NewCode()
+		current.state.Code = current.code
 	}
 	s.endPairingLocked()
 	s.pairing = current
@@ -78,7 +85,7 @@ func (s *Service) syncRoom(ctx context.Context) error {
 	s.mu.Lock()
 	relay, room := s.relay, ""
 	if s.pairing != nil && s.pairing.link == nil && !s.pairing.state.Ended {
-		room = devicelink.Room(s.pairing.state.Code)
+		room = devicelink.Room(s.pairing.code)
 	}
 	s.mu.Unlock()
 	if relay == nil {
@@ -147,7 +154,7 @@ func (s *Service) pair(link *websocket.Conn) {
 	}
 	current.link = messages{link}
 	current.expire.Stop()
-	code, name := current.state.Code, s.saved.Name
+	code, name := current.code, s.saved.Name
 	addresses := ownAddresses(s.port)
 	s.mu.Unlock()
 	allowed := false
@@ -171,7 +178,7 @@ func (s *Service) pair(link *websocket.Conn) {
 		return
 	}
 	s.mu.Lock()
-	current.state.Device, current.state.Number = device.Name, device.Number
+	current.state.Device, current.state.Kind, current.state.Number = device.Name, device.Kind, device.Number
 	s.mu.Unlock()
 	s.options.Changed()
 	// The device says nothing while it waits, so an end of reading means that it left.

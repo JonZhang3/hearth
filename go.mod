@@ -18,6 +18,7 @@ require (
 	github.com/modelcontextprotocol/go-sdk v1.8.0
 	github.com/nlnwa/whatwg-url v0.6.2
 	github.com/pelletier/go-toml/v2 v2.4.3
+	github.com/skip2/go-qrcode v0.0.0-20200617195104-da1b6568686e
 	github.com/things-go/go-socks5 v0.1.4
 	github.com/timzifer/cera v0.13.0
 	github.com/timzifer/cera/fonts/cjk v0.0.0-20261116070648-541ea48d480a

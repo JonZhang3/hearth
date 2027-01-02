@@ -159,7 +159,7 @@ func join(from *computer, code string) <-chan joinResult {
 // pairComputers lets laptop control studio.
 func pairComputers(t *testing.T, laptop, studio *computer) *Joined {
 	t.Helper()
-	if err := studio.StartPairing(t.Context()); err != nil {
+	if err := studio.StartPairing(t.Context(), false); err != nil {
 		t.Fatal(err)
 	}
 	result := join(laptop, studio.State().Pairing.Code)
@@ -187,7 +187,7 @@ func TestPairControlAndRemove(t *testing.T) {
 	files := t.TempDir()
 	studioFile := filepath.Join(files, "studio.json")
 	laptop, studio := openComputer(t, relay, filepath.Join(files, "laptop.json"), "Laptop"), openComputer(t, relay, studioFile, "Studio")
-	if err := studio.StartPairing(t.Context()); code(err) != "REMOTE_CONTROL_OFF" {
+	if err := studio.StartPairing(t.Context(), false); code(err) != "REMOTE_CONTROL_OFF" {
 		t.Fatalf("paired while it is off: %v", err)
 	}
 	if err := studio.Update(on(true)); err != nil {
@@ -276,7 +276,7 @@ func TestPairingCodeWorksOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	studio.untilRelay(t)
-	if err := studio.StartPairing(t.Context()); err != nil {
+	if err := studio.StartPairing(t.Context(), false); err != nil {
 		t.Fatal(err)
 	}
 	used := studio.State().Pairing.Code
@@ -297,7 +297,7 @@ func TestPairingCodeWorksOnce(t *testing.T) {
 	}
 
 	// A canceled code no longer works.
-	if err := studio.StartPairing(t.Context()); err != nil {
+	if err := studio.StartPairing(t.Context(), false); err != nil {
 		t.Fatal(err)
 	}
 	canceled := studio.State().Pairing.Code
@@ -316,7 +316,7 @@ func TestPairingCodeWorksOnce(t *testing.T) {
 	}
 
 	// The device gives up while the user there has not decided.
-	if err := studio.StartPairing(t.Context()); err != nil {
+	if err := studio.StartPairing(t.Context(), false); err != nil {
 		t.Fatal(err)
 	}
 	result = join(laptop, studio.State().Pairing.Code)
