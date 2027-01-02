@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -37,6 +38,35 @@ var sqliteMigrations = []sqliteMigration{
 	{version: 10, apply: migrateAgentWorktrees},
 	{version: 11, apply: migrateProjectFolders},
 	{version: 12, apply: migrateWorktreeFolders},
+	{version: 13, apply: migrateDetachedAgents},
+}
+
+// migrateDetachedAgents gives the agents that the user detached earlier Chats of their
+// own. They stayed in the Chat of their former parent, where no list shows them.
+func migrateDetachedAgents(ctx context.Context, s *SQLiteStorage) error {
+	rows, err := s.conn.QueryContext(ctx, `SELECT MIN(thread_id) FROM chat_threads WHERE chat_id!=thread_id AND json_extract(snapshot_json,'$.parentThreadId') IS NULL
+		AND json_extract(snapshot_json,'$.branch.rootThreadId') IS NULL GROUP BY chat_id`)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = rows.Close() }()
+	var detached []string // One of each Chat, as moving it moves the others.
+	for rows.Next() {
+		var thread string
+		if err := rows.Scan(&thread); err != nil {
+			return err
+		}
+		detached = append(detached, thread)
+	}
+	if err := cmp.Or(rows.Err(), rows.Close()); err != nil {
+		return err
+	}
+	for _, thread := range detached {
+		if err := s.rehomeChatThreadsLocked(ctx, thread); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // migrateWorktreeFolders lets a Worktree hold checkouts of several repositories.

@@ -1416,9 +1416,10 @@ func TestAgentGivesWorkToAnotherAgent(t *testing.T) {
 		if second.err != nil {
 			t.Fatal(second.text, second.err)
 		}
-		var child c.ChatAgent
-		if err := json.Unmarshal([]byte(second.text), &child); err != nil {
-			t.Fatal(err)
+		child := createdAgentOf(t, f.storage, "chat", second.text)
+		short := shortAgentID(child.ID)
+		if short == child.ID || strings.Contains(second.text, child.ID) {
+			t.Fatalf("the agent has to copy a whole ID: %s", second.text)
 		}
 		snapshot, err := f.storage.ReadChatSnapshot(child.ID, 5, nil)
 		if err != nil {
@@ -1468,10 +1469,20 @@ func TestAgentGivesWorkToAnotherAgent(t *testing.T) {
 			for _, prompt := range f.prompts(from)[1:] {
 				read += prompt.Text
 			}
-			return strings.Contains(read, to.name+":bravo") && strings.Contains(read, to.name+":charlie") && strings.Contains(read, child.ID)
+			return strings.Contains(read, to.name+":bravo") && strings.Contains(read, to.name+":charlie") && strings.Contains(read, short) && !strings.Contains(read, child.ID)
 		})
-		if page, err := f.service.callAgentTool(t.Context(), "chat", tools["read_thread"], json.RawMessage(mcpJSON(map[string]string{"threadId": child.ID}))); err != nil || !strings.Contains(page, to.name+":charlie") {
+		if page, err := f.service.callAgentTool(t.Context(), "chat", tools["read_thread"], json.RawMessage(mcpJSON(map[string]string{"threadId": short}))); err != nil || !strings.Contains(page, to.name+":charlie") || strings.Contains(page, child.ID) {
 			t.Fatalf("the parent can't read its child: %s %v", page, err)
+		}
+		// An ID copied wrong still finds the child, or tells the right one.
+		if text, err := f.service.callAgentTool(t.Context(), "chat", tools["send_agent_input"], json.RawMessage(mcpJSON(map[string]string{"agent_id": "0badc0de", "prompt": "lost"}))); err == nil || !strings.Contains(text, short) || !strings.Contains(text, child.Title) {
+			t.Fatalf("the parent doesn't learn the right ID: %s %v", text, err)
+		}
+		if _, err := f.service.callAgentTool(t.Context(), "chat", tools["read_thread"], json.RawMessage(mcpJSON(map[string]string{"threadId": "0badc0de"}))); err == nil || !strings.Contains(err.Error(), short) {
+			t.Fatalf("the parent doesn't learn which chats it can read: %v", err)
+		}
+		if page, err := f.service.callAgentTool(t.Context(), "chat", tools["read_thread"], json.RawMessage(mcpJSON(map[string]string{"threadId": child.ID[:len(child.ID)-1]}))); err != nil {
+			t.Fatalf("a slip at the end of an ID loses the child: %s %v", page, err)
 		}
 		seedSQLiteThread(t, f.storage, "ws", "other", map[string]any{"messageCount": 1})
 		if page, err := f.service.callAgentTool(t.Context(), "other", tools["read_thread"], json.RawMessage(mcpJSON(map[string]string{"threadId": child.ID}))); err == nil {
@@ -1588,11 +1599,8 @@ func TestRoleWorksAsTheUserSetItUp(t *testing.T) {
 		if err != nil {
 			t.Fatal(text, err)
 		}
-		var child c.ChatAgent
-		if err := json.Unmarshal([]byte(text), &child); err != nil {
-			t.Fatal(err)
-		}
-		if list, err := call("list_agents", nil); err != nil || child.Profile == nil || child.Profile.Name != "Reviewer" || strings.Contains(text+list, role.Instructions) {
+		child := createdAgentOf(t, f.storage, "chat", text)
+		if list, err := call("list_agents", nil); err != nil || !strings.Contains(text, `"profile":"Reviewer"`) || !strings.Contains(list, `"profile":"Reviewer"`) || strings.Contains(text+list, role.Instructions) {
 			t.Fatalf("the parent should see the role without its instructions: %s %s %v", text, list, err)
 		}
 		waitUntil(t, "the role has its task", func() bool { return len(f.prompts(to)) == 1 })
@@ -1601,6 +1609,13 @@ func TestRoleWorksAsTheUserSetItUp(t *testing.T) {
 		}
 		if text, err := call("create_agent", map[string]string{"title": "twin", "prompt": "twin", "profile": "Twin"}); err != nil {
 			t.Fatal(text, err)
+		}
+		// A message that asks for the role again tells of the child that has worked as it, by
+		// the ID the agent knows.
+		document, _ := json.Marshal(map[string]any{"contexts": []c.ChatFileContext{c.NewProfileReference("ref", role)}})
+		again, err := f.service.providerPrompt(c.ChatSendInput{ThreadID: "chat", Content: "shorter @Reviewer", Document: document}, c.ProviderInstanceConfig{}, nil)
+		if err != nil || !strings.Contains(again, fmt.Sprintf(`agent_id: %q, title: "bravo"`, shortAgentID(child.ID))) || strings.Contains(again, `title: "twin"`) {
+			t.Fatalf("the agent isn't told who of the role already works: %v\n%s", err, again)
 		}
 		// The role goes. Its child keeps how it works, and no message can ask for it.
 		set(own)
@@ -1631,11 +1646,8 @@ func TestRoleWorksAsTheUserSetItUp(t *testing.T) {
 		}
 		// As a Chat of its own it is still the role, and can give work to others.
 		settled()
-		if err := f.storage.mutateChat(child.ID, func(thread *c.ChatThread, _ *chatWrite) error {
-			thread.ParentThreadID, thread.CreatedBy = nil, "user"
-			return nil
-		}); err != nil {
-			t.Fatal(err)
+		if text, err := call("manage_agent", map[string]string{"agent_id": shortAgentID(child.ID), "action": "detach"}); err != nil {
+			t.Fatal(text, err)
 		}
 		id := uuid.NewString()
 		if _, err := f.service.StartTurn(c.ChatSendInput{ThreadID: child.ID, CommandID: id, MessageID: id, Content: "delta", CreatedAt: chatNow()}); err != nil {
@@ -1654,6 +1666,33 @@ func TestRoleWorksAsTheUserSetItUp(t *testing.T) {
 			t.Fatalf("a message asked for a role that is gone: %v", err)
 		}
 	})
+}
+
+// createdAgent is a child with the Worktree its parent was told of, if it has its own.
+type createdAgent struct {
+	c.ChatAgent
+	Workspace *createdAgentWorkspace
+}
+
+// createdAgentOf finds the child that an answer of create_agent names by its short ID.
+func createdAgentOf(t *testing.T, storage *SQLiteStorage, parent, text string) createdAgent {
+	t.Helper()
+	var answer struct {
+		AgentID   string
+		Workspace *createdAgentWorkspace
+	}
+	if err := json.Unmarshal([]byte(text), &answer); err != nil {
+		t.Fatal(err)
+	}
+	snapshot, err := storage.ReadChatSnapshot(parent, 1, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	index := slices.IndexFunc(snapshot.Agents, func(a c.ChatAgent) bool { return shortAgentID(a.ID) == answer.AgentID })
+	if index < 0 {
+		t.Fatalf("no child has the ID that the parent was told: %s", text)
+	}
+	return createdAgent{snapshot.Agents[index], answer.Workspace}
 }
 
 // A child with a Worktree of its own leaves its parent's alone. The parent learns
@@ -1704,10 +1743,7 @@ func TestAgentWorksInItsOwnWorktree(t *testing.T) {
 	}
 	create := func(title string) createdAgent {
 		t.Helper()
-		var agent createdAgent
-		if err := json.Unmarshal([]byte(call("create_agent", map[string]string{"title": title, "prompt": title, "agent": to.id(), "workspace": "worktree"})), &agent); err != nil {
-			t.Fatal(err)
-		}
+		agent := createdAgentOf(t, f.storage, "chat", call("create_agent", map[string]string{"title": title, "prompt": title, "agent": to.id(), "workspace": "worktree"}))
 		if agent.Workspace == nil || agent.WorktreeID == "ws" {
 			t.Fatalf("the child shares its parent's Worktree: %+v", agent)
 		}
@@ -1917,8 +1953,9 @@ func TestChatChangesTheRepositoriesOfItsWorktree(t *testing.T) {
 	}
 
 	// A child in a Worktree of its own gets api as its parent has committed it.
-	var child createdAgent
-	call("chat", "create_agent", map[string]string{"title": "bravo", "prompt": "bravo", "agent": to.id(), "workspace": "worktree"}, &child)
+	var answer json.RawMessage
+	call("chat", "create_agent", map[string]string{"title": "bravo", "prompt": "bravo", "agent": to.id(), "workspace": "worktree"}, &answer)
+	child := createdAgentOf(t, f.storage, "chat", string(answer))
 	if !linked(child.Workspace.Path, "api") {
 		t.Fatal("the child has a checkout that it does not need yet")
 	}

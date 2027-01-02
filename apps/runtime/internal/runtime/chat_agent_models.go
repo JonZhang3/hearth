@@ -336,17 +336,21 @@ func (s *ChatService) requestAgent(ctx context.Context, parent string, choice ag
 		return nil, err
 	}
 	created, err := s.handleAgent(ctx, c.Request{ID: uuid.NewString(), Method: "chat.agents.create", Params: params})
-	if own == nil {
-		return created, err
-	}
 	if err != nil {
+		if own == nil {
+			return nil, err
+		}
 		// Nothing has worked in the new Worktree.
 		if failure := s.removeAgentWorktree(context.WithoutCancel(ctx), request.WorktreeID, own.Branch); failure != nil {
 			log.Printf("Agent worktree: %v", failure)
 		}
 		return nil, err
 	}
-	return createdAgent{ChatAgent: created.(c.ChatAgent), Workspace: own}, nil
+	child := viewAgent(created.(c.ChatAgent))
+	if own != nil {
+		child.Workspace = own
+	}
+	return child, nil
 }
 
 // chatAsksForAgent reports whether the user picked an agent with @ in a message

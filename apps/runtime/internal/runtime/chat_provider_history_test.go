@@ -1293,7 +1293,9 @@ for line in sys.stdin:
 
 // Codex ends the Chat's own turn while sub-agents it started still work. Their
 // results must reach the Chat, also when the user sends another message
-// meanwhile, and what they ask must stay answerable then. The Chat looks
+// meanwhile, and what they ask must stay answerable then. Codex hands them to the
+// Chat's agent only in its next turn, so Hearth begins one for what it has not read,
+// or the user never learns the result. The Chat looks
 // finished only if they are, or another message goes on with it. Once the user
 // stops the Chat or its turn fails, nothing it started may go on changing files:
 // no sub-agent, and no command in the background.
@@ -1308,6 +1310,7 @@ def out(**event):
 def note(method, thread, turn, **params): out(method=method, params={'threadId':thread,'turnId':turn,**params})
 def ended(thread, turn, status): out(method='turn/completed', params={'threadId':thread,'turn':{'id':turn,'status':status}})
 def record(line): open(os.path.join(root, 'ended'), 'a').write(line + '\n')
+def answered_model(turn): note('thread/tokenUsage/updated', native, turn, tokenUsage={'last':{'totalTokens':1}})
 def child():
     if scenario == 'message while it asks':
         out(id='ask', method='item/commandExecution/requestApproval', params={'threadId':'child','turnId':'child-turn','itemId':'command','command':'ls'})
@@ -1344,16 +1347,22 @@ for line in sys.stdin:
         time.sleep(0.2)
         ended(params['threadId'], params['turnId'], 'interrupted')
     if method == 'turn/start':
+        open(os.path.join(root, 'heard'), 'a').write(json.dumps(params['input']) + '\n')
         out(method='turn/started', params={'threadId':native,'turn':{'id':turn}})
         if turns == 1:
             note('item/started', native, turn, item={'id':'spawn','type':'subAgentActivity','kind':'started','agentThreadId':'child','agentPath':'/root/helper'})
             out(method='turn/started', params={'threadId':'child','turn':{'id':'child-turn'}})
-            threading.Thread(target=child, daemon=True).start()
+            if scenario in ('reports while answering', 'reports in time'):
+                open(os.path.join(root, 'finish'), 'w').close()
+                child()
+                answered_model(turn)
+                if scenario == 'reports in time': answered_model(turn)
+            else: threading.Thread(target=child, daemon=True).start()
         if turns == 2 and scenario == 'stopped at next message': continue
         note('item/completed', native, turn, item={'id':'answer-' + turn,'type':'agentMessage','text':'answer %d' % turns})
         if scenario != 'stopped while answering': threading.Thread(target=finish, args=(turn,), daemon=True).start()
 `
-	for _, scenario := range []string{"reports", "message meanwhile", "message while it asks", "message in side chat", "message withdrawn", "stopped", "stopped while answering", "stopped at next message", "fails", "next message fails"} {
+	for _, scenario := range []string{"reports", "reports while answering", "reports in time", "message meanwhile", "message while it asks", "message in side chat", "message withdrawn", "stopped", "stopped while answering", "stopped at next message", "fails", "next message fails"} {
 		t.Run(scenario, func(t *testing.T) {
 			t.Parallel()
 			native := uuid.NewString()
@@ -1381,7 +1390,8 @@ for line in sys.stdin:
 				sqliteExec(t, storage, "UPDATE chat_threads SET snapshot_json=json_set(snapshot_json,'$.createdBy','side','$.parentThreadId','main') WHERE thread_id='chat'")
 			}
 			sendFixtureMessage(t, service, "first")
-			if scenario != "fails" {
+			inTurn := scenario == "reports while answering" || scenario == "reports in time"
+			if scenario != "fails" && !inTurn {
 				awaitChat(t, storage, "the answer", func(snapshot *c.ChatThreadSnapshot) bool {
 					return slices.Equal(assistantReplies(snapshot), []string{"answer 1"})
 				})
@@ -1439,6 +1449,9 @@ for line in sys.stdin:
 			case "fails":
 				state = "failed"
 			}
+			if state == "idle" && scenario != "reports in time" {
+				replies = append(replies, fmt.Sprintf("answer %d", len(replies)+1))
+			}
 			if state != "idle" {
 				status, report = "canceled", ""
 			} else if err := os.WriteFile(filepath.Join(root, "finish"), nil, 0o600); err != nil {
@@ -1446,6 +1459,10 @@ for line in sys.stdin:
 			}
 			if settled := settledReplies(t, service, storage, replies...); settled.Thread.Status != state {
 				t.Fatalf("the Chat ended as %s, want %s", settled.Thread.Status, state)
+			}
+			heard, _ := os.ReadFile(filepath.Join(root, "heard"))
+			if told := strings.Count(string(heard), "late report"); told != 1 && state == "idle" && scenario != "reports in time" || told != 0 && scenario == "reports in time" {
+				t.Fatalf("the Chat's agent was told the report %d times: %s", told, heard)
 			}
 			if agent, said := helper(); agent.Status != status || said != report {
 				t.Fatalf("the sub-agent is shown as %s saying %q, want %s saying %q", agent.Status, said, status, report)

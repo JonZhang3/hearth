@@ -80,6 +80,26 @@ const (
 	AND json_type(m.snapshot_json,'$.document.userMessages') IS NULL AND json_extract(r.value,'$.kind')='` + c.ChatContextChat + `' AND json_extract(r.value,'$.threadId')=t.thread_id)`
 )
 
+// childThreadLocked finds the child of a Chat that an agent names, or returns the ID as
+// it was given, which may be that of another Chat.
+func (s *SQLiteStorage) childThreadLocked(ctx context.Context, parent, given string) (string, error) {
+	rows, err := s.conn.QueryContext(ctx, `SELECT thread_id FROM chat_threads WHERE json_extract(snapshot_json,'$.parentThreadId')=? AND json_extract(snapshot_json,'$.createdBy')='agent'`, parent)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return "", err
+		}
+		if namesAgent(given, id) {
+			return id, nil
+		}
+	}
+	return given, rows.Err()
+}
+
 func (s *ChatService) readThreadTool(ctx context.Context, caller string, raw json.RawMessage) (string, error) {
 	in := threadReadRequest{ItemLimit: 100, MaxOutputCharsPerItem: 2000}
 	if err := json.Unmarshal(raw, &in); err != nil || in.ThreadID == "" ||
@@ -116,6 +136,11 @@ func (s *ChatService) readThreadTool(ctx context.Context, caller string, raw jso
 	if err != nil {
 		return "", err
 	}
+	// An agent names its children by their short IDs. What it reads has the ID it gave.
+	given := in.ThreadID
+	if in.ThreadID, err = db.childThreadLocked(ctx, caller, given); err != nil {
+		return "", err
+	}
 	// Resolve the scope from stored ownership, independently of the requested ID or cursor.
 	err = db.conn.QueryRowContext(ctx, `SELECT json_extract(t.snapshot_json,'$.title'),json_extract(t.snapshot_json,'$.status'),
 	CASE WHEN p.id='`+c.StandaloneProjectID+`' THEN '' ELSE p.name END,w.path,json_extract(t.snapshot_json,'$.createdAt'),json_extract(t.snapshot_json,'$.updatedAt'),
@@ -134,7 +159,13 @@ func (s *ChatService) readThreadTool(ctx context.Context, caller string, raw jso
 	AND json_extract(t.snapshot_json,'$.parentThreadId')=c.thread_id))`, caller, in.ThreadID, command, started.ID).Scan(
 		&header.Title, &header.Status, &header.Project, &header.Directory, &header.CreatedAt, &header.UpdatedAt, &scope)
 	if errors.Is(err, sql.ErrNoRows) {
-		return "", errors.New("Referenced chat is unavailable")
+		message := "Referenced chat is unavailable."
+		if agents, err := db.chatAgentsLocked(caller); err != nil {
+			return "", err
+		} else if agents = slices.DeleteFunc(agents, func(a c.ChatAgent) bool { return a.Kind != "managed" || a.ParentAgentID != nil }); len(agents) > 0 {
+			message += " If you meant an agent of this conversation:" + knownAgents(agents)
+		}
+		return "", errors.New(message)
 	}
 	if err != nil {
 		return "", err
@@ -151,7 +182,7 @@ func (s *ChatService) readThreadTool(ctx context.Context, caller string, raw jso
 	} else {
 		command = ""
 	}
-	header.ThreadID = in.ThreadID
+	header.ThreadID = given
 	pos := threadReadCursor{Thread: in.ThreadID, Command: command, Before: math.MaxInt64}
 	if cursor := cmp.Or(in.Cursor, in.ItemCursor, in.ContentCursor); cursor != "" {
 		b, err := base64.RawURLEncoding.DecodeString(cursor)
@@ -180,7 +211,7 @@ func (s *ChatService) readThreadTool(ctx context.Context, caller string, raw jso
 		return encodeThreadRead(struct {
 			ThreadID string         `json:"threadId"`
 			Item     threadReadItem `json:"item"`
-		}{in.ThreadID, item})
+		}{given, item})
 	}
 	if in.ItemCursor != "" {
 		page, err := reader.items(ctx, pos.Lower, pos, threadReadItem{}, "")
@@ -190,7 +221,7 @@ func (s *ChatService) readThreadTool(ctx context.Context, caller string, raw jso
 		return encodeThreadRead(struct {
 			ThreadID string `json:"threadId"`
 			threadReadTurn
-		}{in.ThreadID, page})
+		}{given, page})
 	}
 	starts, err := reader.turnStarts(ctx)
 	if err != nil {
@@ -211,7 +242,7 @@ func (s *ChatService) readThreadTool(ctx context.Context, caller string, raw jso
 		return encodeThreadRead(struct {
 			ThreadID string `json:"threadId"`
 			threadReadTurn
-		}{in.ThreadID, page})
+		}{given, page})
 	}
 	overview, err := reader.overview(ctx, starts, pos, header)
 	if err != nil {

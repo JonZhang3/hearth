@@ -297,7 +297,7 @@ func (s *ChatService) handleAgent(ctx context.Context, req c.Request) (any, erro
 	case "chat.agents.action":
 		switch q.Action {
 		case "detach":
-			err = s.storage.mutateChat(id, func(t *c.ChatThread, _ *chatWrite) error { t.ParentThreadID = nil; t.CreatedBy = "user"; return nil })
+			err = s.storage.detachAgent(ctx, id)
 		case "archive":
 			err = s.stopAgentWork(ctx, id)
 			if err == nil {
@@ -329,6 +329,24 @@ func (s *ChatService) handleAgent(ctx context.Context, req c.Request) (any, erro
 		return managedAgent(q.ParentThreadID, child.Thread), err
 	}
 	return nil, errors.New("Unknown agent request")
+}
+
+// detachAgent makes a child a Chat of the user's, listed with the others. Its own
+// children go with it.
+func (s *SQLiteStorage) detachAgent(ctx context.Context, id string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.transaction(func() error {
+		thread, err := s.chatThreadLocked(id)
+		if err != nil {
+			return err
+		}
+		thread.ParentThreadID, thread.CreatedBy, thread.UpdatedAt = nil, "user", chatNow()
+		if _, err := s.writeChatThreadLocked(thread); err != nil {
+			return err
+		}
+		return s.rehomeChatThreadsLocked(ctx, id)
+	})
 }
 
 // promptAgent sends the child another task, or what changes about the one it works on:

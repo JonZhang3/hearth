@@ -2,10 +2,13 @@ package runtime
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"log"
 	"maps"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -150,6 +153,11 @@ type codexTurnEnd struct {
 	// Owned by the projection.
 	agents map[string]string // Sub-agent threads with a running turn, as projected.
 	answer bool              // The Chat's own turn completed, and only sub-agents went on.
+	// ended are the sub-agents whose report the Chat's agent has not read yet, and
+	// unread counts the answers of the model until it has: the one under way when the
+	// last of them ended, and the next.
+	ended  []string
+	unread int
 
 	mu       sync.Mutex
 	event    *codex.Message // The end of the Chat's own turn.
@@ -166,12 +174,19 @@ func newCodexTurnEnd(thread string, agents map[string]string) *codexTurnEnd {
 func (end *codexTurnEnd) observe(event codex.Message) {
 	turn, running, ok := event.ThreadTurn()
 	thread := event.Thread()
+	// Codex tells the usage after each answer of the model and the tools it ran.
+	if event.Method == "thread/tokenUsage/updated" && thread == end.thread && end.unread > 0 {
+		if end.unread--; end.unread == 0 {
+			end.ended = nil
+		}
+	}
 	switch {
 	case !ok || thread == end.thread:
 	case running:
 		end.agents[thread] = turn
 	case turn == "" || end.agents[thread] == turn:
 		delete(end.agents, thread)
+		end.ended, end.unread = append(end.ended, thread), 2
 	}
 }
 
@@ -207,6 +222,49 @@ func (end *codexTurnEnd) holding() bool {
 	end.mu.Lock()
 	defer end.mu.Unlock()
 	return end.event != nil
+}
+
+// reportCodexAgents gives the Chat's agent the reports of sub-agents that ended without
+// it reading them, so its Turn goes on with them once Codex has ended its own. Codex
+// itself never begins a turn for a report. It does not even add one to the next message
+// of the user, as that is answered first.
+func (service *ChatService) reportCodexAgents(execution *chatExecution, ended []string) {
+	if len(ended) == 0 {
+		return
+	}
+	storage, id := service.storage, execution.input.ThreadID
+	storage.mu.Lock()
+	defer storage.mu.Unlock()
+	agents, err := storage.chatAgentsLocked(id)
+	for _, agent := range agents {
+		if !slices.Contains(ended, agent.ID) {
+			continue
+		}
+		result := agentResult{Kind: "agent-notification", Agent: agent.Title, Outcome: "was interrupted"}
+		switch agent.Status {
+		case "completed":
+			result.Outcome = "finished"
+		case "failed":
+			result.Outcome = "failed"
+		}
+		err = storage.conn.QueryRowContext(context.Background(), `SELECT trim(json_extract(snapshot_json,'$.content')) FROM chat_provider_agent_messages
+			WHERE parent_thread_id=? AND agent_id=? AND json_extract(snapshot_json,'$.role')='assistant' AND json_extract(snapshot_json,'$.stream')='assistant'
+			ORDER BY CAST(json_extract(snapshot_json,'$.ordinal') AS INTEGER) DESC LIMIT 1`, id, agent.ID).Scan(&result.Report)
+		if errors.Is(err, sql.ErrNoRows) {
+			err = nil
+		}
+		if err != nil {
+			break
+		}
+		result.trim(agentReportLimit)
+		// Codex's turn names the report, so it reaches the agent once.
+		if _, err = storage.notifyAgentOwnerLocked(chatAgentTask{parent: id, owner: execution.logicalTurn}, "codex:"+execution.nativeTurnID+":"+agent.ID, result); err != nil {
+			break
+		}
+	}
+	if err != nil {
+		log.Printf("Reports of Codex sub-agents to Chat %s: %v", id, err)
+	}
 }
 
 // codexTurnEnded returns how the turn of a thread ended, or an empty status

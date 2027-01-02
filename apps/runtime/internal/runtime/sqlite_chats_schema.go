@@ -286,8 +286,8 @@ func (s *SQLiteStorage) refreshChatsTriggers(ctx context.Context) error {
 }
 
 // rehomeChatThreadsLocked moves the Threads of thread's Chat that no longer
-// descend from it, such as Agent Threads whose parent is being removed, to the
-// Chats they now belong to, so removing the Chat does not remove them.
+// descend from it, such as Agent Threads that were detached or whose parent is being
+// removed, to the Chats they now belong to.
 func (s *SQLiteStorage) rehomeChatThreadsLocked(ctx context.Context, thread string) error {
 	var chat string
 	if err := s.conn.QueryRowContext(ctx, `SELECT chat_id FROM chat_threads WHERE thread_id = ?`, thread).Scan(&chat); err != nil {

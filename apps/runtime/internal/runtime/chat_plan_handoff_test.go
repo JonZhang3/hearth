@@ -126,7 +126,7 @@ func TestPlanGoesToAnotherAgent(t *testing.T) {
 		t.Fatal(err)
 	}
 	awaitChat(t, f.storage, "the work of the Chat's own agent", func(s *c.ChatThreadSnapshot) bool { return s.Thread.Status != "running" && !f.service.working("chat") })
-	if prompts := f.prompts(from); len(prompts) != seen+2 || !strings.Contains(prompts[seen+1].Text, failed.Unfinished.AgentID) {
+	if prompts := f.prompts(from); len(prompts) != seen+2 || !strings.Contains(prompts[seen+1].Text, shortAgentID(failed.Unfinished.AgentID)) {
 		t.Fatalf("the Chat's agent should know who began: %+v", prompts[seen:])
 	}
 
@@ -173,7 +173,7 @@ func TestPlanGoesToAnotherAgent(t *testing.T) {
 		waitUntil(t, "the message after it", func() bool { return len(f.prompts(from)) == seen+2 })
 		awaitChat(t, f.storage, "the second reply", idle)
 		prompts := f.prompts(from)[seen:]
-		if !strings.Contains(prompts[0].Text, skipped.Unfinished.AgentID) || strings.Contains(prompts[1].Text, "<unfinished_plan>") {
+		if !strings.Contains(prompts[0].Text, shortAgentID(skipped.Unfinished.AgentID)) || strings.Contains(prompts[1].Text, "<unfinished_plan>") {
 			t.Fatalf("queued %v: the Chat's agent should hear once of the plan that was skipped: %+v", queued, prompts)
 		}
 		seen += 2

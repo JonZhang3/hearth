@@ -861,7 +861,7 @@ func (d *desktop) renderChatTurnRow(ctx *n.Context, view *chatView, row chatTurn
 		case "stopping":
 			label = tr.ChatStopping()
 		case "waiting":
-			label = tr.ChatWaitingForAgents(activeAgents(view.snapshot.Agents))
+			label = waitingLabel(tr, view.snapshot.Agents)
 		}
 		d.chatLiveStatus(ctx, label)
 	case "retrying":

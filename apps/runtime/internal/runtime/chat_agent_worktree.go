@@ -30,13 +30,7 @@ func (s *ChatService) AttachAgentWorktrees(projects *ProjectAdder, queue *KeyedO
 	s.worktrees = &agentWorktrees{projects: projects, queue: queue, forget: forget}
 }
 
-// createdAgent is the answer to create_agent. Workspace is there when the child
-// got a Worktree of its own.
-type createdAgent struct {
-	c.ChatAgent
-	Workspace *createdAgentWorkspace `json:"workspace,omitempty"`
-}
-
+// createdAgentWorkspace tells a parent of the Worktree that its new child got.
 type createdAgentWorkspace struct {
 	Branch string `json:"branch"`
 	Path   string `json:"path"`

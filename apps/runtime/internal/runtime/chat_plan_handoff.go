@@ -272,7 +272,7 @@ func unfinishedPlanPrompt(plan *c.ChatUnfinishedPlan) string {
 		ended = fmt.Sprintf("failed before it finished (%s)", strings.Join(strings.Fields(plan.Reason), " "))
 	}
 	return "<unfinished_plan>\nAdded by Hearth: the user had given the plan of this conversation to another agent, " + plan.Agent + ", which " + ended +
-		". Its changes so far are in the worktree. Look at the current state of the files before you go on; read_thread with threadId " + plan.AgentID + " shows what it did.\n</unfinished_plan>"
+		". Its changes so far are in the worktree. Look at the current state of the files before you go on; read_thread with threadId " + shortAgentID(plan.AgentID) + " shows what it did.\n</unfinished_plan>"
 }
 
 // planTitle is the first heading of a plan, or the title given if it has none.
