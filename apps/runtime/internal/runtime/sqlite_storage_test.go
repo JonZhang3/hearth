@@ -7190,6 +7190,38 @@ func TestProviderAgentIdentityIsScopedToAnnouncingParent(t *testing.T) {
 	}
 }
 
+// An agent that the user detaches becomes a Chat of their own with the agents it created,
+// so that the lists show it. Upgrading does the same for those detached before.
+func TestDetachedAgentIsAChatOfItsOwn(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "hearth.sqlite3")
+	storage := sqliteOpen(t, path)
+	seedSQLiteWorktrees(t, storage, "ws")
+	seedSQLiteThread(t, storage, "ws", "main", map[string]any{"messageCount": 1})
+	seedSQLiteThread(t, storage, "ws", "child", map[string]any{"messageCount": 1, "parentThreadId": "main", "createdBy": "agent"})
+	seedSQLiteThread(t, storage, "ws", "grandchild", map[string]any{"messageCount": 1, "parentThreadId": "child", "createdBy": "agent"})
+	s := sqliteChatService(t, storage, sqliteChatViews(t, storage))
+	if _, err := s.manageAgent(t.Context(), "main", "action", "child", "", "detach"); err != nil {
+		t.Fatal(err)
+	}
+	check := func() {
+		t.Helper()
+		if got := sqliteCount(t, storage, `SELECT count(*) FROM chats WHERE id='child' AND worktree_id='ws' AND state='active' AND active_thread_id='child'`); got != 1 {
+			t.Fatal("no list shows the detached agent")
+		}
+		if got := sqliteCount(t, storage, `SELECT count(*) FROM chat_threads WHERE chat_id='child'`); got != 2 {
+			t.Fatal("the detached agent left its own agents behind")
+		}
+	}
+	check()
+	// As an earlier version left them.
+	sqliteExec(t, storage, `UPDATE chat_threads SET chat_id='main'`)
+	sqliteExec(t, storage, `DELETE FROM chats WHERE id='child'`)
+	sqliteExec(t, storage, `PRAGMA user_version = 12`)
+	storage = sqliteReopen(t, storage, path)
+	check()
+}
+
 // piRootTurnFixture is a Pi Provider turn running in the root Chat of Worktree ws.
 func piRootTurnFixture(t *testing.T) (*SQLiteStorage, chatProviderTurn) {
 	t.Helper()

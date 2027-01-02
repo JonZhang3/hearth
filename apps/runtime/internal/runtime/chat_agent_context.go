@@ -159,7 +159,7 @@ func (service *ChatService) modelContext(thread c.ChatThread) (string, error) {
 		return "", err
 	}
 	lines := []string{"<agent_models>", "<instructions>Which models suit which work, from the user's settings. " +
-		"The user explicitly asks for this delegation: when a task, or a separable part of it, clearly matches what a model suits, give it to that model with create_agent, passing agent, model and effort as listed. " +
+		"The user explicitly asks for this delegation: when a task, or a separable part of it, clearly matches what a model suits, give it to that model with create_agent, passing agent, model and effort as listed, or with send_agent_input if one that already worked for this conversation should go on with it. " +
 		"An entry with a profile is a role, which the app calls a Hearthmate (伙伴, 夥伴, 仲間) and so should you: pass only its profile, and use it as well when the user asks for the role by name. " +
 		"Do the work yourself when nothing matches or you are the model of an entry without a profile; give a role its work even if you are its model. What the user says in this chat comes first.</instructions>"}
 	for _, model := range settings.AgentModels {

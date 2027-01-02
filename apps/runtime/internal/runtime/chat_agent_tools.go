@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -41,7 +42,7 @@ func agentTools() []agentTool {
 		}
 		tools = append(tools, agentTool{name, description, schema, method})
 	}
-	add("create_agent", "create", "Create a managed child agent for a focused task. The child runs independently and its result comes to you in a message by itself after you end your reply. The task is then the child's: do not work on it yourself too, not even to check it meanwhile, unless the user asked for both. Go on only with work you did not hand over. If there is none, say briefly who has the task and end your reply: do not wait for the child, poll it with list_agents, read it with read_thread or ask it to report. It has not followed this conversation. Hearth adds what the user wrote, with the images and files of the current request, and the child can read this chat when it needs more. So write in the prompt what those do not tell: the goal, what the user decided that matters for the task, in the user's words, what you found out or tried already, which files matter, and what to report back. By default it is the same agent and model as you. Pass agent and model, or the profile of a role the user set up, to give the task to another, when the user asks for one or their settings name it for this work. Children share your worktree unless you pass workspace.", map[string]string{
+	add("create_agent", "create", "Create a managed child agent for a focused task. First think of the agents that already work for this conversation: would what one of them learned there help with this task? If so, send it the task with send_agent_input instead, such as a change to its work, a question about it or the next step. Create a new one for an unrelated task, for work to do at the same time, or for a fresh look that earlier conclusions should not influence. You judge this, also when the user names a role or an agent; what the user says about it comes first. The child runs independently and its result comes to you in a message by itself after you end your reply. The task is then the child's: do not work on it yourself too, not even to check it meanwhile, unless the user asked for both. Go on only with work you did not hand over. If there is none, say briefly who has the task and end your reply: do not wait for the child, poll it with list_agents, read it with read_thread or ask it to report. It has not followed this conversation. Hearth adds what the user wrote, with the images and files of the current request, and the child can read this chat when it needs more. So write in the prompt what those do not tell: the goal, what the user decided that matters for the task, in the user's words, what you found out or tried already, which files matter, and what to report back. By default it is the same agent and model as you. Pass agent and model, or the profile of a role the user set up, to give the task to another, when the user asks for one or their settings name it for this work. Children share your worktree unless you pass workspace.", map[string]string{
 		"agent":   "ID of the agent, such as codex or claude. Defaults to the agent of this conversation, or the one that offers model.",
 		"model":   "ID of the model. Defaults to the agent's own default.",
 		"profile": "Name of a role from the user's settings, such as the user or the settings give it. The role brings its own agent, model and way of working, so don't pass agent, model or effort with it.",
@@ -90,26 +91,124 @@ func (s *ChatService) callAgentTool(ctx context.Context, parent string, t agentT
 	case "models":
 		result, err = s.listAgentModels(parent, fields.Query)
 	default:
-		q, _ := json.Marshal(chatAgentRequest{ParentThreadID: parent, Prompt: fields.Prompt, ThreadID: fields.AgentID, Action: fields.Action})
-		result, err = s.handleAgent(ctx, c.Request{ID: uuid.NewString(), Method: "chat.agents." + t.method, Params: q})
-	}
-	if agents, ok := result.([]c.ChatAgent); ok {
-		// The user answers a child's request; its details are not for the parent. What
-		// a child reported reaches the parent as its result, once.
-		for i := range agents {
-			agents[i].Request = nil
-			if agents[i].Run != nil {
-				run := *agents[i].Run
-				run.Report = ""
-				agents[i].Run = &run
-			}
-		}
+		result, err = s.manageAgent(ctx, parent, t.method, fields.AgentID, fields.Prompt, fields.Action)
 	}
 	if err != nil {
 		return err.Error(), errAgentToolFailed
 	}
 	data, err := json.Marshal(result)
 	return string(data), err
+}
+
+// manageAgent lists a Chat's children for its agent, or has one of them, which the agent
+// names by its short ID, do something.
+func (s *ChatService) manageAgent(ctx context.Context, parent, method, id, prompt, action string) (any, error) {
+	if method != "list" {
+		s.storage.mu.Lock()
+		agents, err := s.storage.chatAgentsLocked(parent)
+		s.storage.mu.Unlock()
+		if err != nil {
+			return nil, err
+		}
+		index := slices.IndexFunc(agents, func(a c.ChatAgent) bool { return a.Kind == "managed" && namesAgent(id, a.ID) })
+		if index < 0 {
+			return nil, fmt.Errorf("No agent of this conversation has the ID %q.%s", id, knownAgents(agents))
+		}
+		id = agents[index].ID
+	}
+	params, err := json.Marshal(chatAgentRequest{ParentThreadID: parent, Prompt: prompt, ThreadID: id, Action: action})
+	if err != nil {
+		return nil, err
+	}
+	result, err := s.handleAgent(ctx, c.Request{ID: uuid.NewString(), Method: "chat.agents." + method, Params: params})
+	if err != nil {
+		return nil, err
+	}
+	switch result := result.(type) {
+	case []c.ChatAgent:
+		views := make([]agentView, len(result))
+		for i, agent := range result {
+			views[i] = viewAgent(agent)
+		}
+		return views, nil
+	case c.ChatAgent:
+		return viewAgent(result), nil
+	}
+	return map[string]string{"agentId": shortAgentID(id), "status": "sent"}, nil
+}
+
+// agentView is what a parent's agent reads about a child. It leaves out what the user
+// answers and what reaches the parent as a result, and Hearth's other IDs, which an agent
+// takes for the child's.
+type agentView struct {
+	AgentID string `json:"agentId"`
+	Title   string `json:"title"`
+	// Profile is the name of the role the child works as, if any.
+	Profile string `json:"profile,omitempty"`
+	Agent   string `json:"agent,omitempty"`
+	Model   string `json:"model,omitempty"`
+	Status  string `json:"status"`
+	// ParentAgentID is there for a child of another child.
+	ParentAgentID string `json:"parentAgentId,omitempty"`
+	// Workspace is there for a child with a Worktree of its own: where it is, and later
+	// also what the child left there.
+	Workspace any `json:"workspace,omitempty"`
+}
+
+func viewAgent(agent c.ChatAgent) agentView {
+	view := agentView{AgentID: shortAgentID(agent.ID), Title: agent.Title, Status: agent.Status}
+	if agent.Profile != nil {
+		view.Profile = agent.Profile.Name
+	}
+	if agent.ProviderInstanceID != nil {
+		view.Agent = *agent.ProviderInstanceID
+	}
+	if agent.ModelID != nil {
+		view.Model = *agent.ModelID
+	}
+	if agent.ParentAgentID != nil {
+		view.ParentAgentID = shortAgentID(*agent.ParentAgentID)
+	}
+	if agent.Run != nil && agent.Run.Workspace != nil {
+		view.Workspace = agent.Run.Workspace
+	}
+	return view
+}
+
+// shortAgentID is how agents name a child: the first group of its ID. Agents miscopy
+// whole ones, and among the children of one Chat this is enough. An ID that isn't a UUID
+// stays as it is.
+func shortAgentID(id string) string {
+	if uuid.Validate(id) != nil {
+		return id
+	}
+	short, _, _ := strings.Cut(id, "-")
+	return short
+}
+
+// namesAgent tells whether an agent means the child with this ID. It may still have the
+// whole ID from earlier in the conversation, where only the first group counts.
+func namesAgent(given, id string) bool {
+	return given == id || given == shortAgentID(id) || strings.HasPrefix(given, shortAgentID(id)+"-")
+}
+
+// knownAgents lists the children a parent's agent can name, for one that got an ID wrong.
+func knownAgents(agents []c.ChatAgent) string {
+	var known []string
+	for _, agent := range agents {
+		if agent.Kind != "managed" {
+			continue
+		}
+		name := agent.Title
+		if agent.Profile != nil {
+			name += ", " + agent.Profile.Name
+		}
+		known = append(known, fmt.Sprintf("%s (%s)", shortAgentID(agent.ID), name))
+	}
+	if len(known) == 0 {
+		return " It has none."
+	}
+	return " It has " + strings.Join(known, ", ") + "."
 }
 
 func (launch mcpLaunch) browserServerName(ctx context.Context, cfg c.ProviderInstanceConfig, cwd string, env map[string]string, args []string, source mcpNameSource) (string, error) {

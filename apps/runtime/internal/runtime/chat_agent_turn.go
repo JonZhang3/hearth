@@ -474,6 +474,8 @@ func joinAgentResults(texts []string) (string, error) {
 		if err := c.ReadChatSystemMessage(text, &result); err != nil {
 			return "", err
 		}
+		// Stored results have the whole ID, which finds them.
+		result.AgentID = shortAgentID(result.AgentID)
 		results = append(results, result)
 	}
 	results[len(results)-1].ReplyNote = agentReplyNote
