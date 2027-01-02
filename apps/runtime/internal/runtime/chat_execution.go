@@ -156,9 +156,6 @@ type chatNativeSession struct {
 	// Diverged marks a past session that holds messages the Chat has taken back,
 	// so the Chat can't go on with it.
 	Diverged bool `json:"diverged,omitempty"`
-	// SkillsFolder is the folder with a role's Skills that a Codex thread began
-	// with. Codex keeps it with the thread and can't add one later.
-	SkillsFolder string `json:"skillsFolder,omitempty"`
 	// Moved is set when the Worktree's folder moved and the Provider still has
 	// the session at the old place, until bringMovedSession brings it along.
 	Moved        bool   `json:"moved,omitempty"`
@@ -874,9 +871,6 @@ func (service *ChatService) runTurn(ctx context.Context, execution *chatExecutio
 		native = &chatNativeSession{ThreadID: thread.ID, ProviderInstanceID: config.InstanceID, Provider: "codex", ProviderAccountID: thread.ProviderAccountID, CWD: worktree.Path, RuntimeMode: thread.RuntimeMode, CreatedAt: chatNow()}
 	}
 	native.HandoffPending = !handoff.empty() || native.HandoffAdded
-	if resume == "" {
-		native.SkillsFolder = opened.SkillsFolder
-	}
 	native.NativeSessionID = opened.Thread.ID
 	native.Status = "ready"
 	native.ModelSelection = selection

@@ -5855,8 +5855,17 @@ func (t Translator) SettingsProvidersAgentModelsSkillsAddCount(count int) string
 func (t Translator) SettingsProvidersAgentModelsSkillsBadLink() string {
 	return catalog.Format(t.Locale, "settings.providers.agentModelsSkillsBadLink", map[string]any{})
 }
+func (t Translator) SettingsProvidersAgentModelsSkillsChanged() string {
+	return catalog.Format(t.Locale, "settings.providers.agentModelsSkillsChanged", map[string]any{})
+}
 func (t Translator) SettingsProvidersAgentModelsSkillsCopy() string {
 	return catalog.Format(t.Locale, "settings.providers.agentModelsSkillsCopy", map[string]any{})
+}
+func (t Translator) SettingsProvidersAgentModelsSkillsDeleteDescription() string {
+	return catalog.Format(t.Locale, "settings.providers.agentModelsSkillsDeleteDescription", map[string]any{})
+}
+func (t Translator) SettingsProvidersAgentModelsSkillsDeleteTitle(name string) string {
+	return catalog.Format(t.Locale, "settings.providers.agentModelsSkillsDeleteTitle", map[string]any{"name": name})
 }
 func (t Translator) SettingsProvidersAgentModelsSkillsEdit() string {
 	return catalog.Format(t.Locale, "settings.providers.agentModelsSkillsEdit", map[string]any{})
@@ -5887,6 +5896,9 @@ func (t Translator) SettingsProvidersAgentModelsSkillsLinkPlaceholder() string {
 }
 func (t Translator) SettingsProvidersAgentModelsSkillsNamePlaceholder() string {
 	return catalog.Format(t.Locale, "settings.providers.agentModelsSkillsNamePlaceholder", map[string]any{})
+}
+func (t Translator) SettingsProvidersAgentModelsSkillsNameSaved(name string) string {
+	return catalog.Format(t.Locale, "settings.providers.agentModelsSkillsNameSaved", map[string]any{"name": name})
 }
 func (t Translator) SettingsProvidersAgentModelsSkillsNameTaken() string {
 	return catalog.Format(t.Locale, "settings.providers.agentModelsSkillsNameTaken", map[string]any{})

@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -158,7 +159,9 @@ func (s *SkillCatalog) replacedCodexSkills(ctx context.Context, cfg c.ProviderIn
 		return nil
 	}
 	userHome := providerHome(cfg.Kind, env, s.home)
-	folders := []string{filepath.Join(userHome, ".agents", "skills"), filepath.Join(agentConfigDir(cfg, env, userHome, s.home), "skills")}
+	codexSkills := filepath.Join(agentConfigDir(cfg, env, userHome, s.home), "skills")
+	// Codex unpacks those that it brings itself into .system, which a scan passes over.
+	folders := []string{filepath.Join(userHome, ".agents", "skills"), codexSkills, filepath.Join(codexSkills, ".system")}
 	for _, dir := range openCodeProjectDirs(cwd) {
 		folders = append(folders, filepath.Join(dir, ".agents", "skills"), filepath.Join(dir, ".codex", "skills"))
 	}
@@ -176,9 +179,14 @@ func (s *SkillCatalog) replacedCodexSkills(ctx context.Context, cfg c.ProviderIn
 	return paths
 }
 
-// skillContext lists the Skills that the agent of a Chat can't load by itself, and
-// those it must leave alone: all that Hearth adds for Grok, and the role's for a
-// Codex thread that began without them. It is empty if there are none.
+// skillContext is what the agent of a Chat is told about Skills besides what it loads
+// by itself. It is empty if there is nothing to tell.
+//
+//   - Grok loads none of those that Hearth adds, so they are listed, as are those it must
+//     leave alone.
+//   - Codex leaves out the descriptions of all Skills when there are many, and a thread
+//     that began without the role's never loads them, so those are always listed.
+//   - Any agent goes by what it read of a Skill before, unless it learns of a change.
 func (service *ChatService) skillContext(ctx context.Context, config c.ProviderInstanceConfig, env map[string]string, thread c.ChatThread, cwd string) (string, error) {
 	s := service.skills
 	if s == nil {
@@ -190,20 +198,38 @@ func (service *ChatService) skillContext(ctx context.Context, config c.ProviderI
 		rules, err := s.grokSkillRules(ctx, cwd, env, own)
 		return joinInstructions(rules...), err
 	case "codex":
-		if len(own) == 0 {
-			return "", nil
-		}
-		native, err := service.storage.readChatNativeSession(thread.ID)
-		if err != nil || native == nil || native.ProviderInstanceID != config.InstanceID || native.ResumeCursor == nil || native.SkillsFolder == s.hearthmates().skills(config.Hearthmate) {
-			return "", err
-		}
 		return skillList(own), nil
 	}
-	return "", nil
+	if len(own) == 0 {
+		return "", nil
+	}
+	list := "<hearth_skills>\n<instructions>The skills in " + xmlText.Replace(s.hearthmates().skills(config.Hearthmate)) + " are your own. The user can change them at any time, so what you read of one for an earlier task may be out of date: load it again before you use it for a new task"
+	if !slices.Contains(keepsInstructions, config.Kind) {
+		return list + ".</instructions>\n</hearth_skills>", nil
+	}
+	// This agent is told once more whenever the context changes.
+	list += ", unless its version is still the one you know.</instructions>\n"
+	for _, skill := range own {
+		list += xmlTag("skill", "name", skill.name, "version", skillVersion(skill)) + "</skill>\n"
+	}
+	return list + "</hearth_skills>", nil
+}
+
+// skillVersion changes with any file of a Skill: its SKILL.md can lead to the others.
+func skillVersion(skill discoveredSkill) string {
+	hash, folder := sha256.New(), filepath.Dir(skill.path)
+	_ = filepath.WalkDir(folder, func(path string, entry fs.DirEntry, err error) error {
+		if err == nil && !entry.IsDir() {
+			_, _ = fmt.Fprintf(hash, "%q %s\n", path, fileStamp(path))
+		}
+		return nil // What can't be read does not keep the agent from the rest.
+	})
+	return fmt.Sprintf("%x", hash.Sum(nil)[:4])
 }
 
 // skillList names Skills for an agent that can't load them by itself. Those that
-// their authors keep from the model stand apart.
+// their authors keep from the model stand apart. The role's own, which the user edits
+// in Hearth, have a version.
 func skillList(skills []discoveredSkill) string {
 	var list strings.Builder
 	left := 0
@@ -213,7 +239,11 @@ func skillList(skills []discoveredSkill) string {
 			if skill.manual != manual {
 				continue
 			}
-			line := xmlTag("skill", "name", skill.name, "path", skill.path) + xmlText.Replace(skill.description) + "</skill>\n"
+			version := ""
+			if skill.own {
+				version = skillVersion(skill)
+			}
+			line := xmlTag("skill", "name", skill.name, "path", skill.path, "version", version) + xmlText.Replace(skill.description) + "</skill>\n"
 			if list.Len()+len(line) > skillListLimit {
 				left++
 				continue
@@ -225,7 +255,7 @@ func skillList(skills []discoveredSkill) string {
 			list.WriteString(line)
 		}
 	}
-	add("These skills are available as well. When a task matches one, read its file first and follow it. When another skill has the same name as one of these, use the one listed here.", false)
+	add("These skills are available as well. When a task matches one, read its file first and follow it. When another skill has the same name as one of these, use the one listed here. When the version of one has changed since you read it, read its files again before you use it.", false)
 	add("Use the following skills only when the user asks for them by name.", true)
 	if left > 0 {
 		fmt.Fprintf(&list, "<instructions>%d more skills are available but not listed here.</instructions>\n", left)

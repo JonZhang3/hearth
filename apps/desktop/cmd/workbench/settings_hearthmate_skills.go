@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -31,10 +32,10 @@ type hearthmateSkillsView struct {
 	add  hearthmateSkillSearch
 	edit hearthmateSkillEdit
 
-	// chosen is the Skill that one of the two questions is about.
-	chosen                 c.HearthmateSkill
-	removing, confirming   bool
-	removeState, confirmed u.DialogState
+	// chosen is the Skill that one of the questions is about.
+	chosen                              c.HearthmateSkill
+	removing, deleting, confirming      bool
+	removeState, deleteState, confirmed u.DialogState
 }
 
 // hearthmateSkillSearch is the dialog that offers the Skills of a source.
@@ -61,7 +62,10 @@ type hearthmateSkillEdit struct {
 	folder, name string
 	text         c.HearthmateSkillText
 	busy, taken  bool
-	failure      i18n.UserMessage
+	// changed tells that the file is no longer the one that was opened. Saving again
+	// then replaces it.
+	changed bool
+	failure i18n.UserMessage
 }
 
 // hearthmateSkillsRequest asks the Runtime about the Skills of the open page's role,
@@ -496,7 +500,7 @@ func (d *desktop) openHearthmateSkill(skill c.HearthmateSkill) {
 // saveHearthmateSkill writes what the dialog holds, and closes it.
 func (d *desktop) saveHearthmateSkill() {
 	s := &d.settings.providers.agentModels.skills.edit
-	s.busy, s.taken, s.failure = true, false, i18n.UserMessage{}
+	s.busy, s.taken, s.changed, s.failure = true, false, false, i18n.UserMessage{}
 	text := s.text
 	d.hearthmateSkillsRequest(c.HearthmateSkillsWriteMethod, c.HearthmateSkillsRequest{Folder: s.folder, Text: &text}, func(err error) {
 		s.busy = false
@@ -506,10 +510,33 @@ func (d *desktop) saveHearthmateSkill() {
 			s.open = false
 		case errors.As(err, &failure) && failure.Code == "SKILL_EXISTS":
 			s.taken = true
+		case errors.As(err, &failure) && failure.Code == "SKILL_CHANGED":
+			d.reviewHearthmateSkill()
 		default:
 			s.failure = d.hearthmateSkillFailure(err)
 		}
 	})
+}
+
+// reviewHearthmateSkill keeps what the user wrote after the file changed elsewhere. The
+// user can copy it and cancel, or save it over the file as that is now.
+func (d *desktop) reviewHearthmateSkill() {
+	v := d.settings.providers.agentModels.skills
+	s := &v.edit
+	s.busy = true
+	request := c.HearthmateSkillsRequest{ID: v.id, Folder: s.folder}
+	go func() {
+		var now c.HearthmateSkillText
+		err := d.client.Request(context.Background(), c.HearthmateSkillsReadMethod, request, &now)
+		mygo.RunOnMain(func() {
+			if s.busy = false; err != nil {
+				s.failure = d.hearthmateSkillFailure(err)
+			} else {
+				s.text.Previous, s.changed = now.Markdown, true
+			}
+			d.window.Invalidate()
+		})
+	}()
 }
 
 func (d *desktop) hearthmateSkillEditDialog(ctx *n.Context) {
@@ -540,6 +567,9 @@ func (d *desktop) hearthmateSkillEditDialog(ctx *n.Context) {
 					input := t.Input(ctx, &s.text.Name, u.FieldOptions{Label: tr.SettingsProvidersAgentModelsName(), Placeholder: tr.SettingsProvidersAgentModelsSkillsNamePlaceholder(), Disabled: s.busy, Invalid: s.taken}).MaxLength(64).AutoFocus()
 					if s.taken {
 						input.DescribedBy(t.FieldError(ctx, tr.SettingsProvidersAgentModelsSkillsNameTaken()))
+					} else if name := strings.TrimSpace(s.text.Name); name != "" && c.SkillFolderName(name) != name {
+						// Some agents take no spaces or capital letters.
+						input.DescribedBy(t.FieldDescription(ctx, tr.SettingsProvidersAgentModelsSkillsNameSaved(c.SkillFolderName(name))))
 					}
 					return input
 				})
@@ -550,6 +580,9 @@ func (d *desktop) hearthmateSkillEditDialog(ctx *n.Context) {
 					return t.Textarea(ctx, &s.text.Instructions, u.FieldOptions{Label: tr.SettingsProvidersAgentModelsSkillsHow(), Placeholder: tr.SettingsProvidersAgentModelsSkillsHowPlaceholder(), Disabled: s.busy}).MinHeight(200)
 				})
 			})
+		}
+		if s.changed {
+			n.Text(ctx.Key("changed"), tr.SettingsProvidersAgentModelsSkillsChanged()).Wrap().TextColor(t.Tokens.Color("warning-foreground")).Role(n.RoleAlert)
 		}
 		if s.failure.Text != "" {
 			d.failureNotice(ctx, "", s.failure)
@@ -565,8 +598,8 @@ func (d *desktop) hearthmateSkillEditDialog(ctx *n.Context) {
 	})
 }
 
-// hearthmateSkillQuestions asks before a Skill goes to the trash, and before an update
-// replaces what the user changed in one.
+// hearthmateSkillQuestions asks before a Skill goes to the trash, before it is deleted
+// because the trash can't take it, and before an update replaces what the user changed.
 func (d *desktop) hearthmateSkillQuestions(ctx *n.Context) {
 	v, t, tr := d.settings.providers.agentModels.skills, d.theme, d.tr
 	ask := func(key string, state *u.DialogState, open *bool, title, description, action string, details []string, confirm func()) {
@@ -594,7 +627,8 @@ func (d *desktop) hearthmateSkillQuestions(ctx *n.Context) {
 		})
 	}
 	skill := v.chosen
-	ask("skill-removal", &v.removeState, &v.removing, tr.FileExplorerTrashTitle(skill.Name), tr.SettingsProvidersAgentModelsSkillsRemoveDescription(), tr.FileExplorerMoveToTrash(), nil, func() { d.removeHearthmateSkill(skill) })
+	ask("skill-removal", &v.removeState, &v.removing, tr.FileExplorerTrashTitle(skill.Name), tr.SettingsProvidersAgentModelsSkillsRemoveDescription(), tr.FileExplorerMoveToTrash(), nil, func() { d.removeHearthmateSkill(skill, false) })
+	ask("skill-deletion", &v.deleteState, &v.deleting, tr.SettingsProvidersAgentModelsSkillsDeleteTitle(skill.Name), tr.SettingsProvidersAgentModelsSkillsDeleteDescription(), tr.ChatSideDeletePermanently(), nil, func() { d.removeHearthmateSkill(skill, true) })
 	if skill.Update != nil {
 		description := tr.SettingsSkillsUpdatesConfirmModified()
 		if skill.Update.Unverified {
@@ -604,17 +638,26 @@ func (d *desktop) hearthmateSkillQuestions(ctx *n.Context) {
 	}
 }
 
-// removeHearthmateSkill moves a Skill's folder to the trash, from where the user can
-// put it back.
-func (d *desktop) removeHearthmateSkill(skill c.HearthmateSkill) {
+// removeHearthmateSkill moves a Skill's folder to the trash, from where the user can put
+// it back, or deletes it for good. Not every folder can go there: Windows refuses long paths, and
+// some drives have no trash. The user then decides whether to delete it.
+func (d *desktop) removeHearthmateSkill(skill c.HearthmateSkill, permanent bool) {
 	path := filepath.Join(d.settings.providers.agentModels.skills.list.Directory, skill.Folder)
 	v := d.settings.providers.agentModels.skills
 	d.runCloseWork(func() {
-		err := mygo.Shell.TrashItem(path)
+		remove := mygo.Shell.TrashItem
+		if permanent {
+			remove = os.RemoveAll
+		}
+		err := remove(path)
+		_, gone := os.Lstat(path)
 		mygo.RunOnMain(func() {
-			if err != nil {
+			current := d.settings.providers.agentModels.skills == v
+			if err != nil && gone == nil && !permanent && current {
+				v.chosen, v.deleting = skill, true
+			} else if err != nil {
 				d.toastError(d.tr.ErrorTitlesRemoveSkill(), err, "userErrors.settings")
-			} else if d.settings.providers.agentModels.skills == v {
+			} else if current {
 				d.hearthmateSkillsRequest(c.HearthmateSkillsForgetMethod, c.HearthmateSkillsRequest{Folder: skill.Folder}, func(err error) {
 					if err != nil {
 						d.toastError(d.tr.ErrorTitlesRemoveSkill(), err, "userErrors.settings")

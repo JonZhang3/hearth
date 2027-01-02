@@ -165,6 +165,14 @@ func TestHearthmateSkillFiles(t *testing.T) {
 		t.Fatalf("after editing the copy %+v", skills)
 	}
 
+	// The text field adds lines without the line endings of the file.
+	windows := strings.ReplaceAll(edited, "\n", "\r\n")
+	write(filepath.Join(folder, "off-skill", "SKILL.md"), windows)
+	list(c.HearthmateSkillsWriteMethod, c.HearthmateSkillsRequest{Folder: "off-skill", Text: &c.HearthmateSkillText{Markdown: windows + "more\n", Previous: windows}})
+	if read(filepath.Join(folder, "off-skill", "SKILL.md")) != windows+"more\r\n" {
+		t.Fatal("the line endings of a file are mixed")
+	}
+
 	// A folder is copied without what its links lead to outside.
 	local := filepath.Join(home, "mine")
 	write(filepath.Join(local, "SKILL.md"), "---\nname: mine\n---\n")
@@ -300,8 +308,8 @@ func folderFiles(t *testing.T, home, except string) []string {
 	return files
 }
 
-// Agents that can't load the role's Skills are told of them: Grok always, and a Codex
-// thread that began before the role had any. Side chats and other Chats are not.
+// Agents that can't load the role's Skills, or may not describe them, are told of them,
+// and all learn that they can change. Side chats and other Chats are not.
 func TestHearthmateSkillsInContext(t *testing.T) {
 	t.Parallel()
 	service, storage, _, env := disabledSkillFixture(t)
@@ -339,21 +347,24 @@ func TestHearthmateSkillsInContext(t *testing.T) {
 		t.Errorf("Grok is told %s", text)
 	}
 
-	if text := told("codex", thread); text != "" {
-		t.Errorf("a new Codex thread is told %s", text)
+	// Codex may keep the descriptions of its own list from the model.
+	if text := told("codex", thread); !strings.Contains(text, "mate-open") || !strings.Contains(text, "&lt;b&gt;") {
+		t.Errorf("Codex is told %s", text)
 	}
-	sqliteExec(t, storage, `PRAGMA foreign_keys=OFF`)
-	native := &chatNativeSession{ThreadID: "chat", ProviderInstanceID: "codex"}
-	if err := json.Unmarshal([]byte(`{"resumeCursor":{"threadId":"native"}}`), native); err != nil {
+	// Any file of a Skill can change what the agent knows of it.
+	before := map[string]string{}
+	for _, kind := range []string{"claude", "codex", "grok", "opencode", "pi", "antigravity"} {
+		if before[kind] = told(kind, thread); before[kind] == "" {
+			t.Errorf("%s is not told to read a changed Skill again", kind)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(folder, "open", "more.md"), []byte("x"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	for _, began := range []string{"", folder} {
-		native.SkillsFolder = began
-		if err := storage.writeChatNativeSession(native); err != nil {
-			t.Fatal(err)
-		}
-		if text := told("codex", thread); strings.Contains(text, "mate-open") != (began == "") {
-			t.Errorf("a Codex thread that began with %q is told %s", began, text)
+	for kind, text := range before {
+		// The others take new instructions only with a new process, and go by none of it.
+		if changed := told(kind, thread) != text; changed != slices.Contains(keepsInstructions, kind) {
+			t.Errorf("%s learns of a change: %v", kind, changed)
 		}
 	}
 }

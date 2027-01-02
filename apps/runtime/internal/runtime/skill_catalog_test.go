@@ -1452,6 +1452,7 @@ func TestInstalledProvidersHideDisabledSkills(t *testing.T) {
 			for path, text := range map[string]string{
 				filepath.Join(home, ".agents", "skills", "kept-skill"): "name: kept-skill\ndescription: for everyone",
 				filepath.Join(folder, "kept-skill"):                    "name: kept-skill\ndescription: for the mate",
+				filepath.Join(folder, "skill-creator"):                 "name: skill-creator\ndescription: in place of Codex's",
 				filepath.Join(folder, "周报"):                            "name: 周报\ndescription: weekly",
 			} {
 				if err := os.MkdirAll(path, 0o700); err != nil {
@@ -1507,6 +1508,9 @@ func TestInstalledProvidersHideDisabledSkills(t *testing.T) {
 					return ""
 				}
 				offered = chat("mate")
+				if strings.Count(offered, "- skill-creator:") != 1 {
+					t.Error("the role was offered Codex's own Skill beside its one of the same name")
+				}
 				if other := chat(""); strings.Contains(other, own) || !strings.Contains(other, others) {
 					t.Error("another Chat was offered the role's Skills")
 				}

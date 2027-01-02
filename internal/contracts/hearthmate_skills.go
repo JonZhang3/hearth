@@ -1,5 +1,11 @@
 package contracts
 
+import (
+	"cmp"
+	"strings"
+	"unicode"
+)
+
 // The methods for the Skills that belong to one role. Each takes a
 // HearthmateSkillsRequest, and answers with a HearthmateSkills unless it says
 // otherwise. Only the computer that has the role may use them.
@@ -89,4 +95,16 @@ type HearthmateSkillText struct {
 	Name         string `json:"name,omitempty"`
 	Description  string `json:"description,omitempty"`
 	Instructions string `json:"instructions,omitempty"`
+}
+
+// SkillFolderName makes the name of a folder from that of a Skill. Unlike the
+// skills CLI it keeps the letters of every language.
+func SkillFolderName(name string) string {
+	name = strings.Join(strings.FieldsFunc(strings.ToLower(name), func(r rune) bool {
+		return !unicode.IsLetter(r) && !unicode.IsDigit(r) && !unicode.IsMark(r) && r != '-' && r != '_' && r != '.'
+	}), "-")
+	if runes := []rune(name); len(runes) > 64 {
+		name = string(runes[:64])
+	}
+	return cmp.Or(strings.Trim(name, "-."), "skill")
 }

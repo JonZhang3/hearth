@@ -17,7 +17,6 @@ import (
 	"slices"
 	"strings"
 	"time"
-	"unicode"
 
 	"github.com/JonZhang3/hearth/apps/runtime/internal/realpath"
 	c "github.com/JonZhang3/hearth/internal/contracts"
@@ -107,18 +106,6 @@ type hearthmateSkillStore struct {
 // with a dot belongs to Hearth.
 func validSkillFolder(name string) bool {
 	return filepath.IsLocal(name) && filepath.Base(name) == name && !strings.HasPrefix(name, ".") && !strings.ContainsAny(name, `/\`)
-}
-
-// skillFolderName makes the name of a folder from that of a Skill. Unlike the
-// skills CLI it keeps the letters of every language.
-func skillFolderName(name string) string {
-	name = strings.Join(strings.FieldsFunc(strings.ToLower(name), func(r rune) bool {
-		return !unicode.IsLetter(r) && !unicode.IsDigit(r) && !unicode.IsMark(r) && r != '-' && r != '_' && r != '.'
-	}), "-")
-	if runes := []rune(name); len(runes) > 64 {
-		name = string(runes[:64])
-	}
-	return cmp.Or(strings.Trim(name, "-."), "skill")
 }
 
 // item is the Skill in a folder for the code that checks and updates Skills.
@@ -238,7 +225,7 @@ func (m hearthmateSkillStore) write(folder string, text *c.HearthmateSkillText) 
 		if name == "" {
 			return skillError("INVALID_REQUEST", "Invalid Skill request.")
 		}
-		folder = skillFolderName(name)
+		folder = c.SkillFolderName(name)
 		if _, err := os.Lstat(filepath.Join(m.folder, folder)); err == nil {
 			return skillError("SKILL_EXISTS", "There is a Skill with this name.")
 		}
@@ -255,6 +242,10 @@ func (m hearthmateSkillStore) write(folder string, text *c.HearthmateSkillText) 
 		}
 		if string(current) != text.Previous {
 			return skillError("SKILL_CHANGED", "This Skill changed. Review it and try again.")
+		}
+		if strings.Contains(text.Previous, "\r\n") {
+			// The text field adds lines without the line endings of the file.
+			markdown = strings.ReplaceAll(strings.ReplaceAll(markdown, "\r\n", "\n"), "\n", "\r\n")
 		}
 	}
 	if len(markdown) > maxSkillBytes {
@@ -425,7 +416,7 @@ func (m hearthmateSkillStore) find(ctx context.Context, source string) ([]c.Hear
 	})
 	seen := map[string]bool{}
 	found = slices.DeleteFunc(found, func(item c.HearthmateSkillCandidate) bool {
-		folder := skillFolderName(item.Name)
+		folder := c.SkillFolderName(item.Name)
 		known := seen[folder]
 		seen[folder] = true
 		return known
@@ -441,7 +432,7 @@ func (m hearthmateSkillStore) find(ctx context.Context, source string) ([]c.Hear
 
 // has tells whether the role has a Skill where a candidate would go.
 func (m hearthmateSkillStore) has(item c.HearthmateSkillCandidate) bool {
-	_, err := os.Lstat(filepath.Join(m.folder, skillFolderName(item.Name)))
+	_, err := os.Lstat(filepath.Join(m.folder, c.SkillFolderName(item.Name)))
 	return err == nil
 }
 
@@ -641,7 +632,7 @@ func (m hearthmateSkillStore) download(ctx context.Context, source string, picke
 			if err != nil {
 				return nil, err
 			}
-			download := skillDownload{folder: skillFolderName(item.Name), files: files, contents: contents}
+			download := skillDownload{folder: c.SkillFolderName(item.Name), files: files, contents: contents}
 			for _, record := range records {
 				// The copy can be updated from the same repository.
 				if record.lockKey != "" && filepath.Dir(record.path) == item.Path && record.lock.unsupported() == "" {
@@ -663,7 +654,7 @@ func (m hearthmateSkillStore) download(ctx context.Context, source string, picke
 			return nil, err
 		}
 		id := gitBlobID(raw)
-		return []skillDownload{{folder: skillFolderName(picked[0].Name), files: []skillTreeFile{{"100644", id, "SKILL.md"}}, contents: map[string][]byte{id: raw}}}, nil
+		return []skillDownload{{folder: c.SkillFolderName(picked[0].Name), files: []skillTreeFile{{"100644", id, "SKILL.md"}}, contents: map[string][]byte{id: raw}}}, nil
 	}
 	repo, entry, _, err := m.open(ctx, link)
 	if err != nil {
@@ -686,7 +677,7 @@ func (m hearthmateSkillStore) download(ctx context.Context, source string, picke
 		if err != nil {
 			return nil, err
 		}
-		downloads = append(downloads, skillDownload{skillFolderName(item.Name), files, contents, &entry})
+		downloads = append(downloads, skillDownload{c.SkillFolderName(item.Name), files, contents, &entry})
 	}
 	return downloads, nil
 }

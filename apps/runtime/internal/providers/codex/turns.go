@@ -74,8 +74,6 @@ type ThreadResult struct {
 		Path string `json:"path"`
 	} `json:"thread"`
 	Model string `json:"model"`
-	// SkillsFolder is that of the options, if Codex took it.
-	SkillsFolder string `json:"-"`
 }
 
 type TurnResult struct {
@@ -209,14 +207,12 @@ func (c *Client) OpenThread(ctx context.Context, options ThreadOptions) (ThreadR
 	const skills = "selectedCapabilityRoots"
 	if method == "thread/start" && options.SkillsFolder != "" {
 		params[skills] = []map[string]any{{"id": "hearthmate", "location": map[string]string{"type": "environment", "environmentId": "local", "path": options.SkillsFolder}}}
-		result.SkillsFolder = options.SkillsFolder
 	}
 	err = c.Request(ctx, method, params, &result)
 	var refused *RPCError
-	if result.SkillsFolder != "" && errors.As(err, &refused) {
+	if params[skills] != nil && errors.As(err, &refused) {
 		// The field is experimental. A thread without it is better than none.
 		delete(params, skills)
-		result.SkillsFolder = ""
 		err = c.Request(ctx, method, params, &result)
 	}
 	if err != nil {
