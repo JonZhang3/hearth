@@ -188,6 +188,8 @@ func (rpc *runtimeRequests) handle(ctx context.Context, request c.Request) (any,
 	case c.HearthmateSkillsListMethod, c.HearthmateSkillsFindMethod, c.HearthmateSkillsAddMethod, c.HearthmateSkillsReadMethod,
 		c.HearthmateSkillsWriteMethod, c.HearthmateSkillsForgetMethod, c.HearthmateSkillsCheckMethod, c.HearthmateSkillsUpdateMethod:
 		return rpc.skills.HandleHearthmate(ctx, request)
+	case c.HearthmateMcpListMethod, c.HearthmateMcpSaveMethod, c.HearthmateMcpRemoveMethod, c.HearthmateMcpAllowMethod:
+		return rpc.mcp.HandleHearthmate(ctx, request)
 	case "website.title", "website.favicon":
 		return rpc.websiteMetadata.Handle(ctx, request)
 	case c.MarkdownImageOpenMethod, c.MarkdownImageReadMethod, c.MarkdownImageCloseMethod:

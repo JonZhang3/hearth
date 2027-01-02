@@ -106,4 +106,8 @@ type McpAuthorizationResult struct {
 	// PluginID is set for the server of a service plugin, whose page signs in
 	// to it again.
 	PluginID string `json:"pluginId,omitempty"`
+	// HearthmateID is set for a server of a role, which only its Chats use and its
+	// page shows. State can then also be one of the HearthmateMcp states, or
+	// HearthmateMcpReady once the server can be used.
+	HearthmateID string `json:"hearthmateId,omitempty"`
 }

@@ -1214,7 +1214,7 @@ func TestDisabledSkillsApplyToProviderLaunch(t *testing.T) {
 	// shared Codex service stays, as replacing it waits for other Chats.
 	cfg := c.ProviderInstanceConfig{Kind: "pi", InstanceID: "pi"}
 	host := &codexHost{home: home, skills: service.skills}
-	thread := &codexLoadedThread{settings: codexSettingsStamp(filepath.Join(home, "config.toml")), skills: service.skills.disabledRevision()}
+	thread := &codexLoadedThread{settings: codexSettingsStamp(filepath.Join(home, "config.toml")), launched: hearthmateRevision(service.skills, nil, "")}
 	if host.changedLocked(thread) {
 		t.Fatal("an unchanged thread would reload")
 	}

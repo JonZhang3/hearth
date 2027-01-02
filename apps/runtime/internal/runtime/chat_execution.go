@@ -779,6 +779,9 @@ func (service *ChatService) runTurn(ctx context.Context, execution *chatExecutio
 		service.mu.Unlock()
 	}
 	execution.timing.mark("prepare")
+	if !thread.IsSideChat() {
+		service.mcp.reviewHearthmate(ctx, thread.ID, config.Hearthmate)
+	}
 
 	if native != nil {
 		lease, err := service.claimChatSession(ctx, *native, *config, env, home)
