@@ -185,6 +185,9 @@ func (rpc *runtimeRequests) handle(ctx context.Context, request c.Request) (any,
 		return rpc.scripts.WebServers(ctx, request)
 	case "provider.skills.list", "provider.skills.read", "provider.skills.resolveNativeTarget", "provider.skills.setEnabled", "provider.skills.prepareRemoval", "provider.skills.finishRemoval", "provider.skills.checkUpdates", "provider.skills.update":
 		return rpc.skills.Handle(ctx, request)
+	case c.HearthmateSkillsListMethod, c.HearthmateSkillsFindMethod, c.HearthmateSkillsAddMethod, c.HearthmateSkillsReadMethod,
+		c.HearthmateSkillsWriteMethod, c.HearthmateSkillsForgetMethod, c.HearthmateSkillsCheckMethod, c.HearthmateSkillsUpdateMethod:
+		return rpc.skills.HandleHearthmate(ctx, request)
 	case "website.title", "website.favicon":
 		return rpc.websiteMetadata.Handle(ctx, request)
 	case c.MarkdownImageOpenMethod, c.MarkdownImageReadMethod, c.MarkdownImageCloseMethod:

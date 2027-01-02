@@ -1727,7 +1727,7 @@ func TestServicePluginsFromTheServer(t *testing.T) {
 func attachPluginSkill(t *testing.T, skills *SkillCatalog, name string) {
 	t.Helper()
 	content := []byte("---\nname: " + name + "\ndescription: from a plugin\n---\n")
-	service := plugins.Service{Plugin: plugincatalog.Plugin{Summary: plugincatalog.Summary{ID: "demo", Name: "Demo"}}}
+	service := plugins.Service{Plugin: plugincatalog.Plugin{Summary: plugincatalog.Summary{ID: "demo", Name: "Demo"}, Source: &plugincatalog.Source{Repository: "owner/demo", Skills: "skills"}}}
 	version := servicePluginVersion{ServicePluginVersion: c.ServicePluginVersion{Commit: "0123456789abcdef"},
 		Files: []servicePluginFile{{Path: pluginSkillsFolder + "/" + name + "/SKILL.md", SHA256: pluginFileHash(content)}}}
 	p := &ServicePlugins{services: []plugins.Service{service}, storage: skills.storage, skills: skills, root: filepath.Join(skills.home, "plugins"), changed: func() {},

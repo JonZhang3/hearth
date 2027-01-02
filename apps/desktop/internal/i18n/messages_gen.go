@@ -5846,6 +5846,93 @@ func (t Translator) SettingsProvidersAgentModelsRemoveDescription() string {
 func (t Translator) SettingsProvidersAgentModelsRemoveTitle(name string) string {
 	return catalog.Format(t.Locale, "settings.providers.agentModelsRemoveTitle", map[string]any{"name": name})
 }
+func (t Translator) SettingsProvidersAgentModelsSkillsAdd() string {
+	return catalog.Format(t.Locale, "settings.providers.agentModelsSkillsAdd", map[string]any{})
+}
+func (t Translator) SettingsProvidersAgentModelsSkillsAddCount(count int) string {
+	return catalog.Format(t.Locale, "settings.providers.agentModelsSkillsAddCount", map[string]any{"count": count})
+}
+func (t Translator) SettingsProvidersAgentModelsSkillsBadLink() string {
+	return catalog.Format(t.Locale, "settings.providers.agentModelsSkillsBadLink", map[string]any{})
+}
+func (t Translator) SettingsProvidersAgentModelsSkillsChanged() string {
+	return catalog.Format(t.Locale, "settings.providers.agentModelsSkillsChanged", map[string]any{})
+}
+func (t Translator) SettingsProvidersAgentModelsSkillsCopy() string {
+	return catalog.Format(t.Locale, "settings.providers.agentModelsSkillsCopy", map[string]any{})
+}
+func (t Translator) SettingsProvidersAgentModelsSkillsDeleteDescription() string {
+	return catalog.Format(t.Locale, "settings.providers.agentModelsSkillsDeleteDescription", map[string]any{})
+}
+func (t Translator) SettingsProvidersAgentModelsSkillsDeleteTitle(name string) string {
+	return catalog.Format(t.Locale, "settings.providers.agentModelsSkillsDeleteTitle", map[string]any{"name": name})
+}
+func (t Translator) SettingsProvidersAgentModelsSkillsEdit() string {
+	return catalog.Format(t.Locale, "settings.providers.agentModelsSkillsEdit", map[string]any{})
+}
+func (t Translator) SettingsProvidersAgentModelsSkillsEmpty() string {
+	return catalog.Format(t.Locale, "settings.providers.agentModelsSkillsEmpty", map[string]any{})
+}
+func (t Translator) SettingsProvidersAgentModelsSkillsFind() string {
+	return catalog.Format(t.Locale, "settings.providers.agentModelsSkillsFind", map[string]any{})
+}
+func (t Translator) SettingsProvidersAgentModelsSkillsFolder() string {
+	return catalog.Format(t.Locale, "settings.providers.agentModelsSkillsFolder", map[string]any{})
+}
+func (t Translator) SettingsProvidersAgentModelsSkillsHow() string {
+	return catalog.Format(t.Locale, "settings.providers.agentModelsSkillsHow", map[string]any{})
+}
+func (t Translator) SettingsProvidersAgentModelsSkillsHowPlaceholder() string {
+	return catalog.Format(t.Locale, "settings.providers.agentModelsSkillsHowPlaceholder", map[string]any{})
+}
+func (t Translator) SettingsProvidersAgentModelsSkillsIncomplete() string {
+	return catalog.Format(t.Locale, "settings.providers.agentModelsSkillsIncomplete", map[string]any{})
+}
+func (t Translator) SettingsProvidersAgentModelsSkillsLink() string {
+	return catalog.Format(t.Locale, "settings.providers.agentModelsSkillsLink", map[string]any{})
+}
+func (t Translator) SettingsProvidersAgentModelsSkillsLinkPlaceholder() string {
+	return catalog.Format(t.Locale, "settings.providers.agentModelsSkillsLinkPlaceholder", map[string]any{})
+}
+func (t Translator) SettingsProvidersAgentModelsSkillsNamePlaceholder() string {
+	return catalog.Format(t.Locale, "settings.providers.agentModelsSkillsNamePlaceholder", map[string]any{})
+}
+func (t Translator) SettingsProvidersAgentModelsSkillsNameSaved(name string) string {
+	return catalog.Format(t.Locale, "settings.providers.agentModelsSkillsNameSaved", map[string]any{"name": name})
+}
+func (t Translator) SettingsProvidersAgentModelsSkillsNameTaken() string {
+	return catalog.Format(t.Locale, "settings.providers.agentModelsSkillsNameTaken", map[string]any{})
+}
+func (t Translator) SettingsProvidersAgentModelsSkillsNew() string {
+	return catalog.Format(t.Locale, "settings.providers.agentModelsSkillsNew", map[string]any{})
+}
+func (t Translator) SettingsProvidersAgentModelsSkillsNewTitle() string {
+	return catalog.Format(t.Locale, "settings.providers.agentModelsSkillsNewTitle", map[string]any{})
+}
+func (t Translator) SettingsProvidersAgentModelsSkillsNone() string {
+	return catalog.Format(t.Locale, "settings.providers.agentModelsSkillsNone", map[string]any{})
+}
+func (t Translator) SettingsProvidersAgentModelsSkillsRemoveDescription() string {
+	return catalog.Format(t.Locale, "settings.providers.agentModelsSkillsRemoveDescription", map[string]any{})
+}
+func (t Translator) SettingsProvidersAgentModelsSkillsReplaces() string {
+	return catalog.Format(t.Locale, "settings.providers.agentModelsSkillsReplaces", map[string]any{})
+}
+func (t Translator) SettingsProvidersAgentModelsSkillsScripts() string {
+	return catalog.Format(t.Locale, "settings.providers.agentModelsSkillsScripts", map[string]any{})
+}
+func (t Translator) SettingsProvidersAgentModelsSkillsTooLarge() string {
+	return catalog.Format(t.Locale, "settings.providers.agentModelsSkillsTooLarge", map[string]any{})
+}
+func (t Translator) SettingsProvidersAgentModelsSkillsUnreadable() string {
+	return catalog.Format(t.Locale, "settings.providers.agentModelsSkillsUnreadable", map[string]any{})
+}
+func (t Translator) SettingsProvidersAgentModelsSkillsWhen() string {
+	return catalog.Format(t.Locale, "settings.providers.agentModelsSkillsWhen", map[string]any{})
+}
+func (t Translator) SettingsProvidersAgentModelsSkillsWhenPlaceholder() string {
+	return catalog.Format(t.Locale, "settings.providers.agentModelsSkillsWhenPlaceholder", map[string]any{})
+}
 func (t Translator) SettingsProvidersAgentModelsUseFor() string {
 	return catalog.Format(t.Locale, "settings.providers.agentModelsUseFor", map[string]any{})
 }

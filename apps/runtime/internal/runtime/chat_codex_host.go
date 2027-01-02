@@ -43,8 +43,8 @@ type codexLoadedThread struct {
 	// settings stamps config.toml as the thread loaded it. Codex reads its
 	// settings when it loads a thread, so a change needs a reload.
 	settings string
-	// skills is the disabledRevision the thread loaded with.
-	skills string
+	// skills is the launchRevision the thread loaded with, for the role hearthmate.
+	skills, hearthmate string
 	// standardTier is the service tier of the thread's turns without Fast.
 	standardTier string
 }
@@ -380,6 +380,7 @@ func (service *ChatService) openCodexThread(ctx context.Context, h *codexHost, l
 	if options.ResumeID == "" {
 		// Codex keeps a thread's tools with it, so only a new one needs them.
 		options.Tools = codexAgentTools()
+		options.SkillsFolder = service.skills.hearthmateSkillsFolder(launch.config.Hearthmate)
 	}
 	h.shareSkills(ctx)
 	client := h.host.Client()
@@ -398,7 +399,7 @@ func (service *ChatService) openCodexThread(ctx context.Context, h *codexHost, l
 		mcp.cleanup()
 		return codex.ThreadResult{}, err
 	}
-	h.markLoaded(result.Thread.ID, mcp.cleanup, result.Thread.Path, mcp.browserSource, mcp.skills, options.StandardTier)
+	h.markLoaded(result.Thread.ID, mcp.cleanup, result.Thread.Path, mcp.browserSource, mcp.skills, launch.config.Hearthmate, options.StandardTier)
 	return result, nil
 }
 
@@ -611,7 +612,7 @@ func (h *codexHost) beginLoad(ctx context.Context, thread string) (func(), error
 // changedLocked reports whether entry's transcript or settings changed since
 // this app-server last had the thread to itself.
 func (h *codexHost) changedLocked(entry *codexLoadedThread) bool {
-	if entry.settings != codexSettingsStamp(filepath.Join(h.home, "config.toml")) || entry.skills != h.skills.disabledRevision() {
+	if entry.settings != codexSettingsStamp(filepath.Join(h.home, "config.toml")) || entry.skills != h.skills.launchRevision(entry.hearthmate) {
 		return true
 	}
 	return entry.rollout != "" && entry.written != fileStamp(entry.rollout)
@@ -710,8 +711,8 @@ func (h *codexHost) unloadIfIdle(thread string) {
 // markLoaded records thread as loaded here, with the release of its MCP
 // resources, its transcript's path as Codex reported it, and the disabled
 // Skills it was told about.
-func (h *codexHost) markLoaded(thread string, cleanup func(), rollout string, browser browserToolSource, skills, standardTier string) {
-	entry := &codexLoadedThread{browser: browser, cleanup: cleanup, settings: codexSettingsStamp(filepath.Join(h.home, "config.toml")), rollout: rollout, skills: skills, standardTier: standardTier}
+func (h *codexHost) markLoaded(thread string, cleanup func(), rollout string, browser browserToolSource, skills, hearthmate, standardTier string) {
+	entry := &codexLoadedThread{browser: browser, cleanup: cleanup, settings: codexSettingsStamp(filepath.Join(h.home, "config.toml")), rollout: rollout, skills: skills, hearthmate: hearthmate, standardTier: standardTier}
 	if rollout != "" {
 		// A new thread's transcript appears with its first Turn.
 		entry.written = fileStamp(rollout)

@@ -206,7 +206,7 @@ func (s *SkillCatalog) assemble(ctx context.Context, found *skillDiscovery) (c.S
 		}
 		_ = s.storage.providers.ResolveLegacySkills(paths)
 	}
-	lock := readSkillSources(s.home, env)
+	lock := readSkillSources(skillLockFile(s.home, env))
 	slices.SortStableFunc(ids, func(a, b string) int {
 		left, right := records[a], records[b]
 		if delta := skillScopeOrder[left.Scope] - skillScopeOrder[right.Scope]; delta != 0 {

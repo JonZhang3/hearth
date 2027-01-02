@@ -146,13 +146,16 @@ func grokSkillRoots(env map[string]string, home, cwd string, project bool) []ski
 	return roots
 }
 
-// setGrokSkills tells Grok about the Skills of plugins and those turned off in
-// Settings. No argument of Grok's does either, so its instructions name them, which
-// the model follows.
-func (s *SkillCatalog) setGrokSkills(ctx context.Context, cwd string, env map[string]string, launch *mcpLaunch) error {
+// grokSkillRules tells Grok about the Skills of plugins, those of the role that
+// the Chat works as, and those turned off in Settings. No argument of Grok's does
+// any of it, so its instructions name them, which the model follows.
+func (s *SkillCatalog) grokSkillRules(ctx context.Context, cwd string, env map[string]string, own []discoveredSkill) ([]string, error) {
 	off := s.disabled()
-	var disabled, added []string
-	enabled := map[string]bool{}
+	var disabled []string
+	added, enabled := slices.Clone(own), map[string]bool{}
+	for _, skill := range own {
+		enabled[strings.ToLower(skill.name)] = true
+	}
 	for _, root := range grokSkillRoots(env, s.home, cwd, true) {
 		for _, skill := range scanSkillRoot(ctx, root) {
 			if off(skill.path) {
@@ -165,15 +168,16 @@ func (s *SkillCatalog) setGrokSkills(ctx context.Context, cwd string, env map[st
 	for _, set := range s.services.launchSkills(ctx) {
 		for _, skill := range set.skills {
 			if !enabled[strings.ToLower(skill.name)] { // The user's own Skill of the same name comes first.
-				added = append(added, xmlTag("skill", "name", skill.name, "path", skill.path)+xmlText.Replace(skill.description)+"</skill>")
+				added = append(added, skill)
 			}
 		}
 	}
-	if len(added) > 0 {
-		launch.rules = append(launch.rules, "<hearth_skills>\n<instructions>These skills are available as well. When a task matches one, read its file first and follow it.</instructions>\n"+strings.Join(added, "\n")+"\n</hearth_skills>")
+	var rules []string
+	if list := skillList(added); list != "" {
+		rules = append(rules, list)
 	}
 	if len(disabled) > 0 {
-		launch.rules = append(launch.rules, "<hearth_disabled_skills>\n<instructions>The user turned off these skills. Do not read, use or suggest them.</instructions>\n"+strings.Join(disabled, "\n")+"\n</hearth_disabled_skills>")
+		rules = append(rules, "<hearth_disabled_skills>\n<instructions>The user turned off these skills. Do not read, use or suggest them.</instructions>\n"+strings.Join(disabled, "\n")+"\n</hearth_disabled_skills>")
 	}
-	return ctx.Err()
+	return rules, ctx.Err()
 }

@@ -51,13 +51,15 @@ type openCodeSkillRules struct {
 	// paths are the folders of the Skills that plugins bring, with the user's own
 	// "paths" before them, as the launch replaces that setting.
 	paths []string
+	// hearthmate is the role whose Skills are among them, in the state contents.
+	hearthmate, contents string
 }
 
 func (rules openCodeSkillRules) key() string {
 	if len(rules.denied)+len(rules.folders)+len(rules.paths) == 0 {
 		return ""
 	}
-	return mcpJSON([][]string{rules.denied, rules.folders, rules.agents, rules.modes, rules.paths})
+	return mcpJSON([][]string{rules.denied, rules.folders, rules.agents, rules.modes, rules.paths, {rules.contents}})
 }
 
 // openCodeSettings reads what decides about Skills in the configuration that
@@ -191,7 +193,12 @@ func (s *SkillCatalog) openCodeDenied(ctx context.Context, cfg c.ProviderInstanc
 			}
 		}
 	}
-	// OpenCode would use a plugin's Skill in place of the user's own.
+	// Of several Skills with one name OpenCode takes the last. That is right for the
+	// role's own, but not for a plugin's in place of the user's.
+	own := s.hearthmateSkills(ctx, cfg.Hearthmate)
+	for _, skill := range own {
+		enabled[skill.name], enabledFolders[skill.folder] = true, true
+	}
 	var added []string
 	for _, set := range s.services.launchSkills(ctx) {
 		for _, skill := range set.skills {
@@ -200,6 +207,12 @@ func (s *SkillCatalog) openCodeDenied(ctx context.Context, cfg c.ProviderInstanc
 				enabled[skill.name], enabledFolders[skill.folder] = true, true
 			}
 		}
+	}
+	for _, skill := range own {
+		added = append(added, filepath.Dir(skill.path))
+	}
+	if len(own) > 0 {
+		rules.hearthmate, rules.contents = cfg.Hearthmate, hearthmateSkillsRevision(own)
 	}
 	if len(added) > 0 {
 		rules.paths = append(skillPaths, added...)

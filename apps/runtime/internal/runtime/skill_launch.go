@@ -46,23 +46,36 @@ func (s *SkillCatalog) disabled() func(path string) bool {
 // applyDisabled keeps the model from using the Skills turned off in Settings.
 // Providers load Skills from disk themselves, so hiding one in Hearth is not
 // enough: each Provider is told through its own launch settings, which leave
-// the user's files alone. The Skills of plugins are added the same way. It edits
+// the user's files alone. The Skills of plugins, and those of the role that
+// cfg is for, are added the same way. Of several with one name the role gets
+// its own. It edits
 // launch, and env for OpenCode. The caller keeps owning launch.cleanup, also
 // after an error.
 func (s *SkillCatalog) applyDisabled(ctx context.Context, cfg c.ProviderInstanceConfig, cwd string, env map[string]string, launch *mcpLaunch) error {
 	if s == nil {
 		return nil
 	}
-	launch.skills = s.disabledRevision()
+	launch.skills = s.launchRevision(cfg.Hearthmate)
+	own := s.hearthmateSkills(ctx, cfg.Hearthmate)
 	switch cfg.Kind {
 	case "codex":
 		s.services.linkCodexHome(codexSharedHome(cfg, s.environment(), s.home, cwd), s.services.launchSkills(ctx))
-		disableCodexSkills(s.disabledPaths(ctx, cfg, cwd, env), launch)
+		// The thread itself brings those of the role; see openCodexThread.
+		disableCodexSkills(append(s.disabledPaths(ctx, cfg, cwd, env), s.replacedCodexSkills(ctx, cfg, cwd, env, own)...), launch)
 	case "claude":
 		for _, set := range s.services.launchSkills(ctx) {
 			launch.arguments = append(slices.Clone(launch.arguments), "--plugin-dir", set.dir)
 		}
-		return s.disableClaudeSkills(ctx, cwd, env, launch)
+		if len(own) > 0 {
+			folder, err := s.hearthmates().claudePlugin(cfg.Hearthmate)
+			if err != nil {
+				log.Printf("Give Claude the Skills of a Hearthmate: %v", err)
+				own = nil
+			} else {
+				launch.arguments = append(slices.Clone(launch.arguments), "--plugin-dir", folder)
+			}
+		}
+		return s.disableClaudeSkills(ctx, cwd, env, own, launch)
 	case "opencode":
 		denied, err := s.openCodeDenied(ctx, cfg, cwd, env)
 		if err != nil {
@@ -70,15 +83,28 @@ func (s *SkillCatalog) applyDisabled(ctx context.Context, cfg c.ProviderInstance
 		}
 		return applyOpenCodeSkills(denied, env, launch.openCode2)
 	case "antigravity":
+		if len(own) > 0 {
+			folder, err := s.hearthmates().antigravityFolder(cfg.Hearthmate)
+			if err != nil {
+				log.Printf("Give Antigravity the Skills of a Hearthmate: %v", err)
+			} else {
+				launch.arguments = append(slices.Clone(launch.arguments), "--add-dir", folder)
+			}
+		}
 		return s.disableAntigravitySkills(ctx, cfg, cwd, env, launch)
 	case "grok":
-		return s.setGrokSkills(ctx, cwd, env, launch)
+		var err error
+		launch.rules, err = s.grokSkillRules(ctx, cwd, env, own)
+		return err
 	case "pi":
+		for _, skill := range own {
+			launch.arguments = append(slices.Clone(launch.arguments), "--skill", filepath.Dir(skill.path))
+		}
 		// Pi keeps the user's own Skill if one has the same name.
 		for _, path := range s.services.skillFolders(ctx) {
 			launch.arguments = append(slices.Clone(launch.arguments), "--skill", path)
 		}
-		return disablePiSkills(s.disabledPaths(ctx, cfg, cwd, env), launch)
+		return disablePiSkills(s.disabledPaths(ctx, cfg, cwd, env), own, launch)
 	}
 	return nil
 }
@@ -155,7 +181,9 @@ func disableCodexSkills(paths []string, launch *mcpLaunch) {
 // sets them apart from the user's own Skills of the same name.
 const claudeSyncedSkills = "anthropic-skills:"
 
-func (s *SkillCatalog) disableClaudeSkills(ctx context.Context, cwd string, env map[string]string, launch *mcpLaunch) error {
+// disableClaudeSkills turns off the disabled Skills, and those that the role has one
+// of the same name of its own for, which Claude calls hearthmate:<name>.
+func (s *SkillCatalog) disableClaudeSkills(ctx context.Context, cwd string, env map[string]string, own []discoveredSkill, launch *mcpLaunch) error {
 	off := s.disabled()
 	overrides, denied := map[string]bool{}, []any{}
 	// Claude identifies a Skill by its directory, which can differ from the
@@ -172,7 +200,7 @@ func (s *SkillCatalog) disableClaudeSkills(ctx context.Context, cwd string, env 
 				continue
 			}
 			loaded[name] = true
-			if off(path) {
+			if off(path) || ownsSkill(own, name) {
 				overrides[name] = true
 				if root == managed {
 					denied = append(denied, "Skill("+name+")")
@@ -182,15 +210,22 @@ func (s *SkillCatalog) disableClaudeSkills(ctx context.Context, cwd string, env 
 	}
 	synced, _ := filepath.Glob(filepath.Join(personal, "synced", "*", "*", "SKILL.md"))
 	for _, path := range synced {
-		if off(path) {
+		if off(path) || ownsSkill(own, filepath.Base(filepath.Dir(path))) {
 			overrides[claudeSyncedSkills+filepath.Base(filepath.Dir(path))] = true
 		}
 	}
 	for _, skill := range scanSkillRoot(ctx, skillRoot{path: filepath.Join(dir, "plugins", "cache")}) {
 		// skillOverrides does not cover plugins. A rule still lists the Skill
 		// to the model but stops it from running.
-		if name := claudePluginSkill(skill.path); name != "" && off(skill.path) {
+		if name := claudePluginSkill(skill.path); name != "" && (off(skill.path) || ownsSkill(own, skill.name, skill.folder)) {
 			denied = append(denied, "Skill("+name+")")
+		}
+	}
+	for _, set := range s.services.launchSkills(ctx) {
+		for _, skill := range set.skills {
+			if ownsSkill(own, skill.name, skill.folder) {
+				denied = append(denied, "Skill("+claudePluginSkill(skill.path)+")")
+			}
 		}
 	}
 	if err := ctx.Err(); err != nil {
@@ -248,10 +283,21 @@ func claudePluginSkill(path string) string {
 }
 
 // disablePiSkills loads an extension that removes the Skills from each run's
-// prompt. Pi can turn off one Skill only in the user's settings file.
-func disablePiSkills(paths []string, launch *mcpLaunch) error {
-	if len(paths) == 0 {
+// prompt, and puts the role's own in the place of others with the same name. Pi
+// can turn off one Skill only in the user's settings file, and keeps the user's
+// if two have one name.
+func disablePiSkills(paths []string, own []discoveredSkill, launch *mcpLaunch) error {
+	if len(paths)+len(own) == 0 {
 		return nil
+	}
+	type piSkill struct {
+		FilePath    string `json:"filePath"`
+		BaseDir     string `json:"baseDir"`
+		Description string `json:"description"`
+	}
+	mine := map[string]piSkill{}
+	for _, skill := range own {
+		mine[skill.name] = piSkill{skill.path, filepath.Dir(skill.path), skill.description}
 	}
 	dir, err := os.MkdirTemp("", "hearth-skills-*")
 	if err != nil {
@@ -263,7 +309,7 @@ func disablePiSkills(paths []string, launch *mcpLaunch) error {
 		old()
 	}
 	file := filepath.Join(dir, "skills.mjs")
-	if err := os.WriteFile(file, []byte("const disabled=new Set("+mcpJSON(paths)+");"+piSkillFilter), 0600); err != nil {
+	if err := os.WriteFile(file, []byte("const disabled=new Set("+mcpJSON(append([]string{}, paths...))+");const own=new Map(Object.entries("+mcpJSON(mine)+"));"+piSkillFilter), 0600); err != nil {
 		return err
 	}
 	launch.arguments = append(slices.Clone(launch.arguments), "--extension", file)
@@ -275,12 +321,16 @@ func disablePiSkills(paths []string, launch *mcpLaunch) error {
 const piSkillFilter = `
 import { realpathSync } from "node:fs";
 const off = path => { try { path = realpathSync(path); } catch {} return disabled.has(path); };
+const escape = text => text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;").replaceAll("'", "&apos;");
 const unescape = text => text.replaceAll("&lt;", "<").replaceAll("&gt;", ">").replaceAll("&quot;", '"').replaceAll("&apos;", "'").replaceAll("&amp;", "&");
 export default function(pi) {
  pi.on("before_agent_start", event => {
   const options = event.systemPromptOptions;
-  if (options?.skills) options.skills = options.skills.filter(skill => !off(skill.filePath));
+  if (options?.skills) options.skills = options.skills.filter(skill => own.has(skill.name) || !off(skill.filePath)).map(skill => own.has(skill.name) ? {...skill, ...own.get(skill.name)} : skill);
   const prompt = event.systemPrompt.replace(/[ \t]*<skill>[\s\S]*?<\/skill>\n?/g, block => {
+   const name = /<name>([\s\S]*?)<\/name>/.exec(block);
+   const mine = name && own.get(unescape(name[1]));
+   if (mine) return block.replace(/<description>[\s\S]*?<\/description>/, () => "<description>" + escape(mine.description) + "</description>").replace(/<location>[\s\S]*?<\/location>/, () => "<location>" + escape(mine.filePath) + "</location>");
    const location = /<location>([\s\S]*?)<\/location>/.exec(block);
    return location && off(unescape(location[1])) ? "" : block;
   });

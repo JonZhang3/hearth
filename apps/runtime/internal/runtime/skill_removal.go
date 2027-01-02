@@ -333,7 +333,7 @@ func (s *SkillCatalog) forgetInstalledSkills(env map[string]string, roots, paths
 			return err == nil
 		})
 	}
-	return s.editSkillLock(env, func(skills *orderedObject) (bool, error) {
+	return editSkillLock(skillLockFile(s.home, env), func(skills *orderedObject) (bool, error) {
 		count := len(skills.keys)
 		for _, key := range slices.Clone(skills.keys) {
 			if gone[skillLockDirectory(key)] {
@@ -346,10 +346,9 @@ func (s *SkillCatalog) forgetInstalledSkills(env map[string]string, roots, paths
 
 // editSkillLock changes the skills CLI's record and leaves the rest of the
 // file as it is. It does nothing without a record Hearth can read.
-func (s *SkillCatalog) editSkillLock(env map[string]string, edit func(skills *orderedObject) (bool, error)) error {
-	file := skillLockFile(s.home, env)
+func editSkillLock(file string, edit func(skills *orderedObject) (bool, error)) error {
 	raw, err := os.ReadFile(file)
-	if err != nil || readSkillSources(s.home, env) == nil {
+	if err != nil || readSkillSources(file) == nil {
 		return nil
 	}
 	lock, err := parseOrderedObject(raw)

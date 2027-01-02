@@ -42,6 +42,8 @@ type agentModelsSettings struct {
 
 	removing     bool
 	removeDialog u.DialogState
+
+	skills *hearthmateSkillsView // Of the open page, or nil.
 }
 
 // agentModelSetting is one row: what its fields hold, which may not be saved yet.
@@ -188,7 +190,7 @@ func (d *desktop) openAgentModel(row *agentModelSetting) {
 func (d *desktop) closeAgentModel() {
 	s := &d.settings.providers.agentModels
 	d.commitAgentModels()
-	s.selected, s.avatarOpen, s.removing = "", false, false
+	s.selected, s.avatarOpen, s.removing, s.skills = "", false, false, nil
 	s.rows = slices.DeleteFunc(s.rows, func(row *agentModelSetting) bool { return row.blank })
 	for _, row := range s.rows {
 		row.Name = row.savedName
@@ -438,6 +440,7 @@ func (d *desktop) agentModelPage(ctx *n.Context, row *agentModelSetting) {
 		field(tr.SettingsProvidersAgentModelsInstructions(), func() {
 			save(t.Textarea(ctx.Key("instructions"), &row.Instructions, u.FieldOptions{Label: tr.SettingsProvidersAgentModelsInstructions(), Placeholder: tr.SettingsProvidersAgentModelsInstructionsPlaceholder()}).MinHeight(170).MaxLength(c.AgentModelInstructionsLimit))
 		})
+		d.hearthmateSkills(ctx, row)
 	})
 	d.agentModelRemoval(ctx, row)
 	d.avatarCropDialog(ctx)
@@ -452,7 +455,7 @@ func (d *desktop) removeAgentModel(row *agentModelSetting) {
 		d.closeAgentModel()
 		return
 	}
-	s.selected, s.avatarOpen, s.removing = "", false, false
+	s.selected, s.avatarOpen, s.removing, s.skills = "", false, false, nil
 	d.runCloseWork(func() {
 		if err := mygo.Shell.TrashItem(filepath.Join(d.dataRoot, "hearthmates", row.ID)); err != nil {
 			log.Printf("Move a Hearthmate to the trash: %v", err)

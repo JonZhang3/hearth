@@ -11,6 +11,7 @@ import (
 	"io"
 	"io/fs"
 	"log"
+	"maps"
 	"os"
 	"os/exec"
 	"path"
@@ -93,7 +94,16 @@ func (entry skillLockEntry) skillFolder() (string, bool) {
 }
 
 func (entry skillLockEntry) unsupported() string {
-	if entry.SourceType != "github" || !skillRepository.MatchString(entry.Source) || strings.Contains(entry.Source, "..") || strings.HasPrefix(entry.Source, "-") {
+	switch entry.SourceType {
+	case "github":
+		if !skillRepository.MatchString(entry.Source) || strings.Contains(entry.Source, "..") || strings.HasPrefix(entry.Source, "-") {
+			return skillUnsupportedSource
+		}
+	case "git", "gitlab":
+		if !gitRepositoryURL(entry.SourceURL) {
+			return skillUnsupportedSource
+		}
+	default:
 		return skillUnsupportedSource
 	}
 	if _, ok := entry.skillFolder(); !ok || entry.Ref != "" && !gitRefName.MatchString(entry.Ref) {
@@ -163,15 +173,26 @@ func (s *SkillCatalog) checkUpdates(ctx context.Context, force bool) (any, error
 		return nil, err
 	}
 	roots := s.personalSkillRoots(found.all, found.env)
+	if err := s.checkInstalled(ctx, roots, slices.Collect(maps.Values(installedSkills(roots, records))), force); err != nil {
+		return nil, err
+	}
+	// Skills can come and go while the repositories are read.
+	inventory, err := s.collect(ctx, false)
+	return inventory, err
+}
+
+// checkInstalled asks the repositories of the Skills in roots for newer versions
+// and keeps what it learns in s.updates.
+func (s *SkillCatalog) checkInstalled(ctx context.Context, roots []string, items []installedSkill, force bool) error {
 	s.updates.checks.Lock()
 	defer s.updates.checks.Unlock()
-	repositories := map[[2]string][]installedSkill{}
-	for key, item := range installedSkills(roots, records) {
+	repositories := map[[3]string][]installedSkill{}
+	for _, item := range items {
 		if item.entry.unsupported() != "" {
 			continue
 		}
 		s.updates.mu.Lock()
-		last, ok := s.updates.results[key]
+		last, ok := s.updates.results[item.key]
 		s.updates.mu.Unlock()
 		lifetime := skillUpdateLifetime
 		if last.update.Status == "error" {
@@ -180,7 +201,7 @@ func (s *SkillCatalog) checkUpdates(ctx context.Context, force bool) (any, error
 		if ok && last.entry == item.entry && !force && time.Since(last.at) < lifetime {
 			continue
 		}
-		source := [2]string{item.entry.Source, item.entry.Ref}
+		source := [3]string{item.entry.Source, item.entry.SourceURL, item.entry.Ref}
 		repositories[source] = append(repositories[source], item)
 	}
 	var wg sync.WaitGroup
@@ -213,12 +234,7 @@ func (s *SkillCatalog) checkUpdates(ctx context.Context, force bool) (any, error
 		})
 	}
 	wg.Wait()
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	// Skills can come and go while the repositories are read.
-	inventory, err := s.collect(ctx, false)
-	return inventory, err
+	return ctx.Err()
 }
 
 // skillGitUnusable is what Git writes when it cannot make a partial clone
@@ -246,7 +262,8 @@ func skillUpdateReason(err error) string {
 				return skillGitUnavailable
 			}
 		}
-		for _, text := range []string{"Repository not found", "could not read Username", "Authentication failed", "terminal prompts disabled"} {
+		for _, text := range []string{"Repository not found", "could not read Username", "Authentication failed", "terminal prompts disabled",
+			"' not found", "is this a git repository?", "does not appear to be a git repository", "Permission denied", "couldn't find remote ref"} {
 			if strings.Contains(failure.stderr, text) {
 				return skillRepositoryMissing
 			}
@@ -432,17 +449,28 @@ func (s *SkillCatalog) updateSkill(ctx context.Context, id string, confirmed c.S
 	}
 	roots := s.personalSkillRoots(found.all, found.env)
 	item := installedSkills(roots, records)[key]
-	failed := func(reason string) error { return skillError("SKILL_UPDATE_FAILED", reason) }
 	if key == "" {
-		return nil, failed(skillUnsupportedSource)
+		return nil, skillError("SKILL_UPDATE_FAILED", skillUnsupportedSource)
 	}
+	if err := s.installUpdate(ctx, roots, skillLockFile(s.home, found.env), key, item, confirmed); err != nil {
+		return nil, err
+	}
+	s.changed()
+	inventory, err := s.collect(ctx, true)
+	return inventory, err
+}
+
+// installUpdate brings a Skill in roots to the repository's current version. key
+// names it in the record in file.
+func (s *SkillCatalog) installUpdate(ctx context.Context, roots []string, file, key string, item installedSkill, confirmed c.SkillUpdate) error {
+	failed := func(reason string) error { return skillError("SKILL_UPDATE_FAILED", reason) }
 	if reason := item.entry.unsupported(); reason != "" {
-		return nil, failed(reason)
+		return failed(reason)
 	}
 	s.updates.mu.Lock()
 	if s.updates.busy[item.key] {
 		s.updates.mu.Unlock()
-		return nil, skillError("SKILL_UPDATE_BUSY", "This Skill is already updating.")
+		return skillError("SKILL_UPDATE_BUSY", "This Skill is already updating.")
 	}
 	if s.updates.busy == nil {
 		s.updates.busy = map[string]bool{}
@@ -459,17 +487,17 @@ func (s *SkillCatalog) updateSkill(ctx context.Context, id string, confirmed c.S
 	defer cancel()
 	repo, err := s.openSkillRepository(ctx, item.entry)
 	if err != nil {
-		return nil, failed(skillUpdateReason(err))
+		return failed(skillUpdateReason(err))
 	}
 	defer repo.close()
 	tree, files, err := repo.folder(ctx, item.entry)
 	if err != nil {
-		return nil, failed(skillUpdateReason(err))
+		return failed(skillUpdateReason(err))
 	}
 	files = slices.DeleteFunc(slices.Clone(item.installs(files)), skillTreeFile.excluded)
 	contents, err := repo.contents(ctx, files)
 	if err != nil {
-		return nil, failed(skillUpdateReason(err))
+		return failed(skillUpdateReason(err))
 	}
 
 	s.writes.Lock()
@@ -477,32 +505,30 @@ func (s *SkillCatalog) updateSkill(ctx context.Context, id string, confirmed c.S
 	// Fetching takes a while. Look again at what is about to be replaced.
 	update, err := s.checkSkill(ctx, repo, roots, item)
 	if err != nil {
-		return nil, failed(skillUpdateReason(err))
+		return failed(skillUpdateReason(err))
 	}
-	if entry := readSkillSources(s.home, found.env)[item.key]; entry != item.entry ||
+	if entry := readSkillSources(file)[key]; entry != item.entry ||
 		update.Status == "available" && (!slices.Equal(update.Modified, confirmed.Modified) || update.Unverified != confirmed.Unverified) {
 		s.updates.save(item.key, entry, update)
-		return nil, skillError("SKILL_CHANGED", "This Skill changed. Review it and try again.")
+		return skillError("SKILL_CHANGED", "This Skill changed. Review it and try again.")
 	}
 	dirs := item.dirs
 	if update.Status == "current" {
 		dirs = nil // Only the record is behind.
 	}
 	if err := replaceSkills(dirs, files, contents, func() error {
-		return s.recordSkillUpdate(found.env, item.key, tree, repo.commit)
+		return recordSkillUpdate(file, key, tree, repo.commit)
 	}); err != nil {
 		log.Printf("Update Skill: %v", err)
-		return nil, failed(skillInstallationFailed)
+		return failed(skillInstallationFailed)
 	}
-	s.updates.save(item.key, readSkillSources(s.home, found.env)[item.key], c.SkillUpdate{Status: "current"})
-	s.changed()
-	inventory, err := s.collect(ctx, true)
-	return inventory, err
+	s.updates.save(item.key, readSkillSources(file)[key], c.SkillUpdate{Status: "current"})
+	return nil
 }
 
 // replaceSkills swaps in complete directories, so that an Agent never loads a
 // part of the new version, and then calls record. If any step fails, every
-// directory has its old content again.
+// directory has its old content again. One that is not there yet is made.
 func replaceSkills(dirs []string, files []skillTreeFile, contents map[string][]byte, record func() error) (err error) {
 	work := map[string]string{}
 	var replaced []string
@@ -511,8 +537,10 @@ func replaceSkills(dirs []string, files []skillTreeFile, contents map[string][]b
 			for _, dir := range replaced {
 				// Keep work if this fails: it holds the old version.
 				restore := os.RemoveAll(dir)
-				if restore == nil {
-					restore = os.Rename(filepath.Join(work[dir], "old"), dir)
+				if old := filepath.Join(work[dir], "old"); restore == nil {
+					if _, missing := os.Lstat(old); missing == nil {
+						restore = os.Rename(old, dir)
+					}
 				}
 				if restore != nil {
 					err = errors.Join(err, restore)
@@ -547,7 +575,7 @@ func replaceSkills(dirs []string, files []skillTreeFile, contents map[string][]b
 		}
 	}
 	for _, dir := range dirs {
-		if err = os.Rename(dir, filepath.Join(work[dir], "old")); err != nil {
+		if err = os.Rename(dir, filepath.Join(work[dir], "old")); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
 		replaced = append(replaced, dir)
@@ -558,8 +586,8 @@ func replaceSkills(dirs []string, files []skillTreeFile, contents map[string][]b
 	return record()
 }
 
-func (s *SkillCatalog) recordSkillUpdate(env map[string]string, key, tree, commit string) error {
-	return s.editSkillLock(env, func(skills *orderedObject) (bool, error) {
+func recordSkillUpdate(file, key, tree, commit string) error {
+	return editSkillLock(file, func(skills *orderedObject) (bool, error) {
 		entry, err := skills.object(key)
 		if err != nil {
 			return false, err
@@ -608,7 +636,9 @@ func (s *SkillCatalog) openSkillRepository(ctx context.Context, entry skillLockE
 	// GIT_ASKPASS keeps Git from the configured program and SSH_ASKPASS.
 	repo.env = append(repo.env, "GIT_TERMINAL_PROMPT=0", "GIT_ASKPASS=", "GCM_INTERACTIVE=never", "GIT_SSH_COMMAND=ssh -o BatchMode=yes", "LC_ALL=C")
 	origin, ref := entry.Source, mcpFirst(entry.Ref, "HEAD")
-	if !strings.HasPrefix(origin, "https://") { // As installers write it, for GitHub.
+	if entry.SourceType == "git" || entry.SourceType == "gitlab" {
+		origin = entry.SourceURL
+	} else if !strings.HasPrefix(origin, "https://") { // As installers write it, for GitHub.
 		origin = mcpFirst(s.updates.origin, "https://github.com/") + origin + ".git"
 	}
 	for _, args := range [][]string{

@@ -36,6 +36,8 @@ func readSkillRootFile(root *os.Root, name string) ([]byte, error) {
 type skillLockEntry struct {
 	Source, SourceType, InstalledAt, UpdatedAt string
 	SkillPath, SkillFolderHash, Ref            string
+	// SourceURL is where Git finds the repository if Source does not say so.
+	SourceURL string
 }
 
 var skillInstallName = regexp.MustCompile(`[^a-z0-9._]+`)
@@ -63,8 +65,10 @@ func skillLockDirectory(key string) string {
 	return key
 }
 
-func readSkillSources(home string, env map[string]string) map[string]skillLockEntry {
-	f, err := os.Open(skillLockFile(home, env))
+// readSkillSources reads such a record. It is nil if there is none that Hearth
+// knows how to read.
+func readSkillSources(file string) map[string]skillLockEntry {
+	f, err := os.Open(file)
 	if err != nil {
 		return nil
 	}

@@ -588,6 +588,7 @@ func (service *ChatService) chatLaunchEnvironment(thread c.ChatThread, config c.
 		env["PI_CODING_AGENT_DIR"] = providerPiAgentDir(config, home, cwd)
 	}
 	setPiAccountSessions(env, overrides, cwd)
+	config.Hearthmate = service.skills.hearthmateOf(thread)
 
 	return config, env, home, nil
 }
@@ -854,7 +855,7 @@ func (service *ChatService) runTurn(ctx context.Context, execution *chatExecutio
 		finish(err)
 		return
 	}
-	learned, err := service.agentContext(config.Kind, thread, worktree.Path)
+	learned, err := service.agentContext(ctx, *config, env, thread, worktree.Path)
 	news := ""
 	if err == nil && resume != "" {
 		news, err = service.contextNews(ctx, thread.ID, config.InstanceID, learned)
@@ -1439,7 +1440,7 @@ const chatPluginFallback = "If a plugin does not have relevant callable capabili
 
 // chatAgentInstruction introduces the agents a message asks for. Codex delegates
 // only what it was explicitly asked to, so it says that this is such a request.
-const chatAgentInstruction = "This request explicitly asks for the agents below. Give each its part of the work with the create_agent tool, passing profile, or agent, model and effort, as listed, or with send_agent_input when it already works for this conversation. Do not do their part yourself as well: without work of your own, end your reply after handing it over. Then go on with what they report."
+const chatAgentInstruction = "This request explicitly asks for the agents below. Give each its part of the work with the create_agent tool, passing profile, or agent, model and effort, as listed, or with send_agent_input when it already works for this conversation. Only these tools reach them: a subagent tool of your own starts someone else. Do not do their part yourself as well: without work of your own, end your reply after handing it over. Then go on with what they report."
 
 // chatProviderPrompt applies the same separation of visible text and attached
 // context as the original Chat dispatcher. plugins describes those the message picks

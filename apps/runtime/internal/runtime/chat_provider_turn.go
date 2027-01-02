@@ -351,7 +351,7 @@ func (service *ChatService) runOtherChatProvider(ctx context.Context, execution 
 // session has yet to learn. A session that begins now does so with all of it.
 func (p *chatProviderTurn) learnContext(ctx context.Context, begins bool) (err error) {
 	p.news, p.execution.context = "", ""
-	if p.context, err = p.service.agentContext(p.config.Kind, p.thread, p.worktree); err != nil || !slices.Contains(keepsInstructions, p.config.Kind) {
+	if p.context, err = p.service.agentContext(ctx, p.config, p.env, p.thread, p.worktree); err != nil || !slices.Contains(keepsInstructions, p.config.Kind) {
 		return err
 	}
 	if begins {

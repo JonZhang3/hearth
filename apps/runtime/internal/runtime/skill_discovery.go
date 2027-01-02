@@ -28,6 +28,8 @@ type discoveredSkill struct {
 	enabled, native                                    bool
 	command                                            bool
 	removed                                            bool // In a directory that holds no installed Skills.
+	manual                                             bool // Its author keeps the model from using it unasked.
+	own                                                bool // Of the role that the Chat works as.
 }
 
 type skillRoot struct{ path, scope, source string }
@@ -73,7 +75,7 @@ func scanSkillFiles(ctx context.Context, root skillRoot, includeRemoved bool) []
 			if name == "" {
 				name = filepath.Base(canonical)
 			}
-			result = append(result, discoveredSkill{name: name, folder: filepath.Base(path), description: fields["description"], path: file, scope: root.scope, source: root.source, enabled: true, removed: removed})
+			result = append(result, discoveredSkill{name: name, folder: filepath.Base(path), description: fields["description"], path: file, scope: root.scope, source: root.source, enabled: true, removed: removed, manual: fields["disable-model-invocation"] == "true"})
 			return
 		}
 		entries, err := os.ReadDir(canonical)
@@ -103,7 +105,8 @@ func scanSkillFiles(ctx context.Context, root skillRoot, includeRemoved bool) []
 	return result
 }
 
-// skillFrontmatter reads a Skill's name and description. It decodes each field
+// skillFrontmatter reads a Skill's name, its description and whether only the
+// user may call it. It decodes each field
 // on its own, because files that Providers accept often hold another field, or
 // an unquoted colon, that is not valid YAML.
 func skillFrontmatter(markdown string) map[string]string {
@@ -132,7 +135,7 @@ func skillFrontmatter(markdown string) map[string]string {
 		for i++; i < end && (strings.TrimSpace(lines[i]) == "" || strings.ContainsAny(lines[i][:1], " \t")); i++ {
 		}
 		key, value, ok := strings.Cut(lines[start], ":")
-		if _, seen := fields[key]; !ok || seen || key != "name" && key != "description" {
+		if _, seen := fields[key]; !ok || seen || !slices.Contains([]string{"name", "description", "disable-model-invocation"}, key) {
 			continue
 		}
 		field := append([]string{value}, lines[start+1:i]...)

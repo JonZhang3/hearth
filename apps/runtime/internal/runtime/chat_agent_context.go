@@ -4,7 +4,9 @@ import (
 	"cmp"
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -31,7 +33,7 @@ const (
 	// noContext is the identity of a context that has nothing in it.
 	noContext = "none"
 	// contextGone takes back an earlier context when nothing is left of it.
-	contextGone = contextOpen + "\n<instructions>Nothing from the Hearth app applies any more: no list of project folders or agent models, and no main chat.</instructions>\n" + contextClose
+	contextGone = contextOpen + "\n<instructions>Nothing from the Hearth app applies any more: no list of project folders, agent models or skills, and no main chat.</instructions>\n" + contextClose
 )
 
 // keepsInstructions names the kinds of Providers whose sessions keep the system
@@ -69,26 +71,31 @@ func roleInstructions(thread c.ChatThread) string {
 		thread.Profile.Instructions + "\n</hearth_mate>"
 }
 
-// agentContext is what the agent of a Chat, of a Provider of this kind, is told about
-// the Project's folders, the models for certain work and the Chat that gives it its tasks,
-// or in a side chat about the main one. It is empty if there is nothing to tell.
-func (service *ChatService) agentContext(kind string, thread c.ChatThread, cwd string) (string, error) {
+// agentContext is what the agent of a Chat, launched with config and env, is told about
+// the Project's folders, the models for certain work, the Chat that gives it its tasks and
+// the Skills it can't load by itself, or in a side chat about the main one. It is empty if
+// there is nothing to tell.
+func (service *ChatService) agentContext(ctx context.Context, config c.ProviderInstanceConfig, env map[string]string, thread c.ChatThread, cwd string) (string, error) {
 	if thread.IsSideChat() {
 		return sideContext(thread, true), nil
 	}
 	if thread.ProviderInstanceID == nil {
 		return "", nil
 	}
-	folders, err := service.folderContext(kind, thread, cwd)
+	folders, err := service.folderContext(config.Kind, thread, cwd)
 	if err != nil {
 		return "", err
 	}
 	models, err := service.modelContext(thread)
-	main := mainChatContext(thread)
-	if err != nil || folders == "" && models == "" && main == "" {
+	if err != nil {
 		return "", err
 	}
-	return joinInstructions(contextOpen+"\n<instructions>From the Hearth app and the user's settings. This replaces any earlier hearth_context.</instructions>", folders, models, main, contextClose), nil
+	skills, err := service.skillContext(ctx, config, env, thread, cwd)
+	main := mainChatContext(thread)
+	if err != nil || folders == "" && models == "" && skills == "" && main == "" {
+		return "", err
+	}
+	return joinInstructions(contextOpen+"\n<instructions>From the Hearth app and the user's settings. This replaces any earlier hearth_context.</instructions>", folders, models, skills, main, contextClose), nil
 }
 
 // mainChatContext tells a child where its tasks come from. It is empty for any other Chat,
@@ -162,12 +169,44 @@ func (service *ChatService) modelContext(thread c.ChatThread) (string, error) {
 	return strings.Join(append(lines, "</agent_models>"), "\n"), nil
 }
 
-// contextIdentity tells one context from another.
+// versionedSkill finds the Skills in a context that have a version.
+var versionedSkill = regexp.MustCompile(`<skill name="([^"]*)"(?: path="[^"]*")? version="([^"]*)">`)
+
+// contextIdentity tells one context from another. After a space it holds the versions
+// of the Skills in it, by name, so that a later context can say which have changed.
 func contextIdentity(context string) string {
 	if context == "" {
 		return noContext
 	}
-	return uuid.NewSHA1(uuid.NameSpaceOID, []byte(context)).String()
+	identity := uuid.NewSHA1(uuid.NameSpaceOID, []byte(context)).String()
+	versions := map[string]string{}
+	for _, skill := range versionedSkill.FindAllStringSubmatch(context, -1) {
+		versions[skill[1]] = skill[2]
+	}
+	if len(versions) > 0 {
+		identity += " " + mcpJSON(versions)
+	}
+	return identity
+}
+
+// changedSkills names the Skills whose versions in two identities differ. An agent that
+// only gets a new list easily overlooks that it knows an older version.
+func changedSkills(known, current string) []string {
+	versions := func(identity string) map[string]string {
+		_, list, _ := strings.Cut(identity, " ")
+		result := map[string]string{}
+		_ = json.Unmarshal([]byte(list), &result) // There may be none.
+		return result
+	}
+	before := versions(known)
+	var names []string
+	for name, version := range versions(current) {
+		if old := before[name]; old != "" && old != version {
+			names = append(names, name)
+		}
+	}
+	slices.Sort(names)
+	return names
 }
 
 // contextNews is what the session of a Provider instance in a Chat must be told now, if
@@ -177,8 +216,15 @@ func contextIdentity(context string) string {
 // also takes back that record, and so does a compaction, which may drop the text.
 func (service *ChatService) contextNews(ctx context.Context, thread, instance, context string) (string, error) {
 	known, err := service.storage.knownContext(ctx, thread, instance)
-	if err != nil || known == contextIdentity(context) {
+	current := contextIdentity(context)
+	if err != nil || known == current {
 		return "", err
+	}
+	if names := changedSkills(known, current); len(names) > 0 {
+		// The names are as they stand in the context.
+		note := "<changed_skills>\n<instructions>The user has changed these skills since your last message: " + strings.Join(names, ", ") +
+			". What you read of them before is out of date. Before you use one again, read its SKILL.md and every file that it refers to again.</instructions>\n</changed_skills>\n"
+		context = strings.TrimSuffix(context, contextClose) + note + contextClose
 	}
 	return cmp.Or(context, contextGone), nil
 }

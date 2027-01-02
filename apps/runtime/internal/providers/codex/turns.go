@@ -33,6 +33,9 @@ type ThreadOptions struct {
 	// their names cannot collide with Codex's own. Codex stores them with
 	// the thread, so resumed and forked threads keep them.
 	Tools []DynamicToolNamespace
+	// SkillsFolder holds Skills that only a new thread gets. Codex keeps the
+	// folder with the thread, its forks included, and reads what is added later.
+	SkillsFolder string
 }
 
 // DynamicToolNamespace groups function tools the client answers through
@@ -201,7 +204,18 @@ func (c *Client) OpenThread(ctx context.Context, options ThreadOptions) (ThreadR
 	} else if len(options.Tools) > 0 {
 		params["dynamicTools"] = dynamicToolSpecs(options.Tools)
 	}
-	if err := c.Request(ctx, method, params, &result); err != nil {
+	const skills = "selectedCapabilityRoots"
+	if method == "thread/start" && options.SkillsFolder != "" {
+		params[skills] = []map[string]any{{"id": "hearthmate", "location": map[string]string{"type": "environment", "environmentId": "local", "path": options.SkillsFolder}}}
+	}
+	err = c.Request(ctx, method, params, &result)
+	var refused *RPCError
+	if params[skills] != nil && errors.As(err, &refused) {
+		// The field is experimental. A thread without it is better than none.
+		delete(params, skills)
+		err = c.Request(ctx, method, params, &result)
+	}
+	if err != nil {
 		return result, err
 	}
 	if result.Thread.ID == "" || options.ForkID != "" && result.Thread.ID == options.ForkID || options.ResumeID != "" && result.Thread.ID != options.ResumeID {
