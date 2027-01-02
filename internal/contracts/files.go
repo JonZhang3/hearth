@@ -226,7 +226,12 @@ type ExternalChatFileRequest struct {
 	Ticket     string `json:"ticket,omitempty"`
 	FileTabID  string `json:"fileTabId,omitempty"`
 }
+
+// ExternalChatFileCandidate says what a path outside the Worktree leads to. Only a file
+// that is about to be opened gets a ticket.
 type ExternalChatFileCandidate struct {
-	Path   string `json:"path"`
-	Ticket string `json:"ticket"`
+	Path string `json:"path"`
+	// Kind is "file", "directory", or "reveal" for a folder that the system would launch.
+	Kind   string `json:"kind"`
+	Ticket string `json:"ticket,omitempty"`
 }

@@ -41,3 +41,18 @@ func TestChatPathOnAHostWithAnotherSystem(t *testing.T) {
 		t.Errorf("%q is no path", full)
 	}
 }
+
+// Inline code opens a web page only when all of it is a valid address, so a
+// command or a template never sends the user to a wrong place.
+func TestChatInlineCodeIsALinkOnlyForAWholeAddress(t *testing.T) {
+	for value, want := range map[string]bool{
+		"http://127.0.0.1:3000": true, "https://example.com/a?b=c#d": true, "http://[::1]:8080/": true,
+		"http://localhost:<port>": false, "http://localhost:PORT": false, "https://example.com/[id]": false,
+		"curl http://127.0.0.1:3000":      false,
+		"https://user:secret@example.com": false, "about:blank": false, "127.0.0.1:3000": false, "https://": false,
+	} {
+		if got := chatInlineIsURL(value); got != want {
+			t.Errorf("%q is a link: %v, want %v", value, got, want)
+		}
+	}
+}

@@ -567,6 +567,12 @@ func (d *desktop) markdownInlineRange(ctx *n.Context, state *chatMarkdownState, 
 			d.chatMarkdownImage(ctx.Key(part.offset+part.doc.Offset(v.Pos())), state, part, v, false, linked)
 		case *ast.CodeSpan:
 			value := part.doc.CodeSpan(v)
+			if !linked && chatInlineIsURL(value) {
+				n.Text(ctx, "").Font(t.UIMonospaceFont).FontWeight(500).Children(func() {
+					d.chatWebsiteLink(ctx, state.worktree, value, value, state.streaming, false)
+				})
+				continue
+			}
 			if !linked && chatInlineLooksLikePath(value, state.worktreePath) {
 				if target, ok := resolveChatPath(value, state.worktreePath, true); ok {
 					d.chatInlineFile(ctx, state, value, target, true, strings.HasSuffix(value, "/"))
