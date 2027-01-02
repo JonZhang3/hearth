@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"encoding/json"
+	"maps"
 	"slices"
 	"sort"
 
@@ -21,7 +22,8 @@ func (t *historyTranscript) decodeOpenCodeHistory(rows []openCodeMessage) {
 	plans := map[string]int{}
 	models := historyTurnModels{}
 	edits := map[string]map[string]c.SourceControlDiff{}
-	net := map[string]bool{}
+	// compared is what OpenCode 1 compared for each turn, by path, whoever changed the files.
+	compared := map[string]map[string]c.SourceControlDiff{}
 	stamps := map[string]string{}
 	var prompts []string
 	turn := ""
@@ -68,11 +70,7 @@ func (t *historyTranscript) decodeOpenCodeHistory(rows []openCodeMessage) {
 			prompts = append(prompts, turn)
 			overflowPrompt = ""
 			prompt = ""
-			t.turnDiffs[turn] = nil
-			if files, ok := openCodeNetFiles(info); ok {
-				net[turn] = true
-				t.turnDiffs[turn] = files
-			}
+			compared[turn] = openCodeCompared(t.worktreePath, info)
 		} else if role == "assistant" {
 			parent := chatProviderString(info, "parentID")
 			if owner := owners[parent]; owner != "" {
@@ -107,19 +105,21 @@ func (t *historyTranscript) decodeOpenCodeHistory(rows []openCodeMessage) {
 		before := len(t.messages)
 		for j, part := range parts {
 			key := id + "/" + historyItemID(part, j)
-			if !net[turn] {
-				for _, f := range openCodeEditedParts(part) {
-					f.Path = turnFilePath(t.worktreePath, f.Path)
-					if f.Path == "" {
-						continue
-					}
-					if edits[turn] == nil {
-						edits[turn] = map[string]c.SourceControlDiff{}
-					}
-					previous := turnFilePath(t.worktreePath, f.PreviousPath)
-					delete(edits[turn], previous)
-					edits[turn][f.Path] = c.SourceControlDiff{Path: f.Path, PreviousPath: previous, State: "missing"}
+			for _, f := range openCodeEditedParts(part) {
+				f.Path = turnFilePath(t.worktreePath, f.Path)
+				if f.Path == "" {
+					continue
 				}
+				if edits[turn] == nil {
+					edits[turn] = map[string]c.SourceControlDiff{}
+				}
+				previous := turnFilePath(t.worktreePath, f.PreviousPath)
+				delete(edits[turn], previous)
+				file, known := compared[turn][f.Path]
+				if !known || previous != "" {
+					file = c.SourceControlDiff{Path: f.Path, PreviousPath: previous, State: "missing"}
+				}
+				edits[turn][f.Path] = file
 			}
 			if part["type"] == "patch" || part["synthetic"] == true {
 				continue
@@ -151,25 +151,9 @@ func (t *historyTranscript) decodeOpenCodeHistory(rows []openCodeMessage) {
 		}
 	}
 	models.apply(t.messages)
-	for turn, files := range edits {
-		if !net[turn] {
-			for _, file := range files {
-				t.turnDiffs[turn] = append(t.turnDiffs[turn], file)
-			}
-		}
-	}
 	// Emit in native prompt order even when two turns share the same timestamp.
 	for _, turn := range prompts {
-		files := t.turnDiffs[turn]
-		unique := map[string]bool{}
-		out := make([]c.SourceControlDiff, 0, len(files))
-		for _, f := range files {
-			f.Path = turnFilePath(t.worktreePath, f.Path)
-			if f.Path != "" && !unique[f.Path] {
-				unique[f.Path] = true
-				out = append(out, f)
-			}
-		}
+		out := slices.Collect(maps.Values(edits[turn]))
 		sort.Slice(out, func(i, j int) bool { return out[i].Path < out[j].Path })
 		t.turnDiffs[turn] = out
 		if len(out) > 0 {
@@ -218,4 +202,19 @@ func (t *historyTranscript) openCodeHistoryTool(part map[string]any, key, turn, 
 	if idx, ok := t.toolCalls[[2]string{turn, call}]; ok {
 		applyOpenCodeTool(&t.activities[idx], part)
 	}
+}
+
+// openCodeCompared reads what OpenCode 1 compared for a message, by path.
+func openCodeCompared(root string, message map[string]any) map[string]c.SourceControlDiff {
+	files := map[string]c.SourceControlDiff{}
+	for _, raw := range historyRows(chatProviderObject(message, "summary")["diffs"]) {
+		row := accountObject(raw)
+		path := turnFilePath(root, turnPatchPath(chatProviderString(row, "file", "path"), ""))
+		added, hasAdded := row["additions"].(float64)
+		deleted, hasDeleted := row["deletions"].(float64)
+		if patch := chatProviderString(row, "patch"); path != "" && patch != "" && hasAdded && hasDeleted {
+			files[path] = c.SourceControlDiff{Path: path, State: "patch", Patch: patch, Additions: new(int(added)), Deletions: new(int(deleted))}
+		}
+	}
+	return files
 }

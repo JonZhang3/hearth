@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"slices"
 
 	c "github.com/JonZhang3/hearth/internal/contracts"
 )
@@ -20,6 +21,18 @@ type storedTurnEvidence struct {
 	checkout, path, hash, summary string
 	zip                           []byte
 	size                          int
+	exact                         bool // See turnFileExact.
+}
+
+// turnFileExact tells whether the change of a file in a turn is known to the line. A turn
+// with any other file shows no changes at all, rather than a part of them. Its files are
+// stored all the same, for the agent that goes on with the Chat.
+func turnFileExact(file c.SourceControlDiff) bool {
+	return slices.Contains([]string{"text", "patch", c.SourceControlDiffExpired}, file.State) && file.Additions != nil && file.Deletions != nil
+}
+
+func exactTurnEvidence(items []storedTurnEvidence) bool {
+	return !slices.ContainsFunc(items, func(item storedTurnEvidence) bool { return !item.exact })
 }
 
 // Prepare the compressed evidence before entering the Chat write transaction.
@@ -51,7 +64,7 @@ func prepareTurnEvidence(files []c.SourceControlDiff) ([]storedTurnEvidence, err
 		}
 		summary, _ := json.Marshal(c.SourceControlDiff{Path: file.Path, Checkout: file.Checkout, State: file.State, PreviousPath: file.PreviousPath, Additions: file.Additions, Deletions: file.Deletions})
 		place := turnPlace{file.Checkout, file.Path}
-		item := storedTurnEvidence{file.Checkout, file.Path, hex.EncodeToString(digest[:]), string(summary), zipped.Bytes(), len(raw)}
+		item := storedTurnEvidence{file.Checkout, file.Path, hex.EncodeToString(digest[:]), string(summary), zipped.Bytes(), len(raw), turnFileExact(file)}
 		if index, exists := paths[place]; exists {
 			items[index] = item
 		} else {
@@ -165,7 +178,7 @@ func (s *SQLiteStorage) replaceTurnEvidenceLocked(thread, turn string, items []s
 	return nil
 }
 
-// latestChangedTurn names the last turn of a Chat that changed files, or none.
+// latestChangedTurn names the last turn of a Chat whose changes are shown, or none.
 func (s *SQLiteStorage) latestChangedTurn(ctx context.Context, thread string) (string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -173,6 +186,8 @@ func (s *SQLiteStorage) latestChangedTurn(ctx context.Context, thread string) (s
 	err := s.conn.QueryRowContext(ctx, `SELECT e.turn_id FROM chat_turn_evidence e
 		JOIN chat_activities a ON a.thread_id=e.thread_id AND json_extract(a.snapshot_json,'$.logicalTurnId')=e.turn_id
 		WHERE e.thread_id=? AND json_extract(a.snapshot_json,'$.eventType') IN ('`+c.ChatTurnDiffUpdated+`','codex.diff.updated')
+		AND NOT EXISTS (SELECT 1 FROM chat_turn_evidence o WHERE o.thread_id=e.thread_id AND o.turn_id=e.turn_id
+			AND (json_extract(o.summary,'$.additions') IS NULL OR json_extract(o.summary,'$.deletions') IS NULL))
 		ORDER BY CAST(json_extract(a.snapshot_json,'$.ordinal') AS INTEGER) DESC LIMIT 1`, thread).Scan(&turn)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", nil

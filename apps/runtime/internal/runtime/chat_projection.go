@@ -29,22 +29,22 @@ func (service *ChatService) projectProviderTurn(execution *chatExecution, provid
 	execution.projectionMu.Lock()
 	defer execution.projectionMu.Unlock()
 	var params struct {
-		ThreadID     string                `json:"threadId"`
-		TurnID       string                `json:"turnId"`
-		Notice       *c.ChatActivity       `json:"notice"`
-		Background   chatBackgroundEnd     `json:"background"`
-		SummaryIndex int                   `json:"summaryIndex"`
-		ContentIndex int                   `json:"contentIndex"`
-		Changes      []any                 `json:"changes"`
-		Stdin        string                `json:"stdin"`
-		ItemID       string                `json:"itemId"`
-		Plan         json.RawMessage       `json:"plan"`
-		TaskState    json.RawMessage       `json:"taskState"`
-		Files        []c.SourceControlDiff `json:"files"`
-		Edits        []fileEdit            `json:"edits"`
-		Diff         *string               `json:"diff"`
-		Delta        string                `json:"delta"`
-		Item         map[string]any        `json:"item"`
+		ThreadID     string            `json:"threadId"`
+		TurnID       string            `json:"turnId"`
+		Notice       *c.ChatActivity   `json:"notice"`
+		Background   chatBackgroundEnd `json:"background"`
+		SummaryIndex int               `json:"summaryIndex"`
+		ContentIndex int               `json:"contentIndex"`
+		Changes      []any             `json:"changes"`
+		Stdin        string            `json:"stdin"`
+		ItemID       string            `json:"itemId"`
+		Plan         json.RawMessage   `json:"plan"`
+		TaskState    json.RawMessage   `json:"taskState"`
+		Replaced     []turnPatch       `json:"replaced"`
+		Edits        []fileEdit        `json:"edits"`
+		Diff         *string           `json:"diff"`
+		Delta        string            `json:"delta"`
+		Item         map[string]any    `json:"item"`
 		Turn         struct {
 			ID     string `json:"id"`
 			Status string `json:"status"`
@@ -189,13 +189,10 @@ func (service *ChatService) projectProviderTurn(execution *chatExecution, provid
 
 	now, id := chatNow(), execution.input.ThreadID
 	// Index and compress large net patches before taking the SQLite write lock.
-	netDiff := provider == "codex" && event.Method == "turn/diff/updated" && params.Diff != nil || provider != "codex" && event.Method == "provider.turnDiff"
+	netDiff := provider == "codex" && event.Method == "turn/diff/updated" && params.Diff != nil
 	var evidence []storedTurnEvidence
 	if netDiff {
-		files := params.Files
-		if provider == "codex" {
-			files = turnPatchFiles(*params.Diff)
-		}
+		files := turnPatchFiles(*params.Diff)
 		clean := files[:0]
 		for _, file := range files {
 			place := execution.place(file.Path)
@@ -210,6 +207,9 @@ func (service *ChatService) projectProviderTurn(execution *chatExecution, provid
 		}
 	}
 	edits, edited, err := execution.recordEdits(params.Edits)
+	if err == nil && len(params.Replaced) > 0 {
+		edits, edited, err = execution.recordReplaced(params.Replaced)
+	}
 	if err != nil {
 		return err
 	}
@@ -386,7 +386,7 @@ func (service *ChatService) projectProviderTurn(execution *chatExecution, provid
 				eventType = "codex.plan.updated"
 			}
 			projectChatTaskSnapshot(thread, write, execution, eventType, params.Plan, params.TaskState, now)
-		case "turn/diff/updated", "provider.turnDiff":
+		case "turn/diff/updated":
 			if netDiff {
 				execution.recordNetDiff(thread, write, evidence, now)
 			}

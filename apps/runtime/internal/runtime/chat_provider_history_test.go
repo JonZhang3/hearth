@@ -125,8 +125,8 @@ func TestOpenCodeImportKeepsChangesOnTheirOwningPrompt(t *testing.T) {
 			_ = json.NewEncoder(w).Encode(map[string]any{"id": "owned", "directory": root})
 		case "/session/owned/message":
 			_, _ = w.Write([]byte(`[
- {"info":{"id":"first","role":"user","summary":{"diffs":[{"file":"main.go","additions":1,"patch":"@@ change"}]}},"parts":[{"type":"text","text":"Edit"}]},
- {"info":{"id":"answer","role":"assistant","parentID":"first","providerID":"test","modelID":"fast"},"parts":[{"type":"tool","callID":"A","tool":"bash","state":{"status":"running"}},{"type":"tool","callID":"B","tool":"bash","state":{"status":"completed","output":"bad","metadata":{"exit":3}}}]},
+ {"info":{"id":"first","role":"user","summary":{"diffs":[{"file":"main.go","additions":1,"deletions":0,"patch":"@@ change"},{"file":"pulled.go","additions":9,"deletions":0,"patch":"@@ pulled"}]}},"parts":[{"type":"text","text":"Edit"}]},
+ {"info":{"id":"answer","role":"assistant","parentID":"first","providerID":"test","modelID":"fast"},"parts":[{"type":"tool","callID":"A","tool":"bash","state":{"status":"running"}},{"type":"tool","callID":"B","tool":"bash","state":{"status":"completed","output":"bad","metadata":{"exit":3}}},{"type":"tool","callID":"C","tool":"edit","state":{"status":"completed","input":{"filePath":"main.go"},"metadata":{}}}]},
  {"info":{"id":"last","role":"user","summary":{"diffs":[]}},"parts":[{"type":"text","text":"Explain"}]},
  {"info":{"id":"reply","role":"assistant","parentID":"last"},"parts":[{"type":"patch","files":["stale.txt"]},{"type":"text","text":"OK"}]}]`))
 		default:
@@ -144,8 +144,8 @@ func TestOpenCodeImportKeepsChangesOnTheirOwningPrompt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	assertStoredCallOrder(t, &c.ChatThreadSnapshot{Activities: h.activities}, "first", []string{"A", "B"}, []string{"unknown", "failed"})
-	if len(h.activities) != 3 || len(h.messages) != 3 || h.activities[1].Payload["exitCode"] != float64(3) || h.activities[1].Detail != "bad" || len(h.turnDiffs["first"]) != 1 || h.turnDiffs["first"][0].Path != "main.go" || len(h.turnDiffs["last"]) != 0 || h.activities[2].TurnID != "first" {
+	assertStoredCallOrder(t, &c.ChatThreadSnapshot{Activities: h.activities}, "first", []string{"A", "B", "C"}, []string{"unknown", "failed", "done"})
+	if len(h.activities) != 4 || len(h.messages) != 3 || h.activities[1].Payload["exitCode"] != float64(3) || h.activities[1].Detail != "bad" || len(h.turnDiffs["first"]) != 1 || h.turnDiffs["first"][0].Path != "main.go" || len(h.turnDiffs["last"]) != 0 || *h.turnDiffs["first"][0].Additions != 1 || h.activities[3].TurnID != "first" {
 		t.Fatalf("incorrect turn attribution: %+v", h)
 	}
 }

@@ -904,7 +904,7 @@ func (t *openCode2Turn) settle(ctx context.Context, outcome string, failure any)
 		}
 	}
 	t.waiting = false
-	if err := t.diff(ctx); err != nil {
+	if err := t.replaced(ctx); err != nil {
 		return false, err
 	}
 	switch {
@@ -921,19 +921,42 @@ func (t *openCode2Turn) settle(ctx context.Context, outcome string, failure any)
 	return true, t.p.complete("completed")
 }
 
-// diff shows what the turn changed on disk, all of its messages included.
-func (t *openCode2Turn) diff(ctx context.Context) error {
-	if t.outbound == "" {
+// replaced learns what the files held that the agent replaced as a whole. The server tells
+// it only by comparing the whole folder, from a point that can be before the turn.
+func (t *openCode2Turn) replaced(ctx context.Context) error {
+	if t.outbound == "" || !t.p.execution.replacesUnknown() {
 		return nil
 	}
 	ctx, stop := context.WithTimeout(ctx, 10*time.Second)
 	defer stop()
+	if own, err := t.opensRange(ctx); err != nil || !own {
+		return nil // The changes of the turn stay unknown.
+	}
 	rows, err := openCode2Data[[]any](ctx, t.conn.request, http.MethodGet, t.path("/diff?from="+t.outbound), nil)
 	if err != nil || len(rows) == 0 {
-		return nil // The edits are known from the tools without it.
+		return nil
 	}
-	files, _ := openCodeNetFiles(map[string]any{"summary": map[string]any{"diffs": rows}})
-	return t.p.emit("provider.turnDiff", map[string]any{"files": files}, "")
+	patches, _ := openCodePatches(map[string]any{"summary": map[string]any{"diffs": rows}})
+	return t.p.emit("provider.replacedFiles", map[string]any{"replaced": patches}, "")
+}
+
+// opensRange tells whether the server's comparison begins with this turn. It begins with
+// the first message after the session was last idle. That can be an older one: a session
+// from 1.x has no idle entries, and another client may have begun the run.
+func (t *openCode2Turn) opensRange(ctx context.Context) (bool, error) {
+	reached := false
+	rows, before, err := openCode2MessagesUntil(ctx, t.conn.request, t.session, func(row openCode2Message) bool {
+		if row["id"] == t.outbound {
+			reached = true
+			return false
+		}
+		return reached && (row["type"] == "user" || row["type"] == "idle")
+	})
+	if err != nil || !reached {
+		return false, err
+	}
+	// Without such an entry, this is the session's first message.
+	return !before || rows[0]["type"] == "idle", nil
 }
 
 func (t *openCode2Turn) retry(status map[string]any) error {
@@ -947,16 +970,6 @@ func (t *openCode2Turn) retry(status map[string]any) error {
 func (t *openCode2Turn) usage(tokens map[string]any) error {
 	cache := chatProviderObject(tokens, "cache")
 	return t.p.reportUsage(contextTokenCount(tokens["input"], tokens["output"], tokens["reasoning"], cache["read"], cache["write"]), nil)
-}
-
-func (t *openCode2Turn) edited(files any) error {
-	var changed []fileEdit
-	for _, raw := range historyRows(files) {
-		if path, ok := raw.(string); ok {
-			changed = append(changed, fileEdit{Path: path})
-		}
-	}
-	return t.p.edited(changed...)
 }
 
 // event applies one event of the server, which reports all of its sessions.
@@ -1039,9 +1052,7 @@ func (t *openCode2Turn) event(ctx context.Context, id, kind string, data map[str
 		}
 		return false, t.retry(nil)
 	case "session.step.ended":
-		return false, cmp.Or(t.usage(chatProviderObject(data, "tokens")), t.edited(data["files"]))
-	case "session.step.failed":
-		return false, t.edited(data["files"])
+		return false, t.usage(chatProviderObject(data, "tokens"))
 	case "session.retry.scheduled":
 		failure := openCode2Error(data["error"])
 		if errors.Is(failure, errOpenCodeFreeUsageLimit) {
@@ -1475,7 +1486,7 @@ func (t *openCode2Turn) replay(row openCode2Message) error {
 			return err
 		}
 	}
-	return t.edited(chatProviderObject(row, "snapshot")["files"])
+	return nil
 }
 
 // compact shortens a session at rest and waits for the result, which the

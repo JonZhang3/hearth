@@ -133,16 +133,10 @@ func applyOpenCodeTool(a *c.ChatActivity, part map[string]any) {
 	}
 }
 
+// openCodeEditedParts reads what a tool call of the agent changed. OpenCode's own lists of
+// changed files compare the whole folder, so they hold the changes of others as well.
 func openCodeEditedParts(part map[string]any) []fileEdit {
 	var files []fileEdit
-	if part["type"] == "patch" {
-		for _, v := range historyRows(part["files"]) {
-			if path, ok := v.(string); ok {
-				files = append(files, fileEdit{Path: path})
-			}
-		}
-		return files
-	}
 	state := chatProviderObject(part, "state")
 	if state["status"] != "completed" {
 		return nil
@@ -152,8 +146,6 @@ func openCodeEditedParts(part map[string]any) []fileEdit {
 	if !slices.Contains([]string{"edit", "write", "apply_patch", "patch"}, tool) {
 		return nil
 	}
-	// The changes matter for files outside the project, which OpenCode's own summary of
-	// the turn leaves out.
 	for _, v := range historyRows(metadata["files"]) {
 		f := accountObject(v)
 		file := fileEdit{Path: chatProviderString(f, "filePath", "relativePath", "file"), Parts: openCodePatchEdits(f, "patch")}
@@ -170,7 +162,8 @@ func openCodeEditedParts(part map[string]any) []fileEdit {
 		file := fileEdit{Path: path}
 		if content, ok := input["content"].(string); !ok {
 			file.Parts = openCodePatchEdits(metadata, "diff")
-		} else if file.After = &content; metadata["exists"] == false {
+		} else if file.After = &content; metadata["exists"] == false || strings.HasPrefix(chatProviderString(state, "output"), "Created file successfully") {
+			// 2.x tells only in its answer that there was no file.
 			file.Before = new("")
 		}
 		files = append(files, file)

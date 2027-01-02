@@ -1014,7 +1014,7 @@ func (p *chatProviderTurn) runOpenCode(parent context.Context) (turnErr error) {
 			}
 			roles[id] = role
 			if role == "user" && id == outboundID {
-				if err = p.openCodeTurnDiff(message); err != nil {
+				if err = p.openCodeReplaced(message); err != nil {
 					return err
 				}
 			}
@@ -1040,16 +1040,8 @@ func (p *chatProviderTurn) runOpenCode(parent context.Context) (turnErr error) {
 					return failure
 				}
 				if len(p.openCodeDirect) == 0 && openCodeAssistantFinished(message) {
-					// The user message owns the net diff; its update can race the
-					// final assistant event. Never load the session-wide diff.
-					probe, stop := context.WithTimeout(ctx, 2*time.Second)
-					var row struct{ Info map[string]any }
-					_, readErr := request(probe, http.MethodGet, "/session/"+session+"/message/"+outboundID, nil, &row)
-					stop()
-					if readErr == nil && row.Info["sessionID"] == session && row.Info["id"] == outboundID && row.Info["role"] == "user" {
-						if err := p.openCodeTurnDiff(row.Info); err != nil {
-							return err
-						}
+					if err := p.awaitOpenCodeReplaced(ctx, request, session, outboundID); err != nil {
+						return err
 					}
 					return p.complete("completed")
 				}
@@ -1362,7 +1354,7 @@ func (p *chatProviderTurn) recoverOpenCodeMessages(ctx context.Context, request 
 			if messageID == outbound || direct {
 				inTurn = true
 				lastPrompt = row
-				if err := p.openCodeTurnDiff(info); err != nil {
+				if err := p.openCodeReplaced(info); err != nil {
 					return false, err
 				}
 				if messageID == outbound {
@@ -1627,8 +1619,6 @@ func openCodeAssistantFinished(info map[string]any) bool {
 // Both stream updates and replayed snapshots carry absolute parts.
 func (p *chatProviderTurn) emitOpenCodePart(id string, part map[string]any) error {
 	switch part["type"] {
-	case "patch":
-		return p.edited(openCodeEditedParts(part)...)
 	case "tool":
 		return p.emitOpenCodeTool(id, part)
 	case "text", "reasoning":
@@ -1703,55 +1693,60 @@ func openCodeApprovalPayload(props map[string]any) map[string]any {
 	return payload
 }
 
-func (p *chatProviderTurn) openCodeTurnDiff(message map[string]any) error {
-	files, ok := openCodeNetFiles(message)
+// openCodeReplaced uses what OpenCode compared for a message to learn what the files held
+// that the agent replaced as a whole. The comparison is of the whole folder, so it never
+// tells which files the agent changed.
+func (p *chatProviderTurn) openCodeReplaced(message map[string]any) error {
+	patches, ok := openCodePatches(message)
 	if !ok {
 		return nil
 	}
-	if p.openCodePromptDiffs == nil {
-		p.openCodePromptDiffs = make(map[string][]c.SourceControlDiff)
+	if p.openCodePromptPatches == nil {
+		p.openCodePromptPatches = map[string][]turnPatch{}
 	}
-	p.openCodePromptDiffs[chatProviderString(message, "id")] = files
-	if len(p.openCodePromptDiffs) > 1 {
-		byPath := make(map[string]c.SourceControlDiff)
-		for _, changes := range p.openCodePromptDiffs {
-			for _, file := range changes {
-				if prior, seen := byPath[file.Path]; seen && !reflect.DeepEqual(prior, file) {
-					// Independently based patches cannot establish the net
-					// patch for a file changed under multiple native prompts.
-					file = c.SourceControlDiff{Path: file.Path, State: "missing"}
-				}
-				byPath[file.Path] = file
-			}
-		}
-		files = make([]c.SourceControlDiff, 0, len(byPath))
-		for _, file := range byPath {
-			files = append(files, file)
-		}
-		slices.SortFunc(files, func(a, b c.SourceControlDiff) int { return strings.Compare(a.Path, b.Path) })
+	p.openCodePromptPatches[chatProviderString(message, "id")] = patches
+	if !p.execution.replacesUnknown() {
+		return nil
 	}
-	return p.emit("provider.turnDiff", map[string]any{"files": files}, "")
+	patches = nil
+	for _, id := range slices.Sorted(maps.Keys(p.openCodePromptPatches)) { // The IDs grow with time.
+		patches = append(patches, p.openCodePromptPatches[id]...)
+	}
+	return p.emit("provider.replacedFiles", map[string]any{"replaced": patches}, "")
 }
 
-func openCodeNetFiles(message map[string]any) ([]c.SourceControlDiff, bool) {
-	rows, ok := chatProviderObject(message, "summary")["diffs"].([]any)
-	if !ok {
-		return nil, false
+// awaitOpenCodeReplaced reads what the replaced files held at the end of a turn. OpenCode
+// compares a finished step beside its loop, so the reply can end before the comparison is
+// on the message. A file whose content does not follow from it stays unknown.
+func (p *chatProviderTurn) awaitOpenCodeReplaced(ctx context.Context, request openCodeRequest, session, message string) error {
+	probe, stop := context.WithTimeout(ctx, 2*time.Second)
+	defer stop()
+	for p.execution.replacesUnknown() {
+		var row struct{ Info map[string]any }
+		_, err := request(probe, http.MethodGet, "/session/"+session+"/message/"+message, nil, &row)
+		if err == nil && row.Info["sessionID"] == session && row.Info["id"] == message && row.Info["role"] == "user" {
+			if err := p.openCodeReplaced(row.Info); err != nil {
+				return err
+			}
+		}
+		if !p.execution.replacesUnknown() {
+			break
+		}
+		select {
+		case <-probe.Done():
+			return nil
+		case <-time.After(50 * time.Millisecond):
+		}
 	}
-	files := make([]c.SourceControlDiff, 0, len(rows))
+	return nil
+}
+
+// openCodePatches reads what OpenCode 1 compared for a message. ok is false if it did not.
+func openCodePatches(message map[string]any) (patches []turnPatch, ok bool) {
+	rows, ok := chatProviderObject(message, "summary")["diffs"].([]any)
 	for _, raw := range rows {
 		row := accountObject(raw)
-		file := c.SourceControlDiff{State: "missing", Path: turnPatchPath(chatProviderString(row, "file", "path"), ""), Patch: chatProviderString(row, "patch")}
-		if file.Patch != "" {
-			file.State = "patch"
-		}
-		if n, ok := row["additions"].(float64); ok {
-			file.Additions = new(int(n))
-		}
-		if n, ok := row["deletions"].(float64); ok {
-			file.Deletions = new(int(n))
-		}
-		files = append(files, file)
+		patches = append(patches, turnPatch{turnPatchPath(chatProviderString(row, "file", "path"), ""), chatProviderString(row, "patch")})
 	}
-	return files, true
+	return patches, ok
 }

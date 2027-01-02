@@ -51,6 +51,9 @@ type turnFile struct {
 	evidence      []storedTurnEvidence // Of the file as it is now; none if nothing changed.
 }
 
+// replacesUnknown tells that an edit gave the whole new text, but not what it replaced.
+func (f *turnFile) replacesUnknown() bool { return f.settled && f.before == nil && f.after != nil }
+
 // record adds an edit of the file, which read returns as it is now.
 func (f *turnFile) record(read func() *string, edit fileEdit) {
 	if len(edit.Parts) == 0 {
