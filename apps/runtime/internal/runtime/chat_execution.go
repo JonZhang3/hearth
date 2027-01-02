@@ -1440,7 +1440,7 @@ const chatPluginFallback = "If a plugin does not have relevant callable capabili
 
 // chatAgentInstruction introduces the agents a message asks for. Codex delegates
 // only what it was explicitly asked to, so it says that this is such a request.
-const chatAgentInstruction = "This request explicitly asks for the agents below. Give each its part of the work with the create_agent tool, passing profile, or agent, model and effort, as listed. One can get several tasks that do not depend on each other, each with a create_agent call of its own. Only these tools and send_agent_input reach them: a subagent tool of your own starts someone else. Do not do their part yourself as well: without work of your own, end your reply after handing it over. Then go on with what they report."
+const chatAgentInstruction = "This request explicitly asks for the agents below. Give each its part of the work with the create_agent tool, passing profile, or agent, model and effort, as listed. Only these tools and send_agent_input reach them: a subagent tool of your own starts someone else. Do not do their part yourself as well: without work of your own, end your reply after handing it over. Then go on with what they report."
 
 // providerPrompt is what an agent gets for a message, with the children of the Chat that
 // the message may mean: an agent asked for by name otherwise always makes a new one.
@@ -1464,7 +1464,7 @@ func (s *ChatService) providerPrompt(input c.ChatSendInput, agent c.ProviderInst
 }
 
 // workingAgentsInstruction introduces the children that are of the kind a message asks for.
-const workingAgentsInstruction = "Of the agents above, these already worked for this conversation. Asking for an agent by name does not mean a new one: if what one of these learned helps with this request, such as a change to its work or a question about it, send it the work with send_agent_input. Otherwise use create_agent, whose description tells when."
+const workingAgentsInstruction = "Of the agents above, these already worked for this conversation. Asking for an agent by name does not mean a new one: if what one of these learned helps with this request, such as a change to its work or a question about it, send it the work with send_agent_input. Otherwise, such as for an unrelated task, use create_agent."
 
 // askedAgentsAtWork lists the children of a message's Chat that work as a role or an
 // agent the message asks for.
