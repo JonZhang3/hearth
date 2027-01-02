@@ -559,8 +559,8 @@ func (t Translator) ChatAccountsExhausted(time string) string {
 func (t Translator) ChatAccountsExhaustedUnknown() string {
 	return catalog.Format(t.Locale, "chat.accountsExhaustedUnknown", map[string]any{})
 }
-func (t Translator) ChatAgentsActions() string {
-	return catalog.Format(t.Locale, "chat.agents.actions", map[string]any{})
+func (t Translator) ChatAgentsActions(kind string) string {
+	return catalog.Format(t.Locale, "chat.agents.actions", map[string]any{"kind": kind})
 }
 func (t Translator) ChatAgentsAll() string {
 	return catalog.Format(t.Locale, "chat.agents.all", map[string]any{})
@@ -592,8 +592,8 @@ func (t Translator) ChatAgentsAttentionCommand(command string) string {
 func (t Translator) ChatAgentsAttentionMore(count int) string {
 	return catalog.Format(t.Locale, "chat.agents.attentionMore", map[string]any{"count": count})
 }
-func (t Translator) ChatAgentsBackToParent() string {
-	return catalog.Format(t.Locale, "chat.agents.backToParent", map[string]any{})
+func (t Translator) ChatAgentsBackToParent(kind string) string {
+	return catalog.Format(t.Locale, "chat.agents.backToParent", map[string]any{"kind": kind})
 }
 func (t Translator) ChatAgentsBranchCommits(count int) string {
 	return catalog.Format(t.Locale, "chat.agents.branchCommits", map[string]any{"count": count})
@@ -631,8 +631,8 @@ func (t Translator) ChatAgentsGroupWaiting(count int) string {
 func (t Translator) ChatAgentsLoadOlder() string {
 	return catalog.Format(t.Locale, "chat.agents.loadOlder", map[string]any{})
 }
-func (t Translator) ChatAgentsLoadingDetails() string {
-	return catalog.Format(t.Locale, "chat.agents.loadingDetails", map[string]any{})
+func (t Translator) ChatAgentsLoadingDetails(kind string) string {
+	return catalog.Format(t.Locale, "chat.agents.loadingDetails", map[string]any{"kind": kind})
 }
 func (t Translator) ChatAgentsNoDetails() string {
 	return catalog.Format(t.Locale, "chat.agents.noDetails", map[string]any{})
@@ -2416,8 +2416,8 @@ func (t Translator) ErrorTitlesAddFolder() string {
 func (t Translator) ErrorTitlesAddSource(name string) string {
 	return catalog.Format(t.Locale, "errorTitles.addSource", map[string]any{"name": name})
 }
-func (t Translator) ErrorTitlesAgentAction() string {
-	return catalog.Format(t.Locale, "errorTitles.agentAction", map[string]any{})
+func (t Translator) ErrorTitlesAgentAction(kind string) string {
+	return catalog.Format(t.Locale, "errorTitles.agentAction", map[string]any{"kind": kind})
 }
 func (t Translator) ErrorTitlesAgentAvatar() string {
 	return catalog.Format(t.Locale, "errorTitles.agentAvatar", map[string]any{})
@@ -2500,8 +2500,8 @@ func (t Translator) ErrorTitlesInterruptTerminal() string {
 func (t Translator) ErrorTitlesListTerminals() string {
 	return catalog.Format(t.Locale, "errorTitles.listTerminals", map[string]any{})
 }
-func (t Translator) ErrorTitlesLoadAgent() string {
-	return catalog.Format(t.Locale, "errorTitles.loadAgent", map[string]any{})
+func (t Translator) ErrorTitlesLoadAgent(kind string) string {
+	return catalog.Format(t.Locale, "errorTitles.loadAgent", map[string]any{"kind": kind})
 }
 func (t Translator) ErrorTitlesLoginStart() string {
 	return catalog.Format(t.Locale, "errorTitles.loginStart", map[string]any{})

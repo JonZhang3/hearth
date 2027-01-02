@@ -619,7 +619,7 @@ func (d *desktop) agentMenu(ctx *n.Context, a c.ChatAgent, shown bool, after fun
 	confirm := n.Local(anchor, "confirm", func() agentConfirmation { return agentConfirmation{} })
 	busy := d.chat.agentBusy[a.ID]
 	anchor.Children(func() {
-		more := t.Button(ctx.Key("more"), u.ButtonOptions{Label: tr.ChatAgentsActions(), Variant: u.ButtonGhost, Size: "icon-sm", Popup: n.PopupMenu, Expanded: menu.Open, Disabled: busy, Children: func() {
+		more := t.Button(ctx.Key("more"), u.ButtonOptions{Label: tr.ChatAgentsActions(agentKind(a.Profile != nil)), Variant: u.ButtonGhost, Size: "icon-sm", Popup: n.PopupMenu, Expanded: menu.Open, Disabled: busy, Children: func() {
 			n.Icon(ctx, icons.Get("MoreHorizontalIcon", false)).Size(16, 16).AccessHidden(true)
 		}})
 		shown = shown || menu.Open || more.FocusVisible()
@@ -645,10 +645,7 @@ func (d *desktop) agentMenu(ctx *n.Context, a c.ChatAgent, shown bool, after fun
 		return shown
 	}
 	running := a.Status == "running" || a.Status == "pending" || a.Status == "waiting"
-	kind := "agent"
-	if a.Profile != nil {
-		kind = "hearthmate"
-	}
+	kind := agentKind(a.Profile != nil)
 	options := u.AlertDialogOptions{Title: tr.ChatAgentsDetachTitle(kind), Description: tr.ChatAgentsDetachDescription(a.Title)}
 	label, variant := tr.ChatAgentsDetach(), u.ButtonDefault
 	if confirm.action == "archive" {
@@ -686,7 +683,7 @@ func (d *desktop) agentAction(a c.ChatAgent, action string, after func()) {
 		mygo.RunOnMain(func() {
 			delete(d.chat.agentBusy, a.ID)
 			if err != nil {
-				d.showChatError(d.tr.ErrorTitlesAgentAction(), err)
+				d.showChatError(d.tr.ErrorTitlesAgentAction(agentKind(a.Profile != nil)), err)
 			} else if action != "cancel" && after != nil {
 				after()
 			}
@@ -882,7 +879,7 @@ func (d *desktop) refreshAgentPane(p *agentPane) {
 			if err == nil {
 				p.applyPage(&v, rows, cursor != "")
 			} else {
-				d.showChatError(d.tr.ErrorTitlesLoadAgent(), err)
+				d.showChatError(d.tr.ErrorTitlesLoadAgent(agentKind(p.tab.Hearthmates)), err)
 			}
 			if p.again {
 				p.again = false
@@ -992,7 +989,7 @@ func (d *desktop) agentDetail(ctx *n.Context, tab *c.SubagentTab) {
 				label = tr.ChatAgentsAllHearthmates()
 			}
 			if p.detail != nil && p.detail.ParentAgent != nil {
-				label = tr.ChatAgentsBackToParent()
+				label = tr.ChatAgentsBackToParent(agentKind(p.detail.ParentAgent.Profile != nil))
 			}
 			back := t.Button(ctx.Key("back"), u.ButtonOptions{Label: label, Variant: u.ButtonGhost, Size: "icon-sm", Children: func() {
 				n.Icon(ctx, icons.Get("ArrowLeft01Icon", false)).Size(16, 16).AccessHidden(true)
@@ -1042,7 +1039,7 @@ func (d *desktop) agentDetail(ctx *n.Context, tab *c.SubagentTab) {
 					}
 					return
 				}
-				t.Spinner(ctx, tr.ChatAgentsLoadingDetails())
+				t.Spinner(ctx, tr.ChatAgentsLoadingDetails(agentKind(tab.Hearthmates)))
 			})
 			return
 		}
@@ -1104,7 +1101,7 @@ func (d *desktop) startAgentWatch(p *agentPane) {
 					return
 				}
 				if err != nil {
-					d.showChatError(d.tr.ErrorTitlesLoadAgent(), err)
+					d.showChatError(d.tr.ErrorTitlesLoadAgent(agentKind(p.tab.Hearthmates)), err)
 				}
 				d.refreshAgentPane(p)
 			})
@@ -1313,6 +1310,15 @@ func agentPicturesUnseen(messages []c.ChatMessage, summary c.ChatActivity) bool 
 		}
 	}
 	return shown < made
+}
+
+// agentKind picks the word for an agent in a text: Hearthmates are called what the user
+// calls them.
+func agentKind(hearthmate bool) string {
+	if hearthmate {
+		return "hearthmate"
+	}
+	return "agent"
 }
 
 // waitingLabel tells whom a Chat waits for itself, not its Agents' Agents. Hearthmates

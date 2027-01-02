@@ -252,7 +252,7 @@ func (d *desktop) sourceChatDetails(ctx *n.Context, worktree string, p chatDetai
 	local := !remote && tab != nil && main != nil && main.snapshot != nil
 	if local {
 		if thread := main.snapshot.Thread; thread.CreatedBy == "agent" && thread.ParentThreadID != nil {
-			if t.Button(ctx, u.ButtonOptions{Label: tr.ChatAgentsBackToParent(), Variant: u.ButtonGhost}).Radius(u.RadiusLG).FontWeight(400).Clicked() {
+			if t.Button(ctx, u.ButtonOptions{Label: tr.ChatAgentsBackToParent(agentKind(false)), Variant: u.ButtonGhost}).Radius(u.RadiusLG).FontWeight(400).Clicked() {
 				d.openExistingChat(*thread.ParentThreadID, "", "pinned")
 			}
 		}
