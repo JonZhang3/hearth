@@ -1026,7 +1026,7 @@ func (service *ChatService) runTurn(ctx context.Context, execution *chatExecutio
 		finish(err)
 	}
 	providerDocument, annotationImages, panels := service.prepareAnnotationImages(execution.input)
-	prompt, err := chatProviderPrompt(providerDocument, service.skills.servicePlugins(), *config, panels)
+	prompt, err := service.providerPrompt(providerDocument, *config, panels)
 	if err == nil && service.skills != nil {
 		prompt, err = service.expandCodexComposerInput(ctx, *config, worktree.Path, env, execution.input, prompt)
 	}
@@ -1440,7 +1440,58 @@ const chatPluginFallback = "If a plugin does not have relevant callable capabili
 
 // chatAgentInstruction introduces the agents a message asks for. Codex delegates
 // only what it was explicitly asked to, so it says that this is such a request.
-const chatAgentInstruction = "This request explicitly asks for the agents below. Give each its part of the work with the create_agent tool, passing profile, or agent, model and effort, as listed, or with send_agent_input if one that already worked for this conversation should go on with it; create_agent tells when. Only these tools reach them: a subagent tool of your own starts someone else. Do not do their part yourself as well: without work of your own, end your reply after handing it over. Then go on with what they report."
+const chatAgentInstruction = "This request explicitly asks for the agents below. Give each its part of the work with the create_agent tool, passing profile, or agent, model and effort, as listed. One can get several tasks that do not depend on each other, each with a create_agent call of its own. Only these tools and send_agent_input reach them: a subagent tool of your own starts someone else. Do not do their part yourself as well: without work of your own, end your reply after handing it over. Then go on with what they report."
+
+// providerPrompt is what an agent gets for a message, with the children of the Chat that
+// the message may mean: an agent asked for by name otherwise always makes a new one.
+func (s *ChatService) providerPrompt(input c.ChatSendInput, agent c.ProviderInstanceConfig, panels map[string]int) (string, error) {
+	prompt, err := chatProviderPrompt(input, s.skills.servicePlugins(), agent, panels)
+	if err != nil {
+		return "", err
+	}
+	working, err := s.storage.askedAgentsAtWork(input)
+	if err != nil || len(working) == 0 {
+		return prompt, err
+	}
+	lines := make([]string, len(working))
+	for i, child := range working {
+		lines[i] = fmt.Sprintf("- agent_id: %q, title: %q, status: %q", shortAgentID(child.ID), child.Title, child.Status)
+		if child.Profile != nil {
+			lines[i] += fmt.Sprintf(", profile: %q", child.Profile.Name)
+		}
+	}
+	return prompt + "\n\n" + workingAgentsInstruction + "\n" + strings.Join(lines, "\n"), nil
+}
+
+// workingAgentsInstruction introduces the children that are of the kind a message asks for.
+const workingAgentsInstruction = "Of the agents above, these already worked for this conversation. Asking for an agent by name does not mean a new one: if what one of these learned helps with this request, such as a change to its work or a question about it, send it the work with send_agent_input. Otherwise use create_agent, whose description tells when."
+
+// askedAgentsAtWork lists the children of a message's Chat that work as a role or an
+// agent the message asks for.
+func (s *SQLiteStorage) askedAgentsAtWork(input c.ChatSendInput) ([]c.ChatAgent, error) {
+	var document struct{ Contexts []c.ChatFileContext }
+	if len(input.Document) > 0 {
+		if err := json.Unmarshal(input.Document, &document); err != nil {
+			return nil, err
+		}
+	}
+	asked := slices.DeleteFunc(document.Contexts, func(r c.ChatFileContext) bool { return !r.ValidAgentReference() })
+	if len(asked) == 0 {
+		return nil, nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	agents, err := s.chatAgentsLocked(input.ThreadID)
+	return slices.DeleteFunc(agents, func(a c.ChatAgent) bool {
+		return a.Kind != "managed" || a.ParentAgentID != nil || !slices.ContainsFunc(asked, func(r c.ChatFileContext) bool {
+			if r.Profile != "" || a.Profile != nil {
+				return a.Profile != nil && (a.Profile.Name == r.Profile || r.ProfileID != "" && a.Profile.ID == r.ProfileID)
+			}
+			return a.ProviderInstanceID != nil && *a.ProviderInstanceID == r.ProviderInstanceID &&
+				(r.ModelID == "" || a.ModelID != nil && *a.ModelID == r.ModelID)
+		})
+	}), err
+}
 
 // chatProviderPrompt applies the same separation of visible text and attached
 // context as the original Chat dispatcher. plugins describes those the message picks

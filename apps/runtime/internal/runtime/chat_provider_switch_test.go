@@ -1610,6 +1610,13 @@ func TestRoleWorksAsTheUserSetItUp(t *testing.T) {
 		if text, err := call("create_agent", map[string]string{"title": "twin", "prompt": "twin", "profile": "Twin"}); err != nil {
 			t.Fatal(text, err)
 		}
+		// A message that asks for the role again tells of the child that has worked as it, by
+		// the ID the agent knows.
+		document, _ := json.Marshal(map[string]any{"contexts": []c.ChatFileContext{c.NewProfileReference("ref", role)}})
+		again, err := f.service.providerPrompt(c.ChatSendInput{ThreadID: "chat", Content: "shorter @Reviewer", Document: document}, c.ProviderInstanceConfig{}, nil)
+		if err != nil || !strings.Contains(again, fmt.Sprintf(`agent_id: %q, title: "bravo"`, shortAgentID(child.ID))) || strings.Contains(again, `title: "twin"`) {
+			t.Fatalf("the agent isn't told who of the role already works: %v\n%s", err, again)
+		}
 		// The role goes. Its child keeps how it works, and no message can ask for it.
 		set(own)
 		settled := func() {
